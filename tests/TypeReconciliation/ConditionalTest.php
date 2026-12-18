@@ -51,6 +51,96 @@ final class ConditionalTest extends TestCase
         return $lines;
     }
 
+    /**
+     * @param list<string> $expected
+     */
+    #[DataProvider('providerConditionKnownFromTheTypeOfAVariable')]
+    public function testConditionKnownFromTheTypeOfAVariableIsReportedOnce(string $code, array $expected): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @return DateTimeImmutable */
+            function docblock() { return new DateTimeImmutable(); }
+            final class Event {
+                public DateTimeImmutable $date;
+                public function __construct(DateTimeImmutable $date) { $this->date = $date; }
+            }
+            ' . $code);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ': ' . $issue->message;
+        }
+
+        self::assertSame($expected, $issues);
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerConditionKnownFromTheTypeOfAVariable(): iterable
+    {
+        yield 'negatedVariable' => [
+            'function f(DateTimeImmutable $x): void { if (!$x) { echo 1; } }',
+            ['TypeDoesNotContainType: Type DateTimeImmutable for $x is never falsy'],
+        ];
+        yield 'negatedVariableOfADocblockType' => [
+            'function f(): void { $x = docblock(); if (!$x) { echo 1; } }',
+            ['DocblockTypeContradiction: Docblock-defined type DateTimeImmutable for $x is never falsy'],
+        ];
+        yield 'negatedVariableInAnElseif' => [
+            'function f(DateTimeImmutable $x, bool $b): void { if ($b) { echo 1; } elseif (!$x) { echo 2; } }',
+            ['TypeDoesNotContainType: Type DateTimeImmutable for $x is never falsy'],
+        ];
+        yield 'negatedVariableOnTheLeftOfAnAnd' => [
+            'function f(DateTimeImmutable $x, bool $b): void { if (!$x && $b) { echo 1; } }',
+            ['TypeDoesNotContainType: Type DateTimeImmutable for $x is never falsy'],
+        ];
+        yield 'negatedVariableOnTheLeftOfAnOr' => [
+            'function f(DateTimeImmutable $x, bool $b): void { if (!$x || $b) { echo 1; } }',
+            ['TypeDoesNotContainType: Type DateTimeImmutable for $x is never falsy'],
+        ];
+        yield 'negatedProperty' => [
+            'function f(Event $e): void { if (!$e->date) { echo 1; } }',
+            ['TypeDoesNotContainType: Type DateTimeImmutable for $e->date is never falsy'],
+        ];
+        yield 'variableNegatedTwice' => [
+            'function f(DateTimeImmutable $x): void { if (!!$x) { echo 1; } }',
+            ['RedundantCondition: Type DateTimeImmutable for $x is never falsy'],
+        ];
+        yield 'negatedNull' => [
+            'function f(): void { $x = null; if (!$x) { echo 1; } }',
+            ['RedundantCondition: Type null for $x is always falsy'],
+        ];
+        yield 'null' => [
+            'function f(): void { $x = null; if ($x) { echo 1; } }',
+            ['TypeDoesNotContainType: Operand of type null is always falsy'],
+        ];
+        yield 'negatedCall' => [
+            'function g(): DateTimeImmutable { return new DateTimeImmutable(); }
+            function f(): void { if (!g()) { echo 1; } }',
+            ['TypeDoesNotContainType: Operand of type false is always falsy'],
+        ];
+        yield 'negatedAssignment' => [
+            'function g(): DateTimeImmutable { return new DateTimeImmutable(); }
+            function f(): void { if (!($x = g())) { echo 1; } }',
+            ['TypeDoesNotContainType: Type DateTimeImmutable for $x is never falsy'],
+        ];
+        // the else is another place where the type of the variable is known
+        yield 'negatedVariableInATernary' => [
+            'function f(DateTimeImmutable $x): void { echo !$x ? 1 : 2; }',
+            [
+                'TypeDoesNotContainType: Type DateTimeImmutable for $x is never falsy',
+                'RedundantCondition: Type DateTimeImmutable for $x is never falsy',
+            ],
+        ];
+    }
+
     public function testMixedVarNarrowedByAnElseifIsNotReportedWhereItIsAssigned(): void
     {
         self::assertSame(
@@ -4798,7 +4888,7 @@ final class ConditionalTest extends TestCase
                             $clips = [];
                         }
 
-                        $i = array_search($id, $clips);
+                        $i = array_search($id, $clips, false);
 
                         if ($i !== false) {
                             unset($clips[$i]);
@@ -9757,6 +9847,27 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'looseEqualityOfAnIntWithANonNumericStringIsPossibleBeforePhp8' => [
+                'code' => '<?php
+                    function f(int $i, ?int $nullable): void {
+                        if ($i == "a") {}
+                        if ($i != "a") {}
+                        if ($nullable == "a") {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'looseEqualityOfNullWithTheEmptyStringIsPossible' => [
+                'code' => '<?php
+                    function f(?int $nullable, null $null): void {
+                        if ($nullable == "") {}
+                        if ($null == "") {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+                'php_version' => '8.0',
+            ],
             'looseEqualityWithAnIntFloatOrBoolKeepsTheOtherScalars' => [
                 'code' => '<?php
                     /** @param numeric $n */
@@ -10919,6 +11030,46 @@ final class ConditionalTest extends TestCase
                         if ($s == $i) {}
                     }',
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'looseEqualityOfAnIntWithANonNumericStringIsImpossible' => [
+                'code' => '<?php
+                    function f(int $i): bool {
+                        return $i == "a";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'looseInequalityOfAnIntWithANonNumericStringIsRedundant' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        if ($i != "a") {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'looseEqualityOfATemplatedIntWithANonNumericStringIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T as int
+                     * @param T $i
+                     */
+                    function f(int $i): void {
+                        if ("a" == $i) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'looseEqualityOfANullableIntWithANonNumericStringIsImpossible' => [
+                'code' => '<?php
+                    function f(?int $i): void {
+                        if ($i == "a") {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

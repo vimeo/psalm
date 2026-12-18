@@ -9,6 +9,8 @@ use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class ClassStringMapTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
@@ -673,6 +675,29 @@ final class ClassStringMapTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'templateBoundOutsideAClassStringMap' => [
+                'code' => '<?php
+                    namespace NS;
+
+                    final class A {}
+
+                    /** @return list<T of A> */
+                    function f(): array {
+                        return [new A()];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:21 - A template bound '
+                    . 'is only allowed in the first parameter of class-string-map, not in list: declare the template '
+                    . 'with @template T of A',
+            ],
+            'templateBoundInTheValueOfAClassStringMap' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param class-string-map<string, T of Foo> $map */
+                    function f(array $map): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Only the first '
+                    . 'parameter of class-string-map can declare a template: class-string-map<T of Foo',
             ],
             'assignInvalidClass' => [
                 'code' => '<?php

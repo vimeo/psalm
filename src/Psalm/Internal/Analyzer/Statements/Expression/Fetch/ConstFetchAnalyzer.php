@@ -876,7 +876,8 @@ final class ConstFetchAnalyzer
      */
     private static function findGlobalConstTypesByWildcard(Codebase $codebase, string $pattern): array
     {
-        $regex = '/^' . str_replace('\\*', '.*', preg_quote($pattern, '/')) . '$/';
+        // the wildcard stays within the namespace of the pattern
+        $regex = '/^' . str_replace('\\*', '[^\\\\]*', preg_quote($pattern, '/')) . '$/';
         $types = [];
 
         foreach ($codebase->file_storage_provider->getAll() as $file_storage) {
@@ -1125,9 +1126,7 @@ final class ConstFetchAnalyzer
         ?StatementsAnalyzer $statements_analyzer = null,
     ): Union {
         try {
-            return new Union([
-                ConstantTypeResolver::resolve($codebase->classlikes, $value, $statements_analyzer),
-            ]);
+            return ConstantTypeResolver::resolveUnion($codebase->classlikes, $value, $statements_analyzer);
         } catch (CircularReferenceException) {
             // reported where the class constant it refers to is declared
             return Type::getMixed();

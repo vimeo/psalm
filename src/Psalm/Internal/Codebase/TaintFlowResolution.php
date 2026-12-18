@@ -298,14 +298,6 @@ final class TaintFlowResolution
     private const LATER_REACH_SIZE = 6;
 
     /**
-     * Node id => the nodes linked to it by a specialization, either way. Most nodes are linked to a single
-     * node, which needs no array.
-     *
-     * @var array<string, string|non-empty-list<string>>
-     */
-    private array $specialization_links = [];
-
-    /**
      * Node id => observable depths, packed (see computeObservableDepths()); 0 if absent
      *
      * @var array<string, int>
@@ -1146,6 +1138,9 @@ final class TaintFlowResolution
      *                                              read
      * @param array<string, true> $shared_state see TaintFlowGraph::addSharedState()
      * @param array<string, list<string>> $closures see TaintFlowGraph::addClosure()
+     * @param array<string, string|non-empty-list<string>> $specialization_links node id => the nodes linked to it by
+     *                                                                         a specialization, either way (see
+     *                                                                         linkSpecializations())
      * @psalm-capabilities read-props
      */
     public function __construct(
@@ -1160,6 +1155,7 @@ final class TaintFlowResolution
         private readonly array $impure_functions,
         private readonly array $shared_state,
         private readonly array $closures,
+        private readonly array $specialization_links,
         private readonly NodeTable $table,
         private readonly Config $config,
         private readonly ProjectAnalyzer $project_analyzer,
@@ -1278,70 +1274,66 @@ final class TaintFlowResolution
     }
 
     /**
-     * Restricts the resolution to the nodes from which a sink is reachable, and computes what it needs to
+     * Restricts the resolution to the nodes between a source and a sink, and computes what it needs to
      * know of the graph beforehand.
      *
-     * @return array<string, true> the nodes from which a sink is reachable
+     * @return array<string, true> the nodes a source reaches and from which a sink is reachable
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function prepareGraph(): array
     {
-        /** @var array<string, string|list<string>> $reverse */
-        $reverse = [];
-        $links = [];
-
-        foreach ($this->forward_edges as $from_id => $destinations) {
-            self::linkSpecialization($links, $from_id);
-
-            foreach ($destinations as $to_id => $_) {
-                // A single predecessor needs no array. Promote it only when a second edge arrives.
-                if (!isset($reverse[$to_id])) {
-                    $reverse[$to_id] = $from_id;
-                } elseif (is_array($reverse[$to_id])) {
-                    $reverse[$to_id][] = $from_id;
-                } else {
-                    $reverse[$to_id] = [$reverse[$to_id], $from_id];
-                }
-                self::linkSpecialization($links, $to_id);
-            }
-        }
-
-        // Specialization links taken from the unspecialized_id of the nodes, rather than from their ids, as
-        // well (see linkSpecialization()). Sinks are registered in $this->nodes too, but sources are not.
-        foreach ($this->nodes as $id => $row) {
-            $this->linkSpecializationByField($links, $id, $row);
-        }
-
-        foreach ($this->sources as $id => $row) {
-            $this->linkSpecializationByField($links, $id, $row);
-        }
-
-        // A specialized node holds its own copy of the id of its unspecialized form: link it to the string the
-        // keys of $links hold instead.
-        $ids = array_keys($links);
-        $ids = array_combine($ids, $ids);
-
-        foreach ($links as $id => $linked_ids) {
-            if (count($linked_ids) === 1) {
-                $linked_id = array_key_first($linked_ids);
-                $this->specialization_links[$id] = $ids[$linked_id] ??= $linked_id;
-            } else {
-                $this->specialization_links[$id] = array_keys($linked_ids);
-            }
-        }
-
-        unset($links, $ids);
-
-        // The search runs backwards from the sinks over the forward edges, treating specialization links
-        // as bidirectional so that a node whose specialized or de-specialized form can reach a sink is
-        // itself kept (the resolution walk maps freely between the two).
-        $sink_reachable = [];
+        // Both searches treat specialization links as bidirectional so that a node whose specialized or
+        // de-specialized form is reached is itself kept (the resolution walk maps freely between the two).
+        // The first one runs forwards from the sources.
+        $source_reachable = [];
         $queue = [];
 
-        foreach ($this->sinks as $id => $_) {
-            $sink_reachable[$id] = true;
+        foreach ($this->sources as $id => $_) {
+            $source_reachable[$id] = true;
             $queue[] = $id;
         }
+
+        /** @var array<string, string|list<string>> $reverse the edges between the nodes a source reaches */
+        $reverse = [];
+
+        while ($queue) {
+            $id = array_pop($queue);
+
+            foreach ($this->forward_edges[$id] ?? [] as $to_id => $_) {
+                // A single predecessor needs no array. Promote it only when a second edge arrives.
+                if (!isset($reverse[$to_id])) {
+                    $reverse[$to_id] = $id;
+                } elseif (is_array($reverse[$to_id])) {
+                    $reverse[$to_id][] = $id;
+                } else {
+                    $reverse[$to_id] = [$reverse[$to_id], $id];
+                }
+
+                if (!isset($source_reachable[$to_id])) {
+                    $source_reachable[$to_id] = true;
+                    $queue[] = $to_id;
+                }
+            }
+
+            foreach ((array) ($this->specialization_links[$id] ?? []) as $linked_id) {
+                if (!isset($source_reachable[$linked_id])) {
+                    $source_reachable[$linked_id] = true;
+                    $queue[] = $linked_id;
+                }
+            }
+        }
+
+        // The second one runs backwards from the sinks found, over the edges the first one took.
+        $sink_reachable = [];
+
+        foreach ($this->sinks as $id => $_) {
+            if (isset($source_reachable[$id])) {
+                $sink_reachable[$id] = true;
+                $queue[] = $id;
+            }
+        }
+
+        unset($source_reachable);
 
         while ($queue) {
             $id = array_pop($queue);
@@ -1398,6 +1390,61 @@ final class TaintFlowResolution
     }
 
     /**
+     * Node id => the nodes linked to it by a specialization, either way. Most nodes are linked to a single node, which
+     * needs no array. They take a walk of the whole graph: the resolutions of a graph share them.
+     *
+     * @param array<string, array<string, Path>> $forward_edges
+     * @param array<string, string|DataFlowNode> $nodes rows of $table
+     * @param array<string, string|DataFlowNode> $sources rows of $table
+     * @return array<string, string|non-empty-list<string>>
+     * @psalm-mutation-free
+     */
+    public static function linkSpecializations(
+        array $forward_edges,
+        array $nodes,
+        array $sources,
+        NodeTable $table,
+    ): array {
+        $links = [];
+
+        foreach ($forward_edges as $from_id => $destinations) {
+            self::linkSpecialization($links, $from_id);
+
+            foreach ($destinations as $to_id => $_) {
+                self::linkSpecialization($links, $to_id);
+            }
+        }
+
+        // Specialization links taken from the unspecialized_id of the nodes, rather than from their ids, as
+        // well (see linkSpecialization()). Sinks are registered in $nodes too, but sources are not.
+        foreach ($nodes as $id => $row) {
+            self::linkSpecializationByField($links, $id, $row, $table);
+        }
+
+        foreach ($sources as $id => $row) {
+            self::linkSpecializationByField($links, $id, $row, $table);
+        }
+
+        // A specialized node holds its own copy of the id of its unspecialized form: link it to the string the
+        // keys of $links hold instead.
+        $ids = array_keys($links);
+        $ids = array_combine($ids, $ids);
+
+        $specialization_links = [];
+
+        foreach ($links as $id => $linked_ids) {
+            if (count($linked_ids) === 1) {
+                $linked_id = array_key_first($linked_ids);
+                $specialization_links[$id] = $ids[$linked_id] ??= $linked_id;
+            } else {
+                $specialization_links[$id] = array_keys($linked_ids);
+            }
+        }
+
+        return $specialization_links;
+    }
+
+    /**
      * If $id is a specialized node id, links it and its unspecialized base: during resolution the walk maps
      * freely between a node's specialized and de-specialized forms. The link is derived from the id string
      * because specialized nodes are not always registered in $this->specializations (e.g. specialized
@@ -1427,11 +1474,15 @@ final class TaintFlowResolution
      *
      * @param array<string, non-empty-array<string, true>> $links
      * @param-out array<string, non-empty-array<string, true>> $links
-     * @psalm-capabilities read-props|write-refs
+     * @psalm-capabilities write-refs
      */
-    private function linkSpecializationByField(array &$links, string $id, string|DataFlowNode $row): void
-    {
-        $unspecialized_id = $this->table->getUnspecializedId($id, $row);
+    private static function linkSpecializationByField(
+        array &$links,
+        string $id,
+        string|DataFlowNode $row,
+        NodeTable $table,
+    ): void {
+        $unspecialized_id = $table->getUnspecializedId($id, $row);
 
         if ($unspecialized_id === null) {
             return;

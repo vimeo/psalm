@@ -1458,7 +1458,7 @@ final class ArrayFunctionCallTest extends TestCase
                     $found = array_find(callback: fn (string $v): bool => $v === "x", array: $list);
                     $key = array_find_key(callback: fn (string $v): bool => $v === "x", array: $list);',
                 'assertions' => [
-                    '$found===' => 'null|string',
+                    '$found===' => '\'x\'|null',
                     '$key===' => 'int<0, max>|null',
                 ],
                 'ignored_issues' => [],
@@ -1505,9 +1505,200 @@ final class ArrayFunctionCallTest extends TestCase
                     $fromUnion = array_find($union, fn (int|bool $v): bool => (bool) $v);',
                 'assertions' => [
                     '$account===' => 'Account|null',
-                    '$shape===' => '\'x\'|1|null',
-                    '$fromUnion===' => 'bool|int|null',
+                    '$shape===' => '\'x\'|null',
+                    '$fromUnion===' => 'int|null|true',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayFindNarrowsTheValueToTheTypeTheCallbackAsserts' => [
+                'code' => '<?php
+                    class S {}
+                    class N extends S {}
+
+                    /** @param S[] $stmts */
+                    function find(array $stmts): ?N {
+                        return array_find($stmts, static fn (S $s) => $s instanceof N);
+                    }
+
+                    /** @var list<S> $list */
+                    $list = [];
+                    $arrow = array_find($list, fn (S $s): bool => $s instanceof N);
+                    $closure = array_find($list, function (S $s): bool { return $s instanceof N; });
+                    $withKey = array_find($list, fn (S $s, int $k): bool => $k > 1 && $s instanceof N);
+                    $named = array_find(callback: fn (S $s): bool => $s instanceof N, array: $list);
+                    $either = array_find($list, fn (S $s, int $k): bool => $k > 1 || $s instanceof N);
+
+                    /** @var array<string, int|string|null> $scalars */
+                    $scalars = [];
+                    $int = array_find($scalars, fn ($v): bool => is_int($v));
+                    $notNull = array_find($scalars, fn ($v): bool => $v !== null);
+                    $shape = array_find(["a" => 1, "b" => "x"], fn (int|string $v): bool => is_string($v));',
+                'assertions' => [
+                    '$arrow===' => 'N|null',
+                    '$closure===' => 'N|null',
+                    '$withKey===' => 'N|null',
+                    '$named===' => 'N|null',
+                    '$either===' => 'S|null',
+                    '$int===' => 'int|null',
+                    '$notNull===' => 'int|null|string',
+                    '$shape===' => '\'x\'|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayFindNarrowsTheValueWithANamedPredicate' => [
+                'code' => '<?php
+                    class S {}
+                    class N extends S {}
+
+                    /** @psalm-assert-if-true N $s */
+                    function isN(S $s): bool {
+                        return $s instanceof N;
+                    }
+
+                    /** @psalm-assert-if-true N $s */
+                    function isNAfter(S $s, int $k): bool {
+                        return $k > 1 && $s instanceof N;
+                    }
+
+                    class Checker {
+                        /** @psalm-assert-if-true N $s */
+                        public static function isN(S $s): bool {
+                            return $s instanceof N;
+                        }
+                    }
+
+                    /** @var list<S> $list */
+                    $list = [];
+                    $string = array_find($list, "isNAfter");
+                    $firstClass = array_find($list, isN(...));
+                    $takesTheKey = array_find($list, isNAfter(...));
+                    $method = array_find($list, Checker::isN(...));
+                    $key = array_find_key($list, isN(...));',
+                'assertions' => [
+                    '$string===' => 'N|null',
+                    '$firstClass===' => 'N|null',
+                    '$takesTheKey===' => 'N|null',
+                    '$method===' => 'N|null',
+                    '$key===' => 'int<0, max>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayFindWithSeveralPossiblePredicatesKeepsTheTypesOfEach' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+                    final class C {}
+
+                    /** @psalm-assert-if-true A $v */
+                    function isA(object $v, int $k): bool { return $v instanceof A; }
+
+                    /** @psalm-assert-if-true B $v */
+                    function isB(object $v, int $k): bool { return $v instanceof B; }
+
+                    /** @param list<A|B|C> $list */
+                    function find(bool $b, array $list): void {
+                        $predicate = $b ? "isA" : "isB";
+                        $found = array_find($list, $predicate);
+                        /** @psalm-check-type-exact $found = A|B|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayFindKeyNarrowsTheKeyToTheTypeTheCallbackAsserts' => [
+                'code' => '<?php
+                    /** @var array<int|string, int|null> $map */
+                    $map = [];
+                    $byKey = array_find_key($map, fn (?int $v, int|string $k): bool => is_string($k));
+                    $byValue = array_find_key($map, fn (?int $v): bool => is_int($v));
+                    $valueByKey = array_find($map, fn (?int $v, int|string $k): bool => is_string($k));',
+                'assertions' => [
+                    '$byKey===' => 'null|string',
+                    '$byValue===' => 'int|null|string',
+                    '$valueByKey===' => 'int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayFindKeyFindsTheIntsAStringKeyMayBe' => [
+                'code' => '<?php
+                    /** @var array<string, int> $map */
+                    $map = [];
+                    $int = array_find_key($map, fn (int $_v, $k): bool => is_int($k));
+                    $string = array_find_key($map, fn (int $_v, $k): bool => is_string($k));
+
+                    function find(string $s): ?int {
+                        return array_find_key([$s => 1], static fn ($_v, $k): bool => is_int($k));
+                    }',
+                'assertions' => [
+                    '$int===' => 'int|null',
+                    '$string===' => 'null|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayFindIsNullWhenNoValueSatisfiesTheCallback' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true string $value */
+                    function isString(mixed $value): bool {
+                        return is_string($value);
+                    }
+
+                    /** @var list<int> $list */
+                    $list = [];
+                    $none = array_find($list, isString(...));
+                    $empty = array_find([], fn (int $v): bool => $v > 1);',
+                'assertions' => [
+                    '$none===' => 'null',
+                    '$empty===' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayFindKeepsTheValueTypeWhenTheCallbackChangesItsParameter' => [
+                'code' => '<?php
+                    /** @var list<string> $list */
+                    $list = [];
+                    $found = array_find($list, fn (string $v): bool => ($v = trim($v)) === "x");
+                    $filtered = array_filter($list, fn (string $v): bool => ($v = trim($v)) === "x");',
+                'assertions' => [
+                    '$found===' => 'null|string',
+                    '$filtered===' => 'array<int<0, max>, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayFindKeepsTheValueTypeWhenTheCallbackAssertsNothing' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $list
+                     * @param callable(string, int): bool $callable
+                     * @param Closure(string, int): bool $closure
+                     */
+                    function find(array $list, callable $callable, Closure $closure): void {
+                        $byCallable = array_find($list, $callable);
+                        /** @psalm-check-type-exact $byCallable = string|null */
+                        $byClosure = array_find($list, $closure);
+                        /** @psalm-check-type-exact $byClosure = string|null */
+                        $byStatements = array_find($list, function (string $v): bool {
+                            $length = strlen($v);
+                            return $length > 1;
+                        });
+                        /** @psalm-check-type-exact $byStatements = string|null */
+                    }
+
+                    /**
+                     * @param list<string> $list
+                     * @param array{Closure(string, int): bool} $args
+                     */
+                    function findUnpacked(array $list, array $args): void {
+                        $unpacked = array_find($list, ...$args);
+                        /** @psalm-check-type-exact $unpacked = string|null */
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
@@ -1821,6 +2012,195 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'arrayFilterWithSeveralPossiblePredicatesKeepsTheTypesOfEach' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+                    final class C {}
+
+                    /** @psalm-assert-if-true A $v */
+                    function isA(object $v): bool { return $v instanceof A; }
+
+                    /** @psalm-assert-if-true B $v */
+                    function isB(object $v): bool { return $v instanceof B; }
+
+                    function isAny(object $v): bool { return rand(0, 1) === 1; }
+
+                    final class CheckA {
+                        /** @psalm-assert-if-true A $v */
+                        public function check(object $v): bool { return $v instanceof A; }
+                    }
+
+                    final class CheckB {
+                        /** @psalm-assert-if-true B $v */
+                        public function check(object $v): bool { return $v instanceof B; }
+                    }
+
+                    /** @param array<string, A|B|C> $items */
+                    function filter(bool $b, array $items, CheckA|CheckB $checker): void {
+                        $two = array_filter($items, $b ? "isA" : "isB");
+                        /** @psalm-check-type-exact $two = array<string, A|B|C> */;
+
+                        $predicate = $b ? "isA" : "isB";
+                        $variable = array_filter($items, $predicate);
+                        /** @psalm-check-type-exact $variable = array<string, A|B> */;
+
+                        $firstAssertsNothing = $b ? "isAny" : "isB";
+                        $all = array_filter($items, $firstAssertsNothing);
+                        /** @psalm-check-type-exact $all = array<string, A|B|C> */;
+
+                        $lastAssertsNothing = $b ? "isA" : "isAny";
+                        $all = array_filter($items, $lastAssertsNothing);
+                        /** @psalm-check-type-exact $all = array<string, A|B|C> */;
+
+                        $method = array_filter($items, $checker->check(...));
+                        /** @psalm-check-type-exact $method = array<string, A|B> */;
+                    }
+
+                    /** @param array<array-key, int> $map */
+                    function filterKeys(bool $b, array $map): void {
+                        $predicate = $b ? "is_int" : "is_string";
+                        $keys = array_filter($map, $predicate, ARRAY_FILTER_USE_KEY);
+                        /** @psalm-check-type-exact $keys = array<array-key, int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayFilterWithAPossiblePredicateOfATemplateKeepsTheType' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    class CheckA {
+                        /** @psalm-assert-if-true A $v */
+                        public function check(object $v): bool { return $v instanceof A; }
+                    }
+
+                    class CheckB {
+                        /** @psalm-assert-if-true B $v */
+                        public function check(object $v): bool { return $v instanceof B; }
+                    }
+
+                    /**
+                     * @template T of CheckB
+                     * @param array<string, A|B> $items
+                     * @param CheckA|T $checker
+                     */
+                    function filter(array $items, object $checker): void {
+                        $firstClass = array_filter($items, $checker->check(...));
+                        /** @psalm-check-type-exact $firstClass = array<string, A|B> */;
+                        $array = array_filter($items, [$checker, "check"]);
+                        /** @psalm-check-type-exact $array = array<string, A|B> */;
+                    }
+
+                    /** @param array<string, A|B> $items */
+                    function filterOne(array $items, CheckA $checker): void {
+                        $array = array_filter($items, [$checker, "check"]);
+                        /** @psalm-check-type-exact $array = array<string, A> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayFilterPredicateAssertionsDoNotReachTheOtherPredicates' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @psalm-assert A $v */
+                    function assertA(object $v): bool { if (!$v instanceof A) { throw new Exception(); } return true; }
+
+                    /** @psalm-assert B $v */
+                    function assertB(object $v): bool { if (!$v instanceof B) { throw new Exception(); } return true; }
+
+                    function any(object $v): bool { return rand(0, 1) === 1; }
+
+                    /** @param array<string, A|B> $items */
+                    function filter(int $i, array $items): void {
+                        $two = $i === 1 ? "assertA" : "assertB";
+                        array_filter($items, $two);
+
+                        $three = $i === 1 ? "any" : ($i === 2 ? "assertA" : "assertB");
+                        array_filter($items, $three);
+                    }',
+            ],
+            'arrayFilterWithAPossiblePredicateAlwaysTrueIsNotRedundant' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true scalar $v */
+                    function isScalar(mixed $v): bool { return is_scalar($v); }
+
+                    /** @param list<int|string> $values */
+                    function filter(bool $b, array $values): void {
+                        $predicate = $b ? "isScalar" : "is_int";
+                        $filtered = array_filter($values, $predicate);
+                        /** @psalm-check-type-exact $filtered = array<int<0, max>, int|string> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayFilterIgnoresAPossiblePredicateThatAcceptsNoValue' => [
+                'code' => '<?php
+                    final class A {}
+                    final class C {}
+
+                    /** @psalm-assert-if-true A $v */
+                    function isA(object $v): bool { return $v instanceof A; }
+
+                    /** @psalm-assert-if-true C $v */
+                    function isC(object $v): bool { return $v instanceof C; }
+
+                    /**
+                     * @param array<string, C> $items
+                     * @return array<string, C>
+                     */
+                    function objects(bool $b, array $items): array {
+                        $predicate = $b ? "isA" : "isC";
+                        return array_filter($items, $predicate);
+                    }
+
+                    /**
+                     * @param array<string, C> $items
+                     * @return array<string, C>
+                     */
+                    function reversed(bool $b, array $items): array {
+                        $predicate = $b ? "isC" : "isA";
+                        return array_filter($items, $predicate);
+                    }
+
+                    /**
+                     * @param mixed $v
+                     * @psalm-assert-if-true int $v
+                     */
+                    function isInt($v): bool { return is_int($v); }
+
+                    /**
+                     * @param mixed $v
+                     * @psalm-assert-if-true float $v
+                     */
+                    function isFloat($v): bool { return is_float($v); }
+
+                    /**
+                     * @param array<string, int|string> $items
+                     * @return array<string, int|string>
+                     */
+                    function scalars(bool $b, array $items): array {
+                        $predicate = $b ? "isInt" : "isFloat";
+                        return array_filter($items, $predicate);
+                    }',
+            ],
+            'arrayFilterOfACallWithThreePossiblePredicates' => [
+                'code' => '<?php
+                    /** @return array<string, int|string|float|null> */
+                    function items(): array { return []; }
+
+                    function filter(int $i): void {
+                        $predicate = $i === 1 ? "is_int" : ($i === 2 ? "is_string" : "is_float");
+                        $filtered = array_filter(items(), $predicate);
+                        /** @psalm-check-type-exact $filtered = array<string, int|string|float> */;
+                    }',
+            ],
             'arrayFilterFirstClassCallableKeepsTheReceiverTemplate' => [
                 'code' => '<?php
                     final class Item {}
@@ -2057,6 +2437,66 @@ final class ArrayFunctionCallTest extends TestCase
                     '$c===' => 'array<int, int>',
                 ],
             ],
+            'arrayFilterKeepsTheIntsAStringKeyMayBe' => [
+                'code' => '<?php
+                    /** @var array<string, bool> $map */
+                    $map = [];
+                    $named = array_filter($map, "is_int", ARRAY_FILTER_USE_KEY);
+                    $arrow = array_filter($map, fn($k) => is_int($k), ARRAY_FILTER_USE_KEY);
+                    $notString = array_filter($map, fn($k) => !is_string($k), ARRAY_FILTER_USE_KEY);
+                    $both = array_filter($map, fn($v, $k) => $v && is_int($k), ARRAY_FILTER_USE_BOTH);
+                    $string = array_filter($map, "is_string", ARRAY_FILTER_USE_KEY);
+                    $literal = array_filter($map, fn($k) => $k === "a", ARRAY_FILTER_USE_KEY);
+                    $shape = array_filter(["a" => true], "is_int", ARRAY_FILTER_USE_KEY);',
+                'assertions' => [
+                    '$named===' => 'array<string, bool>',
+                    '$arrow===' => 'array<string, bool>',
+                    '$notString===' => 'array<string, bool>',
+                    '$both===' => 'array<string, true>',
+                    '$string===' => 'array<string, bool>',
+                    '$literal===' => 'array<\'a\', bool>',
+                    '$shape===' => 'array<never, never>',
+                ],
+            ],
+            'arrayFilterOfStringKeysReturnsStringKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $map
+                     * @return array<string, int>
+                     */
+                    function either(array $map): array {
+                        return array_filter($map, fn($k) => is_int($k) || str_starts_with($k, "x"), ARRAY_FILTER_USE_KEY);
+                    }
+
+                    /**
+                     * @param array<string, int> $map
+                     * @return array<string, int>
+                     */
+                    function literals(array $map): array {
+                        return array_filter($map, fn($k) => $k === 5 || $k === "a", ARRAY_FILTER_USE_KEY);
+                    }
+
+                    /**
+                     * @param array<string, int> $map
+                     * @return array<string, int>
+                     */
+                    function several(bool $b, array $map): array {
+                        $predicate = $b ? "is_int" : "is_string";
+                        return array_filter($map, $predicate, ARRAY_FILTER_USE_KEY);
+                    }
+
+                    /** @param array<string, int> $map */
+                    function sum(array $map): int {
+                        $sum = 0;
+                        foreach (array_filter($map, "is_int", ARRAY_FILTER_USE_KEY) as $k => $_) {
+                            $sum += is_int($k) ? $k : 0;
+                        }
+                        return $sum;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayFilterUseKeyWithANamedCallbackReportsNothingOfItsOwn' => [
                 'code' => '<?php
                     declare(strict_types=1);
@@ -2128,11 +2568,11 @@ final class ArrayFunctionCallTest extends TestCase
                     $stock = ["apple" => 3];
                     $all = array_keys($stock);
                     $empty = array_keys($stock, 0, true);
-                    $named = array_keys($stock, filter_value: 0);
-                    $literal = array_keys(["a" => 1, "b" => 2], 1);
+                    $named = array_keys($stock, filter_value: 0, strict: false);
+                    $literal = array_keys(["a" => 1, "b" => 2], 1, false);
                     $none = $empty === [];
                     $decoded = json_decode("{}", true);
-                    $fromMixed = array_keys($decoded["extensions"], 1);',
+                    $fromMixed = array_keys($decoded["extensions"], 1, false);',
                 'assertions' => [
                     '$all===' => 'non-empty-list<string>',
                     '$empty===' => 'list<string>',
@@ -2170,7 +2610,7 @@ final class ArrayFunctionCallTest extends TestCase
                     $keys = array_keys($a);
                     $reversed = array_values(array_reverse($a));
                     $filtered_keys = array_keys($a, 1.5, true);
-                    $unpacked_keys = array_keys(...[$a, 1.5]);
+                    $unpacked_keys = array_keys(...[$a, 1.5, false]);
                     $values_at_least = array_values($atLeast);
                     $big_values = array_values($big);
                     $big_keys = array_keys($big);
@@ -3554,6 +3994,158 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'arraySumAndProductOfAnArrayReadFromACollectionOfFloatsAreFloats' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param non-empty-list<T> $values */
+                        public function __construct(private array $values) {}
+
+                        /** @return non-empty-list<T> */
+                        public function toArray(): array {
+                            return $this->values;
+                        }
+
+                        /** @param T $value */
+                        public function add(mixed $value): void {
+                            $this->values[] = $value;
+                        }
+                    }
+
+                    $floats = new Collection([1.5]);
+                    $sum = array_sum($floats->toArray());
+                    $product = array_product($floats->toArray());',
+                'assertions' => [
+                    '$sum===' => 'float',
+                    '$product===' => 'float',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arraySumOfAnArrayReadFromACollectionOfIntsIsAnInt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param non-empty-list<T> $values */
+                        public function __construct(private array $values) {}
+
+                        /** @return non-empty-list<T> */
+                        public function toArray(): array {
+                            return $this->values;
+                        }
+
+                        /** @param T $value */
+                        public function add(mixed $value): void {
+                            $this->values[] = $value;
+                        }
+                    }
+
+                    $ints = new Collection([1, 2]);
+                    $sum = array_sum($ints->toArray());',
+                'assertions' => [
+                    '$sum===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arraySumOfAnArrayReadFromACollectionThatGotAFloatLaterIsNotAnInt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param non-empty-list<T> $values */
+                        public function __construct(private array $values) {}
+
+                        /** @return non-empty-list<T> */
+                        public function toArray(): array {
+                            return $this->values;
+                        }
+
+                        /** @param T $value */
+                        public function add(mixed $value): void {
+                            $this->values[] = $value;
+                        }
+                    }
+
+                    $mixed = new Collection([1]);
+                    $mixed->add(1.5);
+                    $sum = array_sum($mixed->toArray());',
+                'assertions' => [
+                    '$sum===' => 'float|int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalReturnTypeOnAnArrayReadFromACollectionOfFloatsTakesTheElseBranch' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param non-empty-list<T> $values */
+                        public function __construct(private array $values) {}
+
+                        /** @return non-empty-list<T> */
+                        public function toArray(): array {
+                            return $this->values;
+                        }
+
+                        /** @param T $value */
+                        public function add(mixed $value): void {
+                            $this->values[] = $value;
+                        }
+                    }
+
+                    /**
+                     * @param array<mixed> $array
+                     * @return ($array is array<int|bool|null> ? int : int|float)
+                     */
+                    function mysum(array $array): int|float {
+                        return 0;
+                    }
+
+                    $floats = new Collection([1.5]);
+                    $sum = mysum($floats->toArray());',
+                'assertions' => [
+                    '$sum===' => 'float|int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalReturnTypeOnAnArrayReadFromACollectionIsDecidedOnEachCall' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param non-empty-list<T> $values */
+                        public function __construct(private array $values) {}
+
+                        /** @return non-empty-list<T> */
+                        public function toArray(): array {
+                            return $this->values;
+                        }
+
+                        /** @param T $value */
+                        public function add(mixed $value): void {
+                            $this->values[] = $value;
+                        }
+                    }
+
+                    /**
+                     * @param array<mixed> $array
+                     * @return ($array is array<int|bool|null> ? int : int|float)
+                     */
+                    function mysum(array $array): int|float {
+                        return 0;
+                    }
+
+                    $c = new Collection([1, 2]);
+                    $first = mysum($c->toArray());
+                    $c->add(1.5);
+                    $second = mysum($c->toArray());',
+                'assertions' => [
+                    '$first===' => 'int',
+                    '$second===' => 'float|int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arraySumAndProductWithAnObjectAndAFloat' => [
                 'code' => '<?php
                     $sum = array_sum([gmp_init(42), 2.5]);
@@ -4710,6 +5302,34 @@ final class ArrayFunctionCallTest extends TestCase
                     '$l===' => "list{'a', 'b'}",
                 ],
             ],
+            'arrayColumnOfAnArrayLiteralKeepsTheRowsOfAnUnknownShape' => [
+                'code' => '<?php
+                    /** @var array{id: int, name: string}|null $nullable */
+                    $nullable = null;
+                    $a = array_column([$nullable, $nullable], "name");
+
+                    /** @var mixed $mixed */
+                    $mixed = null;
+                    $b = array_column([$mixed], "id");
+
+                    /** @var array{id: int}|int $union */
+                    $union = 1;
+                    $c = array_column([["id" => 1], $union], "id");
+
+                    $d = array_column([[], 5, ["a" => 1]], null);
+
+                    $e = array_column([["id" => 1], 123, ["id" => 2]], "id");
+
+                    $f = array_column([null, false], "id");',
+                'assertions' => [
+                    '$a===' => 'list<mixed>',
+                    '$b===' => 'list<mixed>',
+                    '$c===' => 'list<mixed>',
+                    '$d===' => 'list{array<never, never>, 5, array{a: 1}}',
+                    '$e===' => 'list{1, 2}',
+                    '$f===' => 'array<never, never>',
+                ],
+            ],
             'arrayColumnOfShapeRowsWithAnOptionalIndexColumn' => [
                 'code' => '<?php
                     /** @var list<array{k?: string, v: string}> $rows */
@@ -5840,6 +6460,76 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $a = non-empty-array<string, int> */;
                         /** @psalm-check-type-exact $b = non-empty-array<string, int> */;
                         /** @psalm-check-type-exact $c = array<string, int> */;
+                    }',
+            ],
+            'arrayChangeKeyCaseOfAShapeChangesItsKeys' => [
+                'code' => '<?php
+                    /** @param non-empty-array $array */
+                    function takesNonEmpty(array $array): void {}
+
+                    /** @param array{Id: int, Name?: string, 3: bool} $row */
+                    function shape(array $row, int $case): void {
+                        $lower = array_change_key_case($row);
+                        /** @psalm-check-type-exact $lower = array{3: bool, id: int, name?: string} */;
+                        $explicit = array_change_key_case($row, CASE_LOWER);
+                        /** @psalm-check-type-exact $explicit = array{3: bool, id: int, name?: string} */;
+                        $upper = array_change_key_case($row, CASE_UPPER);
+                        /** @psalm-check-type-exact $upper = array{3: bool, ID: int, NAME?: string} */;
+                        $named = array_change_key_case(case: CASE_UPPER, array: $row);
+                        /** @psalm-check-type-exact $named = array{3: bool, ID: int, NAME?: string} */;
+                        $any = array_change_key_case($row, $case);
+                        /** @psalm-check-type-exact $any = array{3: bool, ID: int, NAME?: string}|array{3: bool, id: int, name?: string} */;
+                    }
+
+                    /** @param array{Id: int} $row */
+                    function unknownCase(array $row, int $case): void {
+                        $any = array_change_key_case($row, $case);
+                        /** @psalm-check-type-exact $any = array{ID: int}|array{id: int} */;
+                        takesNonEmpty($any);
+                    }
+
+                    /** @param array{A: int}|array{B: string} $row */
+                    function disjoint(array $row): void {
+                        $lower = array_change_key_case($row);
+                        /** @psalm-check-type-exact $lower = array{a: int}|array{b: string} */;
+                        takesNonEmpty($lower);
+                    }
+
+                    /** @param non-empty-array{A?: int, B?: string} $row */
+                    function nonEmptyShape(array $row): void {
+                        $lower = array_change_key_case($row);
+                        /** @psalm-check-type-exact $lower = non-empty-array{a?: int, b?: string} */;
+                        takesNonEmpty($lower);
+                    }
+
+                    /** @param array{Id: int, id: string, NAME: int, name?: bool} $row */
+                    function sameKeyInTwoCases(array $row): void {
+                        $lower = array_change_key_case($row);
+                        /** @psalm-check-type-exact $lower = array{id: int|string, name: bool|int} */;
+                    }
+
+                    /** @param array{Id: int, ...<string, string>} $row */
+                    function unsealed(array $row): void {
+                        $lower = array_change_key_case($row);
+                        /** @psalm-check-type-exact $lower = array{id: int|string, ...<string, string>} */;
+                    }
+
+                    /** @param array{Id: int, ...<"Name"|"Email", string>} $row */
+                    function literalFallback(array $row): void {
+                        $lower = array_change_key_case($row);
+                        /** @psalm-check-type-exact $lower = array{id: int, ...<"email"|"name", string>} */;
+                    }
+
+                    /** @param list{int, string} $list */
+                    function listShape(array $list): void {
+                        $upper = array_change_key_case($list, CASE_UPPER);
+                        /** @psalm-check-type-exact $upper = list{int, string} */;
+                    }
+
+                    /** @param non-empty-array<"Id"|"name"|int, string> $literals */
+                    function generic(array $literals): void {
+                        $upper = array_change_key_case($literals, CASE_UPPER);
+                        /** @psalm-check-type-exact $upper = non-empty-array<"ID"|"NAME"|int, string> */;
                     }',
             ],
             'arrayFillKeys' => [
@@ -8561,6 +9251,64 @@ final class ArrayFunctionCallTest extends TestCase
                     $a = array_filter([1, 2, 3, 4], function ($i) { return $i->foo(); });',
                 'error_message' => 'InvalidMethodCall',
             ],
+            'arrayFilterWithOnlyImpossiblePredicatesIsReported' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+                    final class C {}
+
+                    /** @psalm-assert-if-true A $v */
+                    function isA(object $v): bool { return $v instanceof A; }
+
+                    /** @psalm-assert-if-true B $v */
+                    function isB(object $v): bool { return $v instanceof B; }
+
+                    function filter(bool $b): array {
+                        $predicate = $b ? "isA" : "isB";
+                        return array_filter(["a" => new C()], $predicate);
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'arrayFilterWithAPossiblePredicateOfATemplateChecksTheOtherOnes' => [
+                'code' => '<?php
+                    class CheckA {
+                        public int $calls = 0;
+                        public function check(int $v): bool { $this->calls++; return $v > 1; }
+                    }
+                    class CheckB {
+                        /** @psalm-pure */
+                        public function check(int $v): bool { return $v > 2; }
+                    }
+
+                    /**
+                     * @template T of CheckB
+                     * @param array<string, int> $items
+                     * @param CheckA|T $checker
+                     * @psalm-pure
+                     */
+                    function filter(array $items, object $checker): array {
+                        return array_filter($items, [$checker, "check"]);
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'arrayFindOfAnImpossibleDocblockTypeIsADocblockContradiction' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true string $value */
+                    function isString(mixed $value): bool {
+                        return is_string($value);
+                    }
+
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        $found = array_find($list, isString(...));
+                        if ($found !== null) {
+                            echo "found";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'arrayFilterThirdArgWillNotBeUsedWhenSecondNull' => [
                 'code' => '<?php
                     array_filter( $arg, null, ARRAY_FILTER_USE_BOTH );',
@@ -8592,7 +9340,7 @@ final class ArrayFunctionCallTest extends TestCase
                      * @var array<int, string|int|float> $arg
                      */
                     array_filter($arg, "takesNumeric", 0);',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'arrayFilterKeyCallbackLiteral' => [
                 'code' => '<?php
@@ -9152,6 +9900,34 @@ final class ArrayFunctionCallTest extends TestCase
                 'code' => '<?php
                     array_product([[]]);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'arraySumOfAnArrayReadFromACollectionCountsWhatIsAddedToTheCollectionAfterTheRead' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param non-empty-list<T> $values */
+                        public function __construct(private array $values) {}
+
+                        /** @return non-empty-list<T> */
+                        public function toArray(): array {
+                            return $this->values;
+                        }
+
+                        /** @param T $value */
+                        public function add(mixed $value): void {
+                            $this->values[] = $value;
+                        }
+                    }
+
+                    function takesInt(int $_i): void {}
+
+                    $c = new Collection([1, 2]);
+                    $a = $c->toArray();
+                    $c->add(1.5);
+                    takesInt(array_sum($a));',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'arraySumOfANonNumericString' => [
                 'code' => '<?php

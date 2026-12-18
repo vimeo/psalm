@@ -22,6 +22,7 @@ use function count;
 use function implode;
 use function in_array;
 use function sort;
+use function str_starts_with;
 use function substr;
 
 /**
@@ -68,7 +69,7 @@ final class TGenericObject extends TNamedObject
         array $extra_types = [],
         bool $from_docblock = false,
     ) {
-        if ($value[0] === '\\') {
+        if (str_starts_with($value, '\\')) {
             $value = substr($value, 1);
         }
 

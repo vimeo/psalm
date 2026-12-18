@@ -61,13 +61,13 @@ use Psalm\Issue\PossiblyNullArrayOffset;
 use Psalm\Issue\PossiblyUndefinedArrayOffset;
 use Psalm\Issue\PossiblyUndefinedIntArrayOffset;
 use Psalm\Issue\PossiblyUndefinedStringArrayOffset;
+use Psalm\Issue\PossiblyUndefinedStringOffset;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Node\VirtualName;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -92,6 +92,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonDecimalIntString;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -679,11 +680,7 @@ final class ArrayFetchAnalyzer
             $removed_taints = 0;
 
             if ($context) {
-                $codebase = $statements_analyzer->getCodebase();
-                $event = new AddRemoveTaintsEvent($var, $context, $statements_analyzer, $codebase);
-
-                $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-                $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+                [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($var, $context);
 
                 $taints = $added_taints & ~$removed_taints;
                 if ($taints !== 0 && !$graph instanceof VariableUseGraph) {
@@ -1294,6 +1291,18 @@ final class ArrayFetchAnalyzer
             if ($type instanceof TString) {
                 $has_array_access = true;
 
+                if ($codebase->config->ensure_string_offsets_exist && !$in_assignment) {
+                    self::checkLiteralIntStringOffset(
+                        $codebase,
+                        $type,
+                        $offset_type,
+                        $extended_var_id,
+                        $stmt,
+                        $context,
+                        $statements_analyzer,
+                    );
+                }
+
                 self::handleArrayAccessOnString(
                     $statements_analyzer,
                     $codebase,
@@ -1725,7 +1734,7 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-pure
      */
     public static function replaceOffsetTypeWithInts(Union $offset_type): Union
     {
@@ -2482,9 +2491,14 @@ final class ArrayFetchAnalyzer
         Union $value_type,
         bool $appends = false,
         bool $key_exists = false,
+        bool $holds_nested_write = false,
     ): ?TKeyedArray {
         // a shape that may be empty is no longer once written: only a shape whose keys say it can't be keeps its items
         $has_an_item = $type->isNonEmpty() && !$type->is_non_empty;
+
+        if ($holds_nested_write) {
+            $value_type = self::withoutTypesOfANestedWrite($value_type) ?? $value_type;
+        }
 
         $existing_keys = $appends || !$has_an_item ? null : self::getItemKeysOfAWrittenKey($type, $key_type);
 
@@ -2494,9 +2508,10 @@ final class ArrayFetchAnalyzer
             $properties = $type->properties;
 
             foreach ($properties as $key => $property) {
-                if ($existing_keys !== null
+                if (($existing_keys !== null
                     ? in_array($key, $existing_keys, true)
-                    : (is_int($key) ? $can_be_int : $can_be_string)
+                    : (is_int($key) ? $can_be_int : $can_be_string))
+                    && (!$holds_nested_write || self::canHoldANestedWrite($property))
                 ) {
                     $properties[$key] = Type::combineUnionTypes(
                         $property,
@@ -2545,6 +2560,7 @@ final class ArrayFetchAnalyzer
         foreach ($type->properties as $key => $property) {
             // an item the write may not have reached may still be missing
             $properties[$key] = (is_int($key) ? $can_be_int : $can_be_string)
+                && (!$holds_nested_write || self::canHoldANestedWrite($property))
                 ? Type::combineUnionTypes(
                     $property,
                     $value_type,
@@ -2569,6 +2585,39 @@ final class ArrayFetchAnalyzer
         );
 
         return $shape instanceof TKeyedArray ? $shape->setNonEmpty() : null;
+    }
+
+    /**
+     * An item that is a string, a number or true is not written under: the write throws, and an item of another type
+     * is the one that gets it. An item that may be missing may be created by it.
+     *
+     * @psalm-pure
+     */
+    private static function canHoldANestedWrite(Union $item_type): bool
+    {
+        return $item_type->possibly_undefined || self::withoutTypesOfANestedWrite($item_type) !== null;
+    }
+
+    /**
+     * What an item is after a nested write went through it: the types that are not written under are gone
+     *
+     * @psalm-pure
+     */
+    private static function withoutTypesOfANestedWrite(Union $item_type): ?Union
+    {
+        $kept = [];
+
+        foreach ($item_type->getAtomicTypes() as $key => $atomic_type) {
+            if (!$atomic_type instanceof TString
+                && !$atomic_type instanceof TInt
+                && !$atomic_type instanceof TFloat
+                && !$atomic_type instanceof TTrue
+            ) {
+                $kept[$key] = $atomic_type;
+            }
+        }
+
+        return $kept === [] ? null : $item_type->setTypes($kept);
     }
 
     /**
@@ -3579,6 +3628,55 @@ final class ArrayFetchAnalyzer
         $array_access_type = Type::combineUnionTypes(
             $array_access_type,
             $call_array_access_type,
+        );
+    }
+
+    private static function checkLiteralIntStringOffset(
+        Codebase $codebase,
+        TString $type,
+        MutableUnion $offset_type,
+        ?string $extended_var_id,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Context $context,
+        StatementsAnalyzer $statements_analyzer,
+    ): void {
+        if ($context->inside_isset
+            || $context->inside_unset
+            // the offsets a literal string has are known
+            || $type instanceof TLiteralString
+            || !$offset_type->hasLiteralInt()
+            || AtomicTypeComparator::isContainedBy($codebase, $type, new TNonEmptyString())
+        ) {
+            return;
+        }
+
+        $all_set = $extended_var_id !== null;
+
+        foreach ($offset_type->getAtomicTypes() as $offset_type_part) {
+            // like a non-literal int, a range beside the literals isn't checked
+            if ($offset_type_part instanceof TInt && !$offset_type_part instanceof TLiteralInt) {
+                return;
+            }
+
+            if ($offset_type_part instanceof TLiteralInt) {
+                $offset_var_type = $context->vars_in_scope[$extended_var_id . '[' . $offset_type_part->value . ']']
+                    ?? null;
+                $all_set = $all_set && $offset_var_type !== null && !$offset_var_type->possibly_undefined;
+            }
+        }
+
+        if ($all_set) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new PossiblyUndefinedStringOffset(
+                'Possibly undefined string offset ' . $offset_type->getId() . ': '
+                    . self::describeArrayVar($extended_var_id, $stmt) . ' of type ' . $type->getId()
+                    . ' may be empty. Consider using isset beforehand.',
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
         );
     }
 

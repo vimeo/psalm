@@ -74637,7 +74637,7 @@ return array (
     -1 => 'float',
     'num' => 'float|int',
     'precision=' => 'int',
-    'mode=' => 'int<0, max>',
+    'mode=' => 'int<1, 4>',
   ),
   'rpm_close' => 
   array (

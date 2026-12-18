@@ -1251,6 +1251,173 @@ final class AnnotationTest extends TestCase
                         }
                     }',
             ],
+            'parentConstantInReturnDocblockOfNamespacedClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    final class Child extends Base {
+                        /** @return parent::KIND */
+                        public function kind(): string {
+                            return parent::KIND;
+                        }
+                    }
+
+                    $k = (new Child())->kind();
+                    echo $k;',
+                'assertions' => [
+                    '$k===' => "'base'",
+                ],
+            ],
+            'parentConstantInParamDocblockOfNamespacedClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    final class Child extends Base {
+                        /**
+                         * @param parent::KIND $k
+                         * @return parent::KIND
+                         */
+                        public function takes(string $k): string {
+                            return $k;
+                        }
+                    }
+
+                    $k = (new Child())->takes(Base::KIND);
+                    echo $k;',
+                'assertions' => [
+                    '$k===' => "'base'",
+                ],
+            ],
+            'parentConstantInInlineVarDocblockOfNamespacedClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    final class Child extends Base {
+                        /** @return parent::KIND */
+                        public function inlineVar(): string {
+                            /** @var parent::KIND $v */
+                            $v = parent::KIND;
+                            return $v;
+                        }
+                    }
+
+                    $v = (new Child())->inlineVar();
+                    echo $v;',
+                'assertions' => [
+                    '$v===' => "'base'",
+                ],
+                'ignored_issues' => ['UnnecessaryVarAnnotation'],
+            ],
+            'parentConstantInReturnDocblockOfNamespacedTrait' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    trait T {
+                        /** @return parent::KIND */
+                        public function traitKind(): string {
+                            return parent::KIND;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        use T;
+                    }
+
+                    $k = (new Child())->traitKind();
+                    echo $k;',
+                'assertions' => [
+                    '$k===' => "'base'",
+                ],
+            ],
+            'parentConstantInReturnDocblockOfNamespacedTraitOnSubclass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    trait T {
+                        /** @return parent::KIND */
+                        public function traitKind(): string {
+                            return parent::KIND;
+                        }
+                    }
+
+                    class Mid extends Base {
+                        use T;
+                    }
+
+                    final class Child extends Mid {
+                    }
+
+                    $k = (new Child())->traitKind();
+                    echo $k;',
+                'assertions' => [
+                    '$k===' => "'base'",
+                ],
+            ],
+            'parentConstantInReturnDocblockOfStaticTraitMethodOnSubclass' => [
+                'code' => '<?php
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    trait T {
+                        /** @return parent::KIND */
+                        public static function traitKind(): string {
+                            return parent::KIND;
+                        }
+                    }
+
+                    class Mid extends Base {
+                        use T;
+                        public const KIND = "mid";
+                    }
+
+                    final class Child extends Mid {
+                        public static function viaSelf(): string {
+                            $k = self::traitKind();
+                            /** @psalm-check-type-exact $k = "base" */
+                            return $k;
+                        }
+
+                        public static function viaParent(): string {
+                            $k = parent::traitKind();
+                            /** @psalm-check-type-exact $k = "base" */
+                            return $k;
+                        }
+                    }
+
+                    $mid = Mid::traitKind();
+                    $child = Child::traitKind();
+                    $closure = Child::traitKind(...);
+                    $called = $closure();
+                    echo $mid, $child, $called;',
+                'assertions' => [
+                    '$mid===' => "'base'",
+                    '$child===' => "'base'",
+                    '$called===' => "'base'",
+                ],
+                'ignored_issues' => ['InvalidClassConstantType'],
+                'php_version' => '8.1',
+            ],
             'psalmVarOverridesPhpstanVarOnProperty' => [
                 'code' => '<?php
                     class Foo {}
@@ -2061,6 +2228,45 @@ final class AnnotationTest extends TestCase
                     }
 
                     acceptsLiteral(returnsLiteral());',
+            ],
+            'quotedLiteralKeepsItsSpacesAndCommas' => [
+                'code' => '<?php
+                    /** @return \'a  b\' */
+                    function a(): string {
+                        return "a  b";
+                    }
+
+                    /** @return \'a, }\' */
+                    function b(): string {
+                        return "a, }";
+                    }
+
+                    /** @return "a  b" */
+                    function c(): string {
+                        return "a  b";
+                    }
+
+                    /**
+                     * @return array{
+                     *     \'x  y\': int,
+                     *     "a, }": int,
+                     * }
+                     */
+                    function d(): array {
+                        return ["x  y" => 1, "a, }" => 2];
+                    }
+
+                    $a = a();
+                    $b = b();
+                    $c = c();
+                    $d = d();
+                    echo $a, $b, $c, count($d);',
+                'assertions' => [
+                    '$a===' => "'a  b'",
+                    '$b===' => "'a, }'",
+                    '$c===' => "'a  b'",
+                    '$d===' => "array{'a, }': int, 'x  y': int}",
+                ],
             ],
             'typeAliasBeforeClass' => [
                 'code' => '<?php
@@ -3165,6 +3371,67 @@ final class AnnotationTest extends TestCase
                     '$_f' => 'array<array-key, int>',
                 ],
             ],
+            'repeatedSpacedEmptyBracketsKeepEveryDimension' => [
+                'code' => '<?php
+                    /**
+                     * @property int [] [] $p
+                     * @method m(): int [ ] [ ]
+                     */
+                    abstract class R {
+                        /** @return int [] [] */
+                        abstract public function r();
+
+                        /** @return $this [] [] */
+                        abstract public function t();
+
+                        /** @return mixed */
+                        public function __get(string $name) {
+                            throw new RuntimeException($name);
+                        }
+
+                        /** @return mixed */
+                        public function __call(string $name, array $args) {
+                            throw new RuntimeException($name);
+                        }
+                    }
+
+                    /**
+                     * @param int [] [] $list the list
+                     * @return int[][]
+                     */
+                    function f($list) { return $list; }
+
+                    /**
+                     * @param mixed $x
+                     * @psalm-assert int [] [] $x
+                     */
+                    function assertList($x): void {
+                        if (!is_array($x)) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @var R $r */
+                    $r = json_decode(\'1\');
+                    $_r = $r->r();
+                    $_t = $r->t();
+                    $_p = $r->p;
+                    $_m = $r->m();
+                    $_f = f([[1]]);
+                    /** @var string [] [] $_v */
+                    $_v = json_decode(\'1\');
+                    $_a = json_decode(\'1\');
+                    assertList($_a);',
+                'assertions' => [
+                    '$_r' => 'array<array-key, array<array-key, int>>',
+                    '$_t' => 'array<array-key, array<array-key, R>>',
+                    '$_p' => 'array<array-key, array<array-key, int>>',
+                    '$_m' => 'array<array-key, array<array-key, int>>',
+                    '$_f' => 'array<array-key, array<array-key, int>>',
+                    '$_v' => 'array<array-key, array<array-key, string>>',
+                    '$_a' => 'array<array-key, array<array-key, int>>',
+                ],
+            ],
             'descriptionsStartingLikeTypeSyntaxStayDescriptions' => [
                 'code' => '<?php
                     final class Foo {}
@@ -3214,6 +3481,72 @@ final class AnnotationTest extends TestCase
                     '$_r6' => 'string',
                 ],
             ],
+            'htmlTagEndingTheLineOfATypeStartsTheDescription' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class G {}
+
+                    final class Char {
+                        /**
+                         * @var int <p>
+                         * The code point.
+                         * </p>
+                         */
+                        public $code = 1;
+                    }
+
+                    interface R {
+                        /**
+                         * @return int <p>
+                         * The code point.
+                         * </p>
+                         */
+                        public function r1();
+
+                        /**
+                         * @return Char <p>
+                         * A copy.
+                         * </p>
+                         */
+                        public function r2();
+
+                        /**
+                         * @return bool <P>
+                         * Whether it is a letter.</P>
+                         */
+                        public function r3();
+
+                        /**
+                         * @return int|null <p>
+                         * The digit, <p>if any</p>.
+                         * </p>
+                         */
+                        public function r4();
+
+                        /**
+                         * @return G <int>
+                         * the <b>generic</b> type
+                         */
+                        public function r5();
+                    }
+
+                    /** @var R $r */
+                    $r = json_decode(\'1\');
+                    $_r1 = $r->r1();
+                    $_r2 = $r->r2();
+                    $_r3 = $r->r3();
+                    $_r4 = $r->r4();
+                    $_r5 = $r->r5();
+                    $_code = $_r2->code;',
+                'assertions' => [
+                    '$_r1' => 'int',
+                    '$_r2' => 'Char',
+                    '$_r3' => 'bool',
+                    '$_r4' => 'int|null',
+                    '$_r5' => 'G<int>',
+                    '$_code' => 'int',
+                ],
+            ],
             'thisUnionWithSpacesAroundPipe' => [
                 'code' => '<?php
                     class T {
@@ -3235,6 +3568,53 @@ final class AnnotationTest extends TestCase
                     '$_b' => 'T|null',
                     '$_c' => 'T|null',
                 ],
+            ],
+            'thisArrayIsAnArrayOfStatic' => [
+                'code' => '<?php
+                    /**
+                     * @property $this[] $magic_items
+                     * @method $this[] magicCopies()
+                     */
+                    class A {
+                        /** @var $this[] */
+                        public array $items = [];
+
+                        public function __get(string $name): mixed { return null; }
+
+                        public function __call(string $name, array $args): mixed { return null; }
+
+                        /** @return $this[] */
+                        public function copies(): array { return [clone $this]; }
+
+                        /** @return $this [] | null */
+                        public function maybeCopies(): ?array { return null; }
+
+                        /** @return $this[][] */
+                        public function nestedCopies(): array { return [[clone $this]]; }
+
+                        /** @param $this[] $others */
+                        public function first(array $others): ?A { return $others[0] ?? null; }
+                    }
+
+                    final class B extends A {}
+
+                    $b = new B();
+                    $_copies = $b->copies();
+                    $_maybe_copies = $b->maybeCopies();
+                    $_nested_copies = $b->nestedCopies();
+                    $_items = $b->items;
+                    $_magic_items = $b->magic_items;
+                    $_magic_copies = $b->magicCopies();',
+                'assertions' => [
+                    '$_copies===' => 'array<array-key, B>',
+                    '$_maybe_copies===' => 'array<array-key, B>|null',
+                    '$_nested_copies===' => 'array<array-key, array<array-key, B>>',
+                    '$_items===' => 'array<array-key, B>',
+                    '$_magic_items===' => 'array<array-key, B&static>',
+                    '$_magic_copies===' => 'array<array-key, B>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'typesContinuedOnTheNextLine' => [
                 'code' => '<?php
@@ -4215,6 +4595,48 @@ final class AnnotationTest extends TestCase
                     }',
                 'error_message' => 'MissingDocblockType',
             ],
+            'variableArrayReturnIsAMisplacedVariable' => [
+                'code' => '<?php
+                    class C {
+                        /** @return $thisItems[] */
+                        public function items(): array {
+                            return [];
+                        }
+                    }',
+                'error_message' => 'MissingDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - Misplaced variable',
+            ],
+            'thisConstantReturnIsInvalid' => [
+                'code' => '<?php
+                    class C {
+                        public const BAR = 1;
+
+                        /** @return $this::BAR */
+                        public function bar(): int {
+                            return static::BAR;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Use static::BAR instead of $this::BAR',
+            ],
+            'thisConstantInAListIsInvalid' => [
+                'code' => '<?php
+                    class C {
+                        public const BAR = 1;
+
+                        /** @return list<$this::BAR> */
+                        public function bars(): array {
+                            return [static::BAR];
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Use static::BAR instead of $this::BAR',
+            ],
+            'thisClassInAListIsInvalid' => [
+                'code' => '<?php
+                    class C {
+                        /** @var list<$this::class> */
+                        public array $classes = [];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - list<$this::class> is not a valid type (Use static::class instead of $this::class',
+            ],
             'invalidArrayKeyType' => [
                 'code' => '<?php
                     /**
@@ -4795,7 +5217,7 @@ final class AnnotationTest extends TestCase
                      * @param    *   $reference
                      */
                     function f($reference) {}',
-                'error_message' => 'MissingDocblockType',
+                'error_message' => 'Invalid type \'*\' in docblock for f',
             ],
             'canNeverReturnDeclaredType' => [
                 'code' => '<?php
@@ -4990,7 +5412,7 @@ final class AnnotationTest extends TestCase
                     function f(int $x): void {
                         echo $x;
                     }',
-                'error_message' => 'Invalid @psalm-assert union type: Type is empty',
+                'error_message' => 'Invalid @psalm-assert union type: Invalid type',
             ],
             'assertionWithOnlyANegationInPlaceOfTheType' => [
                 'code' => '<?php

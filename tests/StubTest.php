@@ -3700,7 +3700,7 @@ final class StubTest extends DeferredAnalyzerTestCase
         $parser_cache_provider = new class ($stub_path) extends ParserCacheProvider {
             public function __construct(private readonly string $stub_path)
             {
-                parent::__construct(Config::getInstance(), '', CacheMode::Memory);
+                parent::__construct(Config::getInstance(), CacheMode::Memory);
             }
 
             /** @psalm-capabilities read-props */
@@ -3735,7 +3735,7 @@ final class StubTest extends DeferredAnalyzerTestCase
 
             public function __construct()
             {
-                parent::__construct(Config::getInstance(), '', CacheMode::Memory);
+                parent::__construct(Config::getInstance(), CacheMode::Memory);
             }
 
             /** @psalm-capabilities read-props|write-this-props|write-refs */

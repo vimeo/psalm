@@ -5397,7 +5397,7 @@ final class MixinAnnotationTest extends TestCase
                     {
                         return $object::read();
                     }',
-                'error_message' => 'MixedReturnStatement',
+                'error_message' => 'InvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
