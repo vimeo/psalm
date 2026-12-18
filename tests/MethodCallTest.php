@@ -6630,6 +6630,32 @@ final class MethodCallTest extends TestCase
                 ],
                 'php_version' => '8.1',
             ],
+            'mongoServerTypeConstants' => [
+                'code' => '<?php
+                    $type = MongoDB\Driver\Server::TYPE_RS_PRIMARY;
+                    $standalone = MongoDB\Driver\Server::TYPE_STANDALONE;',
+                'assertions' => [
+                    '$type===' => '4',
+                    '$standalone===' => '1',
+                ],
+            ],
+            'mongoBulkWriteTakesNullableOptions' => [
+                'code' => '<?php
+                    $bulk = new MongoDB\Driver\BulkWrite();
+                    $bulk->update(["age" => 10], ["age" => 11], null);
+                    $bulk->delete(["age" => 10], null);',
+                'assertions' => [],
+            ],
+            'mongoManagerReturnsAReadPreference' => [
+                'code' => '<?php
+                    $manager = new MongoDB\Driver\Manager("mongodb://localhost:27017");
+                    $readPreference = $manager->getReadPreference();
+                    $mode = $readPreference->getModeString();',
+                'assertions' => [
+                    '$readPreference' => 'MongoDB\Driver\ReadPreference',
+                    '$mode' => 'string',
+                ],
+            ],
             'parentStaticCall' => [
                 'code' => '<?php
                     class A {
@@ -14154,6 +14180,12 @@ final class MethodCallTest extends TestCase
                     $m = 'a';
                     (new Foo())->$m();
                 PHP,
+                'error_message' => 'InaccessibleMethod',
+            ],
+            'newOfAMongoServerOrCursorWithAPrivateConstructor' => [
+                'code' => '<?php
+                    $server = new MongoDB\Driver\Server();
+                    $cursor = new MongoDB\Driver\Cursor();',
                 'error_message' => 'InaccessibleMethod',
             ],
             'privateMethodOfAParentOnAnObjectOfASubclassOutsideTheParent' => [

@@ -200,10 +200,6 @@ namespace MongoDB\BSON
         final public function valid(): bool
         {
         }
-
-        final public function __wakeup(): void
-        {
-        }
     }
 
     /**
@@ -326,6 +322,11 @@ namespace MongoDB\BSON
         public function __toString(): string;
     }
 
+    interface Serializable extends Type
+    {
+        public function bsonSerialize(): array|\stdClass|Document|PackedArray;
+    }
+
     final class Binary implements BinaryInterface, JsonSerializable, Type, Stringable
     {
         public const TYPE_GENERIC = 0;
@@ -406,21 +407,17 @@ namespace MongoDB\Driver
     use Iterator;
 
     /**
-     * @template-covariant TKey
      * @template-covariant TValue of array|object
      *
-     * @template-extends Iterator<TKey, TValue>
+     * @template-extends Iterator<int, TValue>
      */
     interface CursorInterface extends Iterator
     {
         /**
-         * @return TValue
+         * @return TValue|null
          */
         public function current(): array|object|null;
 
-        /**
-         * @return TKey
-         */
         public function key(): int|null;
 
         public function getId(): \MongoDB\BSON\Int64;
@@ -446,12 +443,16 @@ namespace MongoDB\Driver
      *
      * @template-covariant TValue of array|object
      *
-     * @template-implements CursorInterface<int, TValue>
+     * @template-implements CursorInterface<TValue>
      *
      * @psalm-capabilities read-props|write-this-props|io
      */
     final class Cursor implements CursorInterface
     {
+        final private function __construct()
+        {
+        }
+
         /** @psalm-mutation-free */
         final public function getId(): \MongoDB\BSON\Int64
         {
@@ -551,16 +552,85 @@ namespace MongoDB\Driver
         }
 
         /**
-         * @return CursorInterface<int, array|object>
+         * @return CursorInterface<array|object>
          */
         final public function executeQuery(string $namespace, Query $query, ?array $options = null): CursorInterface
         {
         }
 
         /**
-         * @return CursorInterface<int, array|object>
+         * @return CursorInterface<array|object>
          */
         final public function executeCommand(string $db, Command $command, ?array $options = null): CursorInterface
+        {
+        }
+    }
+
+    final class ReadPreference implements \MongoDB\BSON\Serializable
+    {
+        public const PRIMARY = 'primary';
+        public const PRIMARY_PREFERRED = 'primaryPreferred';
+        public const SECONDARY = 'secondary';
+        public const SECONDARY_PREFERRED = 'secondaryPreferred';
+        public const NEAREST = 'nearest';
+        public const NO_MAX_STALENESS = -1;
+        public const SMALLEST_MAX_STALENESS_SECONDS = 90;
+
+        public readonly string $mode;
+
+        /** @var array<string, string>|null */
+        public readonly array|null $tags;
+
+        public readonly int $maxStalenessSeconds;
+
+        /**
+         * Hedged reads are deprecated in MongoDB 8.0 and will be removed in a future release
+         *
+         * @deprecated
+         */
+        public readonly object|null $hedge;
+
+        final public function __construct(string $mode, ?array $tagSets = null, ?array $options = null)
+        {
+        }
+
+        /**
+         * Hedged reads are deprecated in MongoDB 8.0 and will be removed in a future release
+         *
+         * @deprecated
+         */
+        final public function getHedge(): object|null
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function getMaxStalenessSeconds(): int
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function getModeString(): string
+        {
+        }
+
+        /**
+         * @return array<string, string>
+         * @psalm-mutation-free
+         */
+        final public function getTagSets(): array
+        {
+        }
+
+        /** @psalm-pure */
+        final public static function __set_state(array $properties): ReadPreference
+        {
+        }
+
+        final public function bsonSerialize(): \stdClass
+        {
+        }
+
+        final public function __unserialize(array $data): void
         {
         }
     }
@@ -572,6 +642,21 @@ namespace MongoDB\Driver
      */
     final class Server
     {
+        final private function __construct()
+        {
+        }
+
+        public const TYPE_UNKNOWN = 0;
+        public const TYPE_STANDALONE = 1;
+        public const TYPE_MONGOS = 2;
+        public const TYPE_POSSIBLE_PRIMARY = 3;
+        public const TYPE_RS_PRIMARY = 4;
+        public const TYPE_RS_SECONDARY = 5;
+        public const TYPE_RS_ARBITER = 6;
+        public const TYPE_RS_OTHER = 7;
+        public const TYPE_RS_GHOST = 8;
+        public const TYPE_LOAD_BALANCER = 9;
+
         /** @psalm-mutation-free */
         final public function getHost(): string
         {
@@ -682,22 +767,22 @@ namespace MongoDB\Driver
         /**
          * @param array|object $filter
          * @param array|object $newObj
-         * @param array $updateOptions
+         * @param array|null $updateOptions
          *
          * @psalm-taint-sink nosql $filter
          * @psalm-taint-sink nosql $newObj
          */
-        final public function update($filter, $newObj, array $updateOptions = []): void
+        final public function update($filter, $newObj, ?array $updateOptions = null): void
         {
         }
 
         /**
          * @param array|object $filter
-         * @param array $deleteOptions
+         * @param array|null $deleteOptions
          *
          * @psalm-taint-sink nosql $filter
          */
-        final public function delete($filter, array $deleteOptions = []): void
+        final public function delete($filter, ?array $deleteOptions = null): void
         {
         }
 
