@@ -794,16 +794,15 @@ final class ExistingAtomicStaticCallAnalyzer
                 $return_type_candidate,
             );
 
-            // the constants in the offsets of `T[...]` are read in the class the call is for, and `parent::` in the
-            // parent of the class the signature is in
+            $parent_class = $codebase->methods->getParentClassInSignature($method_id);
+
+            // the constants in the offsets of `T[...]` are read in the class the call is for
             if ($template_result->lower_bounds) {
                 (new IndexedAccessOffsetExpander(
                     $codebase,
                     $self_fq_class_name,
                     $static_type,
-                    $self_fq_class_name !== null
-                        ? $codebase->classlike_storage_provider->get($self_fq_class_name)->parent_class
-                        : $class_storage->parent_class,
+                    $parent_class,
                     $final,
                 ))->traverse($return_type_candidate);
             }
@@ -823,7 +822,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $return_type_candidate,
                 $self_fq_class_name,
                 $static_type,
-                $class_storage->parent_class,
+                $parent_class,
                 true,
                 false,
                 $final,

@@ -70,6 +70,7 @@ use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\Expr\VirtualStaticCall;
 use Psalm\Node\Name\VirtualFullyQualified;
+use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
@@ -1265,7 +1266,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         foreach ($function_call_info->callable_methods as [$method_id, $object_type]) {
-            $name = new VirtualIdentifier($method_id->method_name, $function_name->getAttributes());
+            // `\::method` names no class
+            if ($method_id->fq_class_name === '') {
+                continue;
+            }
+
+            // no identifier holds the empty name __call() may be given
+            $name = $method_id->method_name === ''
+                ? new VirtualString('', $function_name->getAttributes())
+                : new VirtualIdentifier($method_id->method_name, $function_name->getAttributes());
 
             if ($object_type?->hasObjectType() === true) {
                 $object = $function_name instanceof PhpParser\Node\Expr\Array_

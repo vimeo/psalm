@@ -137,7 +137,9 @@ final class MethodCallAnalyzer extends CallAnalyzer
             ? [$stmt->name->name]
             : ($literal_method_names !== null
                 ? array_map(
-                    static fn(PhpParser\Node\Identifier $name): string => $name->name,
+                    static fn(PhpParser\Node $name): string => $name instanceof PhpParser\Node\Identifier
+                        ? $name->name
+                        : "''",
                     $literal_method_names,
                 )
                 : null);
@@ -590,7 +592,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
      * Analyses the call on each type of the receiver, with each method its name can be
      *
      * @param array<Atomic> $lhs_types
-     * @param non-empty-list<PhpParser\Node\Identifier>|null $literal_method_names
+     * @param non-empty-list<PhpParser\Node\Identifier|PhpParser\Node\Expr>|null $literal_method_names
      * @return list<Union> the types the receiver may have after the call
      */
     private static function analyzeAtomicCalls(

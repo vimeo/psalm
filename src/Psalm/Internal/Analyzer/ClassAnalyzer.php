@@ -28,6 +28,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\GenericTypeComparator;
@@ -688,8 +689,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $storage->template_type_uses_count[strtolower($trait_storage->name)] ?? 0,
                     );
 
+                    $reset_trait_closures = false;
                     foreach ($trait_node->stmts as $trait_stmt) {
                         if ($trait_stmt instanceof PhpParser\Node\Stmt\Property) {
+                            if (!$reset_trait_closures && $trait_stmt->hooks !== []) {
+                                ClosureAnalyzer::resetInferredParamTypesInRange(
+                                    $codebase,
+                                    $trait_analyzer->getFilePath(),
+                                    $trait_node->getStartFilePos(),
+                                    $trait_node->getEndFilePos(),
+                                );
+                                $reset_trait_closures = true;
+                            }
+
                             $this->analyzeProperty($trait_analyzer, $trait_stmt, $class_context);
                         }
                     }
@@ -1657,13 +1669,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ?Context $global_context = null,
         ?MethodAnalyzer $constructor_analyzer = null,
     ): void {
-        if (!$config->reportIssueInFile('PropertyNotSetInConstructor', $this->getFilePath())) {
+        $reports_property_not_set = $config->reportIssueInFile(
+            'PropertyNotSetInConstructor',
+            $this->getFilePath(),
+        );
+
+        if ((!$reports_property_not_set || !isset($storage->declaring_method_ids['__construct']))
+            && !$config->reportIssueInFile('MissingConstructor', $this->getFilePath())
+        ) {
             return;
         }
 
-        if (!isset($storage->declaring_method_ids['__construct'])
-            && !$config->reportIssueInFile('MissingConstructor', $this->getFilePath())
-        ) {
+        // a class with a constructor runs the initialisation pass only when PropertyNotSetInConstructor is reported
+        if ($constructor_analyzer && !$reports_property_not_set) {
             return;
         }
 
@@ -1821,6 +1839,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 && !$constructor_class_storage->stubbed
                 && isset($constructor_class_storage->methods['__construct'])
             ) {
+                if (!$reports_property_not_set) {
+                    return;
+                }
+
                 $constructor_storage = $constructor_class_storage->methods['__construct'];
 
                 $fake_constructor_params = array_map(
@@ -1967,6 +1989,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $method_context->constructor_exits = new ConstructorExits(
                 $constructor_analyzer->getFunctionLikeStorage(),
             );
+
+            $constructor_analyzer->forgetReturnVars();
+
+            $constructor_source = $constructor_analyzer->getSource();
+            if ($constructor_source instanceof TraitAnalyzer) {
+                $constructor_node = $constructor_analyzer->getFunctionNode();
+                ClosureAnalyzer::resetInferredParamTypesInRange(
+                    $codebase,
+                    $constructor_source->getFilePath(),
+                    $constructor_node->getStartFilePos(),
+                    $constructor_node->getEndFilePos(),
+                );
+            }
 
             $constructor_analyzer->analyze(
                 $method_context,
@@ -2411,6 +2446,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $trait_aliases,
                 $this->parent_fq_class_name,
                 $this->fq_class_name,
+            );
+
+            ClosureAnalyzer::resetInferredParamTypesInRange(
+                $codebase,
+                $trait_analyzer->getFilePath(),
+                $trait_node->getStartFilePos(),
+                $trait_node->getEndFilePos(),
             );
 
             foreach ($trait_node->stmts as $trait_stmt) {
@@ -3726,7 +3768,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 continue;
             }
 
-            if ($case_value !== null && $storage->enum_type === null) {
+            if (($case_value !== null || $case_storage->non_literal_value_type !== null)
+                && $storage->enum_type === null
+            ) {
                 IssueBuffer::maybeAdd(
                     new InvalidEnumCaseValue(
                         'Case of a non-backed enum should not have a value',
@@ -3734,7 +3778,23 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $storage->name,
                     ),
                 );
-            } elseif ($case_value === null && $storage->enum_type !== null) {
+            } elseif ($case_value === null
+                && $storage->enum_type !== null
+                && $case_storage->non_literal_value_type !== null
+            ) {
+                if ($case_storage->non_literal_value_type !== $storage->enum_type) {
+                    IssueBuffer::maybeAdd(
+                        new InvalidEnumCaseValue(
+                            'Enum case value type should be ' . $storage->enum_type,
+                            $case_storage->stmt_location,
+                            $storage->name,
+                        ),
+                    );
+                }
+            } elseif ($case_value === null
+                && $storage->enum_type !== null
+                && !$case_storage->value instanceof TooDeepExpression
+            ) {
                 IssueBuffer::maybeAdd(
                     new InvalidEnumCaseValue(
                         $case_storage->value instanceof UnresolvedConstantComponent

@@ -46,6 +46,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\LoopScope;
+use Psalm\Internal\Scope\PendingReturn;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -626,6 +627,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $check_stmts = false;
         }
 
+        $classlike_storage = $context->self ? $codebase->classlike_storage_provider->get($context->self) : null;
+
         // as for the type of a parameter, but the body is analysed anyway: an assertion doesn't change how it is
         foreach ([$storage->assertions, $storage->if_true_assertions, $storage->if_false_assertions] as $assertions) {
             foreach ($assertions as $assertion) {
@@ -634,7 +637,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                     if ($atomic_type !== null && $storage->location) {
                         /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
-                        (new Union([$atomic_type]))->setFromDocblock()->check(
+                        TypeExpander::expandUnion(
+                            $codebase,
+                            new Union([$atomic_type]),
+                            $classlike_storage->name ?? null,
+                            $classlike_storage->name ?? null,
+                            $classlike_storage->parent_class ?? null,
+                            true,
+                            true,
+                        )->setFromDocblock()->check(
                             $this->source,
                             $storage->location,
                             $storage->suppressed_issues + $this->suppressed_issues,
@@ -816,8 +827,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         // the type @psalm-self-out gives is checked like a @return type: its classes must exist, and its
         // template and purity arguments must fit their bounds
         if ($storage instanceof MethodStorage && $storage->self_out_type && $storage->self_out_type_location) {
-            $classlike_storage = $context->self ? $codebase->classlike_storage_provider->get($context->self) : null;
-
             /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
             TypeExpander::expandUnion(
                 $codebase,
@@ -1441,8 +1450,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $fix_missing_throws = $codebase->alter_code
             && isset($project_analyzer->getIssuesToFix()['MissingThrowsDocblock']);
         $missing_throws_docblock_errors = [];
+        $class_storage = $context->self !== null
+            ? $codebase->classlike_storage_provider->get($context->self)
+            : null;
         foreach ($statements_analyzer->getUncaughtThrows($context) as $possibly_thrown_exception => $codelocations) {
             $is_expected = false;
+            $declaring_templates = [];
 
             foreach ($storage->throws as $expected_exception => $_) {
                 if ($expected_exception === $possibly_thrown_exception
@@ -1454,9 +1467,61 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         )
                     )
                 ) {
+                    // `@throws E` covers what is thrown as an `E`, not any class of its bound
+                    $expected_templates = [
+                        ...($storage->throw_templates[$expected_exception] ?? []),
+                        ...($storage->inherited_throw_templates[$expected_exception] ?? []),
+                    ];
+
+                    if ($expected_templates !== []) {
+                        $declaring_templates = [...$declaring_templates, ...$expected_templates];
+
+                        // a template of a parent class bound by `@extends Base<X>` is what `X` is
+                        $inherited_templates = $storage->inherited_throw_templates[$expected_exception] ?? [];
+
+                        foreach ($inherited_templates as [$template_name, $defining_entity]) {
+                            $bound_type = $class_storage->template_extended_params[$defining_entity][$template_name]
+                                ?? null;
+
+                            foreach ($bound_type?->getAtomicTypes() ?? [] as $bound_atomic) {
+                                if ($bound_atomic instanceof TTemplateParam) {
+                                    $declaring_templates[] = [$bound_atomic->param_name, $bound_atomic->defining_class];
+                                } elseif ($bound_atomic instanceof TNamedObject
+                                    && ($bound_atomic->value === $possibly_thrown_exception
+                                        || $codebase->classExtendsOrImplements(
+                                            $possibly_thrown_exception,
+                                            $bound_atomic->value,
+                                        )
+                                        || $codebase->interfaceExtends(
+                                            $possibly_thrown_exception,
+                                            $bound_atomic->value,
+                                        ))
+                                ) {
+                                    $is_expected = true;
+                                    break 3;
+                                }
+                            }
+                        }
+
+                        continue;
+                    }
+
                     $is_expected = true;
                     break;
                 }
+            }
+
+            if (!$is_expected && $declaring_templates !== []) {
+                $codelocations = array_filter(
+                    $codelocations,
+                    static fn(CodeLocation $codelocation): bool
+                        => !$statements_analyzer->isThrownAsTemplate(
+                            $codelocation->getHash(),
+                            $possibly_thrown_exception,
+                            $declaring_templates,
+                        ),
+                );
+                $is_expected = $codelocations === [];
             }
 
             if (!$is_expected) {
@@ -3385,28 +3450,62 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Adds return types for the given function
+     * Adds return types for the given function. A finally block runs before the function-like is left: what it
+     * changes is added to these variables once it was analyzed.
      *
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props
      */
     public function addReturnTypes(Context $context): void
     {
+        if ($context->finally_scope !== null) {
+            $context->finally_scope->returns[] = new PendingReturn(
+                $this,
+                null,
+                $context->vars_in_scope,
+                $context->vars_possibly_in_scope,
+            );
+
+            return;
+        }
+
+        $this->addReturnVars($context->vars_in_scope, $context->vars_possibly_in_scope);
+    }
+
+    /**
+     * The variables at the returns of an earlier analysis of the body are not those of the next one: it may follow
+     * calls the earlier one did not
+     *
+     * @psalm-external-mutation-free
+     */
+    public function forgetReturnVars(): void
+    {
+        $this->return_vars_in_scope = [];
+        $this->return_vars_possibly_in_scope = [];
+    }
+
+    /**
+     * @param array<string, Union> $vars_in_scope
+     * @param array<string, bool> $vars_possibly_in_scope
+     * @psalm-external-mutation-free
+     */
+    public function addReturnVars(array $vars_in_scope, array $vars_possibly_in_scope): void
+    {
         if ($this->return_vars_in_scope !== null) {
             $this->return_vars_in_scope = TypeAnalyzer::combineKeyedTypes(
-                $context->vars_in_scope,
+                $vars_in_scope,
                 $this->return_vars_in_scope,
             );
         } else {
-            $this->return_vars_in_scope = $context->vars_in_scope;
+            $this->return_vars_in_scope = $vars_in_scope;
         }
 
         if ($this->return_vars_possibly_in_scope !== null) {
             $this->return_vars_possibly_in_scope = [
-                ...$context->vars_possibly_in_scope,
+                ...$vars_possibly_in_scope,
                 ...$this->return_vars_possibly_in_scope,
             ];
         } else {
-            $this->return_vars_possibly_in_scope = $context->vars_possibly_in_scope;
+            $this->return_vars_possibly_in_scope = $vars_possibly_in_scope;
         }
     }
 

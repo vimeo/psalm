@@ -661,9 +661,9 @@ final class TypeParser
                 : new TLiteralFloat($number, $from_docblock);
         }
 
-        // global constants matching a wildcard, e.g. `PHP_URL_*`
+        // global constants matching a wildcard, e.g. `PHP_URL_*` or `*_SUFFIX`
         if (str_contains($parse_tree->value, '*')
-            && preg_match('@^\\\\?(?:[\w\x7f-\xff]+\\\\)*[a-zA-Z_\x7f-\xff][\w*\x7f-\xff]*$@', $parse_tree->value)
+            && preg_match('@^\\\\?(?:[\w\x7f-\xff]+\\\\)*\*?[a-zA-Z_\x7f-\xff][\w*\x7f-\xff]*$@', $parse_tree->value)
         ) {
             return new TGlobalConstant(
                 ltrim($parse_tree->value, '\\'),
@@ -750,6 +750,8 @@ final class TypeParser
         Union &$as,
         string $defining_class,
         bool $from_docblock = false,
+        bool $is_interface = false,
+        bool $is_enum = false,
     ): TTemplateParamClass {
         if ($as->hasMixed()) {
             return new TTemplateParamClass(
@@ -758,6 +760,8 @@ final class TypeParser
                 null,
                 $defining_class,
                 $from_docblock,
+                $is_interface,
+                $is_enum,
             );
         }
 
@@ -769,6 +773,8 @@ final class TypeParser
                     null,
                     $defining_class,
                     $from_docblock,
+                    $is_interface,
+                    $is_enum,
                 );
             }
 
@@ -790,6 +796,8 @@ final class TypeParser
                     $traversable,
                     $defining_class,
                     $from_docblock,
+                    $is_interface,
+                    $is_enum,
                 );
             }
 
@@ -806,6 +814,8 @@ final class TypeParser
                     $t_atomic_type,
                     $t->defining_class,
                     $from_docblock,
+                    $is_interface,
+                    $is_enum,
                 );
             }
 
@@ -819,6 +829,8 @@ final class TypeParser
                 $t,
                 $defining_class,
                 $from_docblock,
+                $is_interface,
+                $is_enum,
             );
         }
 
@@ -1118,20 +1130,31 @@ final class TypeParser
             throw new TypeParseTreeException('No generic params provided for type');
         }
 
+        if (count($generic_params) > 1
+            && in_array(
+                $generic_type_value,
+                ['list', 'non-empty-list', 'class-string', 'interface-string', 'enum-string', 'key-of', 'value-of',
+                    'int-mask-of'],
+                true,
+            )
+        ) {
+            throw new TypeParseTreeException('Too many template parameters for ' . $generic_type_value);
+        }
+
         if ($generic_type_value === 'array'
             || $generic_type_value === 'associative-array'
             || $generic_type_value === 'non-empty-array'
         ) {
+            if (count($generic_params) !== 2) {
+                throw new TypeParseTreeException('Too many template parameters for ' . $generic_type_value);
+            }
+
             if ($generic_type_value !== 'non-empty-array') {
                 $generic_type_value = 'array';
             }
 
             if ($generic_params[0]->isMixed()) {
                 $generic_params[0] = Type::getArrayKey($from_docblock);
-            }
-
-            if (count($generic_params) !== 2) {
-                throw new TypeParseTreeException('Too many template parameters for '.$generic_type_value);
             }
 
             if ($type_aliases !== [] && $generic_params[0]->hasTypeAlias()) {
@@ -1215,6 +1238,10 @@ final class TypeParser
         }
 
         if ($generic_type_value === 'arraylike-object') {
+            if (count($generic_params) > 2) {
+                throw new TypeParseTreeException('Too many template parameters for arraylike-object');
+            }
+
             $array_access = new TGenericObject('ArrayAccess', $generic_params, false, false, [], $from_docblock);
             $countable = new TNamedObject('Countable', false, false, [], $from_docblock);
             return new TGenericObject(
@@ -1238,9 +1265,6 @@ final class TypeParser
         }
 
         if ($generic_type_value === 'list') {
-            if (count($generic_params) > 1) {
-                throw new TypeParseTreeException('Too many template parameters for list');
-            }
             return Type::getListAtomic($generic_params[0], $from_docblock);
         }
 
@@ -1274,6 +1298,8 @@ final class TypeParser
                     $template_type_map[$class_name][$first_class],
                     $first_class,
                     $from_docblock,
+                    $generic_type_value === 'interface-string',
+                    $generic_type_value === 'enum-string',
                 );
             }
 
@@ -1284,7 +1310,7 @@ final class TypeParser
                         $type->value,
                         $type,
                         false,
-                        false,
+                        $generic_type_value === 'interface-string',
                         $generic_type_value === 'enum-string',
                         $from_docblock,
                     );
@@ -1292,7 +1318,13 @@ final class TypeParser
                 }
 
                 if ($type instanceof TCallableObject) {
-                    $types[] = new TUnknownClassString($type, false, $from_docblock);
+                    $types[] = new TUnknownClassString(
+                        $type,
+                        false,
+                        $from_docblock,
+                        $generic_type_value === 'interface-string',
+                        $generic_type_value === 'enum-string',
+                    );
                     continue;
                 }
 
@@ -1390,10 +1422,6 @@ final class TypeParser
                 TPropertiesOf::filterForTokenName($generic_type_value),
                 $from_docblock,
             );
-        }
-
-        if (($generic_type_value === 'key-of' || $generic_type_value === 'value-of') && count($generic_params) > 1) {
-            throw new TypeParseTreeException('Too many template parameters for ' . $generic_type_value);
         }
 
         if ($generic_type_value === 'key-of') {
@@ -2704,6 +2732,25 @@ final class TypeParser
             );
         }
 
+        if ($type_1 instanceof TClassString && $type_2 instanceof TClassString) {
+            // no name is both that of an interface and that of an enum
+            if (($type_1->is_interface && $type_2->is_enum) || ($type_1->is_enum && $type_2->is_interface)) {
+                return [];
+            }
+
+            $is_interface = $type_1->is_interface || $type_2->is_interface;
+            $is_enum = $type_1->is_enum || $type_2->is_enum;
+
+            // a class-string without a bound only adds its kind to the other one
+            if ($type_1::class === TClassString::class && !$type_1->as_type) {
+                return [$type_2->setKind($is_interface, $is_enum)];
+            }
+
+            if ($type_2::class === TClassString::class && !$type_2->as_type) {
+                return [$type_1->setKind($is_interface, $is_enum)];
+            }
+        }
+
         // written as a class-string of both classes, as which of them extends the other is not known during the scan
         if ($type_1::class === TClassString::class && $type_1->as_type
             && $type_2::class === TClassString::class && $type_2->as_type
@@ -2940,35 +2987,33 @@ final class TypeParser
         }
 
         foreach ($parse_tree->templates ?? [] as $template_tree) {
+            // a callable type's templates have no lower bound
+            if ($template_tree->super !== null) {
+                throw new TypeParseTreeException(
+                    'The template ' . $template_tree->name . ' of a callable type cannot have a lower bound (super)',
+                );
+            }
+
             $as = Type::getMixed(false, $from_docblock);
 
-            foreach ([$template_tree->as, $template_tree->super, $template_tree->default] as $tree) {
+            foreach ([$template_tree->as, $template_tree->default] as $tree) {
                 if ($tree) {
                     self::unqualifyTemplateNames($tree, $template_names);
                 }
             }
 
             // the bound may only use the templates declared before it
-            foreach ([$template_tree->as, $template_tree->super] as $bound_tree) {
-                if ($bound_tree === null) {
-                    continue;
-                }
-
-                $bound = self::getTypeFromTree(
-                    $bound_tree,
+            if ($template_tree->as !== null) {
+                $as = self::getTypeFromTree(
+                    $template_tree->as,
                     $codebase,
                     null,
                     $template_type_map,
                     $type_aliases,
                     $from_docblock,
                 );
-                $bound = $bound instanceof Union ? $bound : new Union([$bound], ['from_docblock' => $from_docblock]);
-                self::checkNoHiddenTemplate($bound);
-
-                // `super` reads as `of`, as for `@template T super Bound`, unless `of` gives the bound
-                if ($bound_tree === $template_tree->as || $template_tree->as === null) {
-                    $as = $bound;
-                }
+                $as = $as instanceof Union ? $as : new Union([$as], ['from_docblock' => $from_docblock]);
+                self::checkNoHiddenTemplate($as);
             }
 
             $default = null;
