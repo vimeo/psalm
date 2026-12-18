@@ -209,6 +209,40 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'enumFromAndTryFromOfCasesWithAConstantOfANonLiteralTypeKeepTheCaseForANarrowerArgument' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Version: int {
+                        case Current = PHP_VERSION_ID;
+                    }
+
+                    enum Os: string {
+                        case Name = PHP_OS;
+                    }
+
+                    /** @var positive-int $positive */
+                    $positive = 1;
+                    /** @var non-empty-string $non_empty */
+                    $non_empty = 'a';
+
+                    $a = Version::from(80300);
+                    $b = Version::from($positive);
+                    $c = Version::tryFrom($positive);
+                    $d = Os::from('Linux');
+                    $e = Os::from($non_empty);
+                    $f = Os::tryFrom($non_empty);
+                    PHP,
+                'assertions' => [
+                    '$a===' => 'enum(Version::Current)',
+                    '$b===' => 'enum(Version::Current)',
+                    '$c===' => 'enum(Version::Current)|null',
+                    '$d===' => 'enum(Os::Name)',
+                    '$e===' => 'enum(Os::Name)',
+                    '$f===' => 'enum(Os::Name)|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'getObjectVarsOfACaseWithAConstantOfANonLiteralTypeHasItsValue' => [
                 'code' => <<<'PHP'
                     <?php

@@ -40,6 +40,8 @@ use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
@@ -692,12 +694,18 @@ final class Methods
                 foreach ($original_class_storage->enum_cases as $case_name => $case_storage) {
                     $case_value = $case_storage->getValueType($this->classlikes);
 
-                    if (UnionTypeComparator::isContainedBy(
-                        $codebase,
-                        // XXX: why TString? Perhaps it should be string|int?
-                        new Union([$case_value instanceof TMixed ? new TString() : $case_value]),
-                        $first_arg_type,
-                    )) {
+                    $case_value_type = new Union([$case_value instanceof TMixed ? new TString() : $case_value]);
+
+                    // a value whose content isn't known is kept when the argument can be it
+                    if ($case_value instanceof TLiteralInt || $case_value instanceof TLiteralString
+                        || $case_value instanceof TMixed
+                            ? UnionTypeComparator::isContainedBy($codebase, $case_value_type, $first_arg_type)
+                            : UnionTypeComparator::canExpressionTypesBeIdentical(
+                                $codebase,
+                                $first_arg_type,
+                                $case_value_type,
+                            )
+                    ) {
                         $types[] = new TEnumCase($original_fq_class_name, $case_name);
                     }
                 }
