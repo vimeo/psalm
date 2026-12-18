@@ -7091,6 +7091,48 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'itemsOfTwoListsOfTemplatesBoundByUnionsCanBeLooselyEqualWithDifferentTypes' => [
+                'code' => '<?php
+                    /**
+                     * @template TFirst of int|string
+                     * @template TSecond of string|bool
+                     * @param list<TFirst> $first
+                     * @param list<TSecond> $second
+                     */
+                    function areEqual(array $first, array $second): bool {
+                        if ($first == $second) {
+                            foreach ($first as $item) {
+                                if (is_int($item)) {
+                                    return true;
+                                }
+                            }
+                        }
+
+                        return false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'itemsOfTwoShapesOfTemplatesBoundByUnionsCanBeLooselyEqualWithDifferentTypes' => [
+                'code' => '<?php
+                    /**
+                     * @template TFirst of int|string
+                     * @template TSecond of string|bool
+                     * @param array{a: TFirst} $first
+                     * @param array{a: TSecond} $second
+                     */
+                    function areEqual(array $first, array $second): bool {
+                        if ($first == $second) {
+                            return is_int($first["a"]);
+                        }
+
+                        return false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'valuesOfTwoTemplatesBoundByDisjointScalarsCanBeLooselyEqual' => [
                 'code' => '<?php
                     /**

@@ -1874,19 +1874,21 @@ final class AssertionReconciler extends Reconciler
             $refined_type = ($is_identity ? self::getCallableObject($codebase, $type_1_atomic, $type_2_atomic) : null)
                 ?? self::getClassStringOfLiteralName($codebase, $type_1_atomic, $type_2_atomic)
                 ?? self::getShapedObject($codebase, $type_1_atomic, $type_2_atomic)
-                ?? ($is_identity
+                ?? ($is_identity || $is_loose_equality
                     ? ($type_1_atomic instanceof TKeyedArray && $type_2_atomic instanceof TKeyedArray
                         ? self::intersectOverlappingKeyedArrays(
                             $codebase,
                             $type_1_atomic,
                             $type_2_atomic,
                             $any_scalar_type_match_found,
+                            $is_loose_equality,
                         )
                         : null) ?? self::intersectArraysThatCanBeEmpty(
                             $codebase,
                             $type_1_atomic,
                             $type_2_atomic,
                             $any_scalar_type_match_found,
+                            $is_loose_equality,
                         )
                     : null)
                 ?? self::refineWithIntersectionParts(
@@ -2056,6 +2058,7 @@ final class AssertionReconciler extends Reconciler
         TKeyedArray $array_1,
         TKeyedArray $array_2,
         bool &$any_scalar_type_match_found,
+        bool $is_loose_equality = false,
     ): ?Atomic {
         if ($array_1->fallback_params !== null
             || $array_2->fallback_params !== null
@@ -2074,7 +2077,14 @@ final class AssertionReconciler extends Reconciler
                 return null;
             }
 
-            $property = self::filterTypeWithAnother($codebase, $property_1, $property_2, $any_scalar_type_match_found);
+            $property = self::filterTypeWithAnother(
+                $codebase,
+                $property_1,
+                $property_2,
+                $any_scalar_type_match_found,
+                false,
+                $is_loose_equality,
+            );
 
             if ($property === null) {
                 return null;
@@ -2102,6 +2112,7 @@ final class AssertionReconciler extends Reconciler
         TKeyedArray $array_1,
         TKeyedArray $array_2,
         bool &$any_scalar_type_match_found,
+        bool $is_loose_equality = false,
     ): ?Atomic {
         $is_list = $array_1->is_list && $array_2->is_list;
         $fallback_params = null;
@@ -2110,13 +2121,21 @@ final class AssertionReconciler extends Reconciler
             [$key_1, $value_1] = $array_1->fallback_params;
             [$key_2, $value_2] = $array_2->fallback_params;
 
-            $fallback_key = self::filterTypeWithAnother($codebase, $key_1, $key_2, $any_scalar_type_match_found, true);
+            $fallback_key = self::filterTypeWithAnother(
+                $codebase,
+                $key_1,
+                $key_2,
+                $any_scalar_type_match_found,
+                !$is_loose_equality,
+                $is_loose_equality,
+            );
             $fallback_value = self::filterTypeWithAnother(
                 $codebase,
                 $value_1,
                 $value_2,
                 $any_scalar_type_match_found,
-                true,
+                !$is_loose_equality,
+                $is_loose_equality,
             );
 
             if ($fallback_key !== null && $fallback_value !== null) {
@@ -2155,7 +2174,8 @@ final class AssertionReconciler extends Reconciler
                     $property_1,
                     $property_2,
                     $any_scalar_type_match_found,
-                    true,
+                    !$is_loose_equality,
+                    $is_loose_equality,
                 );
 
                 if ($property === null && (!$property_1->possibly_undefined || !$property_2->possibly_undefined)) {
@@ -2238,6 +2258,7 @@ final class AssertionReconciler extends Reconciler
         TKeyedArray $keyed_array,
         TArray|TIterable $iterable,
         bool &$any_scalar_type_match_found,
+        bool $is_loose_equality = false,
     ): ?Atomic {
         [$iterable_key, $iterable_value] = $iterable->type_params;
         $generic_key = $keyed_array->getGenericKeyType();
@@ -2258,6 +2279,8 @@ final class AssertionReconciler extends Reconciler
                 $type_1_param,
                 $iterable_value,
                 $any_scalar_type_match_found,
+                false,
+                $is_loose_equality,
             );
 
             // no array has an item without a value
@@ -2280,6 +2303,8 @@ final class AssertionReconciler extends Reconciler
                 $fallback_value,
                 $iterable_value,
                 $any_scalar_type_match_found,
+                false,
+                $is_loose_equality,
             );
             // no value fits both types, so there can't be any extra entry
             $fallback_types = $filtered_fallback === null ? null : [$fallback_key, $filtered_fallback];
@@ -2418,6 +2443,7 @@ final class AssertionReconciler extends Reconciler
         Atomic $type_1,
         Atomic $type_2,
         bool &$any_scalar_type_match_found,
+        bool $is_loose_equality = false,
     ): ?Atomic {
         if (!AtomicTypeComparator::canBeTheEmptyArray($type_1) || !AtomicTypeComparator::canBeTheEmptyArray($type_2)) {
             return null;
@@ -2433,8 +2459,22 @@ final class AssertionReconciler extends Reconciler
         [$key_1, $value_1] = $params_1;
         [$key_2, $value_2] = $params_2;
 
-        $key = self::filterTypeWithAnother($codebase, $key_1, $key_2, $any_scalar_type_match_found, true);
-        $value = self::filterTypeWithAnother($codebase, $value_1, $value_2, $any_scalar_type_match_found, true);
+        $key = self::filterTypeWithAnother(
+            $codebase,
+            $key_1,
+            $key_2,
+            $any_scalar_type_match_found,
+            !$is_loose_equality,
+            $is_loose_equality,
+        );
+        $value = self::filterTypeWithAnother(
+            $codebase,
+            $value_1,
+            $value_2,
+            $any_scalar_type_match_found,
+            !$is_loose_equality,
+            $is_loose_equality,
+        );
 
         if ($key === null || $value === null || $key->isNever() || $value->isNever()) {
             return Type::getEmptyArrayAtomic();
@@ -2981,6 +3021,7 @@ final class AssertionReconciler extends Reconciler
                 $type_1_atomic,
                 $type_2_atomic,
                 $any_scalar_type_match_found,
+                $is_loose_equality,
             );
 
             if ($matching_atomic_type === null) {
@@ -2994,6 +3035,7 @@ final class AssertionReconciler extends Reconciler
                 $type_2_atomic,
                 $type_1_atomic,
                 $any_scalar_type_match_found,
+                $is_loose_equality,
             );
 
             if ($matching_atomic_type === null) {
@@ -3012,6 +3054,7 @@ final class AssertionReconciler extends Reconciler
                 $type_1_atomic,
                 $type_2_atomic,
                 $any_scalar_type_match_found,
+                $is_loose_equality,
             );
         }
 
