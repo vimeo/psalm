@@ -8362,6 +8362,62 @@ final class CallableTest extends TestCase
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35 - Argument 1 of'
                     . ' takesPure expects callable[pure], but parent type Countable&callable-object provided',
             ],
+            'stringGivenForACallableIsACoercion' => [
+                'code' => '<?php
+                    function run(callable $callback): void {
+                        $callback();
+                    }
+
+                    function f(string $name): void {
+                        run($name);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - Argument 1 of run expects callable',
+            ],
+            'numericGivenForANumericStringIsACoercion' => [
+                'code' => '<?php
+                    /** @param numeric-string $number */
+                    function run(string $number): void {
+                        echo $number;
+                    }
+
+                    /** @param numeric $numeric */
+                    function f($numeric): void {
+                        run($numeric);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Argument 1 of run expects numeric-string, but parent type numeric provided',
+            ],
+            'stringOrIntGivenForACallableIsPossiblyInvalid' => [
+                'code' => '<?php
+                    function run(callable $callback): void {
+                        $callback();
+                    }
+
+                    /** @param string|int $value */
+                    function f($value): void {
+                        run($value);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - Argument 1 of run expects callable',
+            ],
+            'stringReturnedForACallableIsLessSpecific' => [
+                'code' => '<?php
+                    /** @return callable */
+                    function ret(string $name) {
+                        return $name;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The type \'string\' is more general than the declared return type',
+            ],
+            'stringGivenForANumericIsACoercion' => [
+                'code' => '<?php
+                    /** @param numeric $number */
+                    function run($number): void {
+                        echo $number;
+                    }
+
+                    function f(string $version): void {
+                        run($version);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - Argument 1 of run expects numeric',
+            ],
             'objectFoundCallableForAPureCallable' => [
                 'code' => '<?php
                     /** @param pure-callable(int): string $c */
