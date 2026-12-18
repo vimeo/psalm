@@ -1127,6 +1127,32 @@ final class TypeParseTest extends TestCase
         $this->assertSame('class-string<A>|class-string<B>', (string) Type::parseString('class-string<A>|class-string<B>'));
     }
 
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function tooManyTemplateParamsProvider(): iterable
+    {
+        yield 'non-empty-list' => ['non-empty-list<int, string>', 'non-empty-list'];
+        yield 'class-string' => ['class-string<Exception, Error>', 'class-string'];
+        yield 'class-string with stars' => ['class-string<*, *>', 'class-string'];
+        yield 'interface-string' => ['interface-string<Countable, Traversable>', 'interface-string'];
+        yield 'enum-string' => ['enum-string<A, B>', 'enum-string'];
+        yield 'int-mask-of with a union' => ['int-mask-of<1|2, 4>', 'int-mask-of'];
+        yield 'int-mask-of with class constants' => ['int-mask-of<A::*, B::*>', 'int-mask-of'];
+        yield 'arraylike-object' => ['arraylike-object<int, string, bool>', 'arraylike-object'];
+        yield 'associative-array' => ['associative-array<int, string, bool>', 'associative-array'];
+    }
+
+    #[DataProvider('tooManyTemplateParamsProvider')]
+    public function testTooManyTemplateParamsAreRejected(string $type, string $name): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Too many template parameters for ' . $name);
+
+        Type::parseString($type);
+    }
+
     public function testInvalidType(): void
     {
         $this->expectException(TypeParseTreeException::class);
