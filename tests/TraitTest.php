@@ -974,6 +974,47 @@ final class TraitTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'parentReturnOfAnInheritedMethodSatisfyingAnAbstractTraitMethodIsTheParentOfTheClassDeclaringIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class P {}
+
+                    class Q extends P {
+                        public function get(): parent {
+                            return new parent();
+                        }
+
+                        public static function make(): parent {
+                            return new parent();
+                        }
+                    }
+
+                    trait T {
+                        abstract public function get(): P;
+
+                        abstract public static function make(): P;
+                    }
+
+                    class R extends Q {
+                        use T;
+                    }
+
+                    class S extends R {}
+
+                    $got = (new R())->get();
+                    $gotFromChild = (new S())->get();
+                    $made = R::make();
+                    $madeByChild = S::make();
+                    PHP,
+                'assertions' => [
+                    '$got===' => 'P',
+                    '$gotFromChild===' => 'P',
+                    '$made===' => 'P',
+                    '$madeByChild===' => 'P',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'parentReturnOfTheCallStaticOfATraitIsTheParentOfTheClassUsingTheTrait' => [
                 'code' => <<<'PHP'
                     <?php
