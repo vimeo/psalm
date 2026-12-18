@@ -7511,6 +7511,153 @@ final class FunctionTemplateTest extends TestCase
                         return null;
                     }',
             ],
+            'valuesOfTwoTemplatesBoundByUnionsCanBeLooselyEqualWithDifferentTypes' => [
+                'code' => '<?php
+                    /**
+                     * @template TFirst of int|string
+                     * @template TSecond of string|bool
+                     * @param TFirst $first
+                     * @param TSecond $second
+                     */
+                    function isIntEqualTo($first, $second): bool {
+                        if ($first == $second) {
+                            return is_int($first);
+                        }
+
+                        return false;
+                    }',
+            ],
+            'itemsOfTwoArraysOfTemplatesBoundByUnionsCanBeLooselyEqualWithDifferentTypes' => [
+                'code' => '<?php
+                    /**
+                     * @template TFirst of int|string
+                     * @template TSecond of string|bool
+                     * @param array<TFirst> $first
+                     * @param array<TSecond> $second
+                     */
+                    function areEqual(array $first, array $second): bool {
+                        if ($first == $second) {
+                            foreach ($first as $item) {
+                                if (is_int($item)) {
+                                    return true;
+                                }
+                            }
+                        }
+
+                        return false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'itemsOfTwoListsOfTemplatesBoundByUnionsCanBeLooselyEqualWithDifferentTypes' => [
+                'code' => '<?php
+                    /**
+                     * @template TFirst of int|string
+                     * @template TSecond of string|bool
+                     * @param list<TFirst> $first
+                     * @param list<TSecond> $second
+                     */
+                    function areEqual(array $first, array $second): bool {
+                        if ($first == $second) {
+                            foreach ($first as $item) {
+                                if (is_int($item)) {
+                                    return true;
+                                }
+                            }
+                        }
+
+                        return false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'itemsOfTwoShapesOfTemplatesBoundByUnionsCanBeLooselyEqualWithDifferentTypes' => [
+                'code' => '<?php
+                    /**
+                     * @template TFirst of int|string
+                     * @template TSecond of string|bool
+                     * @param array{a: TFirst} $first
+                     * @param array{a: TSecond} $second
+                     */
+                    function areEqual(array $first, array $second): bool {
+                        if ($first == $second) {
+                            return is_int($first["a"]);
+                        }
+
+                        return false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'theItemsOfAnArrayLooselyEqualToAListOrAShapeKeepTheTemplateOfTheArray' => [
+                'code' => '<?php
+                    /** @param int|string $v */
+                    function takesIntOrString($v): void {}
+
+                    /**
+                     * @template TFirst of int|string
+                     * @template TSecond of string|bool
+                     * @param array<int, TFirst> $first
+                     * @param list<TSecond> $second
+                     */
+                    function arrayVsList(array $first, array $second): void {
+                        if ($first == $second) {
+                            /** @psalm-check-type $first = list<TFirst> */;
+                            foreach ($first as $item) {
+                                takesIntOrString($item);
+                                if (is_int($item)) {
+                                    takesIntOrString($item);
+                                }
+                            }
+                        }
+                    }
+
+                    /**
+                     * @template TFirst of int|string
+                     * @template TSecond of string|bool
+                     * @param array<string, TFirst> $first
+                     * @param array{a: TSecond} $second
+                     */
+                    function arrayVsShape(array $first, array $second): void {
+                        if ($first == $second) {
+                            takesIntOrString($first["a"]);
+                        }
+                    }
+
+                    /**
+                     * @template TFirst of int|string
+                     * @template TSecond of string|bool
+                     * @param list<TFirst> $first
+                     * @param array<int, TSecond> $second
+                     */
+                    function listVsArray(array $first, array $second): void {
+                        if ($first == $second) {
+                            /** @psalm-check-type $second = list<TSecond> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valuesOfTwoTemplatesBoundByDisjointScalarsCanBeLooselyEqual' => [
+                'code' => '<?php
+                    /**
+                     * @template TFirst of int
+                     * @template TSecond of string
+                     * @param TFirst $first
+                     * @param TSecond $second
+                     */
+                    function same($first, $second): bool {
+                        if ($first == $second) {
+                            return true;
+                        }
+
+                        return false;
+                    }',
+            ],
             'templateIdenticalToATemplateBoundByItsNullableBoundIsNotNull' => [
                 'code' => '<?php
                     /**
