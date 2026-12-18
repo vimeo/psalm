@@ -6,7 +6,7 @@ Emitted when tainted input detection is turned on and data marked as a user secr
 
 ## Risk
 
-A secret of the user (a password, a token, personal data) that reaches output, a log or a response is disclosed to whoever can read it.
+A secret of the user (a password, a token) that reaches output, a log or a response is disclosed to whoever can read it. Personal data, like an email address, is the `pii` kind (see [TaintedPii](TaintedPii.md)).
 
 ## Example
 
