@@ -278,15 +278,10 @@ final class Session
 
         $missing_classes = $this->codebase->scanner->getMissingClassNames();
         if ($missing_classes !== []) {
-            $found_files = $this->config->findFilesForMissingClassLikes($missing_classes);
-            if ($found_files !== []) {
-                $this->getProjectFiles();
-                foreach ($found_files as $file_path) {
-                    $real_path = realpath($file_path);
-                    $key = self::getPathKey($real_path === false ? $file_path : $real_path);
-                    if (!isset($this->file_keys[$key])) {
-                        return true;
-                    }
+            foreach ($this->config->findFilesForMissingClassLikes($missing_classes) as $file_path) {
+                $real_path = realpath($file_path);
+                if (!$this->config->isInProjectDirs($real_path === false ? $file_path : $real_path)) {
+                    return true;
                 }
             }
         }
