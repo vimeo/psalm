@@ -5508,6 +5508,13 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:25 - 1 does not contain float',
             ],
+            'isFloatOfABitwiseOperationOnIntsIsImpossible' => [
+                'code' => '<?php
+                    function f(int $a, int $b): void {
+                        if (is_float($a | $b)) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - int does not contain float',
+            ],
             'instanceofOfAReturnValueOfAnotherFinalClassIsImpossible' => [
                 'code' => '<?php
                     final class A {}

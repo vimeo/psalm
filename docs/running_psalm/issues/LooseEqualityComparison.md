@@ -120,6 +120,7 @@ function check(int $i, bool $b, string $s, ?string $t, ?Foo $o, Foo $p, float $f
     if ($s == $t) {}    // stays, '1e1' == '10' and '' == null
     if ($i == $s) {}    // stays, 1 == '1'
     if ($i == null) {}  // stays, 0 == null
+    if ($i + 1 == $i) {} // stays, PHP_INT_MAX + 1 is a float, == PHP_INT_MAX
     if ($f == 1.0) {}   // stays, 1 == 1.0 and Psalm accepts an int for a float
     if ($o == $p) {}    // stays, two objects with equal properties are ==
     if ($ids == []) {}  // stays, Psalter replaces no comparison of arrays

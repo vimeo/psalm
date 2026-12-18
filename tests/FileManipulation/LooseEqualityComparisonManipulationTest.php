@@ -42,11 +42,54 @@ final class LooseEqualityComparisonManipulationTest extends FileManipulationTest
                 'php_version' => '8.0',
                 ...$fix,
             ],
+            'intThatMayHaveOverflowedToAFloat' => [
+                'input' => '<?php
+                    /** @param int<0, 10> $small */
+                    function f(int $a, int $b, int $small): void {
+                        if ($a + $b == $a) {}
+                        if ($a != $a + 1) {}
+                        if ($a - $b == $a) {}
+                        if ($a * $b == $a) {}
+                        if (-$a == $b) {}
+                        $c = $a;
+                        $c++;
+                        if ($c == $b) {}
+                        $d = $a + $b;
+                        if ($d == $a) {}
+                        if ($small + 1 == $b) {}
+                        if ((int) ($a + $b) == $a) {}
+                        if (($a & 4) == 0) {}
+                        if (($a | $b) != $a) {}
+                        if ($a << 1 == $b) {}
+                        if ((($a + $b) & 4) == 0) {}
+                    }',
+                'output' => '<?php
+                    /** @param int<0, 10> $small */
+                    function f(int $a, int $b, int $small): void {
+                        if ($a + $b == $a) {}
+                        if ($a != $a + 1) {}
+                        if ($a - $b == $a) {}
+                        if ($a * $b == $a) {}
+                        if (-$a == $b) {}
+                        $c = $a;
+                        $c++;
+                        if ($c == $b) {}
+                        $d = $a + $b;
+                        if ($d == $a) {}
+                        if ($small + 1 === $b) {}
+                        if ((int) ($a + $b) === $a) {}
+                        if (($a & 4) === 0) {}
+                        if (($a | $b) !== $a) {}
+                        if ($a << 1 === $b) {}
+                        if ((($a + $b) & 4) === 0) {}
+                    }',
+                'php_version' => '8.0',
+                ...$fix,
+            ],
             'sameScalarKinds' => [
                 'input' => '<?php
                     function f(int $i, float $f, bool $b, string $s): void {
                         if ($i == 0) {}
-                        if ($i != $i + 1) {}
                         if ($i <> 2) {}
                         if ($f == 1.5) {}
                         if ($b == true) {}
@@ -58,7 +101,6 @@ final class LooseEqualityComparisonManipulationTest extends FileManipulationTest
                 'output' => '<?php
                     function f(int $i, float $f, bool $b, string $s): void {
                         if ($i === 0) {}
-                        if ($i !== $i + 1) {}
                         if ($i !== 2) {}
                         if ($f == 1.5) {}
                         if ($b === true) {}

@@ -194,6 +194,11 @@ final class LooseEqualityAnalyzer
 
         $kinds = self::getKinds($statements_analyzer->getCodebase(), $type);
 
+        // an int from a calculation may have overflowed to a float, which `==` compares with an int by value
+        if ($type->from_calculation && ($kinds & self::INT)) {
+            $kinds |= self::OTHER;
+        }
+
         if ($type->possibly_undefined
             || $type->possibly_undefined_from_try
             || self::mayReadMissingOffset($statements_analyzer, $operand)

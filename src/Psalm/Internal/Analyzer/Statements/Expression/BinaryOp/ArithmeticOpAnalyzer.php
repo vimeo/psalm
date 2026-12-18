@@ -1445,8 +1445,11 @@ final class ArithmeticOpAnalyzer
                             $result_type,
                         );
                     } else {
+                        // a bitwise operation on ints never overflows to a float
                         $result_type = Type::combineUnionTypes(
-                            $always_positive ? Type::getIntRange(1, null) : Type::getInt(true),
+                            $always_positive
+                                ? Type::getIntRange(1, null)
+                                : Type::getInt(!self::isIntegerOperator($parent)),
                             $result_type,
                         );
                     }
