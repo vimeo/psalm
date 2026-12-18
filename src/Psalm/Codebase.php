@@ -666,6 +666,26 @@ final class Codebase
     }
 
     /**
+     * Records a reference to a global or namespaced constant declared with `const` or define().
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function addReferenceToConstant(
+        string $const_name,
+        ?CodeLocation $location = null,
+        ?Context $context = null,
+        ?string $file_path = null,
+    ): void {
+        $this->code_use_graph->addReference(
+            CodeUseGraph::constantNode($const_name),
+            $context,
+            $location,
+            CodeUseGraph::EDGE_USE,
+            $file_path,
+        );
+    }
+
+    /**
      * Records that the code described by $context resolves a class name
      * through a `use` import alias of the given file, so that it gets
      * re-analysed when the import changes.

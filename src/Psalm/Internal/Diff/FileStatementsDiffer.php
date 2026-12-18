@@ -6,8 +6,11 @@ namespace Psalm\Internal\Diff;
 
 use PhpParser;
 
+use function array_unique;
+use function array_values;
 use function end;
 use function max;
+use function preg_match;
 use function substr;
 
 /**
@@ -44,6 +47,10 @@ final class FileStatementsDiffer extends AstDiffer
             ): bool {
                 if ($a::class !== $b::class) {
                     return false;
+                }
+
+                if (self::isConstantDeclarationStatement($a) && self::isConstantDeclarationStatement($b)) {
+                    return self::getStatementCode($a, $a_code) === self::getStatementCode($b, $b_code);
                 }
 
                 if (($a instanceof PhpParser\Node\Stmt\Namespace_ && $b instanceof PhpParser\Node\Stmt\Namespace_)
@@ -135,6 +142,10 @@ final class FileStatementsDiffer extends AstDiffer
                     $deletion_ranges = [...$deletion_ranges, ...$class_keep[4]];
                 }
             } elseif ($diff_elem->type === DiffElem::TYPE_REMOVE) {
+                foreach (self::getConstantIds($diff_elem->old, $namespace) as $constant_id) {
+                    $add_or_delete[] = $constant_id;
+                }
+
                 if ($diff_elem->old instanceof PhpParser\Node\Stmt\Use_
                     || $diff_elem->old instanceof PhpParser\Node\Stmt\GroupUse
                 ) {
@@ -161,6 +172,10 @@ final class FileStatementsDiffer extends AstDiffer
                     ];
                 }
             } elseif ($diff_elem->type === DiffElem::TYPE_ADD) {
+                foreach (self::getConstantIds($diff_elem->new, $namespace) as $constant_id) {
+                    $add_or_delete[] = $constant_id;
+                }
+
                 if ($diff_elem->new instanceof PhpParser\Node\Stmt\Use_
                     || $diff_elem->new instanceof PhpParser\Node\Stmt\GroupUse
                 ) {
@@ -177,6 +192,108 @@ final class FileStatementsDiffer extends AstDiffer
         }
 
         return [$keep, $keep_signature, $add_or_delete, $diff_map, $deletion_ranges];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function getConstantIds(PhpParser\Node\Stmt $stmt, string $namespace): array
+    {
+        $constant_ids = [];
+
+        $node_finder = new PhpParser\NodeFinder();
+        $const_namespace = $stmt instanceof PhpParser\Node\Stmt\Namespace_
+            ? (string) $stmt->name
+            : $namespace;
+
+        foreach ($node_finder->findInstanceOf($stmt, PhpParser\Node\Stmt\Const_::class) as $const_stmt) {
+            foreach ($const_stmt->consts as $const) {
+                $constant_ids[] = 'constant:'
+                    . ($const_namespace !== '' ? $const_namespace . '\\' : '')
+                    . $const->name->name;
+            }
+        }
+
+        foreach ($node_finder->findInstanceOf($stmt, PhpParser\Node\Expr\FuncCall::class) as $call) {
+            $const_name = self::getDefinedConstantName($call);
+
+            if ($const_name !== null) {
+                $constant_ids[] = 'constant:' . $const_name;
+            }
+        }
+
+        return array_values(array_unique($constant_ids));
+    }
+
+    private static function isConstantDeclarationStatement(PhpParser\Node\Stmt $stmt): bool
+    {
+        if ($stmt instanceof PhpParser\Node\Stmt\Const_) {
+            return true;
+        }
+
+        if ($stmt instanceof PhpParser\Node\Stmt\Namespace_
+            || $stmt instanceof PhpParser\Node\Stmt\ClassLike
+            || $stmt instanceof PhpParser\Node\FunctionLike
+        ) {
+            return false;
+        }
+
+        return self::hasDefineCall($stmt);
+    }
+
+    private static function hasDefineCall(PhpParser\Node\Stmt $stmt): bool
+    {
+        $node_finder = new PhpParser\NodeFinder();
+        foreach ($node_finder->findInstanceOf($stmt, PhpParser\Node\Expr\FuncCall::class) as $call) {
+            if (self::getDefinedConstantName($call) !== null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function getDefinedConstantName(PhpParser\Node\Expr\FuncCall $call): ?string
+    {
+        if (!$call->name instanceof PhpParser\Node\Name
+            || $call->name->toLowerString() !== 'define'
+        ) {
+            return null;
+        }
+
+        $name_arg = null;
+        foreach ($call->getArgs() as $i => $arg) {
+            if ($arg instanceof PhpParser\Node\Arg
+                && (($i === 0 && $arg->name === null)
+                    || ($arg->name !== null && (string) $arg->name === 'constant_name'))
+            ) {
+                $name_arg = $arg;
+                break;
+            }
+        }
+
+        if (!$name_arg?->value instanceof PhpParser\Node\Scalar\String_) {
+            return null;
+        }
+
+        $const_name = $name_arg->value->value;
+
+        // the same names ConstFetchAnalyzer::getConstName() tracks
+        if (preg_match(
+            '/^\\\\?[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*(?:\\\\[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)*$/D',
+            $const_name,
+        ) !== 1) {
+            return null;
+        }
+
+        return $const_name;
+    }
+
+    private static function getStatementCode(PhpParser\Node\Stmt $node, string $code): string
+    {
+        $start = $node->getDocComment()?->getStartFilePos() ?? (int) $node->getAttribute('startFilePos');
+
+        return substr($code, $start, (int) $node->getAttribute('endFilePos') - $start + 1);
     }
 
     /**
