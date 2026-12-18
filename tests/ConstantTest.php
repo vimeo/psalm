@@ -3642,6 +3642,71 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'globalConstantWildcardAtStartOfName' => [
+                'code' => '<?php
+                    namespace Ns {
+                        const C_SOME = "c";
+
+                        /** @return list<*_SOME> */
+                        function f(): array {
+                            return [C_SOME];
+                        }
+                    }
+
+                    namespace Ns\Sub {
+                        const D_SOME = "d";
+                    }
+
+                    namespace {
+                        const A_SOME = 1;
+                        const B_SOME = 2;
+                        const OTHER = 3;
+
+                        /**
+                         * @return list<*_SOME>
+                         */
+                        function f(): array {
+                            return [A_SOME];
+                        }
+
+                        $a = f();
+                        $b = Ns\f();
+                    }',
+                'assertions' => [
+                    '$a===' => 'list<1|2>',
+                    '$b===' => "list<'c'>",
+                ],
+            ],
+            'globalConstantWildcardAtStartOfNameInTypeAlias' => [
+                'code' => '<?php
+                    const A_SOME = 1;
+                    const B_SOME = 2;
+                    const OTHER = 3;
+
+                    /**
+                     * @psalm-type Some = *_SOME
+                     * @psalm-type SomeOnNextLine =
+                     *     *_SOME
+                     */
+                    final class A {
+                        /** @return list<Some> */
+                        public static function f(): array {
+                            return [A_SOME];
+                        }
+
+                        /** @return list<SomeOnNextLine> */
+                        public static function g(): array {
+                            return [B_SOME];
+                        }
+                    }
+
+                    $a = A::f();
+                    $b = A::g();',
+                'assertions' => [
+                    '$a===' => 'list<1|2>',
+                    '$b===' => 'list<1|2>',
+                ],
+            ],
             'globalConstantsInDocblockTypes' => [
                 'code' => '<?php
                     const SORT_OLDEST = 1;
@@ -6584,6 +6649,18 @@ final class ConstantTest extends TestCase
 
                     f(42);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'globalConstantWildcardAtStartOfNameBadValue' => [
+                'code' => '<?php
+                    const A_SOME = 1;
+                    const B_SOME = 2;
+                    const OTHER = 3;
+
+                    /** @param *_SOME $mode */
+                    function f(int $mode): void {}
+
+                    f(OTHER);',
+                'error_message' => 'Argument 1 of f expects 1|2, but 3 provided',
             ],
             'globalConstantWildcardPrefersNamespacedConstants' => [
                 'code' => '<?php

@@ -56,6 +56,11 @@ final class CommentAnalyzer
     public const TYPE_REGEX = '(\??\\\?[\(\)A-Za-z0-9_&\<\.=,\>\[\]\-\+\{\}:|?\\\\]*|\$[a-zA-Z_0-9_]+)';
 
     /**
+     * A regex part that skips a quoted literal (`\'` and `\\` are escaped in it), for the alternative that follows it
+     */
+    private const QUOTED_LITERAL = '(?:\'(?:[^\'\\\\]|\\\\.)*+\'?|"(?:[^"\\\\]|\\\\.)*+"?)(*SKIP)(*FAIL)';
+
+    /**
      * @param  array<string, array<string, Union>>|null   $template_type_map
      * @param  array<string, TypeAlias> $type_aliases
      * @throws DocblockParseException if there was a problem parsing the docblock
@@ -360,9 +365,15 @@ final class CommentAnalyzer
      */
     public static function sanitizeDocblockType(string $docblock_type): string
     {
-        $docblock_type = (string) preg_replace('@^[ \t]*\*@m', '', $docblock_type);
-        $docblock_type = (string) preg_replace('/,[\n\s]+}/', '}', $docblock_type);
-        $docblock_type = (string) preg_replace('/[ \t]+/', ' ', $docblock_type);
+        // the `*` margin follows a line break, so a type may start with `*`: `*_SUFFIX`
+        $docblock_type = (string) preg_replace('/\n[ \t]*\*/', "\n", $docblock_type);
+
+        // a quoted literal keeps the trailing comma of a shape and the runs of spaces that are dropped elsewhere
+        $docblock_type = (string) preg_replace(
+            ['/' . self::QUOTED_LITERAL . '|,\s+}/s', '/' . self::QUOTED_LITERAL . '|[ \t]+/s'],
+            ['}', ' '],
+            $docblock_type,
+        );
 
         return trim(str_replace("\n", '', $docblock_type));
     }
