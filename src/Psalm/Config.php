@@ -4393,6 +4393,10 @@ final class Config
      * Finds files on disk for class-likes that were previously not found,
      * bypassing Composer's internal $missingClasses cache.
      *
+     * Note: classes only discoverable through a custom non-Composer autoloader
+     * (`autoloader=` script) are not detected.
+     *
+     * @internal
      * @param list<string> $fq_classlike_names
      * @return list<string>
      */
