@@ -439,8 +439,15 @@ final class HighOrderFunctionArgHandler
         if (!str_contains($literal->value, '::')) {
             $function_id = strtolower(ltrim($literal->value, '\\'));
 
+            if ($function_id === '') {
+                return null;
+            }
+
+            // like a call of the function: see FunctionCallAnalyzer
+            $codebase->addReferenceToFunction($function_id, $context, $statements_analyzer->getFilePath());
+
             // a native function has no storage before its first use
-            if ($function_id === '' || !$codebase->functions->functionExists($statements_analyzer, $function_id)) {
+            if (!$codebase->functions->functionExists($statements_analyzer, $function_id)) {
                 return null;
             }
 

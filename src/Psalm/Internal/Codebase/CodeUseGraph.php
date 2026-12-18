@@ -19,9 +19,11 @@ use function array_pop;
 use function array_unique;
 use function array_values;
 use function hash;
+use function ltrim;
 use function str_contains;
 use function strlen;
 use function strpos;
+use function strrpos;
 use function strtolower;
 use function substr;
 
@@ -110,6 +112,7 @@ final class CodeUseGraph
     private const KIND_MISSING_PROPERTY = 'missing-property';
     private const KIND_MISSING_CONSTANT = 'missing-constant';
     private const KIND_MISSING_CLASS = 'missing-class';
+    private const KIND_GLOBAL_CONSTANT = 'global-const';
     private const KIND_USE_ALIAS = 'use-alias';
     private const KIND_FILE = 'file';
 
@@ -332,6 +335,22 @@ final class CodeUseGraph
     public static function missingClassNode(string $fq_class_name_lc): string
     {
         return self::KIND_MISSING_CLASS . ' ' . $fq_class_name_lc;
+    }
+
+    /**
+     * A global constant (a `const` or define() outside of a class), declared or not
+     *
+     * @psalm-pure
+     */
+    public static function globalConstantNode(string $fq_const_name): string
+    {
+        $fq_const_name = ltrim($fq_const_name, '\\');
+        $separator = strrpos($fq_const_name, '\\');
+
+        // the namespace of a constant is case-insensitive, its name is not
+        return self::KIND_GLOBAL_CONSTANT . ' ' . ($separator === false
+            ? $fq_const_name
+            : strtolower(substr($fq_const_name, 0, $separator)) . substr($fq_const_name, $separator));
     }
 
     /**

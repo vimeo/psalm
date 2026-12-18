@@ -95,6 +95,46 @@ final class CacheTest extends TestCase
 {
     private const KEY = 'src/A.php';
 
+    private const USES_FUNCTION = <<<'PHP'
+        <?php
+        final class A {
+            public function g(): int
+            {
+                return b();
+            }
+        }
+        PHP;
+
+    private const B_RETURNS_STRING = [
+        'src/A.php' => [
+            'InvalidReturnStatement: The inferred type \'string\' does not match the declared return type \'int\''
+                . ' for A::g',
+            'InvalidReturnType: The declared return type \'int\' for A::g is incorrect, got \'string\'',
+        ],
+    ];
+
+    private const B_IS_UNDEFINED = [
+        'src/A.php' => [
+            'UndefinedFunction: Function b does not exist, consider enabling the allFunctionsGlobal config option if'
+                . ' scanning legacy codebases',
+            'MixedReturnStatement: Could not infer a return type',
+        ],
+    ];
+
+    private const G_RETURNS_A_STRING = [
+        'src/A.php' => [
+            'InvalidReturnStatement: The inferred type \'\'a\'\' does not match the declared return type \'int\''
+                . ' for A::g',
+            'InvalidReturnType: The declared return type \'int\' for A::g is incorrect, got \'\'a\'\'',
+        ],
+    ];
+
+    private const H_GETS_A_NUMERIC_STRING = [
+        'src/A.php' => [
+            'InvalidArgument: Argument 1 of A::h expects callable[impure]():int, but \'123\' provided',
+        ],
+    ];
+
     /** One directory for the class, a cache directory under it for each test */
     private static string $cache_root;
 
@@ -247,17 +287,23 @@ final class CacheTest extends TestCase
      *     new_storage_caches?: bool,
      * }> $interactions
      * @param bool $is_diff the diff mode, which the command line does not use, unless the interaction says otherwise
+     * @param bool $all_global the functions and constants of every file are known in every other file
      */
     #[DataProvider('provideCacheInteractions')]
+    #[DataProvider('provideFunctionCacheInteractions')]
+    #[DataProvider('provideMoreFunctionCacheInteractions')]
+    #[DataProvider('provideGlobalConstantCacheInteractions')]
     public function testCacheInteractions(
         array $interactions,
         bool $is_diff = true,
+        bool $all_global = false,
     ): void {
+        $all_global_attribute = $all_global ? 'true' : 'false';
         $config = Config::loadFromXML(
             __DIR__ . DIRECTORY_SEPARATOR . 'test_base_dir',
-            <<<'XML'
+            <<<XML
                 <?xml version="1.0"?>
-                <psalm>
+                <psalm allFunctionsGlobal="$all_global_attribute" allConstantsGlobal="$all_global_attribute">
                     <projectFiles>
                         <directory name="src" />
                     </projectFiles>
@@ -313,6 +359,9 @@ final class CacheTest extends TestCase
 
             $start_time = microtime(true);
             $project_analyzer = new ProjectAnalyzer($config, $providers);
+            // what the command line does
+            $project_analyzer->getCodebase()->all_functions_global = $config->all_functions_global;
+            $project_analyzer->getCodebase()->all_constants_global = $config->all_constants_global;
             $project_analyzer->check($config->base_dir, $interaction['is_diff'] ?? $is_diff);
             $project_analyzer->finish($start_time, PSALM_VERSION);
 
@@ -2217,5 +2266,940 @@ final class CacheTest extends TestCase
         ];
 
         yield 'renamedFileIsCountedOnceInTheTypeCoverage' => [$renamed_file_interactions, false];
+    }
+
+    /**
+     * Changes of functions
+     *
+     * @return iterable<string, array{
+     *     0: list<array{
+     *         files: array<string, string|null>,
+     *         issues?: array<string, list<string>>,
+     *         analyzed_files?: list<string>,
+     *         new_parser_cache?: bool,
+     *     }>,
+     *     1?: bool,
+     *     2?: bool,
+     * }>
+     * @psalm-pure
+     */
+    public static function provideFunctionCacheInteractions(): iterable
+    {
+        yield 'methodCallingAFunctionWhoseReturnTypeChangesIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => self::USES_FUNCTION,
+                        'src/b.php' => "<?php\nfunction b(): int { return 1; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/b.php' => "<?php\nfunction b(): string { return 'a'; }\n"],
+                    'issues' => self::B_RETURNS_STRING,
+                    'analyzed_files' => ['src/A.php', 'src/b.php'],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'methodCallingAFunctionWhoseParameterTypeChangesIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => str_replace('b()', 'b(1)', self::USES_FUNCTION),
+                        'src/b.php' => "<?php\nfunction b(int \$i): int { return \$i; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/b.php' => "<?php\nfunction b(string \$s): int { return (int) \$s; }\n"],
+                    'issues' => [
+                        'src/A.php' => [
+                            'InvalidScalarArgument: Argument 1 of b expects string, but 1 provided',
+                        ],
+                    ],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'methodCallingAFunctionDeprecatedInItsDocblockIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => self::USES_FUNCTION,
+                        'src/b.php' => "<?php\nfunction b(): int { return 1; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/b.php' => "<?php\n/** @deprecated */\nfunction b(): int { return 1; }\n"],
+                    'issues' => ['src/A.php' => ['DeprecatedFunction: The function b has been marked as deprecated']],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'pureMethodCallingAFunctionThatIsNoLongerPureIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => str_replace(
+                            'public function g',
+                            '/** @psalm-pure */ public static function g',
+                            self::USES_FUNCTION,
+                        ),
+                        'src/b.php' => "<?php\n/** @psalm-pure */\nfunction b(): int { return 1; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/b.php' => "<?php\n/** @psalm-impure */\nfunction b(): int { return 1; }\n"],
+                    'issues' => [
+                        'src/A.php' => ['ImpureFunctionCall: The context is pure but function call on b requires impure'],
+                    ],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'methodCallingAFunctionWhoseParameterBecomesByReferenceIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => str_replace('b()', 'b(1)', self::USES_FUNCTION),
+                        'src/b.php' => "<?php\nfunction b(int \$i): int { return \$i; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/b.php' => "<?php\nfunction b(int &\$i): int { return \$i; }\n"],
+                    'issues' => [
+                        'src/A.php' => ['InvalidPassByReference: Parameter 1 of b expects a variable'],
+                    ],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'methodCallingAMissingFunctionIsAnalysedWhenAnAddedFileDeclaresIt' => [
+            [
+                [
+                    'files' => ['src/A.php' => self::USES_FUNCTION],
+                    'issues' => self::B_IS_UNDEFINED,
+                ],
+                [
+                    'files' => ['src/b.php' => "<?php\nfunction b(): string { return 'a'; }\n"],
+                    'issues' => self::B_RETURNS_STRING,
+                    'analyzed_files' => ['src/A.php', 'src/b.php'],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'methodCallingAMissingFunctionIsAnalysedWhenAChangedFileDeclaresIt' => [
+            [
+                [
+                    'files' => ['src/A.php' => self::USES_FUNCTION, 'src/c.php' => "<?php\nfunction c(): void {}\n"],
+                    'issues' => self::B_IS_UNDEFINED,
+                ],
+                [
+                    'files' => ['src/c.php' => "<?php\nfunction c(): void {}\nfunction b(): string { return 'a'; }\n"],
+                    'issues' => self::B_RETURNS_STRING,
+                    'analyzed_files' => ['src/A.php', 'src/c.php'],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'methodCallingAFunctionIsAnalysedWhenAChangedFileNoLongerDeclaresIt' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => self::USES_FUNCTION,
+                        'src/c.php' => "<?php\nfunction c(): void {}\nfunction b(): int { return 1; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/c.php' => "<?php\nfunction c(): void {}\n"],
+                    'issues' => self::B_IS_UNDEFINED,
+                    'analyzed_files' => ['src/A.php', 'src/c.php'],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        // only the body of the method changes
+        yield 'methodCallingAFunctionIsAnalysedWhenTheMethodDeclaringItNoLongerDoes' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => self::USES_FUNCTION,
+                        'src/C.php' => <<<'PHP'
+                            <?php
+                            final class C {
+                                public function init(): void
+                                {
+                                    function b(): int { return 1; }
+                                }
+                            }
+                            PHP,
+                    ],
+                ],
+                [
+                    'files' => [
+                        'src/C.php' => <<<'PHP'
+                            <?php
+                            final class C {
+                                public function init(): void
+                                {
+                                }
+                            }
+                            PHP,
+                    ],
+                    'issues' => self::B_IS_UNDEFINED,
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'methodCallingAFunctionIsAnalysedWhenTheFunctionMovesToAnAddedFile' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => self::USES_FUNCTION,
+                        'src/c.php' => "<?php\nfunction c(): void {}\nfunction b(): int { return 1; }\n",
+                    ],
+                ],
+                [
+                    'files' => [
+                        'src/c.php' => "<?php\nfunction c(): void {}\n",
+                        'src/b.php' => "<?php\nfunction b(): string { return 'a'; }\n",
+                    ],
+                    'issues' => self::B_RETURNS_STRING,
+                    'analyzed_files' => ['src/A.php', 'src/b.php', 'src/c.php'],
+                ],
+                [
+                    'files' => [],
+                    'issues' => self::B_RETURNS_STRING,
+                    'analyzed_files' => [],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'methodCallingAFunctionOfADeletedFileIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => self::USES_FUNCTION,
+                        'src/b.php' => "<?php\nfunction b(): int { return 1; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/b.php' => null],
+                    'issues' => self::B_IS_UNDEFINED,
+                    'analyzed_files' => ['src/A.php'],
+                ],
+            ],
+            true,
+            true,
+        ];
+    }
+
+    /**
+     * Changes of functions that namespaces, callables and other kinds of files see
+     *
+     * @return iterable<string, array{
+     *     0: list<array{
+     *         files: array<string, string|null>,
+     *         issues?: array<string, list<string>>,
+     *         analyzed_files?: list<string>,
+     *         new_parser_cache?: bool,
+     *     }>,
+     *     1?: bool,
+     *     2?: bool,
+     * }>
+     * @psalm-pure
+     */
+    public static function provideMoreFunctionCacheInteractions(): iterable
+    {
+        $uses_namespaced_function = <<<'PHP'
+            <?php
+            namespace N;
+            final class A {
+                public function g(): int
+                {
+                    return b();
+                }
+            }
+            PHP;
+        $namespaced_b_returns_string = [
+            'src/A.php' => [
+                'InvalidReturnStatement: The inferred type \'string\' does not match the declared return type \'int\''
+                    . ' for N\A::g',
+                'InvalidReturnType: The declared return type \'int\' for N\A::g is incorrect, got \'string\'',
+            ],
+        ];
+
+        yield 'methodCallingANamespacedFunctionWhoseReturnTypeChangesIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => $uses_namespaced_function,
+                        'src/b.php' => "<?php\nnamespace N;\nfunction b(): int { return 1; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/b.php' => "<?php\nnamespace N;\nfunction b(): string { return 'a'; }\n"],
+                    'issues' => $namespaced_b_returns_string,
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        // an unqualified name calls the global function while the namespace has none
+        yield 'methodCallingAGlobalFunctionFromANamespaceIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => $uses_namespaced_function,
+                        'src/b.php' => "<?php\nfunction b(): int { return 1; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/b.php' => "<?php\nfunction b(): string { return 'a'; }\n"],
+                    'issues' => $namespaced_b_returns_string,
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        // an unqualified name calls the function of the namespace, once there is one, instead of the global one
+        yield 'methodCallingAGlobalFunctionIsAnalysedWhenAnAddedFileDeclaresTheFunctionOfItsNamespace' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => $uses_namespaced_function,
+                        'src/b.php' => "<?php\nfunction b(): int { return 1; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/Nb.php' => "<?php\nnamespace N;\nfunction b(): string { return 'a'; }\n"],
+                    'issues' => $namespaced_b_returns_string,
+                    'analyzed_files' => ['src/A.php', 'src/Nb.php'],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'methodCallingAFunctionThroughAFirstClassCallableIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => str_replace(
+                            'return b();',
+                            "\$f = b(...);\n        return \$f();",
+                            self::USES_FUNCTION,
+                        ),
+                        'src/b.php' => "<?php\nfunction b(): int { return 1; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/b.php' => "<?php\nfunction b(): string { return 'a'; }\n"],
+                    'issues' => self::B_RETURNS_STRING,
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'methodCallingAFunctionThroughACallableStringIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            final class A {
+                                /** @return list<int> */
+                                public function g(): array
+                                {
+                                    return array_map('b', [1]);
+                                }
+                            }
+                            PHP,
+                        'src/b.php' => "<?php\nfunction b(int \$i): int { return \$i; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/b.php' => "<?php\nfunction b(int \$i): string { return (string) \$i; }\n"],
+                    'issues' => [
+                        'src/A.php' => [
+                            'InvalidReturnStatement: The inferred type \'list{string}\' does not match the declared'
+                                . " return type 'list<int>' for A::g\n  offset 0 expects int, string provided",
+                            'InvalidReturnType: The declared return type \'list<int>\' for A::g is incorrect, got'
+                                . " 'list{string}'\n  offset 0 expects int, string provided",
+                        ],
+                    ],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'methodPassingAFunctionAsACallableStringIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            final class A {
+                                /** @param callable(): int $c */
+                                public static function h(callable $c): int
+                                {
+                                    return $c();
+                                }
+
+                                public function g(): int
+                                {
+                                    return self::h('b');
+                                }
+                            }
+                            PHP,
+                        'src/b.php' => "<?php\nfunction b(): int { return 1; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/b.php' => "<?php\nfunction b(): string { return 'a'; }\n"],
+                    'issues' => [
+                        'src/A.php' => [
+                            'InvalidArgument: Argument 1 of A::h expects callable[impure]():int, but'
+                                . ' callable[impure]():string provided',
+                        ],
+                    ],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        // a string that cannot name a function is no function the code references
+        yield 'methodPassingANumericStringAsACallableIsAnalysedWhenAClassUsesATraitInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            trait T {}
+
+                            final class A {
+                                /** @param callable(): int $c */
+                                public static function h(callable $c): int
+                                {
+                                    return $c();
+                                }
+
+                                public function g(): int
+                                {
+                                    return self::h('123');
+                                }
+                            }
+                            PHP,
+                    ],
+                    'issues' => self::H_GETS_A_NUMERIC_STRING,
+                ],
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            trait T {}
+
+                            final class A {
+                                use T;
+
+                                /** @param callable(): int $c */
+                                public static function h(callable $c): int
+                                {
+                                    return $c();
+                                }
+
+                                public function g(): int
+                                {
+                                    return self::h('123');
+                                }
+                            }
+                            PHP,
+                    ],
+                    'issues' => self::H_GETS_A_NUMERIC_STRING,
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        // the functions of the file match each other, so the class is no longer the longest common subsequence
+        yield 'classChangedWhileTheFunctionsAboveItMoveIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            final class A {
+                                public function g(): int
+                                {
+                                    return 1;
+                                }
+                            }
+                            function x(): int { return 1; }
+                            function y(): int { return 2; }
+                            PHP,
+                    ],
+                ],
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            function x(): int { return 1; }
+                            function y(): int { return 2; }
+                            final class A {
+                                public function g(): int
+                                {
+                                    return 'a';
+                                }
+                            }
+                            PHP,
+                    ],
+                    'issues' => self::G_RETURNS_A_STRING,
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'methodSortingWithAFunctionIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            final class A {
+                                /** @param list<int> $a */
+                                public function g(array $a): void
+                                {
+                                    usort($a, 'b');
+                                }
+                            }
+                            PHP,
+                        'src/b.php' => "<?php\nfunction b(int \$x, int \$y): int { return \$x <=> \$y; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/b.php' => "<?php\nfunction b(string \$x, string \$y): int { return \$x <=> \$y; }\n"],
+                    'issues' => [
+                        'src/A.php' => [
+                            'InvalidScalarArgument: Type int should be a subtype of string',
+                        ],
+                    ],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'methodMakingAClosureOfAFunctionIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => str_replace(
+                            'return b();',
+                            "return (Closure::fromCallable('b'))();",
+                            self::USES_FUNCTION,
+                        ),
+                        'src/b.php' => "<?php\nfunction b(): int { return 1; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/b.php' => "<?php\nfunction b(): string { return 'a'; }\n"],
+                    'issues' => self::B_RETURNS_STRING,
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'methodCallingAFunctionDeclaredUnlessItExistsIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => self::USES_FUNCTION,
+                        'src/b.php' => "<?php\nif (!function_exists('b')) {\n    function b(): int { return 1; }\n}\n",
+                    ],
+                ],
+                [
+                    'files' => [
+                        'src/b.php' => "<?php\nif (!function_exists('b')) {\n    function b(): string { return 'a'; }\n}\n",
+                    ],
+                    'issues' => self::B_RETURNS_STRING,
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        // the function is known through the require only
+        yield 'methodCallingAFunctionOfARequiredFileIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => str_replace(
+                            "<?php\n",
+                            "<?php\nrequire_once __DIR__ . '/b.php';\n",
+                            self::USES_FUNCTION,
+                        ),
+                        'src/b.php' => "<?php\nfunction b(): int { return 1; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/b.php' => "<?php\nfunction b(): string { return 'a'; }\n"],
+                    'issues' => self::B_RETURNS_STRING,
+                ],
+            ],
+        ];
+
+        yield 'methodCallingAFunctionOfAChangedExtraFileIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => self::USES_FUNCTION,
+                        'ext/b.php' => "<?php\nfunction b(): int { return 1; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['ext/b.php' => "<?php\nfunction b(): string { return 'a'; }\n"],
+                    'issues' => self::B_RETURNS_STRING,
+                    'analyzed_files' => ['src/A.php'],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        // the parser cache keeps no statements of a file in a vendor directory, which tell what changed in the file
+        yield 'methodCallingAFunctionOfAChangedExtraFileInAVendorDirectoryIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => self::USES_FUNCTION,
+                        'ext/vendor/b.php' => "<?php\nfunction b(): int { return 1; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['ext/vendor/b.php' => "<?php\nfunction b(): string { return 'a'; }\n"],
+                    'issues' => self::B_RETURNS_STRING,
+                    'analyzed_files' => ['src/A.php'],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'methodCallingAFunctionOfAFileChangedWithoutTheParserCacheOfThePreviousRunIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => self::USES_FUNCTION,
+                        'src/c.php' => "<?php\nfunction c(): void {}\nfunction b(): int { return 1; }\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/c.php' => "<?php\nfunction c(): void {}\n"],
+                    'issues' => self::B_IS_UNDEFINED,
+                    'new_parser_cache' => true,
+                ],
+            ],
+            true,
+            true,
+        ];
+    }
+
+    /**
+     * Changes of global constants
+     *
+     * @return iterable<string, array{
+     *     0: list<array{
+     *         files: array<string, string|null>,
+     *         issues?: array<string, list<string>>,
+     *         analyzed_files?: list<string>,
+     *     }>,
+     *     1?: bool,
+     *     2?: bool,
+     * }>
+     * @psalm-pure
+     */
+    public static function provideGlobalConstantCacheInteractions(): iterable
+    {
+        $uses_constant = <<<'PHP'
+            <?php
+            final class A {
+                public function g(): int
+                {
+                    return X;
+                }
+            }
+            PHP;
+        $x_is_a_string = [
+            'src/A.php' => [
+                'InvalidReturnStatement: The inferred type \'\'a\'\' does not match the declared return type \'int\''
+                    . ' for A::g',
+                'InvalidReturnType: The declared return type \'int\' for A::g is incorrect, got \'\'a\'\'',
+            ],
+        ];
+        $x_is_undefined = [
+            'src/A.php' => [
+                'UndefinedConstant: Const X is not defined, consider enabling the allConstantsGlobal config option if'
+                    . ' scanning legacy codebases',
+                'MixedReturnStatement: Could not infer a return type',
+            ],
+        ];
+
+        yield 'methodUsingAConstantWhoseValueChangesIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => ['src/A.php' => $uses_constant, 'src/x.php' => "<?php\nconst X = 1;\n"],
+                ],
+                [
+                    'files' => ['src/x.php' => "<?php\nconst X = 'a';\n"],
+                    'issues' => $x_is_a_string,
+                    'analyzed_files' => ['src/A.php', 'src/x.php'],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'methodUsingADefinedConstantWhoseValueChangesIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => ['src/A.php' => $uses_constant, 'src/x.php' => "<?php\ndefine('X', 1);\n"],
+                ],
+                [
+                    'files' => ['src/x.php' => "<?php\ndefine('X', 'a');\n"],
+                    'issues' => $x_is_a_string,
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        // the name of a constant that no code can write is still a name
+        yield 'changedFileDefiningAConstantWithANumericNameIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => ['src/A.php' => $uses_constant, 'src/x.php' => "<?php\ndefine('X', 1);\ndefine('123', 1);\n"],
+                ],
+                [
+                    'files' => ['src/x.php' => "<?php\ndefine('X', 'a');\ndefine('123', 2);\n"],
+                    'issues' => $x_is_a_string,
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        // the constants of the file match each other, so the class is no longer the longest common subsequence
+        yield 'classChangedWhileTheConstantsAboveItMoveIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            final class A {
+                                public function g(): int
+                                {
+                                    return 1;
+                                }
+                            }
+                            const X = 1;
+                            const Y = 2;
+                            PHP,
+                    ],
+                ],
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            const X = 1;
+                            const Y = 2;
+                            final class A {
+                                public function g(): int
+                                {
+                                    return 'a';
+                                }
+                            }
+                            PHP,
+                    ],
+                    'issues' => self::G_RETURNS_A_STRING,
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        // the statement differ cannot tell which constant the define() declares
+        yield 'methodUsingAConstantDefinedWithAComputedNameIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => ['src/A.php' => $uses_constant, 'src/x.php' => "<?php\ndefine('X' . '', 1);\n"],
+                ],
+                [
+                    'files' => ['src/x.php' => "<?php\ndefine('X' . '', 'a');\n"],
+                    'issues' => $x_is_a_string,
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        // the constant is defined once the function is called
+        yield 'methodCallingAFunctionWhoseBodyDefinesAChangedConstantIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => str_replace('return X;', "b();\n        return X;", $uses_constant),
+                        'src/b.php' => "<?php\nfunction b(): void {\n    define('X', 1);\n}\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/b.php' => "<?php\nfunction b(): void {\n    define('X', 'a');\n}\n"],
+                    'issues' => $x_is_a_string,
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'methodUsingAMissingConstantIsAnalysedWhenAnAddedFileDeclaresIt' => [
+            [
+                [
+                    'files' => ['src/A.php' => $uses_constant],
+                    'issues' => $x_is_undefined,
+                ],
+                [
+                    'files' => ['src/x.php' => "<?php\nconst X = 'a';\n"],
+                    'issues' => $x_is_a_string,
+                    'analyzed_files' => ['src/A.php', 'src/x.php'],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        yield 'methodUsingAConstantIsAnalysedWhenAChangedFileNoLongerDeclaresIt' => [
+            [
+                [
+                    'files' => ['src/A.php' => $uses_constant, 'src/x.php' => "<?php\nconst Y = 2;\nconst X = 1;\n"],
+                ],
+                [
+                    'files' => ['src/x.php' => "<?php\nconst Y = 2;\n"],
+                    'issues' => $x_is_undefined,
+                    'analyzed_files' => ['src/A.php', 'src/x.php'],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        // the constants of a namespace are known in every file
+        yield 'methodUsingANamespacedConstantWhoseValueChangesIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => str_replace('return X;', 'return \N\X;', $uses_constant),
+                        'src/x.php' => "<?php\nnamespace N;\nconst X = 1;\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/x.php' => "<?php\nnamespace N;\nconst X = 'a';\n"],
+                    'issues' => $x_is_a_string,
+                ],
+            ],
+        ];
+
+        // an unqualified name reads the global constant while the namespace has none
+        yield 'methodUsingAGlobalConstantFromANamespaceIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => "<?php\nnamespace N;\n" . substr($uses_constant, 6),
+                        'src/x.php' => "<?php\nconst X = 1;\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/x.php' => "<?php\nconst X = 'a';\n"],
+                    'issues' => [
+                        'src/A.php' => [
+                            'InvalidReturnStatement: The inferred type \'\'a\'\' does not match the declared return type'
+                                . ' \'int\' for N\A::g',
+                            'InvalidReturnType: The declared return type \'int\' for N\A::g is incorrect, got \'\'a\'\'',
+                        ],
+                    ],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        // an unqualified name reads the constant of the namespace, once there is one, instead of the global one
+        yield 'methodUsingAGlobalConstantIsAnalysedWhenAnAddedFileDeclaresTheConstantOfItsNamespace' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => "<?php\nnamespace N;\n" . substr($uses_constant, 6),
+                        'src/x.php' => "<?php\nconst X = 1;\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/Nx.php' => "<?php\nnamespace N;\nconst X = 'a';\n"],
+                    'issues' => [
+                        'src/A.php' => [
+                            'InvalidReturnStatement: The inferred type \'\'a\'\' does not match the declared return type'
+                                . ' \'int\' for N\A::g',
+                            'InvalidReturnType: The declared return type \'int\' for N\A::g is incorrect, got \'\'a\'\'',
+                        ],
+                    ],
+                    'analyzed_files' => ['src/A.php', 'src/Nx.php'],
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        // the class constant has the value of the global one
+        yield 'methodUsingAClassConstantOfAGlobalConstantWhoseValueChangesIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => str_replace('return X;', 'return C::X;', $uses_constant),
+                        'src/C.php' => "<?php\nfinal class C {\n    const X = X;\n}\n",
+                        'src/x.php' => "<?php\nconst X = 1;\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/x.php' => "<?php\nconst X = 'a';\n"],
+                    'issues' => $x_is_a_string,
+                ],
+            ],
+            true,
+            true,
+        ];
     }
 }

@@ -576,6 +576,9 @@ final class ProjectAnalyzer
                 $previous_classlikes = $this->file_reference_provider->getClassLikesOfFiles(
                     array_diff($diff_files, $deleted_files),
                 );
+                $previous_functions_and_constants = $this->file_reference_provider->getFunctionsAndConstantsOfFiles(
+                    array_diff($diff_files, $deleted_files),
+                );
 
                 $file_list = $this->getReferencedFilesFromDiff($diff_files);
 
@@ -600,13 +603,17 @@ final class ProjectAnalyzer
                     $this->codebase->scanFiles($this->scanThreads, 'scan.project');
 
                     $redeclared_referencing_nodes = $this->file_reference_provider
-                        ->getNodesReferencingRedeclaredClassLikes($this->codebase, $previous_classlikes);
+                        ->getNodesReferencingRedeclaredClassLikes($this->codebase, $previous_classlikes)
+                        + $this->file_reference_provider->getNodesReferencingRedeclaredFunctionsAndConstants(
+                            $this->codebase,
+                            $previous_functions_and_constants,
+                        );
 
                     if ($redeclared_referencing_nodes) {
                         $this->codebase->analyzer->invalidateNodes($redeclared_referencing_nodes);
 
-                        // the code referencing a class-like missing in the previous run is in no file that references
-                        // a changed file
+                        // the code referencing a class-like, a function or a constant missing in the previous run is in
+                        // no file that references a changed file
                         $more_files = array_diff(
                             $this->file_reference_provider->getFilesOfNodes(
                                 $this->codebase,

@@ -130,6 +130,14 @@ final class ConstFetchAnalyzer
                     $is_fully_qualified,
                 );
 
+                // a diff run analyses the code again once a changed file declares, changes or no longer declares the
+                // constant, or the constant of the namespace an unqualified name reads instead of the global one
+                $codebase->addReferenceToGlobalConstant($fq_const_name, $context, $statements_analyzer->getFilePath());
+
+                if ($is_unqualified && $fq_const_name !== $const_name) {
+                    $codebase->addReferenceToGlobalConstant($const_name, $context, $statements_analyzer->getFilePath());
+                }
+
                 if ($codebase->store_node_types) {
                     $codebase->analyzer->addNodeReference(
                         $statements_analyzer->getFilePath(),

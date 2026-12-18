@@ -9,16 +9,20 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
+use Psalm\Internal\Diff\FileStatementsDiffer;
+use Psalm\Storage\FileStorage;
 use UnexpectedValueException;
 
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
+use function array_intersect_key;
 use function array_key_first;
 use function array_keys;
 use function array_merge;
 use function array_unique;
 use function array_values;
+use function str_contains;
 use function strtolower;
 
 use const ARRAY_FILTER_USE_KEY;
@@ -47,10 +51,16 @@ final class FileReferenceProvider
     private static ?array $deleted_files = null;
 
     /**
-     * A lookup table used for getting all the files referenced by a file, and the hash of the contents it was scanned
-     * with
+     * A lookup table used for getting all the files referenced by a file, the hash of the contents it was scanned with,
+     * and the functions and global constants it declared
      *
-     * @var array<string, array{a:array<int, string>, i:array<int, string>, h?:string}>
+     * @var array<string, array{
+     *     a:array<int, string>,
+     *     i:array<int, string>,
+     *     h?:string,
+     *     f?:list<lowercase-string>,
+     *     c?:list<string>
+     * }>
      */
     private static array $file_references = [];
 
@@ -196,6 +206,127 @@ final class FileReferenceProvider
             }
         }
 
+        return $this->addNodesReferencingChangedClassLikes($nodes, $changed_classlikes);
+    }
+
+    /**
+     * The functions and global constants each of the files declared when the run that wrote the references scanned it
+     *
+     * @param array<string> $files
+     * @return array<string, array{functions: array<lowercase-string, true>, constants: array<string, true>}>
+     * @psalm-capabilities read-globals
+     */
+    public function getFunctionsAndConstantsOfFiles(array $files): array
+    {
+        $declarations = [];
+
+        foreach ($files as $file) {
+            $declarations[$file] = [
+                'functions' => array_fill_keys(self::$file_references[$file]['f'] ?? [], true),
+                'constants' => array_fill_keys(self::$file_references[$file]['c'] ?? [], true),
+            ];
+        }
+
+        return $declarations;
+    }
+
+    /**
+     * The code that references a function or a global constant a file declares now but did not before, declared before
+     * but does not now, or whose declaration changed: its analysis is out of date. A function or a constant is
+     * referenced by its name, whether it is declared or not.
+     *
+     * @param array<string, array{functions: array<lowercase-string, true>, constants: array<string, true>}> $previous
+     *     the functions and constants each changed file declared before, see getFunctionsAndConstantsOfFiles()
+     * @return array<string, true> node ids of the code use graph
+     * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|write-refs|io|time
+     */
+    public function getNodesReferencingRedeclaredFunctionsAndConstants(Codebase $codebase, array $previous): array
+    {
+        $changed_members = $codebase->statements_provider->getChangedMembers();
+        $diff_map = $codebase->statements_provider->getDiffMap();
+
+        $nodes = [];
+
+        foreach ($previous as $file => ['functions' => $previous_functions, 'constants' => $previous_constants]) {
+            // a file the run does not scan, like a file of another directory than the project's, is not known now
+            if (!$codebase->file_storage_provider->has($file)) {
+                continue;
+            }
+
+            $file_storage = $codebase->file_storage_provider->get($file);
+            $functions = array_fill_keys(self::getFunctionIds($file_storage), true);
+            $constants = array_fill_keys(array_keys($file_storage->constants), true);
+
+            if (isset($diff_map[$file])) {
+                // the statement differ tells which declarations kept in the file changed
+                $file_changed_members = $changed_members[$file] ?? [];
+
+                $changed_functions = array_diff_key($functions, $previous_functions)
+                    + array_diff_key($previous_functions, $functions)
+                    + array_intersect_key($functions, $file_changed_members);
+
+                if (isset($file_changed_members[FileStatementsDiffer::ANY_CHANGED_CONSTANT])) {
+                    $changed_constants = $constants + $previous_constants;
+                } else {
+                    $changed_constants = array_diff_key($constants, $previous_constants)
+                        + array_diff_key($previous_constants, $constants);
+
+                    foreach ($constants as $const_name => $_) {
+                        if (isset($file_changed_members[FileStatementsDiffer::CHANGED_CONSTANT_PREFIX . $const_name])) {
+                            $changed_constants[$const_name] = true;
+                        }
+                    }
+                }
+            } else {
+                $changed_functions = $functions + $previous_functions;
+                $changed_constants = $constants + $previous_constants;
+            }
+
+            foreach ($changed_functions as $function_id => $_) {
+                $nodes += $this->code_use_graph->getReferencingNodes(CodeUseGraph::functionLikeNode($function_id));
+                $nodes += $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::functionLikeReturnNode($function_id),
+                );
+            }
+
+            foreach ($changed_constants as $const_name => $_) {
+                $nodes += $this->code_use_graph->getReferencingNodes(CodeUseGraph::globalConstantNode($const_name));
+            }
+        }
+
+        return $this->addNodesReferencingChangedClassLikes($nodes, []);
+    }
+
+    /**
+     * The ids of the named functions a file declares: its storage has those of its closures too
+     *
+     * @return list<lowercase-string>
+     * @psalm-mutation-free
+     */
+    private static function getFunctionIds(FileStorage $file_storage): array
+    {
+        $function_ids = [];
+
+        foreach ($file_storage->functions as $function_id => $_) {
+            if (!str_contains($function_id, ':')) {
+                $function_ids[] = strtolower($function_id);
+            }
+        }
+
+        return $function_ids;
+    }
+
+    /**
+     * Adds the code that references a changed class-like to the nodes: the code at the level of a class-like among
+     * them, like the default of a property, changes its class-like too
+     *
+     * @param array<string, true> $nodes
+     * @param array<lowercase-string, true> $changed_classlikes
+     * @return array<string, true>
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function addNodesReferencingChangedClassLikes(array $nodes, array $changed_classlikes): array
+    {
         foreach ($nodes as $node_id => $_) {
             $owner_class = CodeUseGraph::getClassLevelNodeClass($node_id);
 
@@ -293,25 +424,42 @@ final class FileReferenceProvider
 
     /**
      * @return array<int, string>
-     * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|write-refs|io|time
      */
     private function calculateFilesReferencingFile(Codebase $codebase, string $file): array
     {
-        $file_classes = ClassLikeAnalyzer::getClassesForFile($codebase, $file);
+        $referencing_nodes = [];
 
-        if (!$file_classes) {
-            return [];
+        foreach (ClassLikeAnalyzer::getClassesForFile($codebase, $file) as $fq_class_name_lc => $_) {
+            $referencing_nodes += $this->code_use_graph->getNodesReferencingClass(strtolower($fq_class_name_lc));
+        }
+
+        if ($codebase->file_storage_provider->has($file)) {
+            $file_storage = $codebase->file_storage_provider->get($file);
+
+            foreach (self::getFunctionIds($file_storage) as $function_id) {
+                $referencing_nodes += $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::functionLikeNode($function_id),
+                );
+                $referencing_nodes += $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::functionLikeReturnNode($function_id),
+                );
+            }
+
+            foreach ($file_storage->constants as $const_name => $_) {
+                $referencing_nodes += $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::globalConstantNode($const_name),
+                );
+            }
         }
 
         $referenced_files = [];
 
-        foreach ($file_classes as $fq_class_name_lc => $_) {
-            foreach ($this->code_use_graph->getNodesReferencingClass(strtolower($fq_class_name_lc)) as $node_id => $_) {
-                $node_file = $this->getNodeFile($codebase, $node_id);
+        foreach ($referencing_nodes as $node_id => $_) {
+            $node_file = $this->getNodeFile($codebase, $node_id);
 
-                if ($node_file !== null && $node_file !== $file) {
-                    $referenced_files[$node_file] = true;
-                }
+            if ($node_file !== null && $node_file !== $file) {
+                $referenced_files[$node_file] = true;
             }
         }
 
@@ -547,6 +695,21 @@ final class FileReferenceProvider
 
                 if ($hash !== null) {
                     self::$file_references[$file]['h'] = $hash;
+                }
+
+                // a diff run compares them with those of the file it scans
+                if ($codebase->file_storage_provider->has($file)) {
+                    $file_storage = $codebase->file_storage_provider->get($file);
+
+                    $function_ids = self::getFunctionIds($file_storage);
+
+                    if ($function_ids) {
+                        self::$file_references[$file]['f'] = $function_ids;
+                    }
+
+                    if ($file_storage->constants) {
+                        self::$file_references[$file]['c'] = array_keys($file_storage->constants);
+                    }
                 }
             }
         }

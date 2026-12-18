@@ -107,6 +107,7 @@ use function count;
 use function defined;
 use function error_log;
 use function explode;
+use function get_defined_constants;
 use function implode;
 use function in_array;
 use function intdiv;
@@ -188,6 +189,13 @@ final class Codebase
      * @var array<string, true>
      */
     private static array $deprecated_stubbed_constants = [];
+
+    /**
+     * The constants of PHP and its extensions in this process, by name
+     *
+     * @var array<string, mixed>|null
+     */
+    private static ?array $native_constants = null;
 
     /**
      * Whether to register autoloaded information
@@ -577,6 +585,27 @@ final class Codebase
     }
 
     /**
+     * Records a reference to a function by its name, whether a file declares it or not, so that the referencing code is
+     * re-analysed when a changed file declares it, changes it or no longer declares it. No file declares a native
+     * function.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
+     */
+    public function addReferenceToFunction(string $function_id, Context $context, string $file_path): void
+    {
+        // a callable string is any string: only a name a call can spell is a function the code references
+        if ($this->code_use_graph->record_edges
+            && !InternalCallMapHandler::inCallMap($function_id)
+            && preg_match(
+                '/^\\\\?[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*(?:\\\\[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)*$/D',
+                $function_id,
+            ) === 1
+        ) {
+            $this->addReferenceToFunctionLike(strtolower(ltrim($function_id, '\\')), null, $context, false, $file_path);
+        }
+    }
+
+    /**
      * Records a reference to a method that does not exist (yet), so that the
      * referencing code is re-analysed if the method gets added.
      *
@@ -663,6 +692,40 @@ final class Codebase
             CodeUseGraph::EDGE_USE,
             $file_path,
         );
+    }
+
+    /**
+     * Records a reference to a global constant by its name, whether a file declares it or not, so that the referencing
+     * code is re-analysed when a changed file declares it, changes it or no longer declares it. No file declares a
+     * native constant.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
+     */
+    public function addReferenceToGlobalConstant(string $const_name, Context $context, string $file_path): void
+    {
+        if (!$this->code_use_graph->record_edges) {
+            return;
+        }
+
+        if (self::$native_constants === null) {
+            self::$native_constants = [];
+
+            foreach (get_defined_constants(true) as $extension => $constants) {
+                if ($extension !== 'user') {
+                    self::$native_constants += $constants;
+                }
+            }
+        }
+
+        if (!array_key_exists($const_name, self::$native_constants)) {
+            $this->code_use_graph->addReference(
+                CodeUseGraph::globalConstantNode($const_name),
+                $context,
+                null,
+                CodeUseGraph::EDGE_USE,
+                $file_path,
+            );
+        }
     }
 
     /**

@@ -1654,6 +1654,20 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $function_call_info->function_id = $original_function_id;
         }
 
+        // a diff run analyses the call again once a changed file declares, changes or no longer declares the function,
+        // or the function of the namespace an unqualified name calls instead of the global one
+        $codebase->addReferenceToFunction(
+            $function_call_info->function_id,
+            $context,
+            $statements_analyzer->getFilePath(),
+        );
+
+        if ($function_call_info->function_id !== $original_function_id
+            && self::canBeGlobalFunction($statements_analyzer, $function_name)
+        ) {
+            $codebase->addReferenceToFunction($original_function_id, $context, $statements_analyzer->getFilePath());
+        }
+
         $namespaced_function_exists = $codebase_functions->functionExists(
             $statements_analyzer,
             strtolower($function_call_info->function_id),
