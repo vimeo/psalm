@@ -46,6 +46,7 @@ use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
@@ -1441,7 +1442,12 @@ final class ArgumentsAnalyzer
         }
 
         $codebase = $statements_analyzer->getCodebase();
-        $storage = $codebase->classlike_storage_provider->get($template_result->constructed_class);
+        $constructed_class = $template_result->constructed_class;
+        // the params are those of the class declaring the constructor, with the templates of that class
+        $constructed_storage = $codebase->classlike_storage_provider->get($constructed_class);
+        $declaring_class = $constructed_storage->declaring_method_ids['__construct']->fq_class_name
+            ?? $constructed_class;
+        $storage = $codebase->classlike_storage_provider->get($declaring_class);
 
         if ($storage->template_types === null || $storage->template_types === []) {
             return $template_result;
@@ -1458,7 +1464,7 @@ final class ArgumentsAnalyzer
             $param = self::getParamOfArg($function_params, $last_param, $arg, $offset);
             $input_type = $statements_analyzer->node_data->getType($arg->value);
 
-            if (!$param || !$param->type || !$input_type || $arg->unpack || !$param->type->hasTemplate()) {
+            if (!$param || !$param->type || !$input_type || $arg->unpack) {
                 continue;
             }
 
@@ -1472,6 +1478,17 @@ final class ArgumentsAnalyzer
                 $context->self,
                 $context->calling_method_id ?? $context->calling_function_id,
             );
+        }
+
+        if ($declaring_class !== $constructed_class) {
+            // a template the constructed class fixes (`@extends Events<int>`) is that type, whatever the arguments are
+            $extended_params = $constructed_storage->template_extended_params[$declaring_class] ?? [];
+
+            foreach ($extended_params as $template_name => $extended_type) {
+                if (!$extended_type->hasTemplate()) {
+                    $result->lower_bounds[$template_name][$declaring_class] = [new TemplateBound($extended_type)];
+                }
+            }
         }
 
         return $result;
