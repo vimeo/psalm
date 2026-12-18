@@ -72,6 +72,38 @@ final class PsalmBaselineEndToEndTest extends PsalmEndToEndTestCase
         unlink(self::$tmpDir . '/psalm-baseline.xml');
     }
 
+    public function testBaselineHidesUnsuppressibleIssuesItCanHold(): void
+    {
+        // another test can leave its baseline, which --set-baseline would apply
+        @unlink(self::$tmpDir . '/psalm-baseline.xml');
+
+        $this->runPsalmInit(1);
+
+        // with taint analysis, Psalm doesn't exit with an error code on GitHub
+        $psalmXml = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            str_replace(
+                ['<psalm', '</psalm>'],
+                [
+                    '<psalm runTaintAnalysis="false"',
+                    '<unsuppressibleIssues><issue name="InvalidReturnType" allowBaseline="true" />'
+                        . '</unsuppressibleIssues></psalm>',
+                ],
+                $psalmXml,
+            ),
+        );
+
+        $this->runPsalm(['--set-baseline'], self::$tmpDir, true);
+        $baseline = (string) file_get_contents(self::$tmpDir . '/psalm-baseline.xml');
+        $this->assertStringContainsString('<InvalidReturnType', $baseline);
+
+        $result = $this->runPsalm([], self::$tmpDir);
+        $this->assertDoesNotMatchRegularExpression('/ERROR\S*: InvalidReturnType/', $result['STDOUT']);
+
+        unlink(self::$tmpDir . '/psalm-baseline.xml');
+    }
+
     public function testPsalmSetBaselineWithUseBaselineKeepsConfig(): void
     {
         $this->runPsalmInit(1);
@@ -115,5 +147,35 @@ final class PsalmBaselineEndToEndTest extends PsalmEndToEndTestCase
                 . 'Create it with --set-baseline=' . $missing . PHP_EOL,
             $process->getErrorOutput(),
         );
+    }
+
+    public function testABaselineWithAMergeConflictIsReportedAndCreatedAgain(): void
+    {
+        $this->runPsalmInit(1);
+        $this->runPsalm(['--set-baseline'], self::$tmpDir, true);
+
+        $baseline = (string) file_get_contents(self::$tmpDir . '/psalm-baseline.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm-baseline.xml',
+            str_replace('</files>', "<<<<<<< HEAD\n=======\n>>>>>>> other\n</files>", $baseline),
+        );
+
+        $update = self::newProcess(
+            [PHP_BINARY, $this->psalm, '-c=' . self::$tmpDir . '/psalm.xml', '--update-baseline'],
+            null,
+            self::agentEnvVarsToUnset(),
+        );
+        $update->run();
+
+        $this->assertSame(1, $update->getExitCode());
+        $this->assertMatchesRegularExpression(
+            '/^Could not update the baseline: \S*psalm-baseline\.xml is not valid XML: .+ on line \d+\. '
+                . 'Fix it, or create it again with --set-baseline=/m',
+            $update->getErrorOutput(),
+        );
+        $this->assertStringNotContainsString('Uncaught', $update->getErrorOutput());
+
+        $this->runPsalm(['--set-baseline'], self::$tmpDir);
+        $this->assertSame($baseline, file_get_contents(self::$tmpDir . '/psalm-baseline.xml'));
     }
 }

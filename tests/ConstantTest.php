@@ -14,6 +14,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function defined;
 use function getcwd;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -96,7 +97,7 @@ final class ConstantTest extends TestCase
         $this->addFile(
             $dir . 'file4.php',
             '<?php
-                /** @psalm-check-type-exact $value = non-empty-string */
+                /** @psalm-check-type-exact $value = \'cli\'|\'web\' */
                 $value = Settings::MODE;
             ',
         );
@@ -129,7 +130,7 @@ final class ConstantTest extends TestCase
         $this->addFile(
             $file2,
             '<?php
-                /** @psalm-check-type-exact $value = non-empty-string */
+                /** @psalm-check-type-exact $value = \'x\'|\'y\' */
                 $value = Holder::P;
             ',
         );
@@ -209,6 +210,21 @@ final class ConstantTest extends TestCase
                 );
             }
         }
+    }
+
+    public function testDefineWithAnEmptyNameInATry(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(): void {
+                    try {
+                        define("", 1);
+                    } catch (Exception $e) {}
+                }',
+        );
+
+        $this->withErrorsThrown(fn() => $this->analyzeFile('somefile.php', new Context()));
     }
 
     public function testTheNamespaceConstantsOfAnEarlierAnalysisAreForgotten(): void
@@ -548,6 +564,38 @@ final class ConstantTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'windowsOnlyConstantsAndFunctionsAreKnown' => [
+                'code' => '<?php
+                    $major = PHP_WINDOWS_VERSION_MAJOR;
+                    $minor = PHP_WINDOWS_VERSION_MINOR;
+                    $build = PHP_WINDOWS_VERSION_BUILD;
+                    $platform = PHP_WINDOWS_VERSION_PLATFORM;
+                    $spMajor = PHP_WINDOWS_VERSION_SP_MAJOR;
+                    $spMinor = PHP_WINDOWS_VERSION_SP_MINOR;
+                    $suite = PHP_WINDOWS_VERSION_SUITEMASK;
+                    $product = PHP_WINDOWS_VERSION_PRODUCTTYPE;
+                    $domainController = PHP_WINDOWS_NT_DOMAIN_CONTROLLER;
+                    $server = PHP_WINDOWS_NT_SERVER;
+                    $workstation = PHP_WINDOWS_NT_WORKSTATION;
+                    $ctrlC = PHP_WINDOWS_EVENT_CTRL_C;
+                    $ctrlBreak = PHP_WINDOWS_EVENT_CTRL_BREAK;
+
+                    $set = sapi_windows_set_ctrl_handler(null);
+                    $generated = sapi_windows_generate_ctrl_event(PHP_WINDOWS_EVENT_CTRL_C);
+                    $handler = sapi_windows_set_ctrl_handler(static function (int $event): void {}, false);',
+                'assertions' => [
+                    '$major' => 'int<0, max>',
+                    '$build' => 'int<0, max>',
+                    '$product' => 'int<0, max>',
+                    '$ctrlC===' => '0',
+                    '$server===' => '3',
+                    '$set' => 'bool',
+                    '$generated' => 'bool',
+                    '$handler' => 'bool',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'constantFetchedOnANonVariableExpressionHasTheTypeOfTheConstant' => [
                 'code' => '<?php
                     final class Foo {
@@ -568,6 +616,17 @@ final class ConstantTest extends TestCase
                     '$a===' => '1',
                     '$b===' => '1',
                     '$c===' => '1',
+                ],
+            ],
+            'constantOfAStubKeepsItsLiteralTypeWhenTheStubDeclaresNoVar' => [
+                'code' => '<?php
+                    $exponent = AMQPDecimal::EXPONENT_MAX;
+                    $significand = AMQPDecimal::SIGNIFICAND_MAX;
+                    $timestamp = AMQPTimestamp::MIN;',
+                'assertions' => [
+                    '$exponent===' => '255',
+                    '$significand===' => '4294967295',
+                    '$timestamp===' => 'float(0)',
                 ],
             ],
             'constantFetchedOnAnExpressionOfAnUnionOfClassesIsTheUnionOfTheConstants' => [
@@ -1077,6 +1136,88 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'staticConstantAsTheConditionOfAStaticMethodCalledOnAClassName' => [
+                'code' => '<?php
+                    class Plugin {
+                        const string NAME = "default";
+
+                        /** @return ($name is static::NAME ? int : string) */
+                        public static function get(string $name): int|string {
+                            return $name === static::NAME ? 1 : "";
+                        }
+
+                        /**
+                         * @param list<string> $names
+                         * @return ($names is list<static::NAME> ? int : string)
+                         */
+                        public static function inList(array $names): int|string {
+                            return $names === [static::NAME] ? 1 : "";
+                        }
+                    }
+
+                    final class Seo extends Plugin {
+                        const string NAME = "seo";
+                    }
+
+                    final class Feed extends Plugin {}
+
+                    final class P {
+                        const string NAME = "default";
+
+                        /** @return ($name is static::NAME ? int : string) */
+                        public static function get(string $name): int|string {
+                            return $name === static::NAME ? 1 : "";
+                        }
+                    }
+
+                    function check(): void {
+                        $final = P::get("default");
+                        /** @psalm-check-type-exact $final = int */
+                        $final_other = P::get("other");
+                        /** @psalm-check-type-exact $final_other = string */
+                        $named = Plugin::get("default");
+                        /** @psalm-check-type-exact $named = int */
+                        $named_other = Plugin::get("other");
+                        /** @psalm-check-type-exact $named_other = string */
+                        $redefined = Seo::get("seo");
+                        /** @psalm-check-type-exact $redefined = int */
+                        $redefined_other = Seo::get("default");
+                        /** @psalm-check-type-exact $redefined_other = string */
+                        $inherited = Feed::get("default");
+                        /** @psalm-check-type-exact $inherited = int */
+                        $nested = Seo::inList(["seo"]);
+                        /** @psalm-check-type-exact $nested = int */
+                        $nested_other = Seo::inList(["default"]);
+                        /** @psalm-check-type-exact $nested_other = string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'staticConstantInAnOverloadOfANonFinalClassIsNotNarrowedByAForwardingCall' => [
+                'code' => '<?php
+                    class Reg {
+                        const string NAME = "reg";
+
+                        /**
+                         * @psalm-overload (static::NAME $a): int
+                         * @psalm-overload (string $a): string
+                         */
+                        public static function pick(string $a): int|string {
+                            return $a === static::NAME ? 1 : "";
+                        }
+
+                        public static function inside(string $any): void {
+                            $self = self::pick("zzz");
+                            /** @psalm-check-type-exact $self = string */
+                            $forwarded = static::pick($any);
+                            /** @psalm-check-type-exact $forwarded = string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidDocblock'],
+                'php_version' => '8.3',
+            ],
             'staticConstantOfADocblockOfAMethodWithATemplateCalledOnANewObject' => [
                 'code' => '<?php
                     class Plugin {
@@ -1102,6 +1243,141 @@ final class ConstantTest extends TestCase
                     '$exact===' => "list{'default', 1}",
                     '$late===' => 'list{string, 1}',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'staticConstantOfADocblockOfAStaticMethodCalledThroughAnObjectOrAClassString' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class Plugin {
+                        const string NAME = "default";
+                        final const string FINAL_NAME = "default";
+
+                        /** @return static::NAME */
+                        public static function name(): string {
+                            return static::NAME;
+                        }
+
+                        /** @return static::FINAL_NAME */
+                        public static function finalName(): string {
+                            return static::FINAL_NAME;
+                        }
+
+                        /** @return list<static::NAME>|null */
+                        public static function names(): ?array {
+                            return [static::NAME];
+                        }
+
+                        /** @return static */
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+
+                    final class Seo extends Plugin {
+                        const string NAME = "seo";
+                    }
+
+                    final class Other {
+                        const string NAME = "other";
+
+                        /** @return static::NAME */
+                        public static function name(): string {
+                            return static::NAME;
+                        }
+                    }
+
+                    interface Marker {}
+
+                    interface Named {
+                        const string NAME = "named";
+                        final const string FINAL_NAME = "named";
+
+                        /** @return static::NAME */
+                        public static function name(): string;
+
+                        /** @return static::FINAL_NAME */
+                        public static function finalName(): string;
+                    }
+
+                    enum Suit {
+                        case Hearts;
+
+                        const string NAME = "suit";
+
+                        /** @return static::NAME */
+                        public static function name(): string {
+                            return static::NAME;
+                        }
+                    }
+
+                    /**
+                     * @param class-string<Plugin> $class
+                     * @param class-string<Seo> $seo_class
+                     */
+                    function read(
+                        Plugin $plugin,
+                        string $class,
+                        Seo $seo,
+                        string $seo_class,
+                        Plugin|Seo $plugin_or_seo,
+                        Seo|Other $seo_or_other,
+                        Named $named,
+                        Marker&Named $marked,
+                        Suit $suit
+                    ): void {
+                        $late = $plugin::name();
+                        /** @psalm-check-type-exact $late = string */
+                        $late_class = $class::name();
+                        /** @psalm-check-type-exact $late_class = string */
+                        $late_list = $plugin::names();
+                        /** @psalm-check-type-exact $late_list = list<string>|null */
+                        $late_union = $plugin_or_seo::name();
+                        /** @psalm-check-type-exact $late_union = string */
+                        $interface = $named::name();
+                        /** @psalm-check-type-exact $interface = string */
+                        $intersection = $marked::name();
+                        /** @psalm-check-type-exact $intersection = string */
+                        $intersection_final = $marked::finalName();
+                        /** @psalm-check-type-exact $intersection_final = "named" */
+                        $plugin_class = get_class($plugin);
+                        $late_get_class = $plugin_class::name();
+                        /** @psalm-check-type-exact $late_get_class = string */
+                        $final_constant = $plugin::finalName();
+                        /** @psalm-check-type-exact $final_constant = "default" */
+                        $final = $seo::name();
+                        /** @psalm-check-type-exact $final = "seo" */
+                        $final_class = $seo_class::name();
+                        /** @psalm-check-type-exact $final_class = "seo" */
+                        $finals = $seo_or_other::name();
+                        /** @psalm-check-type-exact $finals = "other"|"seo" */
+                        $enum = $suit::name();
+                        /** @psalm-check-type-exact $enum = "suit" */
+                        $exact = (new Plugin())::name();
+                        /** @psalm-check-type-exact $exact = "default" */
+                        $literal_class = Seo::class;
+                        $literal = $literal_class::name();
+                        /** @psalm-check-type-exact $literal = "seo" */
+                        $created = $plugin::create();
+                        /** @psalm-check-type-exact $created = Plugin */
+                        $created_from_class = $class::create();
+                        /** @psalm-check-type-exact $created_from_class = Plugin */
+                        $callable = $plugin::name(...);
+                        /** @psalm-check-type-exact $callable = impure-Closure():string */
+                    }
+
+                    final class Caller {
+                        const string NAME = "caller";
+
+                        /** @param class-string<Plugin> $class */
+                        public function read(Plugin $plugin, string $class): void {
+                            $late = $plugin::name();
+                            /** @psalm-check-type-exact $late = string */
+                            $late_class = $class::name();
+                            /** @psalm-check-type-exact $late_class = string */
+                        }
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
@@ -1181,6 +1457,27 @@ final class ConstantTest extends TestCase
                             /** @psalm-check-type-exact $name = "seo"|"default" */
                             echo $name;
                         }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'staticConstantAssertedByATraitIsThatOfTheClassUsingIt' => [
+                'code' => '<?php
+                    trait Accepts {
+                        /** @psalm-assert static::NAME $name */
+                        public function accept(mixed $name): void {}
+                    }
+
+                    final class Plugin {
+                        use Accepts;
+
+                        const string NAME = "default";
+                    }
+
+                    function accept(Plugin $plugin, string|int $name): void {
+                        $plugin->accept($name);
+                        /** @psalm-check-type-exact $name = "default" */
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -1950,6 +2247,36 @@ final class ConstantTest extends TestCase
                     defineConstant();
 
                     echo CONSTANT;',
+            ],
+            'defineWithANumericNameInATry' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            define("0", 1);
+                            $x = 1;
+                        } catch (Exception $e) {}
+                    }',
+            ],
+            'defineWithANumericNameInTopLevelCode' => [
+                'code' => '<?php
+                    if (!defined("0")) {
+                        define("0", 1);
+                    }
+
+                    $value = constant("0");',
+                'assertions' => [
+                    '$value===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'defineWithANameThatIsNotAnIdentifierInATry' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            define("a->b", 1);
+                            define("#c", 2);
+                        } catch (Exception $e) {}
+                    }',
             ],
             'magicConstant' => [
                 'code' => '<?php
@@ -2784,6 +3111,27 @@ final class ConstantTest extends TestCase
                 ],
                 'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
+            'ternaryOnAFloatTakesTheBranchPhpTakes' => [
+                'code' => '<?php
+                    class A {
+                        const NOT_A_NUMBER = NAN ? 1 : 2;
+                        const INFINITE = INF ? 1 : 2;
+                        const ZERO = 0.0 ? 1 : 2;
+                        const NEGATIVE_ZERO = -0.0 ? 1 : 2;
+                    }
+
+                    $not_a_number = A::NOT_A_NUMBER;
+                    $infinite = A::INFINITE;
+                    $zero = A::ZERO;
+                    $negative_zero = A::NEGATIVE_ZERO;',
+                'assertions' => [
+                    '$not_a_number===' => '1',
+                    '$infinite===' => '1',
+                    '$zero===' => '2',
+                    '$negative_zero===' => '2',
+                ],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
+            ],
             'classConstantClassReferencedLazily' => [
                 'code' => '<?php
                     /** @return array<string, int> */
@@ -3314,6 +3662,71 @@ final class ConstantTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'globalConstantWildcardAtStartOfName' => [
+                'code' => '<?php
+                    namespace Ns {
+                        const C_SOME = "c";
+
+                        /** @return list<*_SOME> */
+                        function f(): array {
+                            return [C_SOME];
+                        }
+                    }
+
+                    namespace Ns\Sub {
+                        const D_SOME = "d";
+                    }
+
+                    namespace {
+                        const A_SOME = 1;
+                        const B_SOME = 2;
+                        const OTHER = 3;
+
+                        /**
+                         * @return list<*_SOME>
+                         */
+                        function f(): array {
+                            return [A_SOME];
+                        }
+
+                        $a = f();
+                        $b = Ns\f();
+                    }',
+                'assertions' => [
+                    '$a===' => 'list<1|2>',
+                    '$b===' => "list<'c'>",
+                ],
+            ],
+            'globalConstantWildcardAtStartOfNameInTypeAlias' => [
+                'code' => '<?php
+                    const A_SOME = 1;
+                    const B_SOME = 2;
+                    const OTHER = 3;
+
+                    /**
+                     * @psalm-type Some = *_SOME
+                     * @psalm-type SomeOnNextLine =
+                     *     *_SOME
+                     */
+                    final class A {
+                        /** @return list<Some> */
+                        public static function f(): array {
+                            return [A_SOME];
+                        }
+
+                        /** @return list<SomeOnNextLine> */
+                        public static function g(): array {
+                            return [B_SOME];
+                        }
+                    }
+
+                    $a = A::f();
+                    $b = A::g();',
+                'assertions' => [
+                    '$a===' => 'list<1|2>',
+                    '$b===' => 'list<1|2>',
+                ],
             ],
             'globalConstantsInDocblockTypes' => [
                 'code' => '<?php
@@ -4036,6 +4449,57 @@ final class ConstantTest extends TestCase
                     '$bonus_of_days===' => '\'bonus_smm_days\'',
                 ],
             ],
+            'constantsNestingTooDeepAreDefined' => [
+                'code' => '<?php
+                    final class A {
+                        const FLAGS = B::N' . str_repeat(' | B::N', 300) . ';
+                        const int TYPED = B::N' . str_repeat(' | B::N', 300) . ';
+                        const QUERIES = [
+                            "long" => B::Z' . str_repeat(' . "a"', 300) . ',
+                            "short" => B::Z,
+                        ];
+                    }
+                    final class B {
+                        const N = 1;
+                        const Z = "z";
+                    }
+                    /** @param int $flags */
+                    function f($flags = B::N' . str_repeat(' | B::N', 300) . '): int { return $flags; }
+                    f();
+                    $typed = A::TYPED;
+                    $long = A::QUERIES["long"];
+                    $short = A::QUERIES["short"];
+                    /** @psalm-suppress MixedAssignment */
+                    $flags = A::FLAGS;
+                ',
+                'assertions' => [
+                    '$typed===' => 'int',
+                    '$long===' => 'non-empty-string',
+                    '$short===' => '\'z\'',
+                    '$flags===' => 'mixed',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'typedClassConstantOfUnknownValueIsOfItsNativeType' => [
+                'code' => '<?php
+                    final class A {
+                        const ONE = 1;
+                        const TWO = 2;
+                        const int NATIVE = UNKNOWN;
+                        /** @var self::ONE|self::TWO */
+                        const int DOCUMENTED = UNKNOWN;
+                    }
+                    function takesInt(int $i): void {}
+                    takesInt(A::DOCUMENTED);
+                    $native = A::NATIVE;
+                ',
+                'assertions' => [
+                    '$native===' => 'int',
+                ],
+                'ignored_issues' => ['UndefinedConstant'],
+                'php_version' => '8.3',
+            ],
             'concatOfAnotherClassConstantInAnArrayIsLiteral' => [
                 'code' => '<?php
                     final class A {
@@ -4336,6 +4800,37 @@ final class ConstantTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.3',
+            ],
+            'classConstantCopyingAConstantOfAUnionTypeKeepsTheUnion' => [
+                'code' => '<?php
+                    final class Size {
+                        public const TOTAL = 100;
+                        public const HALF = self::TOTAL / 2;
+                        public const NAMES = ["half" => self::HALF];
+                        public const SIGN = PHP_INT_SIZE <=> 4;
+                    }
+
+                    final class Layout {
+                        public const COLUMN = Size::HALF;
+                        public const COLUMNS = [Size::HALF, Size::TOTAL];
+                        public const PICKED = true ? Size::HALF : 0;
+                        public const OFFSET = Size::NAMES["half"];
+                        public const NEXT = Size::SIGN + 1;
+                    }
+
+                    $column = Layout::COLUMN;
+                    $columns = Layout::COLUMNS;
+                    $picked = Layout::PICKED;
+                    $offset = Layout::OFFSET;
+                    $next = Layout::NEXT;',
+                'assertions' => [
+                    '$column===' => 'float|int',
+                    '$columns===' => 'list{float|int, 100}',
+                    '$picked===' => 'float|int',
+                    '$offset===' => 'float|int',
+                    '$next===' => '0|1|2',
+                ],
+                'ignored_issues' => ['RedundantCondition'],
             ],
             'overflowingOperationInInheritedClassConstantMayBeAFloat' => [
                 'code' => '<?php
@@ -5985,6 +6480,20 @@ final class ConstantTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
+            'staticConstantAssertedByATraitMissingFromTheClassUsingIt' => [
+                'code' => '<?php
+                    trait Accepts {
+                        /** @psalm-assert static::NAME $name */
+                        public function accept(mixed $name): void {}
+                    }
+
+                    final class Plugin {
+                        use Accepts;
+                    }',
+                'error_message' => 'Constant Plugin::NAME is not defined',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'circularConstantNamedByStaticInADocblock' => [
                 'code' => '<?php
                     class Plugin {
@@ -6175,6 +6684,18 @@ final class ConstantTest extends TestCase
 
                     f(42);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'globalConstantWildcardAtStartOfNameBadValue' => [
+                'code' => '<?php
+                    const A_SOME = 1;
+                    const B_SOME = 2;
+                    const OTHER = 3;
+
+                    /** @param *_SOME $mode */
+                    function f(int $mode): void {}
+
+                    f(OTHER);',
+                'error_message' => 'Argument 1 of f expects 1|2, but 3 provided',
             ],
             'globalConstantWildcardPrefersNamespacedConstants' => [
                 'code' => '<?php

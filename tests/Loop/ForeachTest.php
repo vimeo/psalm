@@ -922,6 +922,24 @@ final class ForeachTest extends TestCase
                         echo count($first), count($second);
                     }',
             ],
+            'foreachConditionIsCheckedWithWhatAChainBroughtIntoItsVariable' => [
+                'code' => '<?php
+                    /** @param list<string> $lines */
+                    function parse(array $lines): void {
+                        $state = "header";
+                        $previous = null;
+                        foreach ($lines as $line) {
+                            if ($previous === "body") {
+                                echo $line;
+                            }
+                            if ($state === "header") {
+                                $state = "body";
+                            } else {
+                                $previous = $state;
+                            }
+                        }
+                    }',
+            ],
             'foreachOverAnIteratorAggregateGivenByACoalesceAssignment' => [
                 'code' => '<?php
                     /** @implements IteratorAggregate<int, string> */
@@ -1065,6 +1083,8 @@ final class ForeachTest extends TestCase
                 'assertions' => [
                     '$firsts===' => 'array<int, Box|list<Box>>',
                 ],
+                // the second time a key is set, its item may be a Box already
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
             ],
             'methodCallOnLoopVariableStartingAsNull' => [
                 'code' => '<?php
@@ -4282,6 +4302,41 @@ final class ForeachTest extends TestCase
                     }
 
                     echo $car;',
+            ],
+            'foreachValueVariableHoldsItsValueAtABreakAfterTheLoop' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int> $list */
+                    function search(array $list): void {
+                        foreach ($list as $s) {
+                            if ($s > 5) {
+                                break;
+                            }
+                        }
+                        if ($s > 5) {
+                            echo "found";
+                        }
+                    }',
+            ],
+            'variableReassignedByAForeachWhoseBodyAlwaysReturnsKeepsItsValue' => [
+                'code' => '<?php
+                    final class XA {
+                        /** @return list<XB> */
+                        public function query(): array {
+                            return [new XB];
+                        }
+                    }
+                    final class XB {}
+
+                    function plain(): ?string {
+                        $var = new XA();
+                        foreach ($var->query() as $var) {
+                            return "x";
+                        }
+                        foreach ($var->query() as $var) {
+                            return "y";
+                        }
+                        return null;
+                    }',
             ],
             'incrementInsideAnAssignmentInLoopIsNotFoldedLikeALiteral' => [
                 'code' => <<<'PHP'
