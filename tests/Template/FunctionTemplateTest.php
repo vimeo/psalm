@@ -211,6 +211,7 @@ final class FunctionTemplateTest extends TestCase
                     }
 
                     new Events("a", function ($value): void {
+                        /** @psalm-check-type-exact $value = "a" */;
                         echo strlen($value);
                     });',
                 'assertions' => [],
@@ -279,6 +280,51 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => ['PossiblyUnusedProperty'],
                 'php_version' => '8.1',
             ],
+            'closureGivenToAnInheritedConstructorWhoseClassTemplateIsFixedByATemplateOfTheSubclass' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Events {
+                        /**
+                         * @param T $value
+                         * @param Closure(T): void $listener
+                         */
+                        public function __construct(public mixed $value, Closure $listener) {
+                            $listener($value);
+                        }
+                    }
+
+                    /**
+                     * @template X
+                     * @extends Events<list<X>>
+                     */
+                    final class ListEvents extends Events {}
+
+                    /**
+                     * @template X
+                     * @extends Events<array<string, X>>
+                     */
+                    final class MapEvents extends Events {}
+
+                    new ListEvents([1, 2], function ($value): void {
+                        /** @psalm-check-type-exact $value = mixed */;
+                    });
+
+                    new ListEvents([1, 2], function (array $value): void {});
+
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        new ListEvents($list, function ($value): void {
+                            /** @psalm-check-type-exact $value = mixed */;
+                        });
+                    }
+
+                    new MapEvents(["a" => 1], function ($value): void {
+                        /** @psalm-check-type-exact $value = mixed */;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUnusedProperty'],
+                'php_version' => '8.1',
+            ],
             'closureGivenToAConstructorAfterTwoArgumentsBindingTheirClassTemplates' => [
                 'code' => '<?php
                     /**
@@ -301,6 +347,8 @@ final class FunctionTemplateTest extends TestCase
                     }
 
                     new Pair("a", 1, function ($key, $value): void {
+                        /** @psalm-check-type-exact $key = "a" */;
+                        /** @psalm-check-type-exact $value = 1 */;
                         echo strlen($key) + $value;
                     });',
                 'assertions' => [],
