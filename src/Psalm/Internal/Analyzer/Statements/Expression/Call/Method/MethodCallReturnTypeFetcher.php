@@ -185,6 +185,7 @@ final class MethodCallReturnTypeFetcher
 
         $class_storage = $codebase->methods->getClassLikeStorageForMethod($method_id);
         $method_storage = ($class_storage->methods[$method_id->method_name] ?? null);
+        $parent_class = $codebase->methods->getParentClassInSignature($method_id);
         $final_receiver = self::bindsStaticToReceiverClass($codebase, $static_type);
 
         if ($stmt->isFirstClassCallable()) {
@@ -204,7 +205,7 @@ final class MethodCallReturnTypeFetcher
                     $method_template_types,
                     $fq_class_name,
                     $static_type,
-                    $class_storage->parent_class,
+                    $parent_class,
                     $final_receiver,
                     true,
                 );
@@ -316,7 +317,7 @@ final class MethodCallReturnTypeFetcher
                 $return_type_candidate,
                 $fq_class_name,
                 $static_type,
-                $class_storage->parent_class,
+                $parent_class,
                 true,
                 false,
                 false,
@@ -346,7 +347,7 @@ final class MethodCallReturnTypeFetcher
                     $overload,
                     $self_fq_class_name,
                     $static_type,
-                    $class_storage->parent_class,
+                    $parent_class,
                     $final_receiver,
                 );
 
@@ -915,10 +916,7 @@ final class MethodCallReturnTypeFetcher
 
         $codebase = $statements_analyzer->getCodebase();
 
-        $event = new AddRemoveTaintsEvent($var_expr, $context, $statements_analyzer, $codebase);
-
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($var_expr, $context);
 
         $method_storage = $codebase->methods->getStorage(
             $declaring_method_id,
@@ -1240,7 +1238,7 @@ final class MethodCallReturnTypeFetcher
             $codebase->getInputTaints(),
         );
 
-        // a source replaces the one of the node taintUsingStorage() added
+        // adds to the taints of the source taintUsingStorage() added for the node
         $taints = self::getSourceTaintsOfOverride($codebase, $method_id, $method_storage)
             & ~($method_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0);
 
