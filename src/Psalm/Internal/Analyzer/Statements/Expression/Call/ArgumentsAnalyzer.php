@@ -80,6 +80,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -807,10 +808,47 @@ final class ArgumentsAnalyzer
      */
     private static function getUnpackedShape(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Arg $arg): array
     {
-        $unpacked_type = $statements_analyzer->node_data->getType($arg->value);
+        $unpacked_atomic = self::getSealedUnpackedShape(
+            $statements_analyzer->getCodebase(),
+            $statements_analyzer->node_data->getType($arg->value),
+        );
 
+        if (!$unpacked_atomic) {
+            return [null, null];
+        }
+
+        $values = self::getPassedValues($unpacked_atomic);
+
+        if ($values !== null) {
+            return [null, count($values)];
+        }
+
+        $keys = array_keys($unpacked_atomic->properties);
+
+        return [array_all($keys, static fn(int|string $key): bool => is_string($key)) ? $keys : null, null];
+    }
+
+    /**
+     * The values a sealed unpacked list, or a shape with only definite integer keys, passes as arguments, in order. A
+     * value of a list may be possibly undefined. Null for what is not known.
+     *
+     * @return list<Union>|null
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public static function getUnpackedValues(Codebase $codebase, ?Union $unpacked_type): ?array
+    {
+        $unpacked_atomic = self::getSealedUnpackedShape($codebase, $unpacked_type);
+
+        return $unpacked_atomic ? self::getPassedValues($unpacked_atomic) : null;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function getSealedUnpackedShape(Codebase $codebase, ?Union $unpacked_type): ?TKeyedArray
+    {
         if ($unpacked_type) {
-            $unpacked_type = ArrayAnalyzer::getUnpackedType($statements_analyzer->getCodebase(), $unpacked_type);
+            $unpacked_type = ArrayAnalyzer::getUnpackedType($codebase, $unpacked_type);
         }
 
         if (!$unpacked_type
@@ -818,29 +856,33 @@ final class ArgumentsAnalyzer
             || !($unpacked_atomic = $unpacked_type->getSingleAtomic()) instanceof TKeyedArray
             || $unpacked_atomic->fallback_params !== null
         ) {
-            return [null, null];
+            return null;
         }
 
+        return $unpacked_atomic;
+    }
+
+    /**
+     * @return list<Union>|null
+     * @psalm-pure
+     */
+    private static function getPassedValues(TKeyedArray $unpacked_atomic): ?array
+    {
         if ($unpacked_atomic->is_list) {
-            return [null, count($unpacked_atomic->properties)];
+            return array_values($unpacked_atomic->properties);
         }
-
-        $keys = array_keys($unpacked_atomic->properties);
 
         // integer keys that are not a list's pass as many arguments as there are keys, in the order of the shape
-        if (array_all($keys, static fn(int|string $key): bool => is_int($key))
+        if (array_all(array_keys($unpacked_atomic->properties), static fn(int|string $key): bool => is_int($key))
             && array_all(
                 $unpacked_atomic->properties,
                 static fn(Union $property): bool => !$property->possibly_undefined,
             )
         ) {
-            return [null, count($keys)];
+            return array_values($unpacked_atomic->properties);
         }
 
-        return [
-            array_all($keys, static fn(int|string $key): bool => is_string($key)) ? $keys : null,
-            null,
-        ];
+        return null;
     }
 
     /**
@@ -1494,6 +1536,7 @@ final class ArgumentsAnalyzer
 
             $closure_storage->template_types = null;
             $closure_storage->template_defaults = [];
+            $closure_storage->template_types_inferred = false;
         }
 
         if ($callable === null || $callable->templates === null) {
@@ -1560,6 +1603,7 @@ final class ArgumentsAnalyzer
         }
 
         $closure_storage->template_types = $template_types;
+        $closure_storage->template_types_inferred = true;
     }
 
     /**
@@ -1645,6 +1689,11 @@ final class ArgumentsAnalyzer
             $replaced_type = $element_params ? new Union([new TCallable($element_params)]) : $param->type;
         } else {
             $replaced_type = $param->type;
+        }
+
+        // the callable of an imported type alias is what types the closure's params
+        if (array_any($replaced_type->getAtomicTypes(), static fn(Atomic $part): bool => $part instanceof TTypeAlias)) {
+            $replaced_type = TypeExpander::expandUnion($codebase, $replaced_type, null, null, null);
         }
 
         $new_bounds = $template_result->template_types;
@@ -1737,7 +1786,7 @@ final class ArgumentsAnalyzer
             );
         };
 
-        $receiver_bound = $template_result->receiver_bound_template_types;
+        $star_inputs = $template_result->star_bindings !== [] ? $template_result->getStarInputs() : null;
 
         /** @param array<string, array<string, Union>> $bounds */
         $replace = static function (
@@ -1745,11 +1794,17 @@ final class ArgumentsAnalyzer
             array $bounds,
         ) use (
             $uninferred,
-            $receiver_bound,
+            $template_result,
             $replace_once,
+            $star_inputs,
+            $codebase,
         ): Union {
+            if ($star_inputs !== null) {
+                $type = TemplateInferredTypeReplacer::replace($type, $star_inputs, $codebase);
+            }
+
             $resolved = [];
-            self::resolveUninferredBounds($type, $bounds, $uninferred, $receiver_bound, $resolved, $replace_once);
+            self::resolveUninferredBounds($type, $bounds, $uninferred, $template_result, $resolved, $replace_once);
 
             return $replace_once($type, $bounds);
         };
@@ -2040,7 +2095,10 @@ final class ArgumentsAnalyzer
                     );
                 }
 
-                $param_storage->type = $newly_inferred_type;
+                // PHP checks or coerces what a declared type takes: a string is no longer an int there
+                $param_storage->type = $param_storage->signature_type !== null && $newly_inferred_type->from_array_key
+                    ? $newly_inferred_type->setProperties(['from_array_key' => false])
+                    : $newly_inferred_type;
                 $param_storage->type_inferred = true;
             }
 
@@ -2261,12 +2319,11 @@ final class ArgumentsAnalyzer
 
     /**
      * The `as` type of a template inferred from nothing is in the callee's terms, and takes the bounds of the templates
-     * it names before $type takes it. One with the receiver's bindings already ($receiver_bound) only takes those of
-     * the function-like templates: the class templates it names are the caller's.
+     * it names before $type takes it. One with the receiver's bindings already only takes those of the function-like
+     * templates: the class templates it names are the caller's.
      *
      * @param array<string, array<string, Union>> $bounds
      * @param array<string, array<string, true>> $uninferred
-     * @param array<string, array<string, true>> $receiver_bound
      * @param array<string, array<string, true>> $resolved
      * @param callable(Union, array<string, array<string, Union>>): Union $replace_once
      */
@@ -2274,7 +2331,7 @@ final class ArgumentsAnalyzer
         Union $type,
         array &$bounds,
         array $uninferred,
-        array $receiver_bound,
+        TemplateResult $template_result,
         array &$resolved,
         callable $replace_once,
     ): void {
@@ -2295,13 +2352,13 @@ final class ArgumentsAnalyzer
                 $bounds[$k][$kk],
                 $bounds,
                 $uninferred,
-                $receiver_bound,
+                $template_result,
                 $resolved,
                 $replace_once,
             );
 
             $as_bounds = $bounds;
-            if (isset($receiver_bound[$k][$kk])) {
+            if ($template_result->boundHasReceiverBindings($template)) {
                 foreach ($bounds as $as_k => $template_map) {
                     foreach ($template_map as $defining_id => $_) {
                         if (!str_starts_with($defining_id, 'fn-')) {

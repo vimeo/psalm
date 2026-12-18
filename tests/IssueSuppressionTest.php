@@ -16,6 +16,7 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function getcwd;
+use function sort;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -164,6 +165,194 @@ final class IssueSuppressionTest extends TestCase
         foreach ($cases as $name => $code) {
             yield $name => [$code, false];
             yield $name . 'TrackingUnusedVariables' => [$code, true];
+        }
+    }
+
+    /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerSuppressedTaintIssues')]
+    public function testTaintIssueIsSuppressedWhereItIsReported(
+        string $code,
+        array $expected_issues,
+        bool $find_unused_variables,
+    ): void {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->getCodebase()->find_unused_variables = $find_unused_variables;
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ':' . $issue->line_from;
+        }
+        sort($issues);
+
+        $this->assertSame($expected_issues, $issues);
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>, bool}>
+     * @psalm-pure
+     */
+    public static function providerSuppressedTaintIssues(): iterable
+    {
+        $cases = [
+            'statement' => [
+                '<?php
+                /** @psalm-suppress TaintedHtml, TaintedTextWithQuotes */
+                echo (string) filter_input(INPUT_GET, "foo");',
+                [],
+            ],
+            'function' => [
+                '<?php
+                final class Box {
+                    private const KEY = "48a65bd666f9add38175737dd8b815ac76ab28892ce7b8aeaf920f2983566853";
+
+                    /** @psalm-suppress TaintedHardcodedSecret */
+                    public static function seal(string $data, string $nonce): string {
+                        return sodium_crypto_secretbox($data, $nonce, (string) hex2bin(self::KEY));
+                    }
+
+                    public static function sealWithNonce(string $data, string $nonce): string {
+                        /** @psalm-suppress TaintedHardcodedSecret */
+                        $sealed = sodium_crypto_secretbox($data, $nonce, (string) hex2bin(self::KEY));
+
+                        return $nonce . $sealed;
+                    }
+                }',
+                [],
+            ],
+            'class' => [
+                '<?php
+                /** @psalm-suppress TaintedHtml, TaintedTextWithQuotes */
+                final class Page {
+                    public function show(): void {
+                        echo (string) filter_input(INPUT_GET, "foo");
+                    }
+                }',
+                [],
+            ],
+            'closures' => [
+                '<?php
+                $show = /** @psalm-suppress TaintedHtml, TaintedTextWithQuotes */ static function (): void {
+                    echo (string) filter_input(INPUT_GET, "foo");
+                };
+                $show();
+                $print = /** @psalm-suppress TaintedHtml, TaintedTextWithQuotes */
+                    static fn(): int => print (string) filter_input(INPUT_GET, "foo");
+                $print();',
+                [],
+            ],
+            'functionWithTheSink' => [
+                '<?php
+                /**
+                 * @psalm-taint-sink header $value
+                 * @psalm-suppress TaintedHeader
+                 */
+                function sendHeader(string $value): void {
+                    header($value);
+                }
+                sendHeader((string) filter_input(INPUT_GET, "foo"));',
+                [],
+            ],
+            'comparisons' => [
+                '<?php
+                const PATH_SECRET = "asd";
+                function stored(): string { return ""; }
+                /** @psalm-suppress WeakHash */
+                function sign(string $path): string { return md5(PATH_SECRET . $path); }
+                function check(): void {
+                    /** @psalm-suppress TaintedTimingComparison, TaintedHardcodedSecret */
+                    if (hash_hmac("sha256", "a", "key") === stored()) {}
+                    /** @psalm-suppress TaintedHardcodedSecret */
+                    if (hash_equals(sign("a"), (string) filter_input(INPUT_GET, "foo"))) {}
+                }',
+                [],
+            ],
+            'stackTrace' => [
+                '<?php
+                /** @psalm-taint-source user_secret */
+                function password(): string { return ""; }
+                /** @psalm-suppress TaintedStackTrace */
+                function login(string $password): void { echo strlen($password); }
+                login(password());',
+                [],
+            ],
+            'personalData' => [
+                '<?php
+                /** @psalm-taint-source pii */
+                function email(): string { return ""; }
+                /** @psalm-suppress TaintedPii */
+                function send(string $to): void { echo strlen($to); }
+                send(email());
+                function record(): void {
+                    /** @psalm-suppress TaintedPii */
+                    error_log(email());
+                }',
+                [],
+            ],
+            // only in the code the docblock covers
+            'otherStatements' => [
+                '<?php
+                function show(): void {
+                    if (rand(0, 1)) {
+                        /** @psalm-suppress TaintedHtml, TaintedTextWithQuotes */
+                        if (rand(0, 1)) {
+                            echo (string) filter_input(INPUT_GET, "foo");
+                        }
+                        echo (string) filter_input(INPUT_GET, "bar");
+                    }
+                }
+                /** @psalm-suppress TaintedHtml, TaintedTextWithQuotes */
+                function suppressed(): void {
+                    echo (string) filter_input(INPUT_GET, "foo");
+                }
+                function reported(): void {
+                    echo (string) filter_input(INPUT_GET, "foo");
+                }',
+                ['TaintedHtml:16', 'TaintedHtml:8', 'TaintedTextWithQuotes:16', 'TaintedTextWithQuotes:8'],
+            ],
+            // only the issues it names
+            'otherTaints' => [
+                '<?php
+                /** @psalm-suppress TaintedHtml, TaintedSql */
+                echo (string) filter_input(INPUT_GET, "foo");',
+                ['TaintedTextWithQuotes:3', 'UnusedPsalmSuppress:2'],
+            ],
+            // an issue is reported at the sink, which the call of a function with a sink of its own is not
+            'callOfTheFunctionWithTheSink' => [
+                '<?php
+                /** @psalm-taint-sink header $value */
+                function sendHeader(string $value): void {
+                    echo strlen($value);
+                }
+                /** @psalm-suppress TaintedHeader */
+                sendHeader((string) filter_input(INPUT_GET, "foo"));',
+                ['TaintedHeader:3', 'UnusedPsalmSuppress:6'],
+            ],
+            'unused' => [
+                '<?php
+                /** @psalm-suppress TaintedHtml */
+                final class Page {
+                    /** @psalm-suppress TaintedHtml */
+                    public function show(): void {
+                        /** @psalm-suppress TaintedHtml */
+                        echo "foo";
+                    }
+                }',
+                ['UnusedPsalmSuppress:2', 'UnusedPsalmSuppress:4', 'UnusedPsalmSuppress:6'],
+            ],
+        ];
+
+        foreach ($cases as $name => [$code, $expected_issues]) {
+            yield $name => [$code, $expected_issues, false];
+            yield $name . 'TrackingUnusedVariables' => [$code, $expected_issues, true];
         }
     }
 
@@ -327,6 +516,49 @@ final class IssueSuppressionTest extends TestCase
         IssueBuffer::processUnusedSuppressions($this->project_analyzer->getCodebase()->file_provider);
     }
 
+    public function testSuppressionOfAPropertyWithoutDocblockTypes(): void
+    {
+        $this->project_analyzer->getCodebase()->config->use_docblock_types = false;
+
+        $this->assertSame([], $this->getIssueTypes([
+            'somefile.php' => '<?php
+                final class A {
+                    /** @psalm-suppress UndefinedClass */
+                    public ?Missing $item = null;
+
+                    /** @psalm-suppress MissingPropertyType */
+                    public $count = 1;
+                }',
+        ]));
+    }
+
+    public function testSuppressionOfAPropertyWithAnInvalidType(): void
+    {
+        $this->assertSame(['InvalidDocblock'], $this->getIssueTypes([
+            'somefile.php' => '<?php
+                final class A {
+                    /**
+                     * @psalm-suppress UndefinedClass
+                     * @var array<int
+                     */
+                    public ?Missing $item = null;
+                }',
+        ]));
+    }
+
+    public function testSuppressionOfAPropertyAtTheOffsetOfOneOfTheChildClass(): void
+    {
+        $this->assertSame([], $this->getIssueTypes([
+            'parent.php' => '<?php class A { /** @psalm-suppress UndefinedDocblockClass
+                    * @var list<Missing>
+                    */
+                    public array $items = [];
+                }',
+            'child.php' => '<?php           /** @psalm-suppress MissingConstructor */
+                final class B extends A { public int $id; }',
+        ]));
+    }
+
     public function testPluginAppendedClassSuppressionIsNotReportedAsUnused(): void
     {
         $this->analyzeWithPluginSuppression(
@@ -464,6 +696,40 @@ final class IssueSuppressionTest extends TestCase
     }
 
     /**
+     * @param array<string, string> $files
+     * @return list<string>
+     */
+    private function getIssueTypes(array $files): array
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+        $file_paths = [];
+
+        foreach ($files as $name => $code) {
+            $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . $name;
+            $this->addFile($file_path, $code);
+            $file_paths[$file_path] = $file_path;
+        }
+
+        $codebase->addFilesToAnalyze($file_paths);
+        $codebase->scanFiles();
+
+        $issue_types = [];
+
+        foreach ($file_paths as $file_path) {
+            $this->analyzeFile($file_path, new Context());
+        }
+
+        foreach ($file_paths as $file_path) {
+            foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+                $issue_types[] = $issue->type;
+            }
+        }
+
+        return $issue_types;
+    }
+
+    /**
      * @psalm-pure
      */
     #[Override]
@@ -594,6 +860,130 @@ final class IssueSuppressionTest extends TestCase
                         public $bar = "baz";
                     }
                 ',
+            ],
+            'undefinedDocblockClassAtPropertyLevelOfAClassWithAClosure' => [
+                'code' => '<?php
+                    final class A {
+                        /**
+                         * @psalm-suppress UndefinedDocblockClass
+                         * @var list<Missing>
+                         */
+                        public array $items = [];
+
+                        public function one(): int {
+                            return (fn(): int => 1)();
+                        }
+                    }',
+            ],
+            'undefinedDocblockClassAtPropertyLevelOfAParentClass' => [
+                'code' => '<?php
+                    class A {
+                        /**
+                         * @psalm-suppress UndefinedDocblockClass
+                         * @var list<Missing>
+                         */
+                        public array $items = [];
+                    }
+
+                    final class B extends A {}',
+            ],
+            'undefinedDocblockClassAtPropertyLevelOfATrait' => [
+                'code' => '<?php
+                    trait T {
+                        /**
+                         * @psalm-suppress UndefinedDocblockClass
+                         * @var list<Missing>
+                         */
+                        public array $items = [];
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+            ],
+            'undefinedDocblockClassAtClassLevelOfAParentClass' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedDocblockClass */
+                    class A {
+                        /** @var list<Missing> */
+                        public array $items = [];
+                    }
+
+                    final class B extends A {}',
+            ],
+            'undefinedDocblockClassAtClassLevelOfATrait' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedDocblockClass */
+                    trait T {
+                        /** @var list<Missing> */
+                        public array $items = [];
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+            ],
+            'undefinedDocblockClassOfATraitAtClassLevelOfTheClassUsingIt' => [
+                'code' => '<?php
+                    trait T {
+                        /** @var list<Missing> */
+                        public array $items = [];
+                    }
+
+                    /** @psalm-suppress UndefinedDocblockClass */
+                    final class A {
+                        use T;
+                    }',
+            ],
+            'undefinedDocblockClassAtPropertyLevelOfAPromotedProperty' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-suppress UndefinedDocblockClass */
+                        public function __construct(
+                            /**
+                             * @psalm-suppress UndefinedDocblockClass
+                             * @var list<Missing>
+                             */
+                            public array $items,
+                        ) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'severalIssuesAtPropertyLevel' => [
+                'code' => '<?php
+                    final class A {
+                        /**
+                         * @psalm-suppress MissingTemplateParam, InvalidTemplateParam because reasons
+                         * @var ArrayObject<stdClass>|null
+                         */
+                        public ?ArrayObject $items = null;
+                    }',
+            ],
+            'mismatchingDocblockPropertyTypeAtPropertyLevel' => [
+                'code' => '<?php
+                    final class A {
+                        /**
+                         * @psalm-suppress MismatchingDocblockPropertyType
+                         * @var string
+                         */
+                        public ?int $value = null;
+                    }',
+            ],
+            'undefinedNativeClassAtPropertyLevel' => [
+                'code' => '<?php
+                    class A {
+                        /** @psalm-suppress UndefinedClass */
+                        public ?Missing $item = null;
+                    }
+
+                    final class B extends A {
+                        /** @return Closure(): int */
+                        public function one(): Closure {
+                            return fn(): int => 1;
+                        }
+                    }',
             ],
             'suppressUnusedSuppression' => [
                 'code' => '<?php
@@ -729,6 +1119,26 @@ final class IssueSuppressionTest extends TestCase
                     }
                 ',
                 'error_message' => 'UnusedPsalmSuppress',
+            ],
+            'suppressionOfAPropertyDoesNotApplyToTheNextOne' => [
+                'code' => '<?php
+                    class A {
+                        /**
+                         * @psalm-suppress UndefinedDocblockClass
+                         * @var list<Missing>
+                         */
+                        public array $items = [];
+
+                        /** @var list<Missing> */
+                        public array $others = [];
+                    }
+
+                    final class B extends A {
+                        public function one(): int {
+                            return (fn(): int => 1)();
+                        }
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34',
             ],
             'unusedInaccessibleMethodSuppressionIsReported' => [
                 'code' => '<?php

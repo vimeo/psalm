@@ -56,6 +56,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Reconciler;
 
+use function array_all;
 use function array_diff_key;
 use function array_intersect;
 use function array_intersect_key;
@@ -420,8 +421,9 @@ final class SwitchCaseAnalyzer
             && $switch_var_id !== null
             && isset($case_context->vars_in_scope[$switch_var_id])
         ) {
-            self::simplifyFallThroughConditions(
+            $case_stmts = self::simplifyFallThroughStatements(
                 $statements_analyzer,
+                $case_stmts,
                 $fall_through_if,
                 $last_label_expr,
                 $switch_var_id,
@@ -1095,8 +1097,7 @@ final class SwitchCaseAnalyzer
      * @return null|false
      */
     /**
-     * The comparison of a case with the switch condition: `===` where `==` compares the same way (two ints, two floats,
-     * two strings one of which is a non-numeric literal), `==` otherwise.
+     * The comparison of a case with the switch condition: `===` where `==` compares the same way, `==` otherwise.
      */
     private static function getCaseEqualityExpr(
         StatementsAnalyzer $statements_analyzer,
@@ -1106,15 +1107,12 @@ final class SwitchCaseAnalyzer
         $switch_condition_type = $statements_analyzer->node_data->getType($switch_condition);
         $case_cond_type = $statements_analyzer->node_data->getType($case_cond);
 
-        // two strings are compared as numbers when both are numeric (`"01" == "1"`)
         $is_identical = $switch_condition_type
             && $case_cond_type
-            && (($switch_condition_type->isString()
-                    && $case_cond_type->isString()
-                    && (AssertionFinder::isNonNumericStringLiteral($switch_condition_type)
-                        || AssertionFinder::isNonNumericStringLiteral($case_cond_type)))
-                || ($switch_condition_type->isInt() && $case_cond_type->isInt())
-                || ($switch_condition_type->isFloat() && $case_cond_type->isFloat())
+            && AssertionFinder::isLooseComparisonStrict(
+                $switch_condition_type,
+                $case_cond_type,
+                $statements_analyzer->getCodebase()->analysis_php_version_id,
             );
 
         $case_equality_expr = $is_identical
@@ -1466,6 +1464,40 @@ final class SwitchCaseAnalyzer
     }
 
     /**
+     * @param array<PhpParser\Node\Stmt> $case_stmts
+     * @return array<PhpParser\Node\Stmt>
+     */
+    private static function simplifyFallThroughStatements(
+        StatementsAnalyzer $statements_analyzer,
+        array $case_stmts,
+        VirtualIf $fall_through_if,
+        PhpParser\Node\Expr\BinaryOp\Identical $last_label_expr,
+        string $switch_var_id,
+        Type\Union $var_type,
+    ): array {
+        if (!$var_type->isNever() || !self::hasOnlyStrictLabels($fall_through_if->cond)) {
+            self::simplifyFallThroughConditions(
+                $statements_analyzer,
+                $fall_through_if,
+                $last_label_expr,
+                $switch_var_id,
+                $var_type,
+            );
+
+            return $case_stmts;
+        }
+
+        // the group is already reported as impossible: its labels compared again would be reported as never
+        while (($first_stmt = $case_stmts[0] ?? null) instanceof VirtualIf
+            && $first_stmt->getAttribute('switchFallthrough')
+        ) {
+            $case_stmts = [...$first_stmt->stmts, ...array_slice($case_stmts, 1)];
+        }
+
+        return $case_stmts;
+    }
+
+    /**
      * Turns the `$s === 'a' || $s === 'b' || ...` conditions of the statements a group of cases falls through into
      * `in_array($s, [...], true)`: analysing the chain costs the cube of its length.
      *
@@ -1585,6 +1617,19 @@ final class SwitchCaseAnalyzer
                 ? new VirtualBooleanOr($in_array_call, $default_term, $attributes)
                 : $in_array_call;
         }
+    }
+
+    /**
+     * Whether a `||` chain of case conditions holds no `default` and no label compared with `==`
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function hasOnlyStrictLabels(PhpParser\Node\Expr $expr): bool
+    {
+        return array_all(
+            self::getOredTerms($expr),
+            static fn(PhpParser\Node\Expr $term): bool => $term instanceof PhpParser\Node\Expr\BinaryOp\Identical,
+        );
     }
 
     /**
