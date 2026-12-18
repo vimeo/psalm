@@ -517,6 +517,56 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertConstantDeclarationInTraitReported([false, true], $results);
     }
 
+    /** The statements of a file do not depend on the installed packages, what the storages hold can */
+    public function testTheParserCacheIsReusedAfterTheLockFileChanges(): void
+    {
+        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndLockFile_');
+        assert($project_dir !== false);
+        unlink($project_dir);
+        mkdir($project_dir);
+
+        try {
+            mkdir($project_dir . '/src');
+            file_put_contents($project_dir . '/src/a.php', "<?php\nfunction f(): int {\n    return 1;\n}\n");
+            file_put_contents(
+                $project_dir . '/psalm.xml',
+                '<?xml version="1.0"?><psalm errorLevel="1" cacheDirectory="cache">'
+                    . '<projectFiles><directory name="src"/></projectFiles></psalm>',
+            );
+
+            $runs = [];
+
+            foreach (['{"packages": []}', '{"packages": [], "content-hash": "another"}'] as $i => $lock_file) {
+                file_put_contents($project_dir . '/composer.lock', $lock_file);
+                $dump_path = $project_dir . '/perf' . $i . '.json';
+                $analysis = self::newProcess(
+                    [PHP_BINARY, $this->psalm, '--no-progress', '--threads=1', '--debug-performance=' . $dump_path],
+                    $project_dir,
+                    self::agentEnvVarsToUnset(),
+                );
+                $analysis->run();
+                $this->assertSame(0, $analysis->getExitCode(), $analysis->getOutput() . $analysis->getErrorOutput());
+
+                /**
+                 * @var array{parser: array{parses: int}, files: list<array{op: string, path: string, storage?: string}>}
+                 */
+                $dump = json_decode((string) file_get_contents($dump_path), true, 512, JSON_THROW_ON_ERROR);
+                $scans = array_values(array_filter(
+                    $dump['files'],
+                    static fn(array $file): bool => $file['op'] === 'scan' && $file['path'] === 'src/a.php',
+                ));
+                $runs[] = ['parses' => $dump['parser']['parses'] > 0, 'storage' => $scans[0]['storage'] ?? null];
+            }
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertSame(
+            [['parses' => true, 'storage' => 'cold'], ['parses' => false, 'storage' => 'cold']],
+            $runs,
+        );
+    }
+
     /**
      * @psalm-pure
      * @return iterable<string, array{string, list<string>}>
