@@ -947,6 +947,30 @@ final class TypeParseTest extends TestCase
         $this->assertSame('numeric-string', Type::parseString('numeric&string')->getId());
     }
 
+    public function testIntersectionOfClassStringsKeepsTheirKind(): void
+    {
+        $this->assertSame(
+            'interface-string<Countable>',
+            Type::parseString('interface-string&class-string<Countable>')->getId(),
+        );
+        $this->assertSame('enum-string<UnitEnum>', Type::parseString('class-string<UnitEnum>&enum-string')->getId());
+        $this->assertSame('interface-string', Type::parseString('class-string&interface-string')->getId());
+    }
+
+    public function testIntersectionOfAnInterfaceStringAndAnEnumStringRejected(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('interface-string<UnitEnum>&enum-string<UnitEnum>');
+    }
+
+    public function testIntersectionOfAnEnumStringAndAnInterfaceStringRejected(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('enum-string&interface-string');
+    }
+
     public function testIntersectionOfScalarsContainingEachOther(): void
     {
         $this->assertSame('int', Type::parseString('array-key&int')->getId());

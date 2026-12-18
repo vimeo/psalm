@@ -2732,6 +2732,25 @@ final class TypeParser
             );
         }
 
+        if ($type_1 instanceof TClassString && $type_2 instanceof TClassString) {
+            // no name is both that of an interface and that of an enum
+            if (($type_1->is_interface && $type_2->is_enum) || ($type_1->is_enum && $type_2->is_interface)) {
+                return [];
+            }
+
+            $is_interface = $type_1->is_interface || $type_2->is_interface;
+            $is_enum = $type_1->is_enum || $type_2->is_enum;
+
+            // a class-string without a bound only adds its kind to the other one
+            if ($type_1::class === TClassString::class && !$type_1->as_type) {
+                return [$type_2->setKind($is_interface, $is_enum)];
+            }
+
+            if ($type_2::class === TClassString::class && !$type_2->as_type) {
+                return [$type_1->setKind($is_interface, $is_enum)];
+            }
+        }
+
         // written as a class-string of both classes, as which of them extends the other is not known during the scan
         if ($type_1::class === TClassString::class && $type_1->as_type
             && $type_2::class === TClassString::class && $type_2->as_type
