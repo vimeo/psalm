@@ -2916,7 +2916,7 @@ final class ArrayAssignmentAnalyzer
      * Whether an offset written on a string can be one: a string takes a write at an integer offset
      * (`$string[0] = 'x'`)
      *
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props
      */
     private static function canBeAStringOffset(
         StatementsAnalyzer $statements_analyzer,
