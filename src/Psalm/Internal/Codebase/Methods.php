@@ -1209,10 +1209,20 @@ final class Methods
      */
     public function getParentClassInSignature(MethodIdentifier $method_id): ?string
     {
-        $fq_class_name = $this->getAppearingMethodId($method_id)?->fq_class_name
-            ?? $this->classlikes->getUnAliasedName($method_id->fq_class_name);
+        $declaring_method_id = $this->getDeclaringMethodId($method_id) ?? $method_id;
+        $class_storage = $this->classlike_storage_provider->get(
+            $this->classlikes->getUnAliasedName($declaring_method_id->fq_class_name),
+        );
 
-        return $this->classlike_storage_provider->get($fq_class_name)->parent_class;
+        if ($class_storage->is_trait) {
+            $appearing_method_id = $this->getAppearingMethodId($method_id);
+
+            if ($appearing_method_id !== null) {
+                $class_storage = $this->classlike_storage_provider->get($appearing_method_id->fq_class_name);
+            }
+        }
+
+        return $class_storage->parent_class;
     }
 
     /**
