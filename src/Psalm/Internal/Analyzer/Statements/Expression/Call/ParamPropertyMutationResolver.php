@@ -320,6 +320,7 @@ final class ParamPropertyMutationResolver
             }
         }
 
+        /** @psalm-suppress LooseEqualityComparison the same writes, in any order */
         if ($mutations != $found_before) {
             $changed = true;
         }
