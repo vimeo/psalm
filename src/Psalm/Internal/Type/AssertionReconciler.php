@@ -2020,7 +2020,8 @@ final class AssertionReconciler extends Reconciler
                     $type_2_atomic,
                     $codebase,
                     $any_scalar_type_match_found,
-                );
+                )
+                ?? self::intersectTemplateBoundWithSubclass($codebase, $type_1_atomic, $type_2_atomic);
 
             return $refined_type ? [$refined_type] : [];
         }
@@ -2935,6 +2936,39 @@ final class AssertionReconciler extends Reconciler
         return $overlap === null || $overlap->isNever()
             ? null
             : $type_2_atomic->replaceAs(new Union([$type_1_atomic->replaceAs($overlap)]));
+    }
+
+    /**
+     * A subclass of the bound's generic class has the bound's type arguments: `T & Iterator<mixed, int>` for
+     * `T of Traversable<mixed, int>`
+     */
+    private static function intersectTemplateBoundWithSubclass(
+        Codebase $codebase,
+        Atomic $type_1_atomic,
+        Atomic $type_2_atomic,
+    ): ?TTemplateParam {
+        if (!$type_1_atomic instanceof TTemplateParam || !$type_2_atomic instanceof TNamedObject) {
+            return null;
+        }
+
+        foreach ($type_1_atomic->as->getAtomicTypes() as $bound_part) {
+            if (!$bound_part instanceof TGenericObject
+                || !$codebase->classExtendsOrImplements($type_2_atomic->value, $bound_part->value)
+            ) {
+                continue;
+            }
+
+            $inferred = self::inferTemplateParamsFromParent($codebase, $type_2_atomic, $bound_part, true);
+
+            // the bound's other intersection parts are the template's own, and the narrowed type keeps them
+            if ($inferred instanceof TGenericObject
+                && AtomicTypeComparator::isContainedBy($codebase, $inferred, $bound_part->setIntersectionTypes([]))
+            ) {
+                return $type_1_atomic->addIntersectionType($inferred);
+            }
+        }
+
+        return null;
     }
 
     private static function filterAtomicWithAnother(
