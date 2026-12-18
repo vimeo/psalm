@@ -75,6 +75,7 @@ use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\Possibilities;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
@@ -705,7 +706,10 @@ abstract class CallAnalyzer
                 // (by the arguments and by the defaults of the params not passed); the method keeps its own storage
                 // otherwise (its taint sinks, named arguments)
                 if ($documenting_method_storage->template_types) {
-                    $template_result->template_types += $documenting_method_storage->template_types;
+                    $template_result->template_types += $template_result->bindReceiverTemplatesInBounds(
+                        $documenting_method_storage->template_types,
+                        $codebase,
+                    );
 
                     $method_storage = clone $method_storage;
                     $method_storage->template_types = $documenting_method_storage->template_types;
@@ -1083,7 +1087,7 @@ abstract class CallAnalyzer
                 && $callable_arg->left->class instanceof Name
                 && $callable_arg->left->name instanceof Identifier
                 && strtolower($callable_arg->left->name->name) === 'class'
-                && !in_array(strtolower($callable_arg->left->class->toString()), ['self', 'static', 'parent'])
+                && !in_array(strtolower($callable_arg->left->class->toString()), ['self', 'static', 'parent'], true)
                 && $callable_arg->right instanceof PhpParser\Node\Scalar\String_
                 && preg_match('/^::[A-Za-z0-9]+$/', $callable_arg->right->value)
             ) {
@@ -1121,7 +1125,10 @@ abstract class CallAnalyzer
         $class_arg = $callable_arg->items[0]->value;
         $method_name_arg = $callable_arg->items[1]->value;
 
-        if (!$method_name_arg instanceof PhpParser\Node\Scalar\String_) {
+        // no identifier holds an empty name, and the ids are split on `::` and `&`
+        if (!$method_name_arg instanceof PhpParser\Node\Scalar\String_
+            || preg_match('/^$|::|&/D', $method_name_arg->value)
+        ) {
             return [];
         }
 
@@ -1540,6 +1547,65 @@ abstract class CallAnalyzer
     }
 
     /**
+     * Records on a call of several targets the assertions all of them make, and apart from them those only some
+     * targets make: the side they are on doesn't fail as a whole where the call has the other result
+     *
+     * @param list<array<int, Possibilities>> $targets_if_true_assertions
+     * @param list<array<int, Possibilities>> $targets_if_false_assertions
+     */
+    public static function setCommonAssertions(
+        NodeDataProvider $node_data,
+        PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $stmt,
+        array $targets_if_true_assertions,
+        array $targets_if_false_assertions,
+    ): void {
+        if (!$targets_if_true_assertions || !$targets_if_false_assertions) {
+            // an earlier analysis of the call may have had several targets
+            $node_data->setAssertionsOfSomeTargets($stmt, [], []);
+
+            return;
+        }
+
+        $if_true_assertions = self::getCommonAssertions($targets_if_true_assertions);
+        $if_false_assertions = self::getCommonAssertions($targets_if_false_assertions);
+
+        $node_data->setIfTrueAssertions($stmt, $if_true_assertions);
+        $node_data->setIfFalseAssertions($stmt, $if_false_assertions);
+        $node_data->setAssertionsOfSomeTargets(
+            $stmt,
+            self::getAssertionsOfSomeTargets($if_true_assertions, $targets_if_true_assertions),
+            self::getAssertionsOfSomeTargets($if_false_assertions, $targets_if_false_assertions),
+        );
+    }
+
+    /**
+     * @param list<Possibilities> $common_assertions
+     * @param list<array<int, Possibilities>> $targets_assertions
+     * @return list<Possibilities>
+     * @psalm-capabilities read-props
+     */
+    private static function getAssertionsOfSomeTargets(array $common_assertions, array $targets_assertions): array
+    {
+        $common_ids = [];
+
+        foreach ($common_assertions as $possibilities) {
+            $common_ids[self::getPossibilitiesId($possibilities)] = true;
+        }
+
+        $assertions_of_some_targets = [];
+
+        foreach ($targets_assertions as $assertions) {
+            foreach ($assertions as $possibilities) {
+                if (!isset($common_ids[self::getPossibilitiesId($possibilities)])) {
+                    $assertions_of_some_targets[] = $possibilities;
+                }
+            }
+        }
+
+        return $assertions_of_some_targets;
+    }
+
+    /**
      * The assertions made by every possible target of a call, each as the target that says the least makes it: `=T`
      * or the `T` of a `Handler<*>` says less than `T`
      *
@@ -1819,6 +1885,10 @@ abstract class CallAnalyzer
             );
         }
 
+        $assertions = self::markUnknownClasses($assertions, $template_result, $stmt);
+        $if_true_assertions = self::markUnknownClasses($if_true_assertions, $template_result, $stmt);
+        $if_false_assertions = self::markUnknownClasses($if_false_assertions, $template_result, $stmt);
+
         if (!$assertions && !$if_true_assertions && !$if_false_assertions) {
             return;
         }
@@ -1944,6 +2014,100 @@ abstract class CallAnalyzer
         }
 
         return $assertions;
+    }
+
+    /**
+     * The assertions with the types naming a template that a class-string argument binds to an unknown class within
+     * its bound (the `T` of a `class-string<T>` parameter given a `class-string<Node>`) marked as such: the object
+     * may be a `Node` without being of that class, as for `$object instanceof $class`.
+     *
+     * @param array<int, Possibilities> $assertions
+     * @return array<int, Possibilities>
+     */
+    public static function markUnknownClasses(
+        array $assertions,
+        TemplateResult $template_result,
+        PhpParser\Node\Expr\CallLike $stmt,
+    ): array {
+        if ($template_result->unknown_class_bindings === []) {
+            return $assertions;
+        }
+
+        $call_id = (int) $stmt->getAttribute('startFilePos') . ':' . (int) $stmt->getAttribute('endFilePos');
+
+        foreach ($assertions as $offset => $possibilities) {
+            $rules = [];
+
+            foreach ($possibilities->rule as $rule) {
+                if (($rule instanceof IsType || $rule instanceof IsNotType)
+                    && $rule->comparand === null
+                    && self::namesUnknownClass($rule->type, $template_result, $possibilities->var_id, $stmt)
+                ) {
+                    $rules[] = $rule instanceof IsType
+                        ? new IsType($rule->type, $call_id)
+                        : new IsNotType($rule->type, $call_id);
+                } else {
+                    $rules[] = $rule;
+                }
+            }
+
+            $assertions[$offset] = new Possibilities($possibilities->var_id, $rules);
+        }
+
+        return $assertions;
+    }
+
+    /**
+     * @param int|string $var_id what the type is asserted on: the class of that variable is known for it
+     */
+    private static function namesUnknownClass(
+        Atomic $type,
+        TemplateResult $template_result,
+        int|string $var_id,
+        PhpParser\Node\Expr\CallLike $stmt,
+    ): bool {
+        // a template bounded by a marked one may still be known: `U` of `@template U of T` bound by an argument
+        $collector = new TemplateTypeCollector(true, false);
+        $collector->traverseArray([$type]);
+
+        foreach ($collector->getTemplateTypes() as $template) {
+            $unknown_class = $template_result->unknown_class_bindings[$template->param_name][$template->defining_class]
+                ?? null;
+
+            if ($unknown_class === true
+                || ($unknown_class !== null && $unknown_class !== self::getAssertedVarId($var_id, $stmt))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The variable a call asserts something on: the object it is called on, or a positional argument
+     */
+    private static function getAssertedVarId(int|string $var_id, PhpParser\Node\Expr\CallLike $stmt): ?string
+    {
+        if ($var_id === '$this') {
+            return $stmt instanceof PhpParser\Node\Expr\MethodCall
+                ? ExpressionIdentifier::getExtendedVarId($stmt->var, null)
+                : null;
+        }
+
+        if (!is_int($var_id) || $stmt->isFirstClassCallable()) {
+            return null;
+        }
+
+        $args = $stmt->getArgs();
+
+        foreach ($args as $arg) {
+            if ($arg->name !== null || $arg->unpack) {
+                return null;
+            }
+        }
+
+        return isset($args[$var_id]) ? ExpressionIdentifier::getExtendedVarId($args[$var_id]->value, null) : null;
     }
 
     /**
@@ -2831,9 +2995,10 @@ abstract class CallAnalyzer
 
     /**
      * The methods a call names with an expression (`$object->$name()`, `A::$name()`) whose value is one of known
-     * strings, as the names a call of each of them would have; null when the name isn't such an expression.
+     * strings, as the names a call of each of them would have; null when the name isn't such an expression. An empty
+     * string, which no identifier can hold, stays the expression.
      *
-     * @return non-empty-list<Identifier>|null
+     * @return non-empty-list<Identifier|PhpParser\Node\Expr>|null
      */
     public static function getLiteralMethodNames(
         StatementsAnalyzer $statements_analyzer,
@@ -2856,7 +3021,9 @@ abstract class CallAnalyzer
                 return null;
             }
 
-            $names[] = new VirtualIdentifier($atomic->value, $stmt->name->getAttributes());
+            $names[] = $atomic->value === ''
+                ? $stmt->name
+                : new VirtualIdentifier($atomic->value, $stmt->name->getAttributes());
         }
 
         return $names;

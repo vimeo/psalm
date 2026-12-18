@@ -986,6 +986,7 @@ final class IfElseAnalyzer
             $codebase,
             $if_scope,
             $branch_point,
+            true,
         );
 
         $context->phantom_classes = [
