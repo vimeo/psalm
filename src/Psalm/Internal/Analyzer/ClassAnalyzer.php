@@ -1074,15 +1074,17 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             $interface_storage = $codebase->classlikes->getStorageFor($interface);
 
-            if (isset($interface_storage->properties[$property_name])) {
-                self::checkImplementedProperty(
+            if (isset($interface_storage->properties[$property_name])
+                && self::checkImplementedProperty(
                     $codebase,
                     $storage,
                     $property_storage,
                     $interface_storage,
                     $property_name,
                     $redeclared ? $property_storage->location : $storage->location,
-                );
+                )
+            ) {
+                return;
             }
         }
     }
@@ -1090,6 +1092,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     /**
      * Checks a property against the abstract property of a parent class or of an interface it implements, which only
      * restricts the write access when it has a set hook
+     *
+     * @return bool whether the property breaks the contract
      */
     private static function checkImplementedProperty(
         Codebase $codebase,
@@ -1098,9 +1102,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ClassLikeStorage $guide_class_storage,
         string $property_name,
         ?CodeLocation $location,
-    ): void {
+    ): bool {
         if ($location === null) {
-            return;
+            return false;
         }
 
         $guide_property_storage = $guide_class_storage->properties[$property_name];
@@ -1123,7 +1127,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $message = 'Property ' . $property_id . ' is readonly, so implicitly protected(set), a more restrictive'
                 . ' set visibility than ' . $guide_property_id . ' (public(set))';
         } elseif ($storage->abstract) {
-            return;
+            return false;
         } elseif ($needs_set && !self::implementsPropertyHook($codebase, $storage, $property_name, false)) {
             $message = 'Property ' . $property_id . ' does not implement the set hook of ' . $guide_property_id;
         } elseif ($guide_property_storage->hook_get !== null
@@ -1131,13 +1135,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ) {
             $message = 'Property ' . $property_id . ' does not implement the get hook of ' . $guide_property_id;
         } else {
-            return;
+            return false;
         }
 
         IssueBuffer::maybeAdd(
             new OverriddenPropertyAccess($message, $location),
             $property_storage->suppressed_issues + $storage->suppressed_issues,
         );
+
+        return true;
     }
 
     /**
@@ -1274,13 +1280,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     }
                 }
 
-                self::checkImplementedInterfaceProperties(
-                    $codebase,
-                    $storage,
-                    $property_storage,
-                    $property_name,
-                    explode('::$', $appearing_property_id)[0] === $fq_class_name,
-                );
+                $access_issue_found = false;
 
                 if (isset($storage->overridden_property_ids[$property_name])) {
                     foreach ($storage->overridden_property_ids[$property_name] as $overridden_property_id) {
@@ -1290,7 +1290,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
                         if ($guide_property_storage->is_abstract) {
                             if (explode('::$', $appearing_property_id)[0] === $fq_class_name) {
-                                self::checkImplementedProperty(
+                                $access_issue_found = self::checkImplementedProperty(
                                     $codebase,
                                     $storage,
                                     $property_storage,
@@ -1302,6 +1302,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         } elseif ($property_storage->visibility > $guide_property_storage->visibility
                             && $property_storage->location
                         ) {
+                            $access_issue_found = true;
                             IssueBuffer::maybeAdd(
                                 new OverriddenPropertyAccess(
                                     'Property ' . $fq_class_name . '::$' . $property_name
@@ -1313,6 +1314,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         } elseif ($property_storage->set_visibility > $guide_property_storage->set_visibility
                             && $property_storage->location
                         ) {
+                            $access_issue_found = true;
                             IssueBuffer::maybeAdd(
                                 new OverriddenPropertyAccess(
                                     'Property ' . $fq_class_name . '::$' . $property_name
@@ -1333,6 +1335,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             && !$property_class_storage->taint_specialize
                             && $property_storage->location
                         ) {
+                            $access_issue_found = true;
                             IssueBuffer::maybeAdd(
                                 new OverriddenPropertyAccess(
                                     'Property ' . $fq_class_name . '::$' . $property_name
@@ -1376,6 +1379,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             && $guide_class_storage->user_defined
                             && $property_storage->location
                         ) {
+                            $access_issue_found = true;
                             IssueBuffer::maybeAdd(
                                 new OverriddenPropertyAccess(
                                     'Property ' . $fq_class_name . '::$' . $property_name . ' cannot redeclare the '
@@ -1551,6 +1555,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             );
                         }
                     }
+                }
+
+                if (!$access_issue_found) {
+                    self::checkImplementedInterfaceProperties(
+                        $codebase,
+                        $storage,
+                        $property_storage,
+                        $property_name,
+                        explode('::$', $appearing_property_id)[0] === $fq_class_name,
+                    );
                 }
             }
 
