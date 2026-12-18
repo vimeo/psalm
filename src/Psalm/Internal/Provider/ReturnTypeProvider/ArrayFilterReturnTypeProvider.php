@@ -248,7 +248,10 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                             $statements_source,
                             $statements_source->getTemplateTypeMap() ?: [],
                             false,
-                            new CodeLocation($statements_source, $function_call_arg->value),
+                            // always true for one of the functions doesn't make the callback redundant
+                            count($mapping_function_ids) === 1
+                                ? new CodeLocation($statements_source, $function_call_arg->value)
+                                : null,
                         );
 
                         if (isset($reconciled_types['$inner_type'])) {

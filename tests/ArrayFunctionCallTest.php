@@ -2125,6 +2125,67 @@ final class ArrayFunctionCallTest extends TestCase
                         array_filter($items, $three);
                     }',
             ],
+            'arrayFilterWithAPossiblePredicateAlwaysTrueIsNotRedundant' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true scalar $v */
+                    function isScalar(mixed $v): bool { return is_scalar($v); }
+
+                    /** @param list<int|string> $values */
+                    function filter(bool $b, array $values): void {
+                        $predicate = $b ? "isScalar" : "is_int";
+                        $filtered = array_filter($values, $predicate);
+                        /** @psalm-check-type-exact $filtered = array<int<0, max>, int|string> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayFilterWithManyPossiblePredicatesAssertingSeveralTypes' => [
+                'code' => '<?php
+                    class Checker {
+                        /** @psalm-assert-if-false int|string $v */
+                        public static function isOther(int|string|float|null $v): bool
+                        {
+                            return !is_int($v) && !is_string($v);
+                        }
+                    }
+                    class C1 extends Checker {}
+                    class C2 extends Checker {}
+                    class C3 extends Checker {}
+                    class C4 extends Checker {}
+                    class C5 extends Checker {}
+                    class C6 extends Checker {}
+                    class C7 extends Checker {}
+                    class C8 extends Checker {}
+                    class C9 extends Checker {}
+                    class C10 extends Checker {}
+                    class C11 extends Checker {}
+                    class C12 extends Checker {}
+                    class C13 extends Checker {}
+                    class C14 extends Checker {}
+                    class C15 extends Checker {}
+                    class C16 extends Checker {}
+                    class C17 extends Checker {}
+                    class C18 extends Checker {}
+                    class C19 extends Checker {}
+                    class C20 extends Checker {}
+                    class C21 extends Checker {}
+                    class C22 extends Checker {}
+                    class C23 extends Checker {}
+                    class C24 extends Checker {}
+
+                    /**
+                     * @param array<string, int|string|float|null> $values
+                     * @param "C1::isOther"|"C2::isOther"|"C3::isOther"|"C4::isOther"|"C5::isOther"|"C6::isOther"|"C7::isOther"|"C8::isOther"|"C9::isOther"|"C10::isOther"|"C11::isOther"|"C12::isOther"|"C13::isOther"|"C14::isOther"|"C15::isOther"|"C16::isOther"|"C17::isOther"|"C18::isOther"|"C19::isOther"|"C20::isOther"|"C21::isOther"|"C22::isOther"|"C23::isOther"|"C24::isOther" $predicate
+                     */
+                    function filter(array $values, string $predicate): void {
+                        $filtered = array_filter($values, $predicate);
+                        /** @psalm-check-type-exact $filtered = array<string, float|null> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayFilterOfACallWithThreePossiblePredicates' => [
                 'code' => '<?php
                     /** @return array<string, int|string|float|null> */
