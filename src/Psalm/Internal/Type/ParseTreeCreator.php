@@ -1848,6 +1848,12 @@ final class ParseTreeCreator
                     );
                 }
 
+                if ($type_token[0] === '$this') {
+                    throw new TypeParseTreeException(
+                        'Use static::' . $nexter_token[0] . ' instead of $this::' . $nexter_token[0],
+                    );
+                }
+
                 $new_leaf = new Value(
                     $type_token[0] . '::' . $nexter_token[0],
                     $type_token[1],
