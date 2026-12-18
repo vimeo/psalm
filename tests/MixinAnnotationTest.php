@@ -1492,6 +1492,219 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'neverStaticMixinLeavesMagicCallUnionTargetReachable' => [
+                'code' => '<?php
+                    function stop(): never { throw new RuntimeException(); }
+
+                    final class Stopper
+                    {
+                        public function run(mixed $x = null): never
+                        {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @mixin Stopper */
+                    final class HostA
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    final class HostB
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @return class-string<HostA>|class-string<HostB> */
+                    function getHost(): string
+                    {
+                        return rand(0, 1) ? HostA::class : HostB::class;
+                    }
+
+                    $class = getHost();
+                    $class::run();
+                    $after = 1;',
+                'assertions' => ['$after===' => '1'],
+                'ignored_issues' => ['UndefinedMagicMethod'],
+                'php_version' => '8.1',
+            ],
+            'neverStaticMixinLeavesMagicCallUnionTargetFirstReachable' => [
+                'code' => '<?php
+                    function stop(): never { throw new RuntimeException(); }
+
+                    final class Stopper
+                    {
+                        public function run(mixed $x = null): never
+                        {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @mixin Stopper */
+                    final class HostA
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    final class HostB
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @return class-string<HostB>|class-string<HostA> */
+                    function getHost(): string
+                    {
+                        return rand(0, 1) ? HostA::class : HostB::class;
+                    }
+
+                    $class = getHost();
+                    $class::run();
+                    $after = 1;',
+                'assertions' => ['$after===' => '1'],
+                'ignored_issues' => ['UndefinedMagicMethod'],
+                'php_version' => '8.1',
+            ],
+            'neverStaticMixinLeavesPseudoMethodUnionTargetReachable' => [
+                'code' => '<?php
+                    function stop(): never { throw new RuntimeException(); }
+
+                    final class Stopper
+                    {
+                        public function run(mixed $x = null): never
+                        {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @mixin Stopper */
+                    final class HostA
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @method static void run() */
+                    final class HostB
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @return class-string<HostA>|class-string<HostB> */
+                    function getHost(): string
+                    {
+                        return rand(0, 1) ? HostA::class : HostB::class;
+                    }
+
+                    $class = getHost();
+                    $class::run();
+                    $after = 1;',
+                'assertions' => ['$after===' => '1'],
+                'ignored_issues' => ['UndefinedMagicMethod'],
+                'php_version' => '8.1',
+            ],
+            'neverArgumentExitsWithNeverStaticMixinAndMagicCallTarget' => [
+                'code' => '<?php
+                    function stop(): never { throw new RuntimeException(); }
+
+                    final class Stopper
+                    {
+                        public function run(mixed $x = null): never
+                        {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @mixin Stopper */
+                    final class HostA
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    final class HostB
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @param class-string<HostA>|class-string<HostB> $class */
+                    function f(string $class): void {
+                        $class::run(stop());
+                        nonexistent_function();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMagicMethod'],
+                'php_version' => '8.1',
+            ],
+            'neverArgumentExitsWithMagicCallAndNeverStaticMixinTarget' => [
+                'code' => '<?php
+                    function stop(): never { throw new RuntimeException(); }
+
+                    final class Stopper
+                    {
+                        public function run(mixed $x = null): never
+                        {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @mixin Stopper */
+                    final class HostA
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    final class HostB
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @param class-string<HostB>|class-string<HostA> $class */
+                    function f(string $class): void {
+                        $class::run(stop());
+                        nonexistent_function();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMagicMethod'],
+                'php_version' => '8.1',
+            ],
             'neverArgumentExitsWithMissingUnionTarget' => [
                 'code' => '<?php
                     function stop(): never { throw new RuntimeException(); }
