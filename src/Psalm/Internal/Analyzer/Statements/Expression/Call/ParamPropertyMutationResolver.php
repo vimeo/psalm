@@ -120,8 +120,10 @@ final class ParamPropertyMutationResolver
         StatementsAnalyzer $statements_analyzer,
         MethodStorage $storage,
     ): array {
-        return ($storage->static_property_mutations ?? [])
-            + (self::getParamPropertyMutations($statements_analyzer, $storage)['::'] ?? []);
+        return self::mergeWrites(
+            $storage->static_property_mutations ?? [],
+            self::getParamPropertyMutations($statements_analyzer, $storage)['::'] ?? [],
+        );
     }
 
     /**
