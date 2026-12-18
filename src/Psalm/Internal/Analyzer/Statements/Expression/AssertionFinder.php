@@ -866,11 +866,23 @@ final class AssertionFinder
             return [];
         }
 
-        $value = new IsType($value_type->getSingleAtomic());
-        $not_value = new IsNotType($value_type->getSingleAtomic());
+        $literal = $value_type->getSingleAtomic();
+        $value = $literal instanceof Atomic\TTrue || $literal instanceof Atomic\TFalse
+            ? new IsType($literal)
+            : new IsIdentical($literal);
+        $not_value = $value->getNegation();
 
         if ($default_type->getId() === $value_type->getId()) {
-            return [[$var_id => $negated ? [[new IsEqualIsset()], [$not_value]] : [[new IsNotIsset(), $value]]]];
+            $set_type = $source->node_data->getType($coalesce->left);
+
+            // where no value of `$a` is `D`, the comparison only checks that `$a` is set
+            if ($set_type !== null
+                && !UnionTypeComparator::canExpressionTypesBeIdentical($source->getCodebase(), $set_type, $value_type)
+            ) {
+                return [[$var_id => [[$negated ? new IsIsset() : new IsNotIsset()]]]];
+            }
+
+            return [[$var_id => $negated ? [[new IsIsset()], [$not_value]] : [[new IsNotIsset(), $value]]]];
         }
 
         return [[$var_id => $negated ? [[new IsNotIsset(), $not_value]] : [[new IsEqualIsset()], [$value]]]];
