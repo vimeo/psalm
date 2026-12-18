@@ -19,9 +19,11 @@ use function array_pop;
 use function array_unique;
 use function array_values;
 use function hash;
+use function ltrim;
 use function str_contains;
 use function strlen;
 use function strpos;
+use function strrpos;
 use function strtolower;
 use function substr;
 
@@ -106,6 +108,7 @@ final class CodeUseGraph
     private const KIND_RETURN = 'return';
     private const KIND_PROPERTY = 'property';
     private const KIND_CONSTANT = 'const';
+    private const KIND_GLOBAL_CONSTANT = 'global-const';
     private const KIND_MISSING_METHOD = 'missing-method';
     private const KIND_MISSING_PROPERTY = 'missing-property';
     private const KIND_MISSING_CONSTANT = 'missing-constant';
@@ -123,6 +126,7 @@ final class CodeUseGraph
         self::KIND_RETURN => true,
         self::KIND_PROPERTY => true,
         self::KIND_CONSTANT => true,
+        self::KIND_GLOBAL_CONSTANT => true,
         self::KIND_MISSING_METHOD => true,
         self::KIND_MISSING_PROPERTY => true,
         self::KIND_MISSING_CONSTANT => true,
@@ -302,7 +306,24 @@ final class CodeUseGraph
      */
     public static function constantNode(string $const_name): string
     {
-        return self::KIND_CONSTANT . ' constant:' . $const_name;
+        return self::KIND_GLOBAL_CONSTANT . ' ' . self::constantMemberId($const_name);
+    }
+
+    /**
+     * The member id of a global or namespaced constant.
+     *
+     * The namespace of a constant is case-insensitive, its short name is not.
+     *
+     * @psalm-pure
+     */
+    public static function constantMemberId(string $const_name): string
+    {
+        $const_name = ltrim($const_name, '\\');
+        $separator = strrpos($const_name, '\\');
+
+        return $separator === false
+            ? $const_name
+            : strtolower(substr($const_name, 0, $separator)) . substr($const_name, $separator);
     }
 
     /**
