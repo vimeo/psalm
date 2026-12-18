@@ -134,7 +134,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                         : null;
 
                     if (!$class_storage || !$class_storage->parent_class) {
-                        return !IssueBuffer::accepts(
+                        return !IssueBuffer::acceptsOrRecords(
                             new ParentNotFound(
                                 'Cannot call method on parent as this class does not extend another',
                                 new CodeLocation($statements_analyzer->getSource(), $stmt),
@@ -159,7 +159,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                         $fq_class_name = $context->self;
                     }
                 } else {
-                    return !IssueBuffer::accepts(
+                    return !IssueBuffer::acceptsOrRecords(
                         new NonStaticSelfCall(
                             'Cannot use ' . $stmt->class->getFirst() . ' outside class context',
                             new CodeLocation($statements_analyzer->getSource(), $stmt),
