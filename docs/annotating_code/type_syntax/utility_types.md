@@ -194,6 +194,22 @@ $bar = A::get(Bar::class);
 If we had used an `array<class-string<Foo>, Foo>` instead of a `class-string-map<T of Foo, T>` in the above example, we would've gotten some false positive `InvalidReturnStatement` issues, caused by the lack of a type assertion inside the `isset`.  
 On the other hand, when using `class-string-map`, Psalm assumes that the value obtained by using a key `class-string<T>` is always equal to `T`.  
 
+Only the first parameter of `class-string-map` declares a template. A bound like `T of Foo` anywhere else is an `InvalidDocblock`; declare such templates with `@template`:
+
+```php
+<?php
+class Foo {}
+
+/** @param class-string-map<T of Foo, T> $a */ // no issue
+function a(array $a): void {}
+
+/** @param list<T of Foo> $b */ // InvalidDocblock
+function b(array $b): void {}
+
+/** @param class-string-map<string, T of Foo> $c */ // InvalidDocblock
+function c(array $c): void {}
+```
+
 Unbounded templates can also be used for unrelated classes:
 
 ```php
