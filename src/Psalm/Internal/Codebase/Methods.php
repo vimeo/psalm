@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollect
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\MethodCapabilitiesProvider;
@@ -642,6 +643,14 @@ final class Methods
                 if ($original_class_storage->enum_cases === []) {
                     return Type::getEmptyArray();
                 }
+
+                // like an array literal, a list instead of a shape past maxShapedArraySize
+                if (count($original_class_storage->enum_cases) > $codebase->config->max_shaped_array_size) {
+                    Perf\Collector::cap('shaped_array.size');
+
+                    return Type::getNonEmptyList(new Union([new TNamedObject($original_class_storage->name)]));
+                }
+
                 $types = [];
 
                 foreach ($original_class_storage->enum_cases as $case_name => $_) {
@@ -1191,6 +1200,29 @@ final class Methods
         $method_name = $method_id->method_name;
 
         return $class_storage->appearing_method_ids[$method_name] ?? null;
+    }
+
+    /**
+     * The class `parent` names in the signature of a method: in a trait, the parent of the class using it
+     *
+     * @psalm-mutation-free
+     */
+    public function getParentClassInSignature(MethodIdentifier $method_id): ?string
+    {
+        $declaring_method_id = $this->getDeclaringMethodId($method_id) ?? $method_id;
+        $class_storage = $this->classlike_storage_provider->get(
+            $this->classlikes->getUnAliasedName($declaring_method_id->fq_class_name),
+        );
+
+        if ($class_storage->is_trait) {
+            $appearing_method_id = $this->getAppearingMethodId($method_id);
+
+            if ($appearing_method_id !== null) {
+                $class_storage = $this->classlike_storage_provider->get($appearing_method_id->fq_class_name);
+            }
+        }
+
+        return $class_storage->parent_class;
     }
 
     /**
