@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -298,7 +299,15 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
         $mode = $mode_type && $mode_type->isSingleIntLiteral() ? $mode_type->getSingleIntLiteral()->value : null;
 
         if ($mode === ARRAY_FILTER_USE_KEY) {
-            $key_type = self::narrowByPredicate($statements_source, $context, $call_args[1], $key_type, 0, true, false);
+            $key_type = self::narrowByPredicate(
+                $statements_source,
+                $context,
+                $call_args[1],
+                ArrayAnalyzer::getReadKeyType($key_type),
+                0,
+                true,
+                false,
+            );
 
             // the values of the keys of a shape the callback rejects are not in the result
             if ($first_arg_array instanceof TKeyedArray && $first_arg_array->fallback_params === null) {
@@ -331,7 +340,15 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                 false,
                 false,
             );
-            $key_type = self::narrowByPredicate($statements_source, $context, $callback, $key_type, 1, false, false);
+            $key_type = self::narrowByPredicate(
+                $statements_source,
+                $context,
+                $callback,
+                ArrayAnalyzer::getReadKeyType($key_type),
+                1,
+                false,
+                false,
+            );
         }
 
         if ($inner_type->isUnionEmpty() || $inner_type->isNever() || $key_type->isNever()) {

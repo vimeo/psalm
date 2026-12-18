@@ -1586,6 +1586,28 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'arrayFindWithSeveralPossiblePredicatesKeepsTheTypesOfEach' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+                    final class C {}
+
+                    /** @psalm-assert-if-true A $v */
+                    function isA(object $v, int $k): bool { return $v instanceof A; }
+
+                    /** @psalm-assert-if-true B $v */
+                    function isB(object $v, int $k): bool { return $v instanceof B; }
+
+                    /** @param list<A|B|C> $list */
+                    function find(bool $b, array $list): void {
+                        $predicate = $b ? "isA" : "isB";
+                        $found = array_find($list, $predicate);
+                        /** @psalm-check-type-exact $found = A|B|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'arrayFindKeyNarrowsTheKeyToTheTypeTheCallbackAsserts' => [
                 'code' => '<?php
                     /** @var array<int|string, int|null> $map */
@@ -1597,6 +1619,23 @@ final class ArrayFunctionCallTest extends TestCase
                     '$byKey===' => 'null|string',
                     '$byValue===' => 'int|null|string',
                     '$valueByKey===' => 'int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayFindKeyFindsTheIntsAStringKeyMayBe' => [
+                'code' => '<?php
+                    /** @var array<string, int> $map */
+                    $map = [];
+                    $int = array_find_key($map, fn (int $_v, $k): bool => is_int($k));
+                    $string = array_find_key($map, fn (int $_v, $k): bool => is_string($k));
+
+                    function find(string $s): ?int {
+                        return array_find_key([$s => 1], static fn ($_v, $k): bool => is_int($k));
+                    }',
+                'assertions' => [
+                    '$int===' => 'int|null',
+                    '$string===' => 'null|string',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.4',
@@ -1973,6 +2012,72 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'arrayFilterWithSeveralPossiblePredicatesKeepsTheTypesOfEach' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+                    final class C {}
+
+                    /** @psalm-assert-if-true A $v */
+                    function isA(object $v): bool { return $v instanceof A; }
+
+                    /** @psalm-assert-if-true B $v */
+                    function isB(object $v): bool { return $v instanceof B; }
+
+                    function isAny(object $v): bool { return rand(0, 1) === 1; }
+
+                    final class CheckA {
+                        /** @psalm-assert-if-true A $v */
+                        public function check(object $v): bool { return $v instanceof A; }
+                    }
+
+                    final class CheckB {
+                        /** @psalm-assert-if-true B $v */
+                        public function check(object $v): bool { return $v instanceof B; }
+                    }
+
+                    /** @param array<string, A|B|C> $items */
+                    function filter(bool $b, array $items, CheckA|CheckB $checker): void {
+                        $two = array_filter($items, $b ? "isA" : "isB");
+                        /** @psalm-check-type-exact $two = array<string, A|B|C> */;
+
+                        $predicate = $b ? "isA" : "isB";
+                        $variable = array_filter($items, $predicate);
+                        /** @psalm-check-type-exact $variable = array<string, A|B> */;
+
+                        $firstAssertsNothing = $b ? "isAny" : "isB";
+                        $all = array_filter($items, $firstAssertsNothing);
+                        /** @psalm-check-type-exact $all = array<string, A|B|C> */;
+
+                        $lastAssertsNothing = $b ? "isA" : "isAny";
+                        $all = array_filter($items, $lastAssertsNothing);
+                        /** @psalm-check-type-exact $all = array<string, A|B|C> */;
+
+                        $method = array_filter($items, $checker->check(...));
+                        /** @psalm-check-type-exact $method = array<string, A|B> */;
+                    }
+
+                    /** @param array<array-key, int> $map */
+                    function filterKeys(bool $b, array $map): void {
+                        $predicate = $b ? "is_int" : "is_string";
+                        $keys = array_filter($map, $predicate, ARRAY_FILTER_USE_KEY);
+                        /** @psalm-check-type-exact $keys = array<array-key, int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayFilterOfACallWithThreePossiblePredicates' => [
+                'code' => '<?php
+                    /** @return array<string, int|string|float|null> */
+                    function items(): array { return []; }
+
+                    function filter(int $i): void {
+                        $predicate = $i === 1 ? "is_int" : ($i === 2 ? "is_string" : "is_float");
+                        $filtered = array_filter(items(), $predicate);
+                        /** @psalm-check-type-exact $filtered = array<string, int|string|float> */;
+                    }',
+            ],
             'arrayFilterFirstClassCallableKeepsTheReceiverTemplate' => [
                 'code' => '<?php
                     final class Item {}
@@ -2207,6 +2312,27 @@ final class ArrayFunctionCallTest extends TestCase
                     '$a===' => 'array<1, 2>',
                     '$b===' => 'array<string, int>',
                     '$c===' => 'array<int, int>',
+                ],
+            ],
+            'arrayFilterKeepsTheIntsAStringKeyMayBe' => [
+                'code' => '<?php
+                    /** @var array<string, bool> $map */
+                    $map = [];
+                    $named = array_filter($map, "is_int", ARRAY_FILTER_USE_KEY);
+                    $arrow = array_filter($map, fn($k) => is_int($k), ARRAY_FILTER_USE_KEY);
+                    $notString = array_filter($map, fn($k) => !is_string($k), ARRAY_FILTER_USE_KEY);
+                    $both = array_filter($map, fn($v, $k) => $v && is_int($k), ARRAY_FILTER_USE_BOTH);
+                    $string = array_filter($map, "is_string", ARRAY_FILTER_USE_KEY);
+                    $literal = array_filter($map, fn($k) => $k === "a", ARRAY_FILTER_USE_KEY);
+                    $shape = array_filter(["a" => true], "is_int", ARRAY_FILTER_USE_KEY);',
+                'assertions' => [
+                    '$named===' => 'array<int, bool>',
+                    '$arrow===' => 'array<int, bool>',
+                    '$notString===' => 'array<int, bool>',
+                    '$both===' => 'array<int, true>',
+                    '$string===' => 'array<string, bool>',
+                    '$literal===' => 'array<\'a\', bool>',
+                    '$shape===' => 'array<never, never>',
                 ],
             ],
             'arrayFilterUseKeyWithANamedCallbackReportsNothingOfItsOwn' => [

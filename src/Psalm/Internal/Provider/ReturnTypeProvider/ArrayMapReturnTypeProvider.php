@@ -982,7 +982,8 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
      * @param list<PhpParser\Node\Arg> $array_args
      * @param int|null $fake_var_discriminator Set the fake variable id to a known value with the discriminator
      *                                         as a substring, and don't clear it from the context.
-     * @param array<string, array<array<int, Assertion>>>|null $assertions
+     * @param array<string, array<array<int, Assertion>>>|null $assertions Set to what holds when any of the functions
+     *                                                                     returns true.
      */
     public static function getReturnTypeFromMappingIds(
         StatementsAnalyzer $statements_source,
@@ -998,6 +999,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         $codebase = $statements_source->getCodebase();
 
         $clean_context = false;
+        $previous_assertions = null;
 
         foreach ($mapping_function_ids as $mapping_function_id) {
             $mapping_function_id_parts = explode('&', $mapping_function_id);
@@ -1081,7 +1083,13 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 self::cleanContext($context, $fake_var_discriminator);
             }
 
-            $fake_var_discriminator = null;
+            if ($assertions !== null) {
+                if ($previous_assertions !== null) {
+                    $assertions = self::combineOredAssertions($previous_assertions, $assertions);
+                }
+
+                $previous_assertions = $assertions;
+            }
 
             $mapping_return_type = Type::combineUnionTypes(
                 $function_id_return_type,
@@ -1091,6 +1099,27 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         }
 
         return $mapping_return_type;
+    }
+
+    /**
+     * @param array<string, array<array<int, Assertion>>> $left
+     * @param array<string, array<array<int, Assertion>>> $right
+     * @return array<string, list<list<Assertion>>>
+     * @psalm-pure
+     */
+    private static function combineOredAssertions(array $left, array $right): array
+    {
+        $combined = [];
+
+        foreach ($left as $var_id => $left_clauses) {
+            foreach ($left_clauses as $left_clause) {
+                foreach ($right[$var_id] ?? [] as $right_clause) {
+                    $combined[$var_id][] = [...array_values($left_clause), ...array_values($right_clause)];
+                }
+            }
+        }
+
+        return $combined;
     }
 
     /**
