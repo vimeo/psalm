@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<files psalm-version="dev-master@d8f4386a53514d98a4523a37a7a0f4cc3ced0309">
+<files psalm-version="dev-master@648eb0dfdbe98247cbb212c7dfa9c110cb40ee41">
   <file src="examples/TemplateChecker.php">
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$comment_block->tags['variablesfrom'][0]]]></code>
@@ -648,6 +648,7 @@
       <code><![CDATA[verifyType]]></code>
     </ComplexMethod>
     <PossiblyUndefinedIntArrayOffset>
+      <code><![CDATA[$lhs]]></code>
       <code><![CDATA[$method_name]]></code>
       <code><![CDATA[explode('::', $cased_method_id)[1]]]></code>
     </PossiblyUndefinedIntArrayOffset>
@@ -1070,6 +1071,10 @@
       <code><![CDATA[round($mean)]]></code>
       <code><![CDATA[round($mean)]]></code>
     </InvalidOperand>
+    <PossiblyUndefinedIntArrayOffset>
+      <code><![CDATA[$class_name]]></code>
+      <code><![CDATA[$property_name]]></code>
+    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$branch_point]]></code>
       <code><![CDATA[$new_issues]]></code>
@@ -1230,7 +1235,6 @@
   <file src="src/Psalm/Internal/Codebase/Populator.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!strpos($fq_classlike_name_lc, '\\')]]></code>
-      <code><![CDATA[$mapped_name]]></code>
       <code><![CDATA[$parent_storage->template_extended_params]]></code>
       <code><![CDATA[$parent_storage->template_extended_params]]></code>
       <code><![CDATA[$parent_storage->template_extended_params]]></code>
@@ -1406,6 +1410,12 @@
       <code><![CDATA[__construct]]></code>
     </PossiblyUnusedMethod>
   </file>
+  <file src="src/Psalm/Internal/Fork/Snapshot.php">
+    <PossiblyUndefinedIntArrayOffset>
+      <code><![CDATA[$input]]></code>
+      <code><![CDATA[$output]]></code>
+    </PossiblyUndefinedIntArrayOffset>
+  </file>
   <file src="src/Psalm/Internal/LanguageServer/Client/Progress/LegacyProgress.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[empty($message)]]></code>
@@ -1420,6 +1430,11 @@
     <MissingInterfaceImmutableAnnotation>
       <code><![CDATA[EmitterInterface]]></code>
     </MissingInterfaceImmutableAnnotation>
+  </file>
+  <file src="src/Psalm/Internal/LanguageServer/LanguageClient.php">
+    <PossiblyUndefinedIntArrayOffset>
+      <code><![CDATA[$config]]></code>
+    </PossiblyUndefinedIntArrayOffset>
   </file>
   <file src="src/Psalm/Internal/LanguageServer/LanguageServer.php">
     <MixedAssignment>
@@ -1854,6 +1869,10 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Scanner/DocblockParser.php">
+    <PossiblyUndefinedIntArrayOffset>
+      <code><![CDATA[$data_info]]></code>
+      <code><![CDATA[$type_info]]></code>
+    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$first_line_padding]]></code>
     </RiskyTruthyFalsyComparison>

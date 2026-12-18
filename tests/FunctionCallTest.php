@@ -5622,6 +5622,54 @@ final class FunctionCallTest extends TestCase
                        if (count($iterableObject) === 0) {}
                     }',
             ],
+            'unpackedShapeOfAnOverloadedBuiltinSelectsTheOverloadByItsElements' => [
+                'code' => '<?php
+                    /** @return array{string, array<string, int>} */
+                    function replacements(): array {
+                        return ["a", ["a" => 1]];
+                    }
+
+                    /** @return list{string, 0} */
+                    function modeOfCount(): array {
+                        return ["a", 0];
+                    }
+
+                    $pairs = strtr(...replacements());
+                    $counts = count_chars(...modeOfCount());',
+                'assertions' => [
+                    '$pairs===' => 'string',
+                    '$counts===' => 'array<int, int>|false',
+                ],
+            ],
+            'unpackedListWithAnOptionalElementOfAnOverloadedBuiltinSelectsTheOverloadByItsElements' => [
+                'code' => '<?php
+                    /** @return list{0: string, 1?: 0} */
+                    function modeOfCount(): array {
+                        return ["a"];
+                    }
+
+                    $counts = count_chars(...modeOfCount());',
+                'assertions' => [
+                    '$counts===' => 'array<int, int>|false',
+                ],
+            ],
+            'unpackedShapesOfAnOverloadedBuiltinAreBoundFromTheParametersTheEarlierOnesTake' => [
+                'code' => '<?php
+                    /** @return array{string, string} */
+                    function stringAndFrom(): array {
+                        return ["a", "b"];
+                    }
+
+                    /** @return array{string} */
+                    function to(): array {
+                        return ["c"];
+                    }
+
+                    $replaced = strtr(...stringAndFrom(), ...to());',
+                'assertions' => [
+                    '$replaced===' => 'string',
+                ],
+            ],
             'isIterableOfANonFinalClassOrAnInterfaceThatIsNotTraversable' => [
                 'code' => '<?php
                     class Command {}
@@ -8727,6 +8775,16 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'unpackedShapeOfAnOverloadedBuiltinWithAnElementOfNoOverloadIsStillReported' => [
+                'code' => '<?php
+                    /** @return array{string, int} */
+                    function pair(): array {
+                        return ["a", 1];
+                    }
+
+                    echo strtr(...pair());',
+                'error_message' => 'InvalidArgument',
             ],
             'isIterableOfAFinalClassThatIsNotTraversableIsImpossible' => [
                 'code' => '<?php

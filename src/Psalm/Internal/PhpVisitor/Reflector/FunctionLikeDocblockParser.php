@@ -889,15 +889,13 @@ final class FunctionLikeDocblockParser
             $line_parts = CommentAnalyzer::splitDocLine($return_block);
 
             if (!str_starts_with($line_parts[0], '{')) {
-                if (str_starts_with($line_parts[0], '$')
-                    && !preg_match('/^\$this *(\||$)/', CommentAnalyzer::sanitizeDocblockType($line_parts[0]))
-                ) {
-                    throw new IncorrectDocblockException('Misplaced variable');
-                }
-
                 $end = $offset + strlen($line_parts[0]);
 
                 $line_parts[0] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
+
+                if (CommentAnalyzer::startsWithMisplacedVariable($line_parts[0])) {
+                    throw new IncorrectDocblockException('Misplaced variable');
+                }
 
                 if ($line_parts[0] === '') {
                     $info->docblock_issues[] = new InvalidDocblock(
