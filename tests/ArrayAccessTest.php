@@ -1008,6 +1008,80 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testEnsureStringOffsetExistsOnKeyedDestructuringOfGenericArray(): void
+    {
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyUndefinedStringArrayOffset');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array<string, int> $counts */
+                function test(array $counts): void {
+                    ["c" => $b] = $counts;
+                    echo $b;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testEnsureIntOffsetExistsOnKeyedDestructuringOfGenericArray(): void
+    {
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyUndefinedIntArrayOffset');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array<int, int> $map */
+                function test(array $map): void {
+                    [3 => $d] = $map;
+                    echo $d;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testNoEnsureStringOffsetExistsOnDynamicKeyedDestructuringOfGenericArray(): void
+    {
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array<string, int> $counts */
+                function test(array $counts, string $k): void {
+                    [$k => $b] = $counts;
+                    echo $b;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testNoEnsureStringOffsetExistsOnSingleLiteralKeyNonEmptyArrayDestructuring(): void
+    {
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param non-empty-array<"c", int> $counts */
+                function test(array $counts): void {
+                    ["c" => $b] = $counts;
+                    echo $b;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testEnsureListOffsetExistsAfterCountValueInRange(): void
     {
         Config::getInstance()->ensure_array_int_offsets_exist = true;
