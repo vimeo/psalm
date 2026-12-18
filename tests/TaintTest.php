@@ -13449,6 +13449,11 @@ final class TaintTest extends TestCase
                     $s = "Loader::";
                     $s((string) $_GET["x"]);',
             ],
+            'callableStringNamingAnEmptyClass' => [
+                'code' => '<?php // --taint-analysis
+                    $s = "\\\\::foo";
+                    $s((string) $_GET["x"]);',
+            ],
             'dontTaintAFirstClassCallableOfATaintSpecializedObjectGivenToACallableSink' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */
@@ -19763,6 +19768,17 @@ final class TaintTest extends TestCase
 
                     $printer = new Printer();
                     [$printer, "show"]((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedArgumentOfACallableArrayNamingAnEmptyMethod' => [
+                'code' => '<?php
+                    final class Printer {
+                        public function __call(string $name, array $args): void {
+                            echo (string) $args[0];
+                        }
+                    }
+
+                    [new Printer(), ""]((string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
             ],
             'taintedArgumentOfAVariableCallableArray' => [

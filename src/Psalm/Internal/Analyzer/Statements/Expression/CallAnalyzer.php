@@ -1125,7 +1125,10 @@ abstract class CallAnalyzer
         $class_arg = $callable_arg->items[0]->value;
         $method_name_arg = $callable_arg->items[1]->value;
 
-        if (!$method_name_arg instanceof PhpParser\Node\Scalar\String_ || $method_name_arg->value === '') {
+        // no identifier holds an empty name, and the ids are split on `::` and `&`
+        if (!$method_name_arg instanceof PhpParser\Node\Scalar\String_
+            || preg_match('/^$|::|&/D', $method_name_arg->value)
+        ) {
             return [];
         }
 

@@ -525,6 +525,32 @@ final class CallableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['InvalidArgument'],
             ],
+            'arrayMapWithACallableArrayNamingAnEmptyMethodOfATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param class-string<T> $class
+                     */
+                    function map(object $object, string $class): void {
+                        $of_object = array_map([$object, ""], [1]);
+                        $of_class = array_map([$class, ""], [1]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidArgument', 'MixedArgumentTypeCoercion', 'ArgumentTypeCoercion'],
+            ],
+            'arrayMapWithACallableArrayNamingAMethodWithASeparator' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function __call(string $name, array $args): int { return 0; }
+                    }
+
+                    $ampersand = array_map([new Foo(), "&x"], [1]);
+                    $colons = array_map([new Foo(), "::x"], [1]);
+                    $colons_of_class = array_map(["Foo", "x::"], [1]);',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidArgument', 'UndefinedMethod'],
+            ],
             'callableArrayOfAMethodAssertedByMethodExists' => [
                 'code' => '<?php
                     interface Foo {}

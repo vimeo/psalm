@@ -139,7 +139,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 ? array_map(
                     static fn(PhpParser\Node $name): string => $name instanceof PhpParser\Node\Identifier
                         ? $name->name
-                        : '',
+                        : "''",
                     $literal_method_names,
                 )
                 : null);
