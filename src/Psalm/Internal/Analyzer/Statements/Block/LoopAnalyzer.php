@@ -1218,6 +1218,17 @@ final class LoopAnalyzer
                 $always_assigned_unmodified_vars,
                 is_left_after_an_iteration: $pre_conditions === [],
             );
+
+            // a loop entered at least once whose body always returns or throws never goes on after it; a call of a
+            // function that never returns is only known to do so once the body was analysed
+            if ($pre_conditions === []
+                && ScopeAnalyzer::getControlActions($stmts, $statements_analyzer->node_data, []) === [
+                    ScopeAnalyzer::ACTION_END,
+                ]
+                && !ScopeAnalyzer::containsGoto($stmts)
+            ) {
+                $loop_parent_context->has_returned = true;
+            }
         }
 
         $loop_parent_context->releaseKeysReleasedOn(
@@ -1585,6 +1596,18 @@ final class LoopAnalyzer
             }
         } elseif ($pre_context) {
             $context->vars_possibly_in_scope = $pre_context->vars_possibly_in_scope;
+        }
+
+        // nothing after the loop runs if no break leaves it, or if it is always entered and its body always returns or
+        // throws; a goto may leave it either way
+        if ((!$can_leave_loop
+                || ($always_enters_loop
+                    && ScopeAnalyzer::getControlActions($stmt->stmts, $statements_analyzer->node_data, []) === [
+                        ScopeAnalyzer::ACTION_END,
+                    ]))
+            && !ScopeAnalyzer::containsGoto($stmt->stmts)
+        ) {
+            $context->has_returned = true;
         }
 
         if ($context->collect_exceptions) {
