@@ -97,7 +97,13 @@ final class TypeLocalizer extends MutableTypeVisitor
 
         foreach ($extended_types as $type) {
             if ($type instanceof TNamedObject) {
-                $class_strings[] = new TClassString($type->value, $type, from_docblock: $class_string->from_docblock);
+                $class_strings[] = new TClassString(
+                    $type->value,
+                    $type,
+                    is_interface: $class_string->is_interface,
+                    is_enum: $class_string->is_enum,
+                    from_docblock: $class_string->from_docblock,
+                );
             } elseif ($type instanceof TTemplateParam) {
                 $bound = $type->as->getSingleAtomic();
 
@@ -107,9 +113,15 @@ final class TypeLocalizer extends MutableTypeVisitor
                     $bound instanceof TNamedObject ? $bound : null,
                     $type->defining_class,
                     $class_string->from_docblock,
+                    $class_string->is_interface,
+                    $class_string->is_enum,
                 );
             } elseif ($type instanceof TObject || $type instanceof TMixed) {
-                $class_strings[] = new TClassString(from_docblock: $class_string->from_docblock);
+                $class_strings[] = new TClassString(
+                    is_interface: $class_string->is_interface,
+                    is_enum: $class_string->is_enum,
+                    from_docblock: $class_string->from_docblock,
+                );
             }
         }
 

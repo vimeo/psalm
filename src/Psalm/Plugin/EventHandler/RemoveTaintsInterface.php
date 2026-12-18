@@ -12,7 +12,7 @@ use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 interface RemoveTaintsInterface
 {
     /**
-     * Called to see what taints should be removed
+     * Called to see what taints should be removed, only when taint analysis runs
      */
     public static function removeTaints(AddRemoveTaintsEvent $event): int;
 }

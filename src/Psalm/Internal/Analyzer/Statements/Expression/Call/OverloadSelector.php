@@ -17,6 +17,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_any;
 use function count;
 
 /**
@@ -173,8 +174,9 @@ final class OverloadSelector
 
     /**
      * Whether the arguments, placed on the parameters by position and by name, fit the overload: each parameter
-     * gets at most one argument of an accepted type, and every required one gets one. The arguments from an
-     * unpacked one on can't be placed, so they are left out.
+     * gets at most one argument of an accepted type, and every required one gets one. An unpacked list of known
+     * length gives as many arguments, and the arguments from another unpacked one on can't be placed, so they are
+     * left out.
      *
      * @param list<PhpParser\Node\Arg> $args
      * @param list<?Union> $arg_types
@@ -194,11 +196,49 @@ final class OverloadSelector
 
         $bound = [];
         $has_unpack = false;
+        $position = 0;
 
         foreach ($args as $offset => $arg) {
             if ($arg->unpack) {
-                $has_unpack = true;
-                break;
+                $values = $arg_types[$offset] !== null
+                    ? ArgumentsAnalyzer::getUnpackedValues($codebase, $arg_types[$offset])
+                    : null;
+
+                if ($values === null
+                    || array_any($values, static fn(Union $value): bool => $value->possibly_undefined)
+                ) {
+                    $has_unpack = true;
+                    break;
+                }
+
+                foreach ($values as $value) {
+                    if (isset($params[$position])) {
+                        $param_offset = $position;
+                    } elseif ($variadic) {
+                        $param_offset = $last_offset;
+                    } else {
+                        return false;
+                    }
+
+                    ++$position;
+                    $bound[$param_offset] = true;
+                    $param_type = $params[$param_offset]->type;
+
+                    if ($param_type
+                        && !self::isAccepted(
+                            $codebase,
+                            $value,
+                            $param_type,
+                            $relax_static,
+                            $static_class_type,
+                            $static_class_is_final,
+                        )
+                    ) {
+                        return false;
+                    }
+                }
+
+                continue;
             }
 
             if ($arg->name) {
@@ -238,10 +278,11 @@ final class OverloadSelector
                 if (isset($bound[$param_offset])) {
                     return false;
                 }
-            } elseif (isset($params[$offset])) {
-                $param_offset = $offset;
+            } elseif (isset($params[$position])) {
+                $param_offset = $position++;
             } elseif ($variadic) {
                 $param_offset = $last_offset;
+                ++$position;
             } else {
                 return false;
             }

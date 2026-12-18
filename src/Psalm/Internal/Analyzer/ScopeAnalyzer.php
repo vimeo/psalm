@@ -245,12 +245,7 @@ final class ScopeAnalyzer
 
                     $case_actions = $case_action_map[$d];
 
-                    if (array_intersect([
-                        self::ACTION_LEAVE_SWITCH,
-                        self::ACTION_BREAK,
-                        self::ACTION_CONTINUE,
-                    ], $case_actions)
-                    ) {
+                    if (in_array(self::ACTION_LEAVE_SWITCH, $case_actions, true)) {
                         // Other cases may exit an enclosing loop or return.
                         $control_actions = array_values(array_unique([
                             ...$control_actions,
@@ -264,9 +259,10 @@ final class ScopeAnalyzer
                         $has_non_breaking_default = true;
                     }
 
+                    // a case that leaves through an enclosing loop or switch never reaches the end of this one
                     $case_does_end = !array_diff(
                         $case_actions,
-                        [self::ACTION_END, self::ACTION_RETURN],
+                        [self::ACTION_END, self::ACTION_RETURN, self::ACTION_BREAK, self::ACTION_CONTINUE],
                     );
 
                     if ($case_does_end) {
