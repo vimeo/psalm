@@ -749,6 +749,11 @@ final class Scanner
                             $this->files_to_deep_scan[$file_path] = $file_path;
                         }
                     }
+                } elseif (($file_path = $this->getUnscannedProjectFileOfPreviousRun($fq_classlike_name_lc)) !== null) {
+                    // a run scanning part of the project finds a class-like no autoloader finds in the file of the
+                    // previous run, and looks for it again once that file is scanned
+                    $this->files_to_scan[$file_path] = $file_path;
+                    $this->classes_to_scan[$fq_classlike_name] = $fq_classlike_name;
                 } elseif ($this->store_scan_failure[$fq_classlike_name]) {
                     $classlikes->registerMissingClassLike($fq_classlike_name_lc);
                     $this->class_names_not_found[$fq_classlike_name] = true;
@@ -763,6 +768,21 @@ final class Scanner
                 $this->deep_scanned_classlike_files[$fq_classlike_name_lc] = true;
             }
         }
+    }
+
+    private function getUnscannedProjectFileOfPreviousRun(string $fq_classlike_name_lc): ?string
+    {
+        $file_path = $this->file_reference_provider->getClassLikeFile($fq_classlike_name_lc);
+
+        if ($file_path === null
+            || isset($this->scanned_files[$file_path])
+            || !$this->config->isInProjectDirs($file_path)
+            || !$this->file_provider->fileExists($file_path)
+        ) {
+            return null;
+        }
+
+        return $file_path;
     }
 
     /**

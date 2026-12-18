@@ -144,6 +144,16 @@ final class FileReferenceProvider
     }
 
     /**
+     * The file that declared the class-like when the run that wrote the references scanned it
+     *
+     * @psalm-capabilities read-globals
+     */
+    public function getClassLikeFile(string $fq_class_name_lc): ?string
+    {
+        return self::$classlike_files[$fq_class_name_lc] ?? null;
+    }
+
+    /**
      * @param array<string, array<lowercase-string, lowercase-string>> $map the class_alias() names each scanned file
      *     gives => the class-like it gives each of them to
      * @psalm-capabilities read-globals|write-globals
