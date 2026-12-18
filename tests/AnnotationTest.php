@@ -3326,6 +3326,67 @@ final class AnnotationTest extends TestCase
                     '$_f' => 'array<array-key, int>',
                 ],
             ],
+            'repeatedSpacedEmptyBracketsKeepEveryDimension' => [
+                'code' => '<?php
+                    /**
+                     * @property int [] [] $p
+                     * @method m(): int [ ] [ ]
+                     */
+                    abstract class R {
+                        /** @return int [] [] */
+                        abstract public function r();
+
+                        /** @return $this [] [] */
+                        abstract public function t();
+
+                        /** @return mixed */
+                        public function __get(string $name) {
+                            throw new RuntimeException($name);
+                        }
+
+                        /** @return mixed */
+                        public function __call(string $name, array $args) {
+                            throw new RuntimeException($name);
+                        }
+                    }
+
+                    /**
+                     * @param int [] [] $list the list
+                     * @return int[][]
+                     */
+                    function f($list) { return $list; }
+
+                    /**
+                     * @param mixed $x
+                     * @psalm-assert int [] [] $x
+                     */
+                    function assertList($x): void {
+                        if (!is_array($x)) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @var R $r */
+                    $r = json_decode(\'1\');
+                    $_r = $r->r();
+                    $_t = $r->t();
+                    $_p = $r->p;
+                    $_m = $r->m();
+                    $_f = f([[1]]);
+                    /** @var string [] [] $_v */
+                    $_v = json_decode(\'1\');
+                    $_a = json_decode(\'1\');
+                    assertList($_a);',
+                'assertions' => [
+                    '$_r' => 'array<array-key, array<array-key, int>>',
+                    '$_t' => 'array<array-key, array<array-key, R>>',
+                    '$_p' => 'array<array-key, array<array-key, int>>',
+                    '$_m' => 'array<array-key, array<array-key, int>>',
+                    '$_f' => 'array<array-key, array<array-key, int>>',
+                    '$_v' => 'array<array-key, array<array-key, string>>',
+                    '$_a' => 'array<array-key, array<array-key, int>>',
+                ],
+            ],
             'descriptionsStartingLikeTypeSyntaxStayDescriptions' => [
                 'code' => '<?php
                     final class Foo {}
