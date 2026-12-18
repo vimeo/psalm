@@ -2178,6 +2178,37 @@ final class MagicMethodAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'firstClassCallableOfAPseudoMethodOnlyOneOfSeveralClassesHas' => [
+                'code' => '<?php
+                    /** @method int run() */
+                    final class Runner
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /** @psalm-seal-methods */
+                    final class Other
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    $runner_or_other = (rand(0, 1) ? new Runner() : new Other())->run(...);
+                    $other_or_runner = (rand(0, 1) ? new Other() : new Runner())->run(...);',
+                'assertions' => [
+                    '$runner_or_other===' => 'Closure[impure]|Closure[impure]():int',
+                    '$other_or_runner===' => 'Closure[impure]|Closure[impure]():int',
+                ],
+                'ignored_issues' => ['UndefinedMagicMethod'],
+                'php_version' => '8.1',
+            ],
             'fullyQualifiedParam' => [
                 'code' => '<?php
                     namespace Foo {
