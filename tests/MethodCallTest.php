@@ -4483,7 +4483,7 @@ final class MethodCallTest extends TestCase
                     }
                     $docs = $manager->executeCommand("admin", new MongoDB\Driver\Command(["ping" => 1]))->toArray();',
                 'assertions' => [
-                    '$cursor' => 'MongoDB\Driver\Cursor<array<array-key, mixed>|object>|MongoDB\Driver\CursorInterface<int, array<array-key, mixed>|object>',
+                    '$cursor' => 'MongoDB\Driver\Cursor<array<array-key, mixed>|object>|MongoDB\Driver\CursorInterface<array<array-key, mixed>|object>',
                     '$items' => 'array<array-key, array<array-key, mixed>|object>',
                     '$key' => 'int|null',
                     '$docs' => 'array<array-key, array<array-key, mixed>|object>',
@@ -4520,6 +4520,32 @@ final class MethodCallTest extends TestCase
                     '$vectorType' => 'MongoDB\BSON\VectorType',
                 ],
                 'php_version' => '8.1',
+            ],
+            'mongoServerTypeConstants' => [
+                'code' => '<?php
+                    $type = MongoDB\Driver\Server::TYPE_RS_PRIMARY;
+                    $standalone = MongoDB\Driver\Server::TYPE_STANDALONE;',
+                'assertions' => [
+                    '$type===' => '4',
+                    '$standalone===' => '1',
+                ],
+            ],
+            'mongoBulkWriteTakesNullableOptions' => [
+                'code' => '<?php
+                    $bulk = new MongoDB\Driver\BulkWrite();
+                    $bulk->update(["age" => 10], ["age" => 11], null);
+                    $bulk->delete(["age" => 10], null);',
+                'assertions' => [],
+            ],
+            'mongoManagerReturnsAReadPreference' => [
+                'code' => '<?php
+                    $manager = new MongoDB\Driver\Manager("mongodb://localhost:27017");
+                    $readPreference = $manager->getReadPreference();
+                    $mode = $readPreference->getModeString();',
+                'assertions' => [
+                    '$readPreference' => 'MongoDB\Driver\ReadPreference',
+                    '$mode' => 'string',
+                ],
             ],
             'parentStaticCall' => [
                 'code' => '<?php
@@ -9410,6 +9436,12 @@ final class MethodCallTest extends TestCase
                     $m = 'a';
                     (new Foo())->$m();
                 PHP,
+                'error_message' => 'InaccessibleMethod',
+            ],
+            'newOfAMongoServerOrCursorWithAPrivateConstructor' => [
+                'code' => '<?php
+                    $server = new MongoDB\Driver\Server();
+                    $cursor = new MongoDB\Driver\Cursor();',
                 'error_message' => 'InaccessibleMethod',
             ],
             'staticCallOfAnInstanceMethodNamedByALiteral' => [
