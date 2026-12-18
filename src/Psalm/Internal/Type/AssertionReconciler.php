@@ -3015,7 +3015,8 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * `$this instanceof Child` narrows a late static `$this` to a `Child` that is still late static
+     * `$this instanceof Child` narrows a late static `$this` to a `Child` that is still late static, unless `Child`
+     * is final
      */
     private static function filterAtomicWithAnother(
         Atomic &$type_1_atomic,
@@ -3042,7 +3043,15 @@ final class AssertionReconciler extends Reconciler
             $narrowed = $type_2_atomic;
         }
 
-        return $narrowed instanceof TNamedObject ? $narrowed->setIsStatic(true, true) : $narrowed;
+        // the late static of a final class is that class
+        if (!$narrowed instanceof TNamedObject
+            || ($codebase->classlike_storage_provider->has($narrowed->value)
+                && $codebase->classlike_storage_provider->get($narrowed->value)->final)
+        ) {
+            return $narrowed;
+        }
+
+        return $narrowed->setIsStatic(true, true);
     }
 
     /**
