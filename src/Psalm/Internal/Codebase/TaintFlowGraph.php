@@ -2659,14 +2659,8 @@ final class TaintFlowGraph extends DataFlowGraph
             unset($reverse);
         }
 
-        // the sinks of keys are taken out of the graph, which has no source for them (see HardcodedSecretSearch), and
-        // before connectTimingComparisons() removes paths only secrets take
-        Perf\Collector::step('taint.hardcoded_secrets');
-        $this->reportHardcodedSecrets($this->takeKeySinks(), $codebase);
-
-        // the keys of MACs are searched for with the same HardcodedSecretSearch (see connectTimingComparisons()): the
-        // graph doesn't change before
-        $this->connectTimingComparisons($codebase);
+        // the sinks of keys are taken out of the graph, which has no source for them (see HardcodedSecretSearch)
+        $this->connectTimingComparisons($codebase, $this->takeKeySinks());
 
         Perf\Collector::step('taint.prepare.object_arguments');
         $this->separateObjectArguments();
@@ -2879,8 +2873,12 @@ final class TaintFlowGraph extends DataFlowGraph
      *
      * Removes the paths only secrets take, such as those of hashes, where no secret can reach: a path from a node
      * keeps its specializations (see connectSinksAndSources()), which changes how flows of user input leave them.
+     * Before, it reports the strings written in the code the sinks of keys $key_sinks may be given, and finds the keys
+     * of MACs, with one HardcodedSecretSearch: it is built for the first, and kept only for the second.
+     *
+     * @param array<string, DataFlowNode> $key_sinks
      */
-    private function connectTimingComparisons(Codebase $codebase): void
+    private function connectTimingComparisons(Codebase $codebase, array $key_sinks): void
     {
         $input_taints = $codebase->getInputTaints();
         Perf\Collector::step('taint.prepare.secrets_reach');
@@ -2915,6 +2913,10 @@ final class TaintFlowGraph extends DataFlowGraph
 
         Perf\Collector::step('taint.prepare.follow_secrets');
         $compared_hashes = $operands_of_nodes === [] ? [] : $this->followSecrets($operands_of_nodes);
+
+        Perf\Collector::step('taint.hardcoded_secrets');
+        $this->reportHardcodedSecrets($key_sinks, $codebase);
+        $this->secret_search?->forgetWrittenCode();
 
         // A plain hash compared with user input is a MAC if what it hashes has a string written in the code (see
         // HardcodedSecretSearch::findKeyOfMac()), whatever the time of the comparison
