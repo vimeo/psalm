@@ -3465,6 +3465,11 @@ final class TypeParseTest extends TestCase
         self::assertSame('interface-string', $type->toNamespacedString(null, [], null, false));
     }
 
+    public function testInterfaceStringOfAnInterfaceKeepsItsKind(): void
+    {
+        self::assertSame('interface-string<Countable>', Type::parseString('interface-string<Countable>')->getId());
+    }
+
     public function testCallableObjectParsesBackFromItsNamespacedString(): void
     {
         foreach ([
