@@ -233,7 +233,7 @@ final class ExpressionAnalyzer
     }
 
     /**
-     * Records that the code uses the method a callable array or string names: wherever the value ends up, it may be
+     * Records that the code uses the methods a callable array or string names: wherever the value ends up, it may be
      * called (see CodeUseGraph::EDGE_ESCAPE)
      */
     private static function addCallableLiteralUse(
@@ -242,19 +242,22 @@ final class ExpressionAnalyzer
         Context $context,
     ): void {
         $type = $statements_analyzer->node_data->getType($stmt);
-        $atomic = $type !== null && $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
         $codebase = $statements_analyzer->getCodebase();
 
-        $method_id = null;
-        $separator = $atomic instanceof TLiteralString ? strpos($atomic->value, '::') : false;
-        if ($atomic instanceof TKeyedArray) {
-            $method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray($atomic, $codebase);
-        } elseif ($atomic instanceof TLiteralString && $separator !== false && $separator > 0) {
-            $method_id = new MethodIdentifier(
-                $codebase->classlikes->getUnAliasedName(ltrim(substr($atomic->value, 0, $separator), '\\')),
-                strtolower(substr($atomic->value, $separator + 2)),
-            );
-        } elseif ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat && $context->self !== null) {
+        $method_ids = [];
+        foreach ($type?->getAtomicTypes() ?? [] as $atomic) {
+            $separator = $atomic instanceof TLiteralString ? strpos($atomic->value, '::') : false;
+            if ($atomic instanceof TKeyedArray) {
+                $method_ids[] = CallableTypeComparator::getCallableMethodIdFromTKeyedArray($atomic, $codebase);
+            } elseif ($atomic instanceof TLiteralString && $separator !== false && $separator > 0) {
+                $method_ids[] = new MethodIdentifier(
+                    $codebase->classlikes->getUnAliasedName(ltrim(substr($atomic->value, 0, $separator), '\\')),
+                    strtolower(substr($atomic->value, $separator + 2)),
+                );
+            }
+        }
+
+        if ($method_ids === [] && $stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat && $context->self !== null) {
             // a class name only known at runtime, as in static::class . '::method', may name the class the code is in
             $suffix = '';
             for ($part = $stmt; $part instanceof PhpParser\Node\Expr\BinaryOp\Concat; $part = $part->left) {
@@ -267,30 +270,32 @@ final class ExpressionAnalyzer
             }
 
             if (preg_match('/::([a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)$/D', $suffix, $matches) === 1) {
-                $method_id = new MethodIdentifier($context->self, strtolower($matches[1]));
+                $method_ids[] = new MethodIdentifier($context->self, strtolower($matches[1]));
             }
         }
 
-        if (!$method_id instanceof MethodIdentifier
-            || !$codebase->classlike_storage_provider->has($method_id->fq_class_name)
-            || $codebase->methods->getDeclaringMethodId($method_id) === null
-        ) {
-            return;
-        }
+        foreach ($method_ids as $method_id) {
+            if (!$method_id instanceof MethodIdentifier
+                || !$codebase->classlike_storage_provider->has($method_id->fq_class_name)
+                || $codebase->methods->getDeclaringMethodId($method_id) === null
+            ) {
+                continue;
+            }
 
-        $codebase->code_use_graph->enterEscapingCode();
-        try {
-            $codebase->methodExists(
-                $method_id,
-                $context->calling_method_id,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
-                $statements_analyzer,
-                $statements_analyzer->getFilePath(),
-                true,
-                false,
-            );
-        } finally {
-            $codebase->code_use_graph->leaveEscapingCode();
+            $codebase->code_use_graph->enterEscapingCode();
+            try {
+                $codebase->methodExists(
+                    $method_id,
+                    $context->calling_method_id,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    $statements_analyzer,
+                    $statements_analyzer->getFilePath(),
+                    true,
+                    false,
+                );
+            } finally {
+                $codebase->code_use_graph->leaveEscapingCode();
+            }
         }
     }
 

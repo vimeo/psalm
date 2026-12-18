@@ -3102,6 +3102,21 @@ final class UnusedCodeTest extends TestCase
                     $handler = Command::handler();
                     $handler();',
             ],
+            'privateMethodsNamedByAConcatenationOfOneOfSeveralStrings' => [
+                'code' => '<?php
+                    final class Command {
+                        public static function handler(bool $debug): string {
+                            return "Command::handle" . ($debug ? "Debug" : "");
+                        }
+
+                        private static function handle(): void {}
+
+                        private static function handleDebug(): void {}
+                    }
+
+                    $handler = Command::handler(true);
+                    $handler();',
+            ],
             'privateMethodNamedByACallableStringPassedInAnOperandOfAConcatenation' => [
                 'code' => '<?php
                     final class Command {
