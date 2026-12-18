@@ -10,6 +10,7 @@ use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Algebra;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
@@ -20,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\RekeyedArrayTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -1115,14 +1117,44 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         $combined = [];
 
         foreach ($left as $var_id => $left_clauses) {
-            foreach ($left_clauses as $left_clause) {
-                foreach ($right[$var_id] ?? [] as $right_clause) {
-                    $combined[$var_id][] = [...array_values($left_clause), ...array_values($right_clause)];
+            $clauses = Algebra::combineOredClauses(
+                self::getClauses($var_id, $left_clauses),
+                self::getClauses($var_id, $right[$var_id] ?? []),
+                0,
+            );
+
+            foreach ($clauses as $clause) {
+                if (isset($clause->possibilities[$var_id])) {
+                    $combined[$var_id][] = array_values($clause->possibilities[$var_id]);
                 }
             }
         }
 
         return $combined;
+    }
+
+    /**
+     * @param array<array<int, Assertion>> $assertions
+     * @return list<Clause>
+     * @psalm-pure
+     */
+    private static function getClauses(string $var_id, array $assertions): array
+    {
+        $clauses = [];
+
+        foreach ($assertions as $ored_assertions) {
+            $possibilities = [];
+
+            foreach ($ored_assertions as $assertion) {
+                $possibilities[(string) $assertion] = $assertion;
+            }
+
+            if ($possibilities !== []) {
+                $clauses[] = new Clause([$var_id => $possibilities], 0, 0);
+            }
+        }
+
+        return $clauses;
     }
 
     /**
