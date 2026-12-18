@@ -30,6 +30,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\PropertyMap;
 use Psalm\Internal\MethodIdentifier;
@@ -1957,7 +1958,7 @@ final class ClassLikeNodeScanner
             }
             $unresolved_node = null;
             if ($inferred_type
-                && !$this->hasConcatOfUnknownParts($const->value, $existing_constants, $fq_classlike_name)
+                && !$this->hasOperationOfUnknownParts($const->value, $existing_constants, $fq_classlike_name)
             ) {
                 $exists = true;
             } else {
@@ -2040,28 +2041,46 @@ final class ClassLikeNodeScanner
     }
 
     /**
-     * Whether a concat in the expression has a part the scanner can't infer, like a constant of another class: it's a
-     * string that isn't a literal here, but may be once the constants it uses are known
+     * Whether a concat or a comparison in the expression has a part the scanner can't infer, like a constant of
+     * another class: its result isn't a literal here, but may be once the constants it uses are known
      *
      * @param array<string, ClassConstantStorage> $existing_constants
      */
-    private function hasConcatOfUnknownParts(
+    private function hasOperationOfUnknownParts(
         PhpParser\Node\Expr $expr,
         array $existing_constants,
         string $fq_classlike_name,
     ): bool {
-        foreach ((new NodeFinder())->findInstanceOf($expr, Concat::class) as $concat) {
-            $concat_type = SimpleTypeInferer::infer(
+        $operations = (new NodeFinder())->find(
+            $expr,
+            static fn(PhpParser\Node $node): bool => $node instanceof Concat
+                || ($node instanceof PhpParser\Node\Expr && BinaryOpAnalyzer::isComparison($node)),
+        );
+
+        foreach ($operations as $operation) {
+            if (!$operation instanceof PhpParser\Node\Expr) {
+                continue;
+            }
+
+            $type = SimpleTypeInferer::infer(
                 $this->codebase,
                 new NodeDataProvider(),
-                $concat,
+                $operation,
                 $this->aliases,
                 null,
                 $existing_constants,
                 $fq_classlike_name,
             );
 
-            if (!$concat_type || !$concat_type->isSingleStringLiteral()) {
+            if (!$type) {
+                return true;
+            }
+
+            if ($operation instanceof Concat) {
+                if (!$type->isSingleStringLiteral()) {
+                    return true;
+                }
+            } elseif (!$type->isTrue() && !$type->isFalse()) {
                 return true;
             }
         }

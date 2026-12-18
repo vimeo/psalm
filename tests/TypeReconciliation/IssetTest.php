@@ -3787,6 +3787,85 @@ final class IssetTest extends TestCase
                         /** @psalm-check-type-exact $k = array{port: int}|null */;
                     }',
             ],
+            'comparisonOfACoalesceWithALiteralDefaultNarrowsTheLeftOperand' => [
+                'code' => '<?php
+                    /** @param array{pass?: string} $parts */
+                    function notDefault(array $parts): ?string
+                    {
+                        return "" !== ($parts["pass"] ?? "") ? rawurldecode($parts["pass"]) : null;
+                    }
+
+                    /** @param array{scheme?: string} $parts */
+                    function otherValue(array $parts): string
+                    {
+                        if (($parts["scheme"] ?? "") === "https") {
+                            return $parts["scheme"];
+                        }
+
+                        return "http";
+                    }
+
+                    function nullable(?string $name): string
+                    {
+                        return ($name ?? "") !== "" ? $name : "anonymous";
+                    }
+
+                    /** @param array{pass?: string} $parts */
+                    function elseOfTheDefault(array $parts): string
+                    {
+                        if (($parts["pass"] ?? "") === "") {
+                            return "";
+                        }
+
+                        return $parts["pass"];
+                    }
+
+                    /** @param array{k?: string} $parts */
+                    function elseOfAnotherValue(array $parts): string
+                    {
+                        if (($parts["k"] ?? "") !== "x") {
+                            return "";
+                        }
+
+                        return $parts["k"];
+                    }
+
+                    /** @param array{n?: int} $parts */
+                    function ofAnInt(array $parts): int
+                    {
+                        return ($parts["n"] ?? 0) === 5 ? $parts["n"] : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'comparisonOfACoalesceWithALiteralDefaultNarrowsTheLeftOperandWhenTheOperandsAreReversed' => [
+                'code' => '<?php
+                    /** @param array{s?: string} $p */
+                    function reversed(array $p): string
+                    {
+                        if ("https" === ($p["s"] ?? "")) {
+                            return $p["s"];
+                        }
+
+                        return "http";
+                    }
+
+                    /** @param array{k?: string} $p */
+                    function typeWhereTheComparisonFails(array $p): void
+                    {
+                        if (($p["k"] ?? "") !== "x") {
+                            return;
+                        }
+
+                        $k = $p["k"];
+
+                        /** @psalm-check-type-exact $k = "x" */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'itemOfAnItemThatMayBeMissingMayBeMissing' => [
                 'code' => '<?php
                     /** @param array<string, array{a: array{port: int}}> $a */
@@ -5415,6 +5494,51 @@ final class IssetTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'comparisonOfACoalesceWithTheDefaultDoesNotSayTheOffsetIsSet' => [
+                'code' => '<?php
+                    /** @param array{pass?: string} $parts */
+                    function f(array $parts): string
+                    {
+                        if (($parts["pass"] ?? "") === "") {
+                            return $parts["pass"];
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'comparisonOfACoalesceWithAFloatDefaultDoesNotSayTheOffsetIsSet' => [
+                'code' => '<?php
+                    /** @param array{f?: float} $p */
+                    function f(array $p): float
+                    {
+                        if (($p["f"] ?? 0.0) === -0.0) {
+                            return $p["f"];
+                        }
+
+                        return 1.0;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'comparisonOfACoalesceWithAnotherValueDoesNotSayTheOffsetIsSetWhenItFails' => [
+                'code' => '<?php
+                    /** @param array{k?: string} $parts */
+                    function f(array $parts): string
+                    {
+                        if (($parts["k"] ?? "") !== "x") {
+                            return $parts["k"];
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'issetAsOneAlternativeOfAClauseDoesNotSetAnOffsetWhoseValueIsNever' => [
                 'code' => '<?php
                     /** @param array{id?: never, ...<string, string>} $m */

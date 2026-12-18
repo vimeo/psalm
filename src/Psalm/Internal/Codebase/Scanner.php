@@ -683,6 +683,20 @@ final class Scanner
 
         $this->file_reference_provider->addClassLikeFiles($this->classlike_files);
 
+        $classlike_aliases = [];
+
+        foreach ($files_to_scan as $file_path) {
+            if ($this->file_storage_provider->has($file_path)) {
+                $classlike_aliases[$file_path] = [];
+
+                foreach ($this->file_storage_provider->get($file_path)->classlike_aliases as $alias => $target) {
+                    $classlike_aliases[$file_path][strtolower($alias)] = strtolower($target);
+                }
+            }
+        }
+
+        $this->file_reference_provider->addClassLikeAliases($classlike_aliases);
+
         return true;
     }
 

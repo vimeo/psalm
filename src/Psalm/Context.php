@@ -2581,7 +2581,7 @@ final class Context
     }
 
     /**
-     * Resets the static properties a callee assigns directly to their declared types
+     * Resets the static properties a callee assigns, directly or through the methods it calls, to their declared types
      *
      * @param array<string, bool> $mutations MethodStorage::$static_property_mutations
      * @param string $called_class the class the method is called on: what `static` stands for

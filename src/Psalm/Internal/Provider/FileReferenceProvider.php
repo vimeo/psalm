@@ -70,6 +70,13 @@ final class FileReferenceProvider
     private static array $classlike_files = [];
 
     /**
+     * The class_alias() names each file gives => the class-like it gives each of them to
+     *
+     * @var array<string, array<lowercase-string, lowercase-string>>
+     */
+    private static array $classlike_aliases = [];
+
+    /**
      * @var array<string, array<string, int>>
      */
     private static array $analyzed_methods = [];
@@ -147,10 +154,27 @@ final class FileReferenceProvider
     }
 
     /**
-     * The class-likes each of the files declared when the run that wrote the references scanned it
+     * @param array<string, array<lowercase-string, lowercase-string>> $map the class_alias() names each scanned file
+     *     gives => the class-like it gives each of them to
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public function addClassLikeAliases(array $map): void
+    {
+        foreach ($map as $file => $aliases) {
+            if ($aliases) {
+                self::$classlike_aliases[$file] = $aliases;
+            } else {
+                unset(self::$classlike_aliases[$file]);
+            }
+        }
+    }
+
+    /**
+     * The class-likes each of the files declared when the run that wrote the references scanned it, and the
+     * class_alias() names it gave, with the class-like it gave each of them to
      *
      * @param array<string> $files
-     * @return array<string, array<lowercase-string, true>>
+     * @return array<string, array<lowercase-string, true|lowercase-string>>
      * @psalm-capabilities read-globals
      */
     public function getClassLikesOfFiles(array $files): array
@@ -164,6 +188,10 @@ final class FileReferenceProvider
             }
         }
 
+        foreach ($files as $file) {
+            $classlikes[$file] += self::$classlike_aliases[$file] ?? [];
+        }
+
         return $classlikes;
     }
 
@@ -172,8 +200,8 @@ final class FileReferenceProvider
      * now: its analysis is out of date. Code at the level of a class-like, like an `extends`, changes the class-like
      * too, so the code referencing that class-like is out of date as well.
      *
-     * @param array<string, array<lowercase-string, true>> $previous_classlikes the class-likes each changed file
-     *     declared before, see getClassLikesOfFiles()
+     * @param array<string, array<lowercase-string, true|lowercase-string>> $previous_classlikes the class-likes each
+     *     changed or deleted file declared before, see getClassLikesOfFiles()
      * @return array<string, true> node ids of the code use graph
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|write-refs|io|time
      */
@@ -183,26 +211,37 @@ final class FileReferenceProvider
         $changed_classlikes = [];
 
         foreach ($previous_classlikes as $file => $file_previous_classlikes) {
-            // a file the run does not scan, like a file of another directory than the project's, is not known now
-            if (!$codebase->file_storage_provider->has($file)) {
+            // a deleted file gives no class_alias() name now
+            $alias_targets = [];
+
+            if ($codebase->file_storage_provider->has($file)) {
+                $file_storage = $codebase->file_storage_provider->get($file);
+                $classlikes = $file_storage->classlikes_in_file;
+
+                foreach ($file_storage->classlike_aliases as $alias => $target) {
+                    $classlikes[strtolower($alias)] = $alias;
+                    $alias_targets[strtolower($alias)] = strtolower($target);
+                }
+
+                foreach ($classlikes as $fq_class_name_lc => $_) {
+                    $nodes += $this->code_use_graph->getReferencingNodes(
+                        CodeUseGraph::missingClassNode($fq_class_name_lc),
+                    );
+                }
+
+                foreach (array_diff_key($file_previous_classlikes, $classlikes) as $fq_class_name_lc => $_) {
+                    $changed_classlikes[$fq_class_name_lc] = true;
+                }
+            } elseif ($this->file_provider->fileExists($file)) {
+                // a file the run does not scan, like a file of another directory than the project's, is not known now
                 continue;
             }
 
-            $file_storage = $codebase->file_storage_provider->get($file);
-            $classlikes = $file_storage->classlikes_in_file;
-
-            foreach ($file_storage->classlike_aliases as $alias => $_) {
-                $classlikes[strtolower($alias)] = $alias;
-            }
-
-            foreach ($classlikes as $fq_class_name_lc => $_) {
-                $nodes += $this->code_use_graph->getReferencingNodes(
-                    CodeUseGraph::missingClassNode($fq_class_name_lc),
-                );
-            }
-
-            foreach (array_diff_key($file_previous_classlikes, $classlikes) as $fq_class_name_lc => $_) {
-                $changed_classlikes[$fq_class_name_lc] = true;
+            // the code using a class_alias() name references the class-like the name was given to
+            foreach ($file_previous_classlikes as $fq_class_name_lc => $previous_target) {
+                if ($previous_target !== true && ($alias_targets[$fq_class_name_lc] ?? null) !== $previous_target) {
+                    $changed_classlikes[$previous_target] = true;
+                }
             }
         }
 
@@ -247,38 +286,45 @@ final class FileReferenceProvider
         $files = [];
 
         foreach ($nodes as $node_id => $_) {
-            $node_file = $this->getNodeFile($codebase, $node_id);
-
-            if ($node_file !== null) {
-                $files[$node_file] = $node_file;
-            }
+            $files += $this->getNodeFiles($codebase, $node_id);
         }
 
         return $files;
     }
 
     /**
+     * The file the code of a node is in and the file of its class-like: the code of a trait method is in the file of
+     * the trait, but runs when the class using the trait is analyzed
+     *
+     * @return array<string, string>
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-refs
      */
-    private function getNodeFile(Codebase $codebase, string $node_id): ?string
+    private function getNodeFiles(Codebase $codebase, string $node_id): array
     {
+        $files = [];
         $node_file = $this->code_use_graph->getNodeFile($node_id);
 
         if ($node_file !== null) {
-            return $node_file;
+            $files[$node_file] = $node_file;
         }
 
         $owner_class = CodeUseGraph::getOwnerClass($node_id);
 
         if ($owner_class === null) {
-            return null;
+            return $files;
         }
 
         try {
-            return $codebase->scanner->getClassLikeFilePath($owner_class);
+            $class_file = $codebase->scanner->getClassLikeFilePath($owner_class);
         } catch (UnexpectedValueException) {
-            return self::$classlike_files[$owner_class] ?? null;
+            $class_file = self::$classlike_files[$owner_class] ?? null;
         }
+
+        if ($class_file !== null) {
+            $files[$class_file] = $class_file;
+        }
+
+        return $files;
     }
 
     /**
@@ -317,15 +363,13 @@ final class FileReferenceProvider
 
         foreach ($file_classes as $fq_class_name_lc => $_) {
             foreach ($this->code_use_graph->getNodesReferencingClass(strtolower($fq_class_name_lc)) as $node_id => $_) {
-                $node_file = $this->getNodeFile($codebase, $node_id);
-
-                if ($node_file !== null && $node_file !== $file) {
-                    $referenced_files[$node_file] = true;
-                }
+                $referenced_files += $this->getNodeFiles($codebase, $node_id);
             }
         }
 
-        return array_keys($referenced_files);
+        unset($referenced_files[$file]);
+
+        return array_values($referenced_files);
     }
 
     /**
@@ -516,6 +560,15 @@ final class FileReferenceProvider
 
             self::$classlike_files = $classlike_files;
 
+            $classlike_aliases = $this->cache->getCachedClassLikeAliases();
+
+            if ($classlike_aliases === null) {
+                return false;
+            }
+
+            /** @var array<string, array<lowercase-string, lowercase-string>> $classlike_aliases */
+            self::$classlike_aliases = $classlike_aliases;
+
             $this->code_use_graph->loadCacheData($code_use_graph_data);
 
             self::$file_maps = $this->cache->getFileMapCache() ?: [];
@@ -569,6 +622,7 @@ final class FileReferenceProvider
             $this->cache->setCachedMethodParamUses(self::$method_param_uses);
             $this->cache->setCachedIssues(self::$issues);
             $this->cache->setCachedClassLikeFiles(self::$classlike_files);
+            $this->cache->setCachedClassLikeAliases(self::$classlike_aliases);
             $this->cache->setCachedCodeUseGraph($this->code_use_graph->getCacheData());
             $this->cache->setFileMapCache(self::$file_maps);
             $this->cache->setTypeCoverage(self::$mixed_counts);
@@ -764,7 +818,7 @@ final class FileReferenceProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {
@@ -778,6 +832,7 @@ final class FileReferenceProvider
         self::$file_maps = [];
         self::$method_param_uses = [];
         self::$classlike_files = [];
+        self::$classlike_aliases = [];
         self::$mixed_counts = [];
     }
 }
