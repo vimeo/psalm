@@ -3896,6 +3896,40 @@ final class IssetTest extends TestCase
                         return ($a["k"] ?? 0) !== 0 ? $a["k"] : "";
                     }',
             ],
+            'comparisonOfACoalesceWithItsDefaultIsNotRedundantAfterAnIsset' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function afterAnIsset(array $a, bool $b): void
+                    {
+                        if (isset($a["k"]) && ($a["k"] ?? "") !== "") {
+                        }
+
+                        if ($b && isset($a["k"]) && $a["k"] !== "x" && ($a["k"] ?? "") !== "") {
+                        }
+                    }
+
+                    /** @param array<string, string> $a */
+                    function afterAnotherDefault(array $a): void
+                    {
+                        if (($a["k"] ?? "") !== "" && ($a["k"] ?? "0") !== "0") {
+                        }
+                    }',
+            ],
+            'comparisonOfACoalesceWhoseDefaultAssignsTheLeftOperandDoesNotNarrowIt' => [
+                'code' => '<?php
+                    function ofFalse(?string $s): void
+                    {
+                        if (($s ?? ($s = false)) === false) {
+                            echo $s === false ? "a" : "b";
+                        }
+                    }
+
+                    function ofAString(?string $s): void
+                    {
+                        if (($s ?? ($s = "")) !== "") {
+                        }
+                    }',
+            ],
             'comparisonOfACoalesceWithAClassConstantDefaultSetsTheOffset' => [
                 'code' => '<?php
                     final class C
@@ -5596,6 +5630,25 @@ final class IssetTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
+            'comparisonOfACoalesceWithADefaultTheLeftOperandCannotBeIsRedundantAfterAnIsset' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function f(array $a): void
+                    {
+                        if (isset($a["k"]) && ($a["k"] ?? false) !== false) {
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'comparisonOfACoalesceWithAValueNeitherOperandCanBeIsRedundant' => [
+                'code' => '<?php
+                    function f(?int $i): void
+                    {
+                        if (($i ?? 0) !== "x") {
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
             ],
             'comparisonOfACoalesceWithAFloatDefaultDoesNotSayTheOffsetIsSet' => [
                 'code' => '<?php
