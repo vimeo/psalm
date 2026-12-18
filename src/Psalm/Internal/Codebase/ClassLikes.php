@@ -316,13 +316,13 @@ final class ClassLikes
     {
         $matching_classes = [];
 
-        if ($stub[0] === '*') {
+        if (str_starts_with($stub, '*')) {
             $stub = substr($stub, 1);
         }
 
         $fully_qualified = false;
 
-        if ($stub[0] === '\\') {
+        if (str_starts_with($stub, '\\')) {
             $fully_qualified = true;
             $stub = substr($stub, 1);
         } else {
@@ -412,7 +412,18 @@ final class ClassLikes
             $fq_class_name_lc = strtolower($this->getUnAliasedName($fq_class_name));
         }
 
-        if (!(($this->classlike_kinds_lc[$fq_class_name_lc] ?? 0) & $kinds)) {
+        $found_kinds = $this->classlike_kinds_lc[$fq_class_name_lc] ?? 0;
+
+        if (!($found_kinds & $kinds)) {
+            // a diff run analyses the code again once a changed file declares the name
+            if ($found_kinds === 0 && ($location !== null || $context !== null)) {
+                $this->file_reference_provider->code_use_graph->addReference(
+                    CodeUseGraph::missingClassNode($fq_class_name_lc),
+                    $context,
+                    $location,
+                );
+            }
+
             return false;
         }
 
@@ -477,20 +488,16 @@ final class ClassLikes
         ?CodeLocation $location,
         ?Context $context,
     ): bool {
-        if (isset(ClassLikeAnalyzer::SPECIAL_TYPES[$fq_class_name])) {
-            return false;
-        }
-
         if ($fq_class_name === 'Generator') {
             return true;
         }
 
-        // classExists() rejects a special type only in the exact case, interfaceExists() and enumExists() in any case
-        $kinds = isset(ClassLikeAnalyzer::SPECIAL_TYPES[strtolower($fq_class_name)])
-            ? self::KIND_CLASS
-            : self::KIND_CLASS | $other_kinds;
-
-        return $this->hasFullyQualifiedName($fq_class_name, $kinds, $location, $context);
+        return $this->hasFullyQualifiedName(
+            $fq_class_name,
+            self::KIND_CLASS | $other_kinds,
+            $location,
+            $context,
+        );
     }
 
     /**
@@ -503,10 +510,6 @@ final class ClassLikes
         ?CodeLocation $location = null,
         ?Context $context = null,
     ): bool {
-        if (isset(ClassLikeAnalyzer::SPECIAL_TYPES[$fq_class_name])) {
-            return false;
-        }
-
         if ($fq_class_name === 'Generator') {
             return true;
         }
@@ -600,12 +603,6 @@ final class ClassLikes
             return true;
         }
 
-        if (isset(ClassLikeAnalyzer::SPECIAL_TYPES[$interface_id])
-            || isset(ClassLikeAnalyzer::SPECIAL_TYPES[$fq_class_name])
-        ) {
-            return false;
-        }
-
         $fq_class_name = $this->getUnAliasedName($fq_class_name);
 
         if (!$this->classlike_storage_provider->has($fq_class_name)) {
@@ -617,12 +614,11 @@ final class ClassLikes
             return true;
         }
 
+        // only an alias can resolve to another name than the one checked above
         foreach ($class_storage->class_implements as $implementing_interface_lc => $_) {
-            $aliased_interface_lc = strtolower(
-                $this->getUnAliasedName($implementing_interface_lc),
-            );
-
-            if ($aliased_interface_lc === $interface_id) {
+            if (isset($this->classlike_aliases_map[$implementing_interface_lc])
+                && strtolower($this->getUnAliasedName($implementing_interface_lc)) === $interface_id
+            ) {
                 return true;
             }
         }
@@ -638,10 +634,6 @@ final class ClassLikes
         ?CodeLocation $location = null,
         ?Context $context = null,
     ): bool {
-        if (isset(ClassLikeAnalyzer::SPECIAL_TYPES[strtolower($fq_interface_name)])) {
-            return false;
-        }
-
         return $this->hasFullyQualifiedInterfaceName(
             $fq_interface_name,
             $location,
@@ -657,10 +649,6 @@ final class ClassLikes
         ?CodeLocation $location = null,
         ?Context $context = null,
     ): bool {
-        if (isset(ClassLikeAnalyzer::SPECIAL_TYPES[strtolower($fq_enum_name)])) {
-            return false;
-        }
-
         return $this->hasFullyQualifiedEnumName(
             $fq_enum_name,
             $location,
@@ -842,7 +830,8 @@ final class ClassLikes
     /** @psalm-mutation-free */
     public function getUnAliasedName(string $alias_name): string
     {
-        if ($this->classlike_aliases_map === []) {
+        // a name that is no alias is its own: the loop below would return it too
+        if ($this->classlike_aliases_map === [] || !isset($this->classlike_aliases_map[strtolower($alias_name)])) {
             return $alias_name;
         }
 
@@ -2124,7 +2113,7 @@ final class ClassLikes
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     public function airliftClassLikeReference(
         string $fq_class_name,
@@ -2165,7 +2154,7 @@ final class ClassLikes
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     public function airliftClassDefinedDocblockType(
         Union $type,
@@ -3347,19 +3336,30 @@ final class ClassLikes
             }
 
             if ($constant_storage->unresolved_node) {
-                $resolved_from_calculation = false;
-                $resolved_atomic = ConstantTypeResolver::resolve(
+                $resolved_type = ConstantTypeResolver::resolveUnion(
                     $this,
                     $constant_storage->unresolved_node,
                     $statements_analyzer,
                     $visited_constant_ids,
-                    $resolved_from_calculation,
                 );
+
+                if ($resolved_type->isMixed()) {
+                    // PHP checks the value against the native type
+                    $resolved_type = $constant_storage->signature_type ?? $resolved_type;
+                }
+
+                $resolved_atomics = [];
+                foreach ($resolved_type->getAtomicTypes() as $resolved_atomic) {
+                    $resolved_atomics[] = $this->convertIntForFloatConstant(
+                        $resolved_atomic,
+                        $constant_storage->signature_type,
+                    );
+                }
 
                 /** @psalm-suppress InaccessibleProperty Lazy resolution */
                 $constant_storage->inferred_type = new Union(
-                    [$this->convertIntForFloatConstant($resolved_atomic, $constant_storage->signature_type)],
-                    ['from_calculation' => $resolved_from_calculation],
+                    $resolved_atomics,
+                    ['from_calculation' => $resolved_type->from_calculation],
                 );
 
                 if ($constant_storage->type === null || !$constant_storage->type->from_docblock) {

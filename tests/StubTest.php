@@ -649,6 +649,54 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->assertStringContainsString($path, reset($stub_files));
     }
 
+    public function testStubClassConstantTakesTheTypeOfItsVarDocblock(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/class_constant_var.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                $a = BuildDependentConstants::HAS_FEATURE;
+                $b = BuildDependentConstants::VERSION;
+                $c = BuildDependentConstants::FIXED;
+                $d = ArrayObject::ARRAY_AS_PROPS;
+
+                function feature(): string {
+                    return BuildDependentConstants::HAS_FEATURE ? "yes" : "no";
+                }
+
+                function version(): bool {
+                    return BuildDependentConstants::VERSION === "2.0";
+                }',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('bool', $context->vars_in_scope['$a']->getId());
+        $this->assertSame('string', $context->vars_in_scope['$b']->getId());
+        $this->assertSame('3', $context->vars_in_scope['$c']->getId());
+        $this->assertSame('int', $context->vars_in_scope['$d']->getId());
+    }
+
     public function testStubFileConstant(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -1732,13 +1780,29 @@ final class StubTest extends DeferredAnalyzerTestCase
             '7.0',
             '<?php
                 $a = new SomeClass;
-                $a->something("zzz");',
+                $a->something("zzz");
+
+                function classValue(VersionDependentClass $value): int {
+                    return $value->value();
+                }
+
+                function functionValue(): int {
+                    return versionDependentFunction();
+                }',
         ];
         yield '8.0' => [
             '8.0',
             '<?php
                 $a = new SomeClass;
-                $a->something();',
+                $a->something();
+
+                function classValue(VersionDependentClass $value): string {
+                    return $value->value();
+                }
+
+                function functionValue(): string {
+                    return versionDependentFunction();
+                }',
         ];
     }
 
@@ -1769,6 +1833,16 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->addFile($file_path, $code);
 
         $this->analyzeFile($file_path, new Context());
+
+        $codebase = $this->project_analyzer->getCodebase();
+        self::assertSame(
+            7_00_00,
+            $codebase->classlike_storage_provider->get('VersionDependentClass')->since_php_version_id,
+        );
+        self::assertSame(
+            7_00_00,
+            $codebase->functions->getAllStubbedFunctions()['versiondependentfunction']->since_php_version_id,
+        );
     }
 
     public function testPreloadedStubOfBuiltinClassKeepsUndeclaredMethods(): void
@@ -3626,7 +3700,7 @@ final class StubTest extends DeferredAnalyzerTestCase
         $parser_cache_provider = new class ($stub_path) extends ParserCacheProvider {
             public function __construct(private readonly string $stub_path)
             {
-                parent::__construct(Config::getInstance(), '', CacheMode::Memory);
+                parent::__construct(Config::getInstance(), CacheMode::Memory);
             }
 
             /** @psalm-capabilities read-props */
@@ -3661,7 +3735,7 @@ final class StubTest extends DeferredAnalyzerTestCase
 
             public function __construct()
             {
-                parent::__construct(Config::getInstance(), '', CacheMode::Memory);
+                parent::__construct(Config::getInstance(), CacheMode::Memory);
             }
 
             /** @psalm-capabilities read-props|write-this-props|write-refs */

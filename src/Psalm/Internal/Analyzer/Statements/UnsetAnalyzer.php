@@ -16,8 +16,11 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\ImpureVariable;
+use Psalm\Issue\InvalidArrayAssignment;
+use Psalm\Issue\PossiblyInvalidArrayAssignment;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
@@ -38,7 +41,9 @@ use function array_shift;
 use function array_unshift;
 use function count;
 use function is_int;
+use function max;
 use function strtok;
+use function strtolower;
 
 /**
  * @internal
@@ -113,6 +118,27 @@ final class UnsetAnalyzer
 
             $context->inside_general_use = $was_inside_general_use;
 
+            if ($var instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                $container_type = $statements_analyzer->node_data->getType($var->var);
+
+                if ($container_type !== null && $container_type->hasString()) {
+                    // PHP throws an Error for a string, whatever the offset is
+                    $issue_location = new CodeLocation($statements_analyzer->getSource(), $var);
+                    IssueBuffer::maybeAdd(
+                        $container_type->isString()
+                            ? new InvalidArrayAssignment(
+                                'Cannot unset an offset of a string, ' . $container_type->getId() . ' given',
+                                $issue_location,
+                            )
+                            : new PossiblyInvalidArrayAssignment(
+                                'Cannot unset an offset of a string, possibly given ' . $container_type->getId(),
+                                $issue_location,
+                            ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
+            }
+
             $var_id = ExpressionIdentifier::getExtendedVarId(
                 $var,
                 $statements_analyzer->getFQCLN(),
@@ -183,18 +209,30 @@ final class UnsetAnalyzer
 
                 $key_type = $statements_analyzer->node_data->getType($var->dim);
                 if ($root_var_id && isset($context->vars_in_scope[$root_var_id]) && $key_type) {
+                    $old_type = $context->vars_in_scope[$root_var_id];
                     $context->vars_in_scope[$root_var_id] = self::taintUnsetOffset(
                         $statements_analyzer,
                         $var,
                         $root_var_id,
-                        $context->vars_in_scope[$root_var_id],
+                        $old_type,
                         new Union(self::removeOffset(
                             $statements_analyzer->getCodebase(),
-                            $context->vars_in_scope[$root_var_id],
+                            $old_type,
                             $key_type,
                         )),
                         $key_type,
                     );
+
+                    self::recordPropertyUnset(
+                        $statements_analyzer,
+                        $var,
+                        $var->dim,
+                        $root_var_id,
+                        $old_type,
+                        $context->vars_in_scope[$root_var_id],
+                        $context,
+                    );
+
                     $context->possibly_assigned_var_ids[$root_var_id] = true;
 
                     $context->forgetFunctionCallsDependingOn($root_var_id);
@@ -217,6 +255,95 @@ final class UnsetAnalyzer
         }
 
         $context->inside_unset = false;
+    }
+
+    /**
+     * Removing the element $key of the array $array_var_id, of type $old_type, that a property holds may leave it
+     * with a value the type of the property does not allow. The method may still give it an allowed one, so this is
+     * checked where the method returns
+     */
+    private static function recordPropertyUnset(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $var,
+        PhpParser\Node\Expr $key,
+        string $array_var_id,
+        Union $old_type,
+        Union $new_type,
+        Context $context,
+    ): void {
+        $source = $statements_analyzer->getSource();
+
+        if (!$source instanceof FunctionLikeAnalyzer || $context->collect_initializations || $old_type->hasMixed()) {
+            return;
+        }
+
+        $property_ids = [];
+        $declared_type = AssignmentAnalyzer::getReferencedPropertyType(
+            $statements_analyzer,
+            $var->var,
+            $context,
+            $property_ids,
+        );
+
+        if ($declared_type === null || $declared_type->hasMixed() || $property_ids === []) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        if (!UnionTypeComparator::isContainedBy($codebase, $old_type, $declared_type, true, true)) {
+            return;
+        }
+
+        $array_type = $old_type->getAtomicTypes()['array'] ?? null;
+
+        // the type of the array in the context does not say that it keeps an element of several, or stays a list
+        if (($array_type instanceof TNonEmptyArray && max($array_type->count ?? 1, $array_type->min_count ?? 1) > 1)
+            || (self::isLastKeyOf($statements_analyzer, $key, $array_var_id)
+                && (($array_type instanceof TKeyedArray && $array_type->getMinCount() > 1)
+                    || UnionTypeComparator::isContainedBy($codebase, Type::getEmptyArray(), $declared_type)))
+        ) {
+            $source->forgetPropertyUnset($array_var_id);
+        } elseif (!UnionTypeComparator::isContainedBy($codebase, $new_type, $declared_type, true, true)) {
+            $source->recordPropertyUnset(
+                $array_var_id,
+                $property_ids[0],
+                $declared_type,
+                new CodeLocation($source, $var),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
+
+    /**
+     * Whether $key is `count($list) - 1` or `array_key_last($list)`, the list being the variable $list_var_id
+     */
+    private static function isLastKeyOf(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $key,
+        string $list_var_id,
+    ): bool {
+        $function_id = 'array_key_last';
+
+        if ($key instanceof PhpParser\Node\Expr\BinaryOp\Minus
+            && $key->right instanceof PhpParser\Node\Scalar\Int_
+            && $key->right->value === 1
+        ) {
+            $key = $key->left;
+            $function_id = 'count';
+        }
+
+        return $key instanceof PhpParser\Node\Expr\FuncCall
+            && $key->name instanceof PhpParser\Node\Name
+            && strtolower($key->name->getLast()) === $function_id
+            && isset($key->args[0])
+            && !isset($key->args[1])
+            && $key->args[0] instanceof PhpParser\Node\Arg
+            && ExpressionIdentifier::getExtendedVarId(
+                $key->args[0]->value,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            ) === $list_var_id;
     }
 
     /**

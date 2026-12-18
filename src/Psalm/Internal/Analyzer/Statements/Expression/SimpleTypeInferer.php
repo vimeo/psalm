@@ -49,6 +49,15 @@ use const PHP_INT_MAX;
 final class SimpleTypeInferer
 {
     /**
+     * The storages hold the types of constants and default values, and serializing deeper ones can exhaust the stack
+     * (#11967)
+     */
+    private const MAX_ARRAY_NESTING = 128;
+
+    /** How many arrays are being inferred, one in another */
+    private static int $array_nesting = 0;
+
+    /**
      * The type {@see self::infer()} gives $stmt or, if none, the type of the constant $stmt fetches
      */
     public static function inferWithConstFallback(
@@ -305,7 +314,7 @@ final class SimpleTypeInferer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ConstFetch) {
-            $name = $stmt->name->getFirst();
+            $name = $stmt->name->toString();
             $name_lowercase = strtolower($name);
             if ($name_lowercase === 'false') {
                 return Type::getFalse();
@@ -321,6 +330,11 @@ final class SimpleTypeInferer
 
             if ($name === '__NAMESPACE__') {
                 return Type::getString($aliases->namespace);
+            }
+
+            // a relative qualified name is resolved against the current namespace, the global constants don't apply
+            if (!$stmt->name->isUnqualified() && !$stmt->name->isFullyQualified()) {
+                return null;
             }
 
             // `use const A\SOME;` makes `SOME` the constant of A, not the global one of that name
@@ -452,15 +466,25 @@ final class SimpleTypeInferer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Array_) {
-            return self::inferArrayType(
-                $codebase,
-                $nodes,
-                $stmt,
-                $aliases,
-                $file_source,
-                $existing_class_constants,
-                $fq_classlike_name,
-            );
+            if (self::$array_nesting === self::MAX_ARRAY_NESTING) {
+                return Type::getArray();
+            }
+
+            self::$array_nesting++;
+
+            try {
+                return self::inferArrayType(
+                    $codebase,
+                    $nodes,
+                    $stmt,
+                    $aliases,
+                    $file_source,
+                    $existing_class_constants,
+                    $fq_classlike_name,
+                );
+            } finally {
+                self::$array_nesting--;
+            }
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Cast\Int_) {
@@ -527,15 +551,12 @@ final class SimpleTypeInferer
             $new_types = [];
             $may_overflow = false;
             foreach ($type_to_invert->getAtomicTypes() as $type_part) {
-                $result_types = UnaryPlusMinusAnalyzer::getResultTypes(
+                UnaryPlusMinusAnalyzer::addResultTypes(
                     $type_part,
                     $stmt instanceof PhpParser\Node\Expr\UnaryMinus,
                     $may_overflow,
+                    $new_types,
                 );
-
-                foreach ($result_types as $result_type) {
-                    $new_types[] = $result_type;
-                }
             }
 
             // as in UnaryPlusMinusAnalyzer, an operand that may be a float from an overflow stays one

@@ -41,11 +41,22 @@ final class ObjectComparator
         bool $allow_interface_equality,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
+        // a template narrowed to a part of its bound is still the template: `T as int` is a `T of U|int`, which
+        // getIntersectionTypes() would reduce to `U`
         if ($container_type_part instanceof TTemplateParam
             && $input_type_part instanceof TTemplateParam
-            && $container_type_part->defining_class != $input_type_part->defining_class
-            && 1 == count($container_type_part->as->getAtomicTypes())
-            && 1 == count($input_type_part->as->getAtomicTypes())
+            && !$container_type_part->extra_types
+            && $container_type_part->param_name === $input_type_part->param_name
+            && $container_type_part->defining_class === $input_type_part->defining_class
+        ) {
+            return true;
+        }
+
+        if ($container_type_part instanceof TTemplateParam
+            && $input_type_part instanceof TTemplateParam
+            && $container_type_part->defining_class !== $input_type_part->defining_class
+            && 1 === count($container_type_part->as->getAtomicTypes())
+            && 1 === count($input_type_part->as->getAtomicTypes())
             // a template of a callable type or of a closure literal is no template of a function this reads
             && !self::isTemplateOfACallable($container_type_part->defining_class)
             && !self::isTemplateOfACallable($input_type_part->defining_class)) {
@@ -70,7 +81,7 @@ final class ObjectComparator
                  && !$containerDefinedInFunction)
                 || ($inputDefinedInFunction
                     && !$containerDefinedInFunction
-                    && strtolower($inputDefiningClass) != strtolower($container_type_part->defining_class))) {
+                    && strtolower($inputDefiningClass) !== strtolower($container_type_part->defining_class))) {
                 $containerAs = current($container_type_part->as->getAtomicTypes());
                 $inputAs = current($input_type_part->as->getAtomicTypes());
                 if ($containerAs instanceof TNamedObject && $inputAs instanceof TNamedObject) {
