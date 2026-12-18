@@ -626,6 +626,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $check_stmts = false;
         }
 
+        $classlike_storage = $context->self ? $codebase->classlike_storage_provider->get($context->self) : null;
+
         // as for the type of a parameter, but the body is analysed anyway: an assertion doesn't change how it is
         foreach ([$storage->assertions, $storage->if_true_assertions, $storage->if_false_assertions] as $assertions) {
             foreach ($assertions as $assertion) {
@@ -634,7 +636,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                     if ($atomic_type !== null && $storage->location) {
                         /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
-                        (new Union([$atomic_type]))->setFromDocblock()->check(
+                        TypeExpander::expandUnion(
+                            $codebase,
+                            new Union([$atomic_type]),
+                            $classlike_storage->name ?? null,
+                            $classlike_storage->name ?? null,
+                            $classlike_storage->parent_class ?? null,
+                            true,
+                            true,
+                        )->setFromDocblock()->check(
                             $this->source,
                             $storage->location,
                             $storage->suppressed_issues + $this->suppressed_issues,
@@ -816,8 +826,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         // the type @psalm-self-out gives is checked like a @return type: its classes must exist, and its
         // template and purity arguments must fit their bounds
         if ($storage instanceof MethodStorage && $storage->self_out_type && $storage->self_out_type_location) {
-            $classlike_storage = $context->self ? $codebase->classlike_storage_provider->get($context->self) : null;
-
             /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
             TypeExpander::expandUnion(
                 $codebase,

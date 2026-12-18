@@ -2054,15 +2054,12 @@ final class Populator
                     $parent_storage,
                 );
 
-                foreach ($storage->template_extended_offsets[$parent_name_lc] as $i => $type) {
-                    $parent_template_type_names = array_keys($parent_storage->template_types);
-
-                    $mapped_name = $parent_template_type_names[$i] ?? null;
-
-                    if ($mapped_name) {
-                        $storage->template_extended_params[$parent_storage->name][$mapped_name]
-                            = $type;
-                    }
+                foreach (PurityArguments::getTemplateNames(
+                    $storage->template_extended_offsets[$parent_name_lc],
+                    $parent_storage,
+                ) as $i => $mapped_name) {
+                    $storage->template_extended_params[$parent_storage->name][$mapped_name]
+                        = $storage->template_extended_offsets[$parent_name_lc][$i];
                 }
 
                 // trailing templates left out are bound to their default
