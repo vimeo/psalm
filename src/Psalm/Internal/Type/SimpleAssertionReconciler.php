@@ -733,6 +733,7 @@ final class SimpleAssertionReconciler extends Reconciler
         $existing_var_type->possibly_undefined = false;
         $existing_var_type->possibly_undefined_from_try = false;
         $existing_var_type->ignore_isset = false;
+        $existing_var_type->initialized = true;
 
         return $existing_var_type->freeze();
     }
@@ -3326,7 +3327,7 @@ final class SimpleAssertionReconciler extends Reconciler
             if (!$types) {
                 throw new AssertionError("We must have some types here!");
             }
-            return $existing_var_type->setTypes($types);
+            return $existing_var_type->setTypes($types)->setProperties(['initialized' => true]);
         }
 
         if (isset($types['bool'])) {
@@ -3472,7 +3473,9 @@ final class SimpleAssertionReconciler extends Reconciler
             /** @psalm-suppress InaccessibleProperty We just created this type */
             $new->possibly_undefined_from_try = false;
         }
-        return $new;
+
+        // a property that is not empty has been set
+        return $new->setProperties(['initialized' => true]);
     }
 
     /**

@@ -184,7 +184,8 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 return Type::getNever();
             }
 
-            return Type::getNull();
+            // a property that is not set stays uninitialized
+            return Type::getNull()->setProperties(['initialized' => $existing_var_type->initialized]);
         }
 
         if ($assertion instanceof ArrayKeyDoesNotExist) {
