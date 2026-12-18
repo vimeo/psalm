@@ -116,6 +116,87 @@ final class TypeCoverageTest extends TestCase
                         foreach ($a as $_v) {}
                     }',
             ],
+            // a constructor that has to initialise a property is analysed a second time, without the default value
+            'closureStoredByAMethodTheConstructorCallsAsWithADefaultValue' => [
+                '<?php
+                    final class A {
+                        /** @var array<int, Closure(int): int> */
+                        private array $callbacks;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $this->callbacks = [
+                                1 => function (int $i): int { return $this->next($i) + $i; },
+                                2 => static function (int $i): int { return abs($i) + $i; },
+                            ];
+                        }
+
+                        private function next(int $i): int { return $i + count($this->callbacks); }
+                    }',
+                '<?php
+                    final class A {
+                        /** @var array<int, Closure(int): int> */
+                        private array $callbacks = [];
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $this->callbacks = [
+                                1 => function (int $i): int { return $this->next($i) + $i; },
+                                2 => static function (int $i): int { return abs($i) + $i; },
+                            ];
+                        }
+
+                        private function next(int $i): int { return $i + count($this->callbacks); }
+                    }',
+            ],
+            'closureStoredByAMethodTheParentConstructorCallsAsWithADefaultValue' => [
+                '<?php
+                    /** @psalm-suppress PropertyNotSetInConstructor */
+                    abstract class Base {
+                        /** @var array<int, Closure(int): int> */
+                        protected array $callbacks;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        abstract protected function init(): void;
+                    }
+
+                    final class A extends Base {
+                        protected function init(): void {
+                            $this->callbacks = [
+                                1 => static function (int $i): int { return abs($i) + $i; },
+                            ];
+                        }
+                    }',
+                '<?php
+                    /** @psalm-suppress PropertyNotSetInConstructor */
+                    abstract class Base {
+                        /** @var array<int, Closure(int): int> */
+                        protected array $callbacks = [];
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        abstract protected function init(): void;
+                    }
+
+                    final class A extends Base {
+                        protected function init(): void {
+                            $this->callbacks = [
+                                1 => static function (int $i): int { return abs($i) + $i; },
+                            ];
+                        }
+                    }',
+            ],
             'traitMethodAsNone' => [
                 '<?php
                     trait T {

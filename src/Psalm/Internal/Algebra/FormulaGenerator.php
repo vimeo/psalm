@@ -40,6 +40,7 @@ use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\InArray;
 use Psalm\Storage\Assertion\IsIdentical;
+use Psalm\Storage\Assertion\IsIsset;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
@@ -65,10 +66,13 @@ use function count;
 use function in_array;
 use function is_array;
 use function is_string;
+use function reset;
 use function spl_object_id;
 use function str_starts_with;
 use function strcspn;
 use function substr;
+
+use const ARRAY_FILTER_USE_KEY;
 
 /**
  * @internal
@@ -277,6 +281,55 @@ final class FormulaGenerator
             }
         }
 
+        // `$a ? $b : $c` is `($a && $b) || (!$a && $c)`; the condition is evaluated once, so one that assigns is not
+        // expanded
+        if ($conditional instanceof PhpParser\Node\Expr\Ternary
+            && $conditional->if !== null
+            && !self::getAssignedVarIds($conditional->cond, $this_class_name, self::getNodeData($source))
+        ) {
+            $ternary_expr = new VirtualBooleanOr(
+                new VirtualBooleanAnd($conditional->cond, $conditional->if, $conditional->getAttributes()),
+                new VirtualBooleanAnd(
+                    new VirtualBooleanNot($conditional->cond, $conditional->cond->getAttributes()),
+                    $conditional->else,
+                    $conditional->getAttributes(),
+                ),
+                $conditional->getAttributes(),
+            );
+
+            // a long chain doubles the clauses with each operand: it then asserts nothing, as before
+            try {
+                $ternary_clauses = self::getFormula(
+                    $conditional_object_id,
+                    $conditional_object_id,
+                    $ternary_expr,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    false,
+                );
+            } catch (ComplicatedExpressionException) {
+                $ternary_clauses = null;
+            }
+
+            if ($ternary_clauses !== null) {
+                // the halves of the expansion are no conditions of their own
+                return array_map(
+                    static fn(Clause $clause): Clause => new Clause(
+                        $clause->possibilities,
+                        $clause->creating_conditional_id,
+                        $clause->creating_object_id,
+                        $clause->wedge,
+                        $clause->reconcilable,
+                        true,
+                        $clause->redefined_vars,
+                    ),
+                    $ternary_clauses,
+                );
+            }
+        }
+
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
@@ -470,7 +523,7 @@ final class FormulaGenerator
                     foreach ($assertions as $var => $anded_types) {
                         $redefined = false;
 
-                        if ($var[0] === '=') {
+                        if (str_starts_with($var, '=')) {
                             $var = substr($var, 1);
                             $redefined = true;
                         }
@@ -1090,7 +1143,7 @@ final class FormulaGenerator
                 $operand,
                 $other_operand,
             ]) {
-                if (AssertionFinder::getReceiversOfNullsafeLinks($operand) === []) {
+                if (AssertionFinder::getReceiversOfNullsafeLinks(self::withoutAssignment($operand)) === []) {
                     continue;
                 }
 
@@ -1117,6 +1170,12 @@ final class FormulaGenerator
         $receiver_ids = [];
         // what is evaluated after a receiver is read, and may change it
         $evaluated_after = $conditional instanceof PhpParser\Node\Expr\Instanceof_ ? [$conditional->class] : [];
+
+        // `($x = $a?->p) !== null` checks the chain that is assigned, and the assignment may change a receiver
+        if ($chain instanceof PhpParser\Node\Expr\Assign) {
+            $evaluated_after[] = $chain;
+            $chain = self::withoutAssignment($chain);
+        }
 
         while ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch
             || $chain instanceof PhpParser\Node\Expr\PropertyFetch
@@ -1159,6 +1218,20 @@ final class FormulaGenerator
         }
 
         return $receiver_ids;
+    }
+
+    /**
+     * The value an assignment gives, `$a?->p` for `$x = $a?->p`
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function withoutAssignment(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
+    {
+        while ($expr instanceof PhpParser\Node\Expr\Assign) {
+            $expr = $expr->expr;
+        }
+
+        return $expr;
     }
 
     /**
@@ -1359,10 +1432,45 @@ final class FormulaGenerator
             return $clauses;
         }
 
+        $checked_set_items = self::getItemsCheckedWhereSet($clauses);
+
         return array_map(
             static fn(Clause $clause): Clause
-                => $clause->forgetItemsOfMixedVars($mixed_vars, $conditional_object_id, []),
+                => $clause->forgetItemsOfMixedVars($mixed_vars, $conditional_object_id, $checked_set_items),
             $clauses,
+        );
+    }
+
+    /**
+     * The offsets and properties that a condition checks where it also says they are set
+     * (`is_string($a["k"] ?? null)`): their clauses are kept, as those of `isset($a["k"]) && is_string($a["k"])` are
+     *
+     * @param list<Clause> $clauses
+     * @return array<string, true>
+     * @psalm-pure
+     */
+    public static function getItemsCheckedWhereSet(array $clauses): array
+    {
+        $set_items = [];
+        $clause_counts = [];
+
+        foreach ($clauses as $clause) {
+            foreach ($clause->possibilities as $var_id => $assertions) {
+                $clause_counts[$var_id] = ($clause_counts[$var_id] ?? 0) + 1;
+
+                if (count($clause->possibilities) === 1
+                    && count($assertions) === 1
+                    && reset($assertions) instanceof IsIsset
+                ) {
+                    $set_items[$var_id] = true;
+                }
+            }
+        }
+
+        return array_filter(
+            $set_items,
+            static fn(string $var_id): bool => $clause_counts[$var_id] > 1,
+            ARRAY_FILTER_USE_KEY,
         );
     }
 
@@ -1562,14 +1670,15 @@ final class FormulaGenerator
         $if_false_assertions = $source->node_data->getIfFalseAssertions($conditional);
 
         // the result of a validation says what the validated value matches instead (see AssertionFinder)
-        return $if_false_assertions !== null
-            && $if_false_assertions !== []
+        return (($if_false_assertions ?? []) !== []
+                || $source->node_data->getAssertionsOfSomeTargets($conditional) !== [[], []])
             && TaintValidations::getAssertions($source, $conditional) === [];
     }
 
     /**
-     * The formula of a call with `@psalm-assert-if-false` assertions, or with $negated of its negation: the assertions
-     * of that side hold, and those of the other side don't all hold, except on the variables the first ones are about
+     * The formula of a call with `@psalm-assert-if-false` assertions or with targets that assert different things, or
+     * with $negated of its negation: the assertions of that side hold, and those of the other side don't all hold,
+     * except on the variables the first ones, or those only some targets make on that side, are about
      * (`@psalm-assert-if-true string $s` with `@psalm-assert-if-false null $s`). Null for another expression.
      *
      * @return list<Clause>|null
@@ -1592,13 +1701,13 @@ final class FormulaGenerator
             return null;
         }
 
-        [$holding, $failing, , $failing_complete] = $negated
-            ? [$assertions[1], $assertions[0], $assertions[3], $assertions[2]]
+        [$holding, $failing, , $failing_complete, $holding_of_some_targets] = $negated
+            ? [$assertions[1], $assertions[0], $assertions[3], $assertions[2], $assertions[5]]
             : $assertions;
 
         $clauses = self::getClausesOfAssertions($holding, $conditional_object_id, $creating_object_id);
 
-        // the other side doesn't fail as a whole where one of its tags asserted nothing
+        // the other side doesn't fail as a whole where one of its tags asserted nothing or only some targets make one
         $failing_clauses = $failing_complete
             ? self::getClausesOfAssertions($failing, $conditional_object_id, $creating_object_id)
             : [];
@@ -1621,7 +1730,10 @@ final class FormulaGenerator
 
         $asserted_vars = [];
 
-        foreach ($clauses as $clause) {
+        foreach ([
+            ...$clauses,
+            ...self::getClausesOfAssertions($holding_of_some_targets, $conditional_object_id, $creating_object_id),
+        ] as $clause) {
             $asserted_vars += $clause->possibilities;
         }
 
@@ -1650,7 +1762,7 @@ final class FormulaGenerator
             foreach ($assertions as $var => $anded_types) {
                 $redefined = false;
 
-                if ($var[0] === '=') {
+                if (str_starts_with($var, '=')) {
                     $var = substr($var, 1);
                     $redefined = true;
                 }

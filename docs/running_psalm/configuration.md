@@ -458,6 +458,14 @@ When `true`, Psalm will complain when referencing an explicit string offset on a
 ```
 When `true`, Psalm will complain when referencing an explicit integer offset on an array e.g. `$arr[7]` without a user first asserting that it exists (either via an `isset` check or via an object-like array). Defaults to `false`.
 
+#### ensureStringOffsetsExist
+```xml
+<psalm
+  ensureStringOffsetsExist="[bool]"
+>
+```
+When `true`, Psalm will complain when reading an explicit integer offset of a string that may be empty, e.g. `$str[0]`, without a user first asserting that it is not empty (e.g. `isset($str[0])` or `$str !== ''`). Defaults to `false`.
+
 #### strictOptionalCallableParams
 ```xml
 <psalm
@@ -974,7 +982,7 @@ Optional. A list of issues that can't be suppressed: Psalm reports them as error
 
 An entry names an issue, or a class or interface several issues extend, which makes all of them unsuppressible: `SecurityIssue` for every security issue (the taint issues, `WeakHash`, `WeakRandom`, `WeakCipher`, `InsecureCookie` and `XmlExternalEntity`), `TaintedInput` for every taint issue, `MixedIssue` for every `Mixed*` issue, `ClassIssue`, `MethodIssue`, `PropertyIssue`, `ArgumentIssue`, `FunctionIssue`, `ClassConstantIssue`, `VariableIssue`, `PluginIssue` for every issue of a plugin, or `CodeIssue` for every issue. An issue of a plugin is named by the fully qualified name of its class.
 
-Taint issues can only be suppressed in docblocks all at once, with `@psalm-suppress TaintedInput`, which stops tracking taints in the function or the statement it annotates: if any taint issue is unsuppressible, it doesn't, and every taint issue found there is reported.
+`@psalm-suppress TaintedInput` suppresses the taint issues all at once: it stops tracking taints in the function or the statement it annotates. If any taint issue is unsuppressible, it doesn't, and every taint issue found there is reported. `@psalm-suppress` of one taint issue (`TaintedHtml`) suppresses it [where it is reported](../security_analysis/index.md#suppressing), unless it is unsuppressible.
 
 The issues are still only reported in the files of `<projectFiles>` that aren't ignored. A `@psalm-suppress` of an unsuppressible issue is never used, so [findUnusedPsalmSuppress](#findunusedpsalmsuppress) reports it, and a baseline entry for one is never used either: `--set-baseline` and `--update-baseline` leave them out, and [findUnusedBaselineEntry](#findunusedbaselineentry) reports those of an existing baseline.
 
@@ -990,6 +998,15 @@ Optional. Do you use mock classes in your tests? If you want Psalm to ignore the
 
 #### &lt;universalObjectCrates&gt;
 Optional. Do you have objects with properties that cannot be determined statically? If you want Psalm to treat all properties on a given classlike as mixed, include a fully-qualified path to the class with `<class name="Your\Namespace\ClassName" />`. By default, `stdClass` and `SimpleXMLElement` are configured to be universal object crates.
+
+#### &lt;classesComparedByValue&gt;
+Optional. PHP's `==` compares every pair of objects of the same class by value, where `===` checks whether both are the same object. List the classes and interfaces whose comparison by value is intended: [LooseEqualityComparison](issues/LooseEqualityComparison.md) isn't reported for `==` between two objects of them, their subclasses or their implementations. `DateTimeInterface`, `DateTimeZone`, `GMP` and `BcMath\Number` are always in the list. The classes don't have to be loadable when Psalm reads the config, and a class Psalm doesn't know (of an extension or a library it doesn't scan) counts by its name alone.
+
+```xml
+<classesComparedByValue>
+  <class name="Money\Money" />
+</classesComparedByValue>
+```
 
 #### &lt;stubs&gt;
 Optional. If your codebase uses classes and functions that are not visible to Psalm via reflection
