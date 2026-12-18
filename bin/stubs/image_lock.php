@@ -1,0 +1,278 @@
+<?php // phpcs:ignoreFile
+
+return array (
+  'installer' => '2.13.4@sha256:2f9a863fcf606b8180893334724f6bd5cb1581fbbe168d433432334d250b3161',
+  'phpstorm-stubs' => '5ded93103bc55d162b3013ef98b73b88277f1353',
+  'versions' => 
+  array (
+    '7.0' => 
+    array (
+      'php' => '7.0.33@sha256:9d6fee4e32339b2a5cfc36498f3f8f925500a243208c160ba5507bf3a74daecc',
+      'extensions' => 
+      array (
+        'amqp' => 'pecl@1.11.0',
+        'apcu' => 'pie@apcu/apcu:v5.1.28',
+        'ds' => 'pecl@1.3.0',
+        'ev' => 'pecl@1.1.5',
+        'event' => 'pecl@3.2.0',
+        'grpc' => 'pecl@1.52.1',
+        'igbinary' => 'pecl@3.2.17RC1',
+        'imagick' => 'pie@imagick/imagick:3.8.1',
+        'memcached' => 'pie@php-memcached/php-memcached:v3.4.0',
+        'mongodb' => 'pecl@1.9.2',
+        'redis' => 'pecl@5.3.7',
+        'ssh2' => 'pecl@1.4.1',
+        'swoole' => 'pecl@4.3.6',
+        'zmq' => 'git@616b6c64ffd3866ed038615494306dd464ab53fc:1.1.3',
+        'zookeeper' => 'pecl@1.3.1',
+      ),
+    ),
+    '7.1' => 
+    array (
+      'php' => '7.1.33@sha256:1e205feb1d16faa8d2c0d69de3c512e7d99d8aa24d57ff672d56a29c785471ca',
+      'extensions' => 
+      array (
+        'amqp' => 'pecl@1.11.0',
+        'apcu' => 'pie@apcu/apcu:v5.1.28',
+        'ds' => 'pecl@1.3.0',
+        'ev' => 'pecl@1.1.5',
+        'event' => 'pecl@3.2.0',
+        'grpc' => 'pecl@1.84.0',
+        'igbinary' => 'pecl@3.2.17RC1',
+        'imagick' => 'pie@imagick/imagick:3.8.1',
+        'memcached' => 'pie@php-memcached/php-memcached:v3.4.0',
+        'mongodb' => 'pecl@1.11.1',
+        'redis' => 'pecl@5.3.7',
+        'ssh2' => 'pecl@1.4.1',
+        'swoole' => 'pecl@4.5.10',
+        'zmq' => 'git@616b6c64ffd3866ed038615494306dd464ab53fc:1.1.3',
+        'zookeeper' => 'pecl@1.3.1',
+      ),
+    ),
+    '7.2' => 
+    array (
+      'php' => '7.2.34@sha256:2eb165856ea5cbb2a7dd916d7e2a74ec9db1c5d1f5bd3871f50b0fe0a37fd356',
+      'extensions' => 
+      array (
+        'amqp' => 'pecl@1.11.0',
+        'apcu' => 'pie@apcu/apcu:v5.1.28',
+        'ds' => 'pecl@1.3.0',
+        'ev' => 'pecl@1.1.5',
+        'event' => 'pecl@3.2.0',
+        'grpc' => 'pecl@1.80.0',
+        'igbinary' => 'pecl@3.2.17RC1',
+        'imagick' => 'pie@imagick/imagick:3.8.1',
+        'memcached' => 'pie@php-memcached/php-memcached:v3.4.0',
+        'mongodb' => 'pecl@1.16.2',
+        'redis' => 'pecl@6.0.2',
+        'ssh2' => 'pecl@1.4.1',
+        'swoole' => 'pecl@4.8.11',
+        'zmq' => 'git@616b6c64ffd3866ed038615494306dd464ab53fc:1.1.3',
+        'zookeeper' => 'pecl@1.3.1',
+      ),
+    ),
+    '7.3' => 
+    array (
+      'php' => '7.3.33@sha256:fd3ba9775db86a585335ddb5310f458d2ff7636e8c6a45f5e66472c468e96111',
+      'extensions' => 
+      array (
+        'amqp' => 'pecl@1.11.0',
+        'apcu' => 'pie@apcu/apcu:v5.1.28',
+        'ds' => 'pecl@1.4.0',
+        'ev' => 'pecl@1.1.5',
+        'event' => 'pecl@3.2.0',
+        'grpc' => 'pecl@1.86.0',
+        'igbinary' => 'pecl@3.2.17RC1',
+        'imagick' => 'pie@imagick/imagick:3.8.1',
+        'memcached' => 'pie@php-memcached/php-memcached:v3.4.0',
+        'mongodb' => 'pecl@1.16.2',
+        'redis' => 'pecl@6.0.2',
+        'ssh2' => 'pecl@1.4.1',
+        'swoole' => 'pecl@4.8.11',
+        'zmq' => 'git@616b6c64ffd3866ed038615494306dd464ab53fc:1.1.3',
+        'zookeeper' => 'pecl@1.3.1',
+      ),
+    ),
+    '7.4' => 
+    array (
+      'php' => '7.4.33@sha256:0d67d81f60f4a400f1b68e3a41e910c98c5e08f49e515f6855561a0f24d37852',
+      'extensions' => 
+      array (
+        'amqp' => 'pie@php-amqp/php-amqp:v2.2.0',
+        'apcu' => 'pie@apcu/apcu:v5.1.28',
+        'ds' => 'pecl@1.6.0',
+        'ev' => 'pecl@1.1.5',
+        'event' => 'pecl@3.2.0',
+        'grpc' => 'pecl@1.86.0',
+        'igbinary' => 'pecl@3.2.17RC1',
+        'imagick' => 'pie@imagick/imagick:3.8.1',
+        'memcached' => 'pie@php-memcached/php-memcached:v3.4.0',
+        'mongodb' => 'pecl@1.20.1',
+        'redis' => 'pie@phpredis/phpredis:6.3.0',
+        'ssh2' => 'pecl@1.4.1',
+        'swoole' => 'pecl@4.8.11',
+        'zmq' => 'git@616b6c64ffd3866ed038615494306dd464ab53fc:1.1.3',
+        'zookeeper' => 'pecl@1.3.1',
+      ),
+    ),
+    '8.0' => 
+    array (
+      'php' => '8.0.30@sha256:d3cd7dd3d043b0de163d36e9e8837f8a76770b970ad4df4e737a215793e9070b',
+      'extensions' => 
+      array (
+        'amqp' => 'pie@php-amqp/php-amqp:v2.2.0',
+        'apcu' => 'pie@apcu/apcu:v5.1.28',
+        'ds' => 'pecl@1.6.0',
+        'ev' => 'pie@osmanov/pecl-ev:1.3.1',
+        'event' => 'pecl@3.2.0',
+        'grpc' => 'pie@grpc/grpc-php-ext:v1.86.0',
+        'igbinary' => 'pecl@3.2.17RC1',
+        'imagick' => 'pie@imagick/imagick:3.8.1',
+        'memcached' => 'pie@php-memcached/php-memcached:v3.4.0',
+        'mongodb' => 'pecl@1.20.1',
+        'redis' => 'pie@phpredis/phpredis:6.3.0',
+        'ssh2' => 'pecl@1.6.1',
+        'swoole' => 'pecl@5.1.3',
+        'uv' => 'pie@amphp/uv:v0.3.1',
+        'zmq' => 'git@616b6c64ffd3866ed038615494306dd464ab53fc:1.1.3',
+        'zookeeper' => 'pecl@1.3.1',
+      ),
+    ),
+    '8.1' => 
+    array (
+      'php' => '8.1.34@sha256:7949370448b0b4d9787776dc5968e0fd8d48763292344b5fbf21539441228a98',
+      'extensions' => 
+      array (
+        'amqp' => 'pie@php-amqp/php-amqp:v2.2.0',
+        'apcu' => 'pie@apcu/apcu:v5.1.28',
+        'ds' => 'pecl@1.6.0',
+        'ev' => 'pie@osmanov/pecl-ev:1.3.1',
+        'event' => 'pecl@4.0.2',
+        'grpc' => 'pie@grpc/grpc-php-ext:v1.86.0',
+        'igbinary' => 'pecl@3.2.17RC1',
+        'imagick' => 'pie@imagick/imagick:3.8.1',
+        'memcached' => 'pie@php-memcached/php-memcached:v3.4.0',
+        'mongodb' => 'pie@mongodb/mongodb-extension:2.5.10',
+        'redis' => 'pie@phpredis/phpredis:6.3.0',
+        'ssh2' => 'pecl@1.6.1',
+        'swoole' => 'pecl@6.1.7',
+        'uv' => 'pie@amphp/uv:v0.3.1',
+        'zmq' => 'git@616b6c64ffd3866ed038615494306dd464ab53fc:1.1.3',
+        'zookeeper' => 'pecl@1.3.1',
+      ),
+    ),
+    '8.2' => 
+    array (
+      'php' => '8.2.36@sha256:f6e1667c967874b9406afd8bab509b2500fd5085187703b07f7d27d6255d9c4e',
+      'extensions' => 
+      array (
+        'amqp' => 'pie@php-amqp/php-amqp:v2.2.0',
+        'apcu' => 'pie@apcu/apcu:v5.1.28',
+        'ds' => 'pie@php-ds/ext-ds:v2.0.0',
+        'ev' => 'pie@osmanov/pecl-ev:1.3.1',
+        'event' => 'pecl@4.0.2',
+        'grpc' => 'pie@grpc/grpc-php-ext:v1.86.0',
+        'igbinary' => 'pecl@3.2.17RC1',
+        'imagick' => 'pie@imagick/imagick:3.8.1',
+        'memcached' => 'pie@php-memcached/php-memcached:v3.4.0',
+        'mongodb' => 'pie@mongodb/mongodb-extension:2.5.10',
+        'redis' => 'pie@phpredis/phpredis:6.3.0',
+        'ssh2' => 'pecl@1.6.1',
+        'swoole' => 'pie@swoole/swoole:v6.3.0',
+        'uv' => 'pie@amphp/uv:v0.3.1',
+        'zmq' => 'git@616b6c64ffd3866ed038615494306dd464ab53fc:1.1.3',
+        'zookeeper' => 'pecl@1.3.1',
+      ),
+    ),
+    '8.3' => 
+    array (
+      'php' => '8.3.37@sha256:6af812ec8035623727a7a9bfa41c6e8838e93dcad82e9119f33d9da130c5a472',
+      'extensions' => 
+      array (
+        'amqp' => 'pie@php-amqp/php-amqp:v2.2.0',
+        'apcu' => 'pie@apcu/apcu:v5.1.28',
+        'ds' => 'pie@php-ds/ext-ds:v2.0.0',
+        'ev' => 'pie@osmanov/pecl-ev:1.3.1',
+        'event' => 'pecl@4.0.2',
+        'grpc' => 'pie@grpc/grpc-php-ext:v1.86.0',
+        'igbinary' => 'pecl@3.2.17RC1',
+        'imagick' => 'pie@imagick/imagick:3.8.1',
+        'memcached' => 'pie@php-memcached/php-memcached:v3.4.0',
+        'mongodb' => 'pie@mongodb/mongodb-extension:2.5.10',
+        'redis' => 'pie@phpredis/phpredis:6.3.0',
+        'ssh2' => 'pecl@1.6.1',
+        'swoole' => 'pie@swoole/swoole:v6.3.0',
+        'uv' => 'pie@amphp/uv:v0.3.1',
+        'zmq' => 'git@616b6c64ffd3866ed038615494306dd464ab53fc:1.1.3',
+        'zookeeper' => 'pecl@1.3.1',
+      ),
+    ),
+    '8.4' => 
+    array (
+      'php' => '8.4.28@sha256:d64c04fbee7a93c48226fe40380b5e121856d90739dadb7c74574f9995338700',
+      'extensions' => 
+      array (
+        'amqp' => 'pie@php-amqp/php-amqp:v2.2.0',
+        'apcu' => 'pie@apcu/apcu:v5.1.28',
+        'ds' => 'pie@php-ds/ext-ds:v2.0.0',
+        'ev' => 'pie@osmanov/pecl-ev:1.3.1',
+        'event' => 'pecl@4.0.2',
+        'grpc' => 'pie@grpc/grpc-php-ext:v1.86.0',
+        'igbinary' => 'pecl@3.2.17RC1',
+        'imagick' => 'pie@imagick/imagick:3.8.1',
+        'imap' => 'pecl@1.0.3',
+        'memcached' => 'pie@php-memcached/php-memcached:v3.4.0',
+        'mongodb' => 'pie@mongodb/mongodb-extension:2.5.10',
+        'oci8' => 'pecl@3.4.1',
+        'pspell' => 'pecl@1.0.1',
+        'redis' => 'pie@phpredis/phpredis:6.3.0',
+        'ssh2' => 'pecl@1.6.1',
+        'swoole' => 'pie@swoole/swoole:v6.3.0',
+        'uv' => 'pie@amphp/uv:v0.3.1',
+        'zmq' => 'git@616b6c64ffd3866ed038615494306dd464ab53fc:1.1.3',
+        'zookeeper' => 'pecl@1.3.1',
+      ),
+    ),
+    '8.5' => 
+    array (
+      'php' => '8.5.13@sha256:b9d7db51a2b83c41420ba04de0b90e6078d4b6440e5cc480fc4dc51b18e0b6db',
+      'extensions' => 
+      array (
+        'amqp' => 'pie@php-amqp/php-amqp:v2.2.0',
+        'apcu' => 'pie@apcu/apcu:v5.1.28',
+        'ds' => 'pie@php-ds/ext-ds:v2.0.0',
+        'ev' => 'pie@osmanov/pecl-ev:1.3.1',
+        'event' => 'pecl@4.0.2',
+        'grpc' => 'pie@grpc/grpc-php-ext:v1.86.0',
+        'igbinary' => 'pecl@3.2.17RC1',
+        'imagick' => 'pie@imagick/imagick:3.8.1',
+        'imap' => 'pecl@1.0.3',
+        'memcached' => 'pie@php-memcached/php-memcached:v3.4.0',
+        'mongodb' => 'pie@mongodb/mongodb-extension:2.5.10',
+        'oci8' => 'pecl@3.4.1',
+        'pspell' => 'pecl@1.0.1',
+        'redis' => 'pie@phpredis/phpredis:6.3.0',
+        'ssh2' => 'pecl@1.6.1',
+        'swoole' => 'pie@swoole/swoole:v6.3.0',
+        'uv' => 'pie@amphp/uv:v0.3.1',
+        'zookeeper' => 'pecl@1.3.1',
+      ),
+    ),
+    '8.6' => 
+    array (
+      'php' => '8.6.0@sha256:19c9ad299d11db9b15a2198c1e5aa8345b1907f0ac48731f50cf024d2b64221e',
+      'extensions' => 
+      array (
+        'ev' => 'pie@osmanov/pecl-ev:1.3.1',
+        'event' => 'pecl@4.0.2',
+        'grpc' => 'pie@grpc/grpc-php-ext:v1.86.0',
+        'igbinary' => 'git@2b1f5d62e3037b07c2a46499ac32091cdb41fb40:3.2.17RC1',
+        'imagick' => 'pie@imagick/imagick:3.8.1',
+        'mongodb' => 'pie@mongodb/mongodb-extension:2.5.10',
+        'oci8' => 'pecl@3.4.1',
+        'ssh2' => 'pecl@1.6.1',
+        'uv' => 'pie@amphp/uv:v0.3.1',
+      ),
+    ),
+  ),
+);

@@ -66,6 +66,12 @@ jobs:
       - run: |
           git ls-files | grep \\\.php$ | grep -v ^dictionaries/scripts/* | ./vendor/bin/parallel-lint --stdin
 
+      # The "Build docker image for stubs" workflow regenerates the reflected callmaps whose stamp
+      # in dictionaries/autogen/CallMapInputs.php doesn't match bin/stubs/image_lock.php.
+      - name: Check the reflected callmaps match the stub image lock
+        # Allow missing stamps until the first full refresh. Any stamp that exists must match.
+        run: php bin/stubs/build_docker.php --check 7.0 7.1 7.2 7.3 7.4 8.3 8.6
+
   phar:
     # The phar as released (bin/ci/build-phar.sh, on the PHP of the release), analyzing with several threads and
     # through its MCP server on the oldest and the newest supported PHP: a phar can break on a PHP newer than the one
