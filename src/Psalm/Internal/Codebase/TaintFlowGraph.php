@@ -2697,6 +2697,16 @@ final class TaintFlowGraph extends DataFlowGraph
             count($this->specializations),
         );
 
+        // Both resolutions take them: they take a walk of the whole graph, however few nodes the sources of the stack
+        // trace sinks reach. Those sinks aren't specialized: the paths to them only add the link of an argument with no
+        // other path to or from it, which leads nowhere once they are taken out.
+        $specialization_links = TaintFlowResolution::linkSpecializations(
+            $this->forward_edges,
+            $this->nodes,
+            $this->sources,
+            $this->table,
+        );
+
         if ($stack_trace_sources !== []) {
             (new TaintFlowResolution(
                 $this,
@@ -2710,6 +2720,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 $this->impure_functions,
                 $this->shared_state,
                 $this->closures,
+                $specialization_links,
                 $this->table,
                 Config::getInstance(),
                 $project_analyzer,
@@ -2735,11 +2746,14 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->impure_functions,
             $this->shared_state,
             $this->closures,
+            $specialization_links,
             $this->table,
             Config::getInstance(),
             $project_analyzer,
             $codebase,
         );
+
+        unset($specialization_links);
 
         // the resolution changes its own copy of the edges and of the specializations: kept here too, both would stay
         // in memory for the whole resolution
