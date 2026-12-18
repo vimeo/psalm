@@ -79,7 +79,6 @@ final class DocComment
         }
 
         foreach ($parsed_docblock->tags as $special_key => $_) {
-            /** @psalm-suppress RedundantCast */
             if (str_starts_with((string) $special_key, 'psalm-')) {
                 $special_key = substr($special_key, 6);
 
