@@ -430,7 +430,8 @@ final class MissingMethodCallHandler
         if ($found_method_and_class_storage) {
             $result->has_valid_method_call_type = true;
             $result->existent_method_ids[$method_id->__toString()] = true;
-            $result->return_type = self::createFirstClassCallableReturnType(
+            self::addFirstClassCallableReturnType(
+                $result,
                 $statements_analyzer,
                 $codebase,
                 $context,
@@ -459,7 +460,8 @@ final class MissingMethodCallHandler
                 $call_storage = $codebase->methods->getStorage($call_declaring_id);
                 $call_self_class = $fq_class_name;
 
-                $result->return_type = self::createFirstClassCallableReturnType(
+                self::addFirstClassCallableReturnType(
+                    $result,
                     $statements_analyzer,
                     $codebase,
                     $context,
@@ -838,7 +840,8 @@ final class MissingMethodCallHandler
             );
 
             if ($stmt->isFirstClassCallable()) {
-                $result->return_type = self::createFirstClassCallableReturnType(
+                self::addFirstClassCallableReturnType(
+                    $result,
                     $statements_analyzer,
                     $codebase,
                     $context,
@@ -988,12 +991,13 @@ final class MissingMethodCallHandler
     }
 
     /**
-     * The closure of a first-class callable of a pseudo-method, typed as the call (see
-     * MethodCallReturnTypeFetcher::getFirstClassCallableType())
+     * Adds the closure of a first-class callable of a pseudo-method, typed as the call (see
+     * MethodCallReturnTypeFetcher::getFirstClassCallableType()), to those of the other types of the receiver
      *
      * @param array<string, non-empty-array<string, Union>> $method_template_types
      */
-    private static function createFirstClassCallableReturnType(
+    private static function addFirstClassCallableReturnType(
+        AtomicMethodCallAnalysisResult $result,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         Context $context,
@@ -1004,7 +1008,7 @@ final class MissingMethodCallHandler
         ClassLikeStorage $defining_class_storage,
         ClassLikeStorage $class_storage,
         ?Atomic $lhs_type_part,
-    ): Union {
+    ): void {
         $found_generic_params = ClassTemplateParamCollector::collect(
             $codebase,
             $defining_class_storage,
@@ -1023,7 +1027,7 @@ final class MissingMethodCallHandler
             $found_generic_params,
         );
 
-        return MethodCallReturnTypeFetcher::getFirstClassCallableType(
+        $return_type = MethodCallReturnTypeFetcher::getFirstClassCallableType(
             $codebase,
             $stmt,
             $closure,
@@ -1034,6 +1038,8 @@ final class MissingMethodCallHandler
             $defining_class_storage->parent_class,
             $class_storage->final || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part),
         );
+
+        $result->return_type = Type::combineUnionTypes($return_type, $result->return_type, $codebase);
     }
 
     /**
