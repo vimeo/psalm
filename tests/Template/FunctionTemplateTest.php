@@ -3307,6 +3307,92 @@ final class FunctionTemplateTest extends TestCase
                     '$one' => 'int',
                 ],
             ],
+            'unionOfGenericObjectsForGenericObjectOrIterable' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @implements IteratorAggregate<int, T>
+                     */
+                    final class Bag implements IteratorAggregate
+                    {
+                        /** @var list<T> */
+                        private array $items;
+
+                        /** @param list<T> $items */
+                        public function __construct(array $items)
+                        {
+                            $this->items = $items;
+                        }
+
+                        /** @return Iterator<int, T> */
+                        public function getIterator(): Iterator
+                        {
+                            return new ArrayIterator($this->items);
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param Bag<T>|iterable<T> $values
+                     * @return list<T>
+                     */
+                    function fromBagOrIterable(iterable $values): array
+                    {
+                        return is_array($values) ? array_values($values) : iterator_to_array($values, false);
+                    }
+
+                    /**
+                     * @param Bag<int|string> $mixed
+                     * @param Bag<string> $strings
+                     * @return list<int|string>
+                     */
+                    function choose(Bag $mixed, Bag $strings, bool $all): array
+                    {
+                        $bag = $all ? $mixed : $strings;
+                        return fromBagOrIterable($bag);
+                    }',
+            ],
+            'unionOfIterableGenericObjectsForInterfaceOrIterable' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    interface Arrayable { /** @return array<TKey, TValue> */ public function toArray(): array; }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @implements Arrayable<TKey, TValue>
+                     * @implements IteratorAggregate<TKey, TValue>
+                     */
+                    final class Coll implements Arrayable, IteratorAggregate {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(private array $items) {}
+                        public function toArray(): array { return $this->items; }
+                        /** @return Iterator<TKey, TValue> */
+                        public function getIterator(): Iterator { return new ArrayIterator($this->items); }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param Arrayable<TKey, TValue>|iterable<TKey, TValue> $values
+                     * @return list<TValue>
+                     */
+                    function fromArrayableOrIterable(Arrayable|iterable $values): array { return []; }
+
+                    /**
+                     * @param Coll<int, int|string> $mixed
+                     * @param Coll<int, string> $strings
+                     * @return list<int|string>
+                     */
+                    function chooseColl(Coll $mixed, Coll $strings, bool $all): array {
+                        $c = $all ? $mixed : $strings;
+                        return fromArrayableOrIterable($c);
+                    }',
+                'php_version' => '8.0',
+            ],
             'templateIntersectionLeft' => [
                 'code' => '<?php
                     interface I1 {}
@@ -9752,6 +9838,148 @@ final class FunctionTemplateTest extends TestCase
 
                     latest(new Version(), new Build());',
                 'error_message' => 'Incompatible types found for T (must have only one of Version, Build',
+            ],
+            'unionOfGenericObjectsForGenericObjectOrArrayStillInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @implements IteratorAggregate<int, T>
+                     */
+                    final class Bag implements IteratorAggregate
+                    {
+                        /** @var list<T> */
+                        private array $items;
+
+                        /** @param list<T> $items */
+                        public function __construct(array $items)
+                        {
+                            $this->items = $items;
+                        }
+
+                        /** @return Iterator<int, T> */
+                        public function getIterator(): Iterator
+                        {
+                            return new ArrayIterator($this->items);
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param Bag<T>|array<T> $values
+                     * @return list<T>
+                     */
+                    function fromBagOrArray($values): array
+                    {
+                        return is_array($values) ? array_values($values) : iterator_to_array($values, false);
+                    }
+
+                    /**
+                     * @param Bag<int|string> $mixed
+                     * @param Bag<string> $strings
+                     * @return list<int|string>
+                     */
+                    function choose(Bag $mixed, Bag $strings, bool $all): array
+                    {
+                        $bag = $all ? $mixed : $strings;
+                        return fromBagOrArray($bag);
+                    }',
+                'error_message' => 'Incompatible types found for T',
+            ],
+            'invariantGenericOrBareTemplateKeepsEqualityBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param Box<T>|T $a
+                     * @param Box<T> $b
+                     */
+                    function pick(mixed $a, Box $b): void {}
+
+                    /**
+                     * @param Box<int>|int $a
+                     * @param Box<int|string> $b
+                     */
+                    function useIt(Box|int $a, Box $b): void {
+                        pick($a, $b);
+                    }',
+                'error_message' => 'Incompatible types found for T',
+                'php_version' => '8.0',
+            ],
+            'invariantNonIterableGenericOrIterableKeepsEqualityBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param Box<T>|iterable<T> $a
+                     * @param Box<T> $b
+                     */
+                    function pick2(mixed $a, Box $b): void {}
+
+                    /**
+                     * @param Box<int>|list<int> $a
+                     * @param Box<int|string> $b
+                     */
+                    function useIt3(Box|array $a, Box $b): void {
+                        pick2($a, $b);
+                    }',
+                'error_message' => 'Incompatible types found for T',
+                'php_version' => '8.0',
+            ],
+            'unionOfGenericObjectsForGenericObjectOrIterableWithDifferentKeyType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @implements IteratorAggregate<int, T>
+                     */
+                    final class Bag implements IteratorAggregate
+                    {
+                        /** @var list<T> */
+                        private array $items;
+
+                        /** @param list<T> $items */
+                        public function __construct(array $items)
+                        {
+                            $this->items = $items;
+                        }
+
+                        /** @return Iterator<int, T> */
+                        public function getIterator(): Iterator
+                        {
+                            return new ArrayIterator($this->items);
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param Bag<T>|iterable<string, T> $values
+                     * @return list<T>
+                     */
+                    function fromBagOrStringIterable(iterable $values): array
+                    {
+                        return is_array($values) ? array_values($values) : iterator_to_array($values, false);
+                    }
+
+                    /**
+                     * @param Bag<int|string> $mixed
+                     * @param Bag<string> $strings
+                     * @return list<int|string>
+                     */
+                    function choose(Bag $mixed, Bag $strings, bool $all): array
+                    {
+                        $bag = $all ? $mixed : $strings;
+                        return fromBagOrStringIterable($bag);
+                    }',
+                'error_message' => 'Incompatible types found for T',
             ],
             'templateBoundedByItselfRejectsACallableOfAnotherType' => [
                 'code' => '<?php
