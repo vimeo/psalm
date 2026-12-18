@@ -1638,6 +1638,21 @@ final class ParseTreeCreator
                     throw new TypeParseTreeException('Unexpected token ' . $type_token[0]);
                 }
 
+                // only the first parameter of class-string-map declares a template, elsewhere there is none to bind
+                if ($current_parent->value !== 'class-string-map' || $current_parent->children !== []) {
+                    $bound = ($this->current_leaf->text ?? $this->current_leaf->value)
+                        . ' ' . $type_token[0] . ' ' . ($next_token[2] ?? $next_token[0]);
+
+                    throw new TypeParseTreeException(
+                        $current_parent->value === 'class-string-map'
+                            ? 'Only the first parameter of class-string-map can declare a template: '
+                                . 'class-string-map<' . $bound . ', ...>'
+                            : 'A template bound is only allowed in the first parameter of class-string-map, not in '
+                                . ($current_parent->text ?? $current_parent->value) . ': declare the template with '
+                                . '@template ' . $bound,
+                    );
+                }
+
                 $this->current_leaf = new TemplateAsTree(
                     $this->current_leaf->value,
                     $next_token[0],
