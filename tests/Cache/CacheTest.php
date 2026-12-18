@@ -452,6 +452,7 @@ final class CacheTest extends TestCase
         $read = static fn(): array => [
             $reader->getCachedFileReferences(),
             $reader->getCachedClassLikeFiles(),
+            $reader->getCachedClassLikeAliases(),
             $reader->getCachedMethodDependencies(),
             $reader->getCachedMixedMemberNameReferences(),
             $reader->getCachedMethodParamUses(),
@@ -464,6 +465,7 @@ final class CacheTest extends TestCase
         $expected = [
             ['a.php' => ['i' => ['b.php']]],
             ['a' => 'a.php'],
+            ['a.php' => ['b' => 'a']],
             ['a::foo' => ['b::bar' => true]],
             ['foo' => ['a.php' => true]],
             ['a::foo' => [0 => ['b::bar' => '$x']]],
@@ -478,7 +480,7 @@ final class CacheTest extends TestCase
         $cache = (new ReflectionProperty(FileReferenceCacheProvider::class, 'cache'))->getValue($reader);
         self::assertInstanceOf(Cache::class, $cache);
         self::assertSame([], (new ReflectionProperty(Cache::class, 'cache'))->getValue($cache));
-        self::assertCount($packed ? 10 : 0, (array) (new ReflectionProperty(Cache::class, 'packed'))->getValue($cache));
+        self::assertCount($packed ? 11 : 0, (array) (new ReflectionProperty(Cache::class, 'packed'))->getValue($cache));
 
         self::assertSame($expected, $read());
     }
@@ -543,6 +545,7 @@ final class CacheTest extends TestCase
     {
         $cache->setCachedFileReferences(['a.php' => ['i' => ['b.php']]]);
         $cache->setCachedClassLikeFiles(['a' => 'a.php']);
+        $cache->setCachedClassLikeAliases(['a.php' => ['b' => 'a']]);
         $cache->setCachedMethodDependencies(['a::foo' => ['b::bar' => true]]);
         $cache->setCachedMixedMemberNameReferences(['foo' => ['a.php' => true]]);
         $cache->setCachedMethodParamUses(['a::foo' => [0 => ['b::bar' => '$x']]]);
@@ -1868,6 +1871,96 @@ final class CacheTest extends TestCase
                 [
                     'files' => ['src/C.php' => "<?php\nfinal class C {}\nclass_alias(C::class, 'B');\n"],
                     'analyzed_files' => ['src/A.php', 'src/C.php'],
+                ],
+            ],
+        ];
+
+        yield 'codeUsingAClassAliasIsAnalysedWhenAChangedFileNoLongerAliasesIt' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            final class A {
+                                public function do(): void {
+                                    new B();
+                                }
+                            }
+                            PHP,
+                        'src/C.php' => "<?php\nfinal class C {}\n",
+                    ],
+                    'issues' => ['src/A.php' => ['UndefinedClass: Class, interface or enum named B does not exist']],
+                ],
+                [
+                    'files' => ['src/C.php' => "<?php\nfinal class C {}\nclass_alias(C::class, 'B');\n"],
+                ],
+                [
+                    'files' => ['src/C.php' => "<?php\nfinal class C {}\n"],
+                    'issues' => ['src/A.php' => ['UndefinedClass: Class, interface or enum named B does not exist']],
+                    'analyzed_files' => ['src/A.php', 'src/C.php'],
+                ],
+            ],
+        ];
+
+        yield 'codeUsingAClassAliasIsAnalysedWhenAChangedFileAliasesAnotherClassToIt' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            final class A {
+                                public function do(): void {
+                                    (new B())->foo();
+                                }
+                            }
+                            PHP,
+                        'src/C.php' => <<<'PHP'
+                            <?php
+                            final class C {}
+                            final class D {
+                                public function foo(): void {}
+                            }
+                            class_alias(C::class, 'B');
+                            PHP,
+                    ],
+                    'issues' => ['src/A.php' => ['UndefinedMethod: Method C::foo does not exist']],
+                ],
+                [
+                    'files' => [
+                        'src/C.php' => <<<'PHP'
+                            <?php
+                            final class C {}
+                            final class D {
+                                public function foo(): void {}
+                            }
+                            class_alias(D::class, 'B');
+                            PHP,
+                    ],
+                    'analyzed_files' => ['src/A.php', 'src/C.php'],
+                ],
+            ],
+        ];
+
+        yield 'codeUsingAClassAliasIsAnalysedWhenTheFileAliasingItIsDeleted' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            final class A {
+                                public function do(): void {
+                                    new B();
+                                }
+                            }
+                            PHP,
+                        'src/C.php' => "<?php\nfinal class C {}\n",
+                        'src/Alias.php' => "<?php\nclass_alias(C::class, 'B');\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/Alias.php' => null],
+                    'issues' => ['src/A.php' => ['UndefinedClass: Class, interface or enum named B does not exist']],
+                    'analyzed_files' => ['src/A.php'],
                 ],
             ],
         ];
