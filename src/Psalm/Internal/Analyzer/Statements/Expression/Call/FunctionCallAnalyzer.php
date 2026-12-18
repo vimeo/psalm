@@ -1265,6 +1265,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         foreach ($function_call_info->callable_methods as [$method_id, $object_type]) {
+            // no method has an empty name
+            if ($method_id->method_name === '') {
+                continue;
+            }
+
             $name = new VirtualIdentifier($method_id->method_name, $function_name->getAttributes());
 
             if ($object_type?->hasObjectType() === true) {

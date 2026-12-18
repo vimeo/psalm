@@ -399,6 +399,11 @@ final class BuiltinCallArguments
         $args = [];
 
         foreach ($keys as $key => $value) {
+            // no parameter has an empty name
+            if ($key === '') {
+                return null;
+            }
+
             $args[] = new VirtualArg(
                 $value,
                 false,
