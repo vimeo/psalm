@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
+use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
@@ -95,19 +96,16 @@ final class ElseIfAnalyzer
                 $else_context->vars_possibly_in_scope[$var_id] = true;
                 $if_scope->elseif_cond_assigned_var_ids[$var_id] = $offset;
             }
-
-            // what the earlier conditions being false said of it is about its previous value
-            $else_context->clauses = Context::filterClauses($var_id, $else_context->clauses);
-            $if_scope->negated_clauses = Context::filterClauses($var_id, $if_scope->negated_clauses);
-
-            foreach ($if_scope->negated_types as $negated_var_id => $_) {
-                if ($negated_var_id === $var_id
-                    || preg_match('/^' . preg_quote($var_id, '/') . '[\[\-]/', $negated_var_id)
-                ) {
-                    unset($if_scope->negated_types[$negated_var_id]);
-                }
-            }
         }
+
+        // the variables only some paths through the condition assign may have changed too
+        $changed_var_ids = $assigned_in_conditional_var_ids + FormulaGenerator::getAssignedVarIds(
+            $elseif->cond,
+            $outer_context->self,
+            $statements_analyzer->node_data,
+        );
+
+        self::forgetWhatWasSaidOfPreviousValues($else_context, $if_scope, $changed_var_ids);
 
         // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
         if (array_filter($assigned_in_conditional_var_ids) !== []
@@ -142,20 +140,11 @@ final class ElseIfAnalyzer
             $if_conditional_scope->pre_condition_vars_in_scope,
         );
 
-        $entry_clauses = [];
-
-        foreach ($if_conditional_scope->entry_clauses as $c) {
-            foreach ($c->possibilities as $key => $_value) {
-                foreach ($assigned_in_conditional_var_ids as $conditional_assigned_var_id => $_) {
-                    if (preg_match('/^'.preg_quote($conditional_assigned_var_id, '/').'(\[|-|$)/', $key)) {
-                        $c =  new Clause([], $elseif_cond_id, $elseif_cond_id, true);
-                        break 2;
-                    }
-                }
-            }
-
-            $entry_clauses[] = $c;
-        }
+        $entry_clauses = self::withoutClausesOfChangedVars(
+            $if_conditional_scope->entry_clauses,
+            $changed_var_ids,
+            $elseif_cond_id,
+        );
 
         // the clauses the condition's own assignments added are about the new value
         if ($if_conditional_scope->if_context_follows_cond) {
@@ -473,5 +462,54 @@ final class ElseIfAnalyzer
         );
 
         return null;
+    }
+
+    /**
+     * @param array<string, mixed> $changed_var_ids
+     */
+    private static function forgetWhatWasSaidOfPreviousValues(
+        Context $else_context,
+        IfScope $if_scope,
+        array $changed_var_ids,
+    ): void {
+        foreach ($changed_var_ids as $var_id => $_) {
+            // what the earlier conditions being false said of it is about its previous value
+            $else_context->clauses = Context::filterClauses($var_id, $else_context->clauses);
+            $if_scope->negated_clauses = Context::filterClauses($var_id, $if_scope->negated_clauses);
+
+            foreach ($if_scope->negated_types as $negated_var_id => $_) {
+                if ($negated_var_id === $var_id
+                    || preg_match('/^' . preg_quote($var_id, '/') . '[\[\-]/', $negated_var_id)
+                ) {
+                    unset($if_scope->negated_types[$negated_var_id]);
+                }
+            }
+        }
+    }
+
+    /**
+     * @param list<Clause> $clauses
+     * @param array<string, mixed> $changed_var_ids
+     * @return list<Clause>
+     * @psalm-pure
+     */
+    private static function withoutClausesOfChangedVars(array $clauses, array $changed_var_ids, int $cond_id): array
+    {
+        $remaining_clauses = [];
+
+        foreach ($clauses as $c) {
+            foreach ($c->possibilities as $key => $_value) {
+                foreach ($changed_var_ids as $var_id => $_) {
+                    if (preg_match('/^' . preg_quote($var_id, '/') . '(\[|-|$)/', $key)) {
+                        $c = new Clause([], $cond_id, $cond_id, true);
+                        break 2;
+                    }
+                }
+            }
+
+            $remaining_clauses[] = $c;
+        }
+
+        return $remaining_clauses;
     }
 }
