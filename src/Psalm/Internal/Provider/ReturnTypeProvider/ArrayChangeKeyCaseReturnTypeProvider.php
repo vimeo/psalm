@@ -122,7 +122,7 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
             $non_empty = $array instanceof TNonEmptyArray;
         }
 
-        $key_type = self::getKeyTypeWithAnyCase($key_type);
+        $key_type = self::getKeyTypeWithCase($key_type, $to_upper);
 
         return new Union([$non_empty
             ? new TNonEmptyArray([$key_type, $value_type])
@@ -130,10 +130,12 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
     }
 
     /**
-     * The keys a result may have: the int keys are kept, a string key has another case, so it is no longer
-     * a lowercase string
+     * The keys a result may have: the int keys are kept, a literal key has the case of the result, and a lowercase
+     * string key is no longer lowercase unless the keys are lowercased
+     *
+     * @param bool|null $to_upper null when the case is not known
      */
-    private static function getKeyTypeWithAnyCase(Union $key_type): Union
+    private static function getKeyTypeWithCase(Union $key_type, ?bool $to_upper): Union
     {
         $builder = $key_type->getBuilder();
 
@@ -142,15 +144,22 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
                 continue;
             }
 
-            if (!$atomic instanceof TString || $atomic instanceof TLiteralString) {
+            if (!$atomic instanceof TString) {
                 return Type::getArrayKey();
             }
 
-            if ($atomic instanceof TLowercaseString
-                || $atomic instanceof TNonEmptyLowercaseString
-                || $atomic instanceof TNonFalsyLowercaseString
-                || $atomic instanceof TLowercaseNumericString
-                || $atomic instanceof TNonFalsyLowercaseNumericString
+            if ($atomic instanceof TLiteralString) {
+                $literal = $to_upper === null
+                    ? null
+                    : ($to_upper ? strtoupper($atomic->value) : strtolower($atomic->value));
+                $builder->removeType($key);
+                $builder->addType($literal === null ? new TString() : Type::getAtomicStringFromLiteral($literal));
+            } elseif ($to_upper !== false
+                && ($atomic instanceof TLowercaseString
+                    || $atomic instanceof TNonEmptyLowercaseString
+                    || $atomic instanceof TNonFalsyLowercaseString
+                    || $atomic instanceof TLowercaseNumericString
+                    || $atomic instanceof TNonFalsyLowercaseNumericString)
             ) {
                 $builder->removeType($key);
                 $builder->addType(self::getStringWithAnyCase($atomic));

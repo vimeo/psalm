@@ -5796,6 +5796,9 @@ final class ArrayFunctionCallTest extends TestCase
                         $a = array_change_key_case($lower, CASE_UPPER);
                         $b = array_change_key_case($non_empty_lower, CASE_UPPER);
                         $c = array_change_key_case($mixed_keys, CASE_UPPER);
+                        /** @psalm-check-type-exact $a = array<string, int> */;
+                        /** @psalm-check-type-exact $b = array<non-empty-string, int> */;
+                        /** @psalm-check-type-exact $c = array<int|string, int> */;
 
                         foreach ($a as $k => $_) {
                             if ($k === "ABC") {
@@ -5804,6 +5807,36 @@ final class ArrayFunctionCallTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+            ],
+            'arrayChangeKeyCaseToLowercaseKeepsTheLowercaseOfTheKeys' => [
+                'code' => '<?php
+                    /** @param array<lowercase-string, int> $lower */
+                    function takesLower(array $lower): void {}
+
+                    /**
+                     * @param array<lowercase-string, int> $lower
+                     * @param array<non-empty-lowercase-string|int, int> $mixed_keys
+                     */
+                    function f(array $lower, array $mixed_keys, int $case): void {
+                        takesLower(array_change_key_case($lower));
+                        takesLower(array_change_key_case($lower, CASE_LOWER));
+                        $a = array_change_key_case($mixed_keys);
+                        $b = array_change_key_case($lower, $case);
+                        /** @psalm-check-type-exact $a = array<int|non-empty-lowercase-string, int> */;
+                        /** @psalm-check-type-exact $b = array<string, int> */;
+                    }',
+            ],
+            'arrayChangeKeyCaseOfLiteralKeyTypes' => [
+                'code' => '<?php
+                    /** @param array<"a"|"B", int> $keys */
+                    function f(array $keys, int $case): void {
+                        $lower = array_change_key_case($keys);
+                        $upper = array_change_key_case($keys, CASE_UPPER);
+                        $unknown = array_change_key_case($keys, $case);
+                        /** @psalm-check-type-exact $lower = array<"a"|"b", int> */;
+                        /** @psalm-check-type-exact $upper = array<"A"|"B", int> */;
+                        /** @psalm-check-type-exact $unknown = array<string, int> */;
+                    }',
             ],
             'arrayChangeKeyCaseKeepsTheNumericOfTheKeys' => [
                 'code' => '<?php
@@ -5843,8 +5876,8 @@ final class ArrayFunctionCallTest extends TestCase
                     function f(array $shape, int $case): void {
                         $merged = array_change_key_case($shape);
                         $unknown = array_change_key_case(["Foo" => 1], $case);
-                        /** @psalm-check-type-exact $merged = non-empty-array<array-key, bool|int|string> */;
-                        /** @psalm-check-type-exact $unknown = non-empty-array<array-key, 1> */;
+                        /** @psalm-check-type-exact $merged = non-empty-array<"a"|3, bool|int|string> */;
+                        /** @psalm-check-type-exact $unknown = non-empty-array<string, 1> */;
                     }',
             ],
             'arrayFillKeys' => [
