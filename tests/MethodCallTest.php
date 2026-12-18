@@ -395,6 +395,123 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testThisOutsideAnObjectStopsAlsoInALoop(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public int $p = 0;
+
+                    public function foo(): int {
+                        return 1;
+                    }
+
+                    public function inAMethod(array $arr): int {
+                        $sum = 0;
+                        foreach ($arr as $_) {
+                            $sum += $this->foo() + $this->p;
+                        }
+                        return $sum;
+                    }
+
+                    public static function fStatic(): void {
+                        $x = $this;
+                    }
+
+                    public static function gStatic(array $arr): void {
+                        foreach ($arr as $_) {
+                            $x = $this;
+                        }
+                    }
+                }
+
+                function fThis(): void {
+                    $x = $this;
+                }
+
+                function gThis(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = $this;
+                    }
+                }
+
+                function gThisWhile(): void {
+                    while (rand(0, 1)) {
+                        $x = $this;
+                    }
+                }
+
+                function gThisFor(): void {
+                    for ($i = 0; $i < 3; $i++) {
+                        $x = $this;
+                    }
+                }
+
+                function gThisDo(): void {
+                    do {
+                        $x = $this;
+                    } while (rand(0, 1));
+                }
+
+                function gThisMethod(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = $this->foo();
+                    }
+                }
+
+                function gThisProperty(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = $this->p;
+                    }
+                }
+
+                $f = static function (array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = $this;
+                    }
+                };
+
+                function fSuppressed(): void {
+                    /** @psalm-suppress InvalidScope */
+                    $x = $this;
+                }
+
+                function gSuppressed(array $arr): void {
+                    foreach ($arr as $_) {
+                        /** @psalm-suppress InvalidScope */
+                        $x = $this;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // as outside a loop, a reported issue stops the analysis of the expression: no MixedAssignment follows it
+        self::assertSame(
+            [
+                'InvalidScope:29',
+                'InvalidScope:34',
+                'InvalidScope:40',
+                'InvalidScope:46',
+                'InvalidScope:52',
+                'InvalidScope:58',
+                'InvalidScope:64',
+                'InvalidScope:70',
+                'MixedAssignment:76',
+                'MixedAssignment:82',
+                'InvalidScope:18',
+                'InvalidScope:23',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testMethodCallsInALoopOnAClassWithAnUndefinedInterfaceReportMissingDependency(): void
     {
         $this->testConfig->throw_exception = false;
