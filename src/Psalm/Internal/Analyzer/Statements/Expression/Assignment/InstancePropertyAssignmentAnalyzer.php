@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
@@ -91,6 +92,7 @@ use function array_values;
 use function count;
 use function explode;
 use function implode;
+use function is_string;
 use function reset;
 use function str_ends_with;
 use function strtolower;
@@ -1911,8 +1913,9 @@ final class InstancePropertyAssignmentAnalyzer
                     $lhs_type_part,
                     $possible_name_arg ?? new VirtualString($prop_name, $stmt->name->getAttributes()),
                     // the value is already analysed; only expressions safe to analyse again should be passed through
-                    // so `__set()` can narrow variables and infer closure parameter types without repeating effects
-                    self::canReanalyzeAssignmentValue($assignment_value)
+                    // so `__set()` can narrow variables without repeating effects
+                    (($assignment_value instanceof Expr\Variable && is_string($assignment_value->name))
+                        || self::isSideEffectFreeLiteral($assignment_value))
                         && $statements_analyzer->node_data->getType($assignment_value) === $assignment_value_type
                         ? $assignment_value
                         : new VirtualPipeValue($assignment_value_type, $assignment_value->getAttributes()),
@@ -2473,24 +2476,71 @@ final class InstancePropertyAssignmentAnalyzer
                 || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase));
     }
 
+    /** Infer the parameters before the closure body is analysed, without evaluating the receiver. */
+    public static function inferSetterClosureParams(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PropertyFetch $stmt,
+        Expr\Closure|Expr\ArrowFunction $value,
+    ): void {
+        if (!$stmt->name instanceof PhpParser\Node\Identifier
+            || !$stmt->var instanceof Expr\Variable
+            || !is_string($stmt->var->name)
+            || $value->getDocComment() !== null
+        ) {
+            return;
+        }
+
+        $type = $context->vars_in_scope['$' . $stmt->var->name] ?? null;
+        if (!$type?->isSingleAtomic() || !($receiver = $type->getSingleAtomic()) instanceof TNamedObject) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $setter = new MethodIdentifier($receiver->value, '__set');
+        $name = $stmt->name->name;
+        if (!$codebase->methodExists($setter)
+            || $codebase->properties->getDeclaringClassForProperty($receiver->value . '::$' . $name, false) !== null
+        ) {
+            return;
+        }
+
+        $param = $codebase->methods->getMethodParams($setter)[1] ?? null;
+        if ($param === null) {
+            return;
+        }
+
+        $args = [new VirtualArg(new VirtualString($name)), new VirtualArg($value)];
+        ArgumentsAnalyzer::handleClosureArg(
+            $statements_analyzer,
+            $args,
+            (string) $setter,
+            $context,
+            new TemplateResult([], []),
+            1,
+            $args[1],
+            $param,
+        );
+    }
+
     /**
-     * Whether the expression can be passed to `__set()` without repeating side effects
+     * Whether analysing the expression again cannot change anything: a string, a number, a constant, or an array
+     * or a concatenation made of those only
      *
      * @psalm-capabilities read-props
      */
-    private static function canReanalyzeAssignmentValue(Expr $expr, bool $is_root = true): bool
+    private static function isSideEffectFreeLiteral(Expr $expr): bool
     {
         if ($expr instanceof Expr\BinaryOp\Concat) {
-            return self::canReanalyzeAssignmentValue($expr->left, false)
-                && self::canReanalyzeAssignmentValue($expr->right, false);
+            return self::isSideEffectFreeLiteral($expr->left) && self::isSideEffectFreeLiteral($expr->right);
         }
 
         if ($expr instanceof Expr\Array_) {
             foreach ($expr->items as $item) {
                 if ($item->unpack
                     || $item->byRef
-                    || ($item->key !== null && !self::canReanalyzeAssignmentValue($item->key, false))
-                    || !self::canReanalyzeAssignmentValue($item->value, false)
+                    || ($item->key !== null && !self::isSideEffectFreeLiteral($item->key))
+                    || !self::isSideEffectFreeLiteral($item->value)
                 ) {
                     return false;
                 }
@@ -2499,10 +2549,7 @@ final class InstancePropertyAssignmentAnalyzer
             return true;
         }
 
-        return ($is_root && $expr instanceof Expr\Variable && is_string($expr->name))
-            || ($is_root && $expr instanceof Expr\Closure)
-            || ($is_root && $expr instanceof Expr\ArrowFunction)
-            || $expr instanceof PhpParser\Node\Scalar\String_
+        return $expr instanceof PhpParser\Node\Scalar\String_
             || $expr instanceof PhpParser\Node\Scalar\Int_
             || $expr instanceof PhpParser\Node\Scalar\Float_
             || $expr instanceof Expr\ConstFetch;

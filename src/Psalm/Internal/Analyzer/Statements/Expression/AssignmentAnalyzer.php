@@ -670,6 +670,18 @@ final class AssignmentAnalyzer
         }
 
         if ($assign_value) {
+            if ($assign_var instanceof PhpParser\Node\Expr\PropertyFetch
+                && ($assign_value instanceof PhpParser\Node\Expr\Closure
+                    || $assign_value instanceof PhpParser\Node\Expr\ArrowFunction)
+            ) {
+                InstancePropertyAssignmentAnalyzer::inferSetterClosureParams(
+                    $statements_analyzer,
+                    $context,
+                    $assign_var,
+                    $assign_value,
+                );
+            }
+
             if ($var_id && $assign_value instanceof PhpParser\Node\Expr\Closure) {
                 $assign_value->setAttribute('assigned_var_id', $var_id);
 

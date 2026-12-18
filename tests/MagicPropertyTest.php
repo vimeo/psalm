@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PhpParser\Node\Expr\Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
+use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\InvalidCodeAnalysisWithIssuesTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -24,6 +27,44 @@ final class MagicPropertyTest extends TestCase
     use InvalidCodeAnalysisWithIssuesTestTrait;
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testMagicSetterAnalysesByReferenceClosuresOnce(): void
+    {
+        $hook = new class implements AfterExpressionAnalysisInterface {
+            public static int $count = 0;
+
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                if ($event->getExpr() instanceof Closure) {
+                    ++self::$count;
+                }
+
+                return null;
+            }
+        };
+
+        $hook::$count = 0;
+        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_expression_checks[] = $hook::class;
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @psalm-no-seal-properties */
+                final class S {
+                    /** @param mixed $v */
+                    public function __set(string $n, $v): void {}
+                }
+
+                function f(S $s): void {
+                    $i = 0;
+                    $s->h = function () use (&$i): int { return ++$i; };
+                    $s->handlers = [function () use (&$i): int { return ++$i; }];
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+        self::assertSame(2, $hook::$count);
+    }
 
     public function testNotSetChildOfASimpleXmlElementWithoutItsStubIsStillReadThroughGet(): void
     {
@@ -556,67 +597,42 @@ final class MagicPropertyTest extends TestCase
             ],
             'magicSetterNarrowsAnAssignedVariable' => [
                 'code' => '<?php
+                    /** @psalm-no-seal-properties */
                     final class T {
                         /** @psalm-assert int $v */
                         public function __set(string $n, mixed $v): void {}
                     }
 
-                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
                     function g(T $t, mixed $m): void {
                         $t->a = $m;
                         /** @psalm-check-type-exact $m = int */
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'magicSetterInfersAnUntypedClosureParameter' => [
                 'code' => '<?php
+                    /** @psalm-no-seal-properties */
                     final class S {
                         /** @param Closure(int): int $v */
                         public function __set(string $n, Closure $v): void {}
                     }
 
-                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
                     function f(S $s): void {
-                        $s->h = function ($x) { return $x + 1; };
+                        $s->h = function ($x): int { return $x + 1; };
                     }',
             ],
             'magicSetterInfersAnUntypedArrowFunctionParameter' => [
                 'code' => '<?php
+                    /** @psalm-no-seal-properties */
                     final class S {
                         /** @param Closure(int): int $v */
                         public function __set(string $n, Closure $v): void {}
                     }
 
-                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
                     function f(S $s): void {
-                        $s->h = fn($x) => $x + 1;
-                    }',
-            ],
-            'magicSetterDoesNotApplyByReferenceClosureEffectsToTheOuterScope' => [
-                'code' => '<?php
-                    final class S {
-                        /** @param Closure(): int $v */
-                        public function __set(string $n, Closure $v): void {}
-                    }
-
-                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
-                    function f(S $s): void {
-                        $i = 0;
-                        $s->h = function () use (&$i): int { return ++$i; };
-                        /** @psalm-check-type-exact $i = 0 */
-                    }',
-            ],
-            'magicSetterDoesNotApplyNestedByReferenceClosureEffectsUntilInvocation' => [
-                'code' => '<?php
-                    final class S {
-                        /** @param array{Closure(): int} $v */
-                        public function __set(string $n, array $v): void {}
-                    }
-
-                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
-                    function f(S $s): void {
-                        $i = 0;
-                        $s->h = [function () use (&$i): int { return ++$i; }];
-                        /** @psalm-check-type-exact $i = 0 */
+                        $s->h = fn($x): int => $x + 1;
                     }',
             ],
             'magicPropertyOfACallResultIsAssignedAValueOfItsType' => [
