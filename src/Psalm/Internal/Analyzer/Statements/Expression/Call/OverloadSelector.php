@@ -10,12 +10,14 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_any;
 use function count;
 
 /**
@@ -59,6 +61,8 @@ final class OverloadSelector
         Context $context,
         array $overloads,
         ?FunctionLikeStorage $real,
+        string|TNamedObject|null $static_class_type = null,
+        bool $static_class_is_final = false,
     ): ?FunctionLikeStorage {
         $arg_types = self::getArgTypes($statements_analyzer, $args, $context);
 
@@ -66,12 +70,28 @@ final class OverloadSelector
         // method, so it counts as accepted only when no overload accepts the arguments strictly
         foreach ([false, true] as $relax_static) {
             foreach ($overloads as $overload) {
-                if (self::overloadAcceptsArgs($codebase, $overload, $args, $arg_types, $relax_static)) {
+                if (self::overloadAcceptsArgs(
+                    $codebase,
+                    $overload,
+                    $args,
+                    $arg_types,
+                    $relax_static,
+                    $static_class_type,
+                    $static_class_is_final,
+                )) {
                     return $overload;
                 }
             }
 
-            if ($real !== null && self::overloadAcceptsArgs($codebase, $real, $args, $arg_types, $relax_static)) {
+            if ($real !== null && self::overloadAcceptsArgs(
+                $codebase,
+                $real,
+                $args,
+                $arg_types,
+                $relax_static,
+                $static_class_type,
+                $static_class_is_final,
+            )) {
                 return null;
             }
         }
@@ -123,7 +143,18 @@ final class OverloadSelector
         Union $arg_type,
         Union $param_type,
         bool $relax_static,
+        string|TNamedObject|null $static_class_type = null,
+        bool $static_class_is_final = false,
     ): bool {
+        if ($static_class_type !== null) {
+            $param_type = TypeExpander::expandStatic(
+                $codebase,
+                $param_type,
+                $static_class_type,
+                $static_class_is_final,
+            );
+        }
+
         $atomic_types = [];
 
         foreach ($param_type->getAtomicTypes() as $param_atomic_type) {
@@ -143,8 +174,9 @@ final class OverloadSelector
 
     /**
      * Whether the arguments, placed on the parameters by position and by name, fit the overload: each parameter
-     * gets at most one argument of an accepted type, and every required one gets one. The arguments from an
-     * unpacked one on can't be placed, so they are left out.
+     * gets at most one argument of an accepted type, and every required one gets one. An unpacked list of known
+     * length gives as many arguments, and the arguments from another unpacked one on can't be placed, so they are
+     * left out.
      *
      * @param list<PhpParser\Node\Arg> $args
      * @param list<?Union> $arg_types
@@ -155,6 +187,8 @@ final class OverloadSelector
         array $args,
         array $arg_types,
         bool $relax_static,
+        string|TNamedObject|null $static_class_type = null,
+        bool $static_class_is_final = false,
     ): bool {
         $params = $overload->params;
         $last_offset = count($params) - 1;
@@ -162,11 +196,49 @@ final class OverloadSelector
 
         $bound = [];
         $has_unpack = false;
+        $position = 0;
 
         foreach ($args as $offset => $arg) {
             if ($arg->unpack) {
-                $has_unpack = true;
-                break;
+                $values = $arg_types[$offset] !== null
+                    ? ArgumentsAnalyzer::getUnpackedValues($codebase, $arg_types[$offset])
+                    : null;
+
+                if ($values === null
+                    || array_any($values, static fn(Union $value): bool => $value->possibly_undefined)
+                ) {
+                    $has_unpack = true;
+                    break;
+                }
+
+                foreach ($values as $value) {
+                    if (isset($params[$position])) {
+                        $param_offset = $position;
+                    } elseif ($variadic) {
+                        $param_offset = $last_offset;
+                    } else {
+                        return false;
+                    }
+
+                    ++$position;
+                    $bound[$param_offset] = true;
+                    $param_type = $params[$param_offset]->type;
+
+                    if ($param_type
+                        && !self::isAccepted(
+                            $codebase,
+                            $value,
+                            $param_type,
+                            $relax_static,
+                            $static_class_type,
+                            $static_class_is_final,
+                        )
+                    ) {
+                        return false;
+                    }
+                }
+
+                continue;
             }
 
             if ($arg->name) {
@@ -188,7 +260,14 @@ final class OverloadSelector
                     $param_type = $params[$last_offset]->type;
 
                     if ($param_type && $arg_types[$offset]
-                        && !self::isAccepted($codebase, $arg_types[$offset], $param_type, $relax_static)
+                        && !self::isAccepted(
+                            $codebase,
+                            $arg_types[$offset],
+                            $param_type,
+                            $relax_static,
+                            $static_class_type,
+                            $static_class_is_final,
+                        )
                     ) {
                         return false;
                     }
@@ -199,10 +278,11 @@ final class OverloadSelector
                 if (isset($bound[$param_offset])) {
                     return false;
                 }
-            } elseif (isset($params[$offset])) {
-                $param_offset = $offset;
+            } elseif (isset($params[$position])) {
+                $param_offset = $position++;
             } elseif ($variadic) {
                 $param_offset = $last_offset;
+                ++$position;
             } else {
                 return false;
             }
@@ -211,7 +291,14 @@ final class OverloadSelector
             $param_type = $params[$param_offset]->type;
 
             if ($param_type && $arg_types[$offset]
-                && !self::isAccepted($codebase, $arg_types[$offset], $param_type, $relax_static)
+                && !self::isAccepted(
+                    $codebase,
+                    $arg_types[$offset],
+                    $param_type,
+                    $relax_static,
+                    $static_class_type,
+                    $static_class_is_final,
+                )
             ) {
                 return false;
             }

@@ -294,7 +294,15 @@ return array (
   array (
     -1 => 'void',
   ),
+  'amqpconnection::disabledefaultca' => 
+  array (
+    -1 => 'void',
+  ),
   'amqpconnection::disconnect' => 
+  array (
+    -1 => 'void',
+  ),
+  'amqpconnection::enabledefaultca' => 
   array (
     -1 => 'void',
   ),
@@ -378,7 +386,15 @@ return array (
   array (
     -1 => 'float',
   ),
+  'amqpconnection::io' => 
+  array (
+    -1 => 'AMQPConnectionIO',
+  ),
   'amqpconnection::isconnected' => 
+  array (
+    -1 => 'bool',
+  ),
+  'amqpconnection::isdefaultcaenabled' => 
   array (
     -1 => 'bool',
   ),
@@ -522,6 +538,24 @@ return array (
   'amqpconnectionexception::gettraceasstring' => 
   array (
     -1 => 'string',
+  ),
+  'amqpconnectionio::__construct' => 
+  array (
+    0 => 'void',
+    -2 => 'none',
+  ),
+  'amqpconnectionio::getstream' => 
+  array (
+    0 => 'mixed',
+    -2 => 'none',
+  ),
+  'amqpconnectionio::hasbufferedinput' => 
+  array (
+    -1 => 'bool',
+  ),
+  'amqpconnectionio::sendheartbeat' => 
+  array (
+    -1 => 'void',
   ),
   'amqpdecimal::__construct' => 
   array (
@@ -54863,6 +54897,7 @@ return array (
   'swoole\\curl\\handler::execute' => 
   array (
     -1 => 'bool|string',
+    '&callbackUpload' => 'mixed',
   ),
   'swoole\\curl\\handler::executerequest' => 
   array (
@@ -54913,6 +54948,14 @@ return array (
   'swoole\\curl\\handler::isavailable' => 
   array (
     -1 => 'bool',
+  ),
+  'swoole\\curl\\handler::readcallbackupload' => 
+  array (
+    -1 => 'int|null',
+    'stream' => 'mixed',
+    'size' => 'int',
+    'deadline' => 'float|null',
+    'timeBegin' => 'float',
   ),
   'swoole\\curl\\handler::remainingtimeout' => 
   array (
@@ -56328,7 +56371,7 @@ return array (
   array (
     -1 => 'bool',
     'key' => 'string',
-    'value' => 'array<array-key, mixed>|string',
+    'value' => 'Stringable|array<array-key, mixed>|string',
     'format=' => 'bool',
   ),
   'swoole\\http\\response::initheader' => 
@@ -56419,7 +56462,7 @@ return array (
   array (
     -1 => 'bool',
     'key' => 'string',
-    'value' => 'array<array-key, mixed>|string',
+    'value' => 'Stringable|array<array-key, mixed>|string',
     'format=' => 'bool',
   ),
   'swoole\\http\\response::setrawcookie' => 
@@ -59801,6 +59844,7 @@ return array (
   'swoole\\table::count' => 
   array (
     -1 => 'int',
+    'mode=' => 'int',
   ),
   'swoole\\table::create' => 
   array (
@@ -59815,7 +59859,7 @@ return array (
     -1 => 'false|float|int',
     'key' => 'string',
     'column' => 'string',
-    'incrby=' => 'float|int',
+    'incrby=' => 'mixed',
   ),
   'swoole\\table::del' => 
   array (
@@ -59866,7 +59910,7 @@ return array (
     -1 => 'false|float|int',
     'key' => 'string',
     'column' => 'string',
-    'incrby=' => 'float|int',
+    'incrby=' => 'mixed',
   ),
   'swoole\\table::key' => 
   array (

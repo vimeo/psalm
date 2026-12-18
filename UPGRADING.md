@@ -36,6 +36,7 @@
 - `Psalm\Type\Union#isSingle()` and `Psalm\Type\MutableUnion#isSingle()` are deprecated: they group the literals of a kind, so `1|2` and `A::class|B::class` are single and `getSingleAtomic()` returns only their first literal. Use `isSingleAtomic()` before `getSingleAtomic()`, and `allIntLiterals()`, `allStringLiterals()` or `allFloatLiterals()` for a union of literals. They will be removed in Psalm 8.
 - `Psalm\Type\Union#getKey()` and `Psalm\Type\MutableUnion#getKey()` are deprecated: use `getId()` to identify a type, and `Psalm\Type\Atomic#getKey()` for the slot of an atomic type in a union. They will be removed in Psalm 8.
 - [BC] `Psalm\Type\Atomic#getId()` no longer defaults to `getKey()`: a type extending `Atomic` directly must override `getId()`, or it throws a `LogicException`. A type extending one of Psalm's atomic types (`TString`, `TInt`, …) and overriding only `getKey()` now has the id of that type: override `getId()` along with `getKey()`.
+- [BC] `Psalm\Type\Atomic\TTemplateIndexedAccess#$offset_param_name` (a template name) and the second constructor parameter were replaced by `Psalm\Type\Atomic\TTemplateIndexedAccess#$offset`, a `Psalm\Type\Union`: `T[K]` is `new TTemplateIndexedAccess('T', new Union([$k_template_param]), $defining_class)`, and the offset can now be any type (`T['a']`, `T[int]`, `T[Foo::A]`, `T[K|L]`). Type visitors traverse the offset. Its `getKey()` has a new format, which tells offsets apart by their exact types and does not depend on the order of a union offset: don't build or parse these keys yourself.
 - [BC] `Psalm\Plugin\EventHandler\Event\AfterAnalysisEvent#getBuildInfo()` holds the keys of one CI service, the first one Psalm recognises, instead of a merge of every matching one. Values that are not known are left out instead of being `null`, `''` or, for a Travis CI build without a pull request, `'false'`: read its keys with `??`.
 - [BC] `Psalm\Type\Union#isBool()` and `Psalm\Type\MutableUnion#isBool()` return `true` when every member of the union is a `TBool`, like `isInt()` and `isString()`: `true` and `false` alone are now `bool` (previously only the `bool` type was). Psalm now reports `RedundantCast` for `(bool)` applied to `true` or `false`.
 
@@ -72,6 +73,8 @@
 - [BC] Taints are now *internally* represented by a bitmap (an integer), instead of an array of strings. Users can still use the usual string taint identifiers (including custom ones, which will be automatically registered by Psalm), but internally, the type of `Psalm\Type\TaintKind` taint types is now an integer.
 
 - [BC] The maximum number of usable taint *types* (including both native taints and custom taints) is now equal to 32 on 32-bit systems and 64 on 64-bit systems: this should be enough for the vast majority of usecases, if more taint types are needed, consider merging some taint types or using some native taint types.  
+
+- [BC] `pii` is a built-in taint kind (`Psalm\Type\TaintKind::PII`), reported as `TaintedPii` where personal data reaches a log, debug output or a parameter stack traces print, and `log` is an alias of it. It takes one of the bits of the custom taints, so a project can declare one custom taint less. A custom taint named `pii` or `log` in annotations now means the built-in kind: rename it if it meant something else. A `<taint name="pii"/>` or `<taint name="log"/>` declaration in `<taintAnalysis><taints>` gives a warning (remove it), and one with an `<alias>` is an error. A complement (`~header`) leaves out `pii`, except in `@psalm-taint-escape`, and so does what `Psalm\Codebase::getOrRegisterTaint('~header')` returns: a plugin adding it gives no personal data, and one removing it keeps it (add `TaintKind::PII` to the mask).
 
 - [BC] `Psalm\Plugin\EventHandler\AddTaintsInterface::addTaints` and `Psalm\Plugin\EventHandler\RemoveTaintsInterface::removeTaints` now must return an integer taint instead of an array of strings (see the new [taint documentation](https://psalm.dev/docs/security_analysis/custom_taint_sources/) for more info).  
 
@@ -138,6 +141,8 @@
 - [BC] Constant Psalm\Type\Atomic\TKeyedArray::NAME_ARRAY was removed
 
 - [BC] Constant Psalm\Type\Atomic\TKeyedArray::NAME_LIST was removed
+
+- [BC] Property Psalm\Storage\ClassLikeStorage#$potential_declaring_method_ids was removed
 
 - [BC] Psalm\Type\Atomic\TKeyedArray#__construct() was made private
 

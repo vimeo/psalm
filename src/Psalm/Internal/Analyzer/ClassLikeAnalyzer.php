@@ -11,6 +11,7 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\FileManipulation;
 use Psalm\Internal\Codebase\MixinLookup;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -19,8 +20,8 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\TemplateDefaults;
+use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
-use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
@@ -52,14 +53,15 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_fill_keys;
 use function array_keys;
 use function array_pop;
 use function array_search;
 use function count;
+use function end;
 use function explode;
 use function gettype;
 use function in_array;
-use function preg_match;
 use function preg_replace;
 use function strtolower;
 
@@ -72,19 +74,28 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     public const VISIBILITY_PROTECTED = 2;
     public const VISIBILITY_PRIVATE = 3;
 
-    public const SPECIAL_TYPES = [
-        'int' => 'int',
-        'string' => 'string',
-        'float' => 'float',
-        'bool' => 'bool',
-        'false' => 'false',
-        'object' => 'object',
-        'never' => 'never',
-        'callable' => 'callable',
-        'array' => 'array',
-        'iterable' => 'iterable',
-        'null' => 'null',
-        'mixed' => 'mixed',
+    /**
+     * The names PHP reserves, which no class, interface, trait or enum can take, with the PHP version that reserves
+     * them (see `reserved_class_names` in zend_compile.c)
+     */
+    public const RESERVED_CLASS_NAMES = [
+        'bool' => 7_00_00,
+        'false' => 7_00_00,
+        'float' => 7_00_00,
+        'int' => 7_00_00,
+        'null' => 7_00_00,
+        'parent' => 7_00_00,
+        'self' => 7_00_00,
+        'static' => 7_00_00,
+        'string' => 7_00_00,
+        'true' => 7_00_00,
+        'iterable' => 7_01_00,
+        'void' => 7_01_00,
+        'object' => 7_02_00,
+        'mixed' => 8_00_00,
+        'never' => 8_01_00,
+        'array' => 8_05_00,
+        'callable' => 8_05_00,
     ];
 
     public const GETTYPE_TYPES = [
@@ -128,13 +139,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     /**
      * Registers a class-like's own docblock `@psalm-suppress` annotations for the
      * unused-suppression check, so redundant ones are reported (UnusedPsalmSuppress)
-     * like member-level suppressions already are.
+     * like member-level suppressions already are. The taint issues among them are suppressed
+     * where reported in the class-like (see TaintFlowGraph::addSuppressions()).
      *
      * Uses the docblock suppressions recorded during scanning, keyed by the char offset of
      * the issue name. Suppressions added programmatically by plugins land only in
      * $storage->suppressed_issues and, having no source location, must not be reported.
-     *
-     * @psalm-external-mutation-free
      */
     public static function registerDocblockSuppressions(
         ClassLikeStorage $storage,
@@ -142,6 +152,15 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         Codebase $codebase,
     ): void {
         $suppressed_issues = $storage->docblock_suppressed_issues;
+
+        if ($storage->stmt_location !== null) {
+            $codebase->taint_flow_graph?->addSuppressions(
+                $suppressed_issues,
+                $storage->stmt_location->file_path,
+                $storage->stmt_location->raw_file_start,
+                $storage->stmt_location->raw_file_end,
+            );
+        }
 
         if (!$codebase->track_unused_suppressions || $suppressed_issues === []) {
             return;
@@ -160,16 +179,6 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         foreach ($suppressed_issues as $offset => $issue_type) {
             IssueBuffer::addUnusedSuppression($file_path, $offset, $issue_type, $taint_analysis);
         }
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    #[Override]
-    public function __destruct()
-    {
-        unset($this->source);
-        unset($this->file_analyzer);
     }
 
     /**
@@ -248,6 +257,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
     /**
      * Collects the mutations of a method defined by a trait used in the class, or by a trait that trait uses
+     *
+     * @param array<lowercase-string, true> $using_traits the traits whose `use` statements led to this one
      */
     private function getTraitUseMethodMutations(
         PhpParser\Node\Stmt\TraitUse $stmt,
@@ -255,6 +266,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         string $method_name,
         ?MethodIdentifier $called_method_id,
         Context $context,
+        array $using_traits = [],
     ): void {
         $project_analyzer = $this->getFileAnalyzer()->project_analyzer;
         $codebase = $project_analyzer->getCodebase();
@@ -264,7 +276,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 self::getFQCLNFromNameObject($trait, $aliases),
             );
 
-            if (!$codebase->classlikes->hasFullyQualifiedTraitName($fq_trait_name)) {
+            $fq_trait_name_lc = strtolower($fq_trait_name);
+
+            // a trait that uses itself, which the Populator reports as a CircularReference
+            if (isset($using_traits[$fq_trait_name_lc])
+                || !$codebase->classlikes->hasFullyQualifiedTraitName($fq_trait_name)
+            ) {
                 continue;
             }
 
@@ -283,6 +300,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 $fq_trait_name,
                 $trait_aliases,
                 $this->parent_fq_class_name,
+                $this->fq_class_name,
             );
 
             foreach ($trait_node->stmts as $trait_stmt) {
@@ -293,6 +311,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                         $method_name,
                         $called_method_id,
                         $context,
+                        $using_traits + [$fq_trait_name_lc => true],
                     );
                 } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\ClassMethod &&
                     strtolower($trait_stmt->name->name) === strtolower($method_name)
@@ -306,6 +325,13 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                     ) {
                         continue;
                     }
+
+                    ClosureAnalyzer::resetInferredParamTypesInRange(
+                        $codebase,
+                        $trait_analyzer->getFilePath(),
+                        $trait_stmt->getStartFilePos(),
+                        $trait_stmt->getEndFilePos(),
+                    );
 
                     $method_analyzer->analyze(
                         $context,
@@ -337,21 +363,29 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Whether the name is one of the type names that can't be a class name
+     * Whether the name is one of the type names that can't be a class name. A name that only a later PHP version
+     * reserves is not, if the analysed code has a class of that name.
      *
-     * @psalm-pure
+     * @psalm-mutation-free
      */
-    public static function isReservedClassName(string $fq_class_name): bool
+    public static function isReservedClassName(string $fq_class_name, ?Codebase $codebase): bool
     {
-        return (bool) preg_match(
-            '/(^|\\\)(int|float|bool|string|void|null|false|true|object|mixed)$/i',
-            $fq_class_name,
-        ) || strtolower($fq_class_name) === 'resource';
+        $name_parts = explode('\\', strtolower($fq_class_name));
+        $reserved_since = self::RESERVED_CLASS_NAMES[end($name_parts)] ?? null;
+
+        if ($reserved_since === null) {
+            return $name_parts === ['resource'];
+        }
+
+        return $codebase === null
+            || $codebase->analysis_php_version_id >= $reserved_since
+            || $codebase->classlikes->getStorageFor($fq_class_name) === null;
     }
 
     /**
      * Reports a reference to a class deprecated or internal to other code, from outside that class
      *
+     * @param PhpParser\Node $class_node how the code names the class, maybe by an alias deprecated on its own
      * @param bool $uses_class false when the reference only names the class (`Foo::class`), which, like a type,
      *                         does not use code internal to another namespace
      * @return bool whether the class is deprecated and referenced from outside it
@@ -361,6 +395,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         Context $context,
         ClassLikeStorage $storage,
         string $fq_class_name,
+        PhpParser\Node $class_node,
         CodeLocation $code_location,
         bool $uses_class = true,
     ): bool {
@@ -368,7 +403,18 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             return false;
         }
 
-        if ($storage->deprecated) {
+        $deprecated = $storage->deprecated;
+
+        if (!$deprecated && $class_node instanceof PhpParser\Node\Name) {
+            $written_name = self::getFQCLNFromNameObject($class_node, $statements_analyzer->getAliases());
+
+            if ($statements_analyzer->getCodebase()->classlikes->isDeprecatedAlias($written_name)) {
+                $deprecated = true;
+                $fq_class_name = $written_name;
+            }
+        }
+
+        if ($deprecated) {
             IssueBuffer::maybeAdd(
                 $storage->is_interface
                     ? new DeprecatedInterface(
@@ -403,7 +449,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             );
         }
 
-        return $storage->deprecated;
+        return $deprecated;
     }
 
     /**
@@ -451,16 +497,64 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Reports a class-like named after a keyword PHP adds
+     * A new context of the class-like. It inherits the classes an existence check of the file vouches
+     * for, but only those the codebase doesn't have: a check of one it has (`class_exists(Foo::class);` to preload
+     * it) must not make calls on it mixed
+     *
+     * @psalm-capabilities read-props
+     */
+    protected function createClassLikeContext(?Context $global_context): Context
+    {
+        $class_context = new Context($this->fq_class_name);
+        $class_context->parent = $this->parent_fq_class_name;
+
+        if (!$global_context) {
+            return $class_context;
+        }
+
+        $classlike_storage_provider = $this->getCodebase()->classlike_storage_provider;
+
+        foreach ($global_context->phantom_classes as $class_name => $_) {
+            if (!$classlike_storage_provider->has($class_name)) {
+                $class_context->phantom_classes[$class_name] = true;
+
+                if (isset($global_context->negated_phantom_classes[$class_name])) {
+                    $class_context->negated_phantom_classes[$class_name] = true;
+                }
+            }
+        }
+
+        return $class_context;
+    }
+
+    /**
+     * Reports a class-like named after a type or a keyword, and returns false if it can't be analysed
      *
      * @param array<array-key, string> $suppressed_issues
      */
-    public static function checkDeprecatedName(
+    protected static function checkClassLikeName(
         StatementsSource $source,
         string $kind,
         PhpParser\Node\Identifier $name,
+        string $fq_class_name,
         array $suppressed_issues,
-    ): void {
+    ): bool {
+        // PHP allows the name `resource`, only reported for a class or an enum
+        $is_allowed = $name->toLowerString() === 'resource' && in_array($kind, ['an interface', 'a trait'], true);
+
+        if (!$is_allowed && self::isReservedClassName($fq_class_name, $source->getCodebase())) {
+            IssueBuffer::maybeAdd(
+                new ReservedWord(
+                    $name->name . ' is a reserved word',
+                    new CodeLocation($source, $name, null, true),
+                    $name->name,
+                ),
+                $suppressed_issues,
+            );
+
+            return false;
+        }
+
         $message = PhpDeprecations::getClassLikeNameMessage($kind, $name->name, true);
 
         if ($message !== null) {
@@ -469,6 +563,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 $suppressed_issues,
             );
         }
+
+        return true;
     }
 
     /**
@@ -533,7 +629,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             return true;
         }
 
-        if (self::isReservedClassName($fq_class_name)) {
+        if (self::isReservedClassName($fq_class_name, $codebase)) {
             $class_name_parts = explode('\\', $fq_class_name);
             $class_name = array_pop($class_name_parts);
 
@@ -571,7 +667,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             && !($interface_exists && $options->allow_interface)
             && !($enum_exists && $options->allow_enum)
         ) {
-            if (!$check_classes) {
+            // a class an existence check of the context vouches for
+            if (!$check_classes || $context?->isPhantomClass($fq_class_name)) {
                 return null;
             }
             if (!$options->allow_trait
@@ -722,7 +819,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if (!$options->inferred) {
+        if (!$options->inferred && $codebase->config->eventDispatcher->after_classlike_exists_checks !== []) {
             $event = new AfterClassLikeExistenceCheckEvent(
                 $fq_class_name,
                 $code_location,
@@ -743,6 +840,28 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Gets the fully-qualified class name from a Name object of the analysed code, and records that the code
+     * depends on the `use` import the name may go through
+     */
+    public static function getFQCLNFromNameReference(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Name $class_name,
+        Context $context,
+    ): string {
+        $fq_class_name = self::getFQCLNFromNameObject($class_name, $statements_analyzer->getAliases());
+
+        if ($context->calling_method_id !== null && !$class_name instanceof PhpParser\Node\Name\FullyQualified) {
+            $statements_analyzer->getCodebase()->addReferenceToUseAlias(
+                $class_name->getFirst(),
+                $statements_analyzer->getFilePath(),
+                $context,
+            );
+        }
+
+        return $fq_class_name;
+    }
+
+    /**
      * Gets the fully-qualified class name from a Name object
      */
     public static function getFQCLNFromNameObject(
@@ -760,7 +879,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             return $class_name->toString();
         }
 
-        if (in_array($class_name->getFirst(), ['self', 'static', 'parent'], true)) {
+        if (in_array($class_name->toString(), ['self', 'static', 'parent'], true)) {
             return $class_name->getFirst();
         }
 
@@ -906,10 +1025,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $property_id,
             true,
         );
-        $appearing_property_class = $codebase->properties->getAppearingClassForProperty(
-            $property_id,
-            true,
-        );
+        $appearing_property_class = $codebase->properties->getAppearingClassForProperty($property_id);
 
         if (!$declaring_property_class || !$appearing_property_class) {
             throw new UnexpectedValueException(
@@ -1048,6 +1164,35 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Reports the templates of the class-like named like an existing class, which they hide in its docblocks
+     *
+     * @param array<string> $suppressed_issues
+     */
+    protected static function checkTemplateNames(
+        StatementsSource $source,
+        ClassLikeStorage $storage,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        $codebase = $source->getCodebase();
+
+        foreach ($storage->template_types ?? [] as $param_name => $_) {
+            $fq_classlike_name = Type::getFQCLNFromString($param_name, $source->getAliases());
+
+            if ($codebase->classOrInterfaceExists($fq_classlike_name)) {
+                IssueBuffer::maybeAdd(
+                    new ReservedWord(
+                        'Cannot use ' . $param_name . ' as template name since the class already exists',
+                        $code_location,
+                        'resource',
+                    ),
+                    $suppressed_issues,
+                );
+            }
+        }
+    }
+
+    /**
      * Reports the `@mixin`s of the class-like naming undefined classes or with invalid type arguments. A trait's
      * mixins referring to `self` or `static` are checked for each class using the trait, where they mean that class.
      *
@@ -1127,6 +1272,25 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         return $self_visitor->matches();
     }
 
+    protected function renameClassConstant(Codebase $codebase, PhpParser\Node\Const_ $const): void
+    {
+        $const_id = strtolower($this->fq_class_name) . '::' . $const->name->name;
+        $new_const_name = $codebase->class_constants_to_rename[$const_id] ?? null;
+
+        if ($new_const_name !== null) {
+            FileManipulationBuffer::add(
+                $this->getFilePath(),
+                [
+                    new FileManipulation(
+                        (int) $const->name->getAttribute('startFilePos'),
+                        (int) $const->name->getAttribute('endFilePos') + 1,
+                        $new_const_name,
+                    ),
+                ],
+            );
+        }
+    }
+
     protected function checkTemplateParams(
         Codebase $codebase,
         ClassLikeStorage $storage,
@@ -1135,10 +1299,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         int $given_param_count,
     ): void {
         $written_type_args = $storage->template_extended_offsets[strtolower($parent_storage->name)] ?? null;
+        [$type_args, $purity_args] = PurityArguments::split($written_type_args ?? []);
 
         $expected_param_count = $parent_storage->template_types === null
             ? 0
             : count($parent_storage->template_types);
+        $type_template_count = PurityArguments::countTypeTemplates($parent_storage);
 
         if ($parent_storage->getRequiredTemplateParamCount() > $given_param_count) {
             IssueBuffer::maybeAdd(
@@ -1149,13 +1315,20 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 ),
                 $storage->suppressed_issues + $this->getSuppressedIssues(),
             );
-        } elseif ($expected_param_count < $given_param_count
-            || ($written_type_args !== null && !PurityArguments::fit($written_type_args, $parent_storage))
-        ) {
+        } elseif (count($type_args) > $type_template_count) {
             IssueBuffer::maybeAdd(
                 new TooManyTemplateParams(
                     $storage->name . ' has too many template params when extending ' . $parent_storage->name
-                        . ', expecting ' . $expected_param_count,
+                        . ', expecting ' . $type_template_count,
+                    $code_location,
+                ),
+                $storage->suppressed_issues + $this->getSuppressedIssues(),
+            );
+        } elseif (count($purity_args) > $expected_param_count - $type_template_count) {
+            IssueBuffer::maybeAdd(
+                new TooManyTemplateParams(
+                    $storage->name . ' has too many purity params when extending ' . $parent_storage->name
+                        . ', expecting ' . ($expected_param_count - $type_template_count),
                     $code_location,
                 ),
                 $storage->suppressed_issues + $this->getSuppressedIssues(),
@@ -1192,29 +1365,21 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $i = 0;
 
             // the written arguments, but for the purity arguments, which come last
-            $written_type_arg_count = $given_param_count
-                - count(PurityArguments::split($written_type_args ?? [])[1]);
+            $written_type_arg_count = $given_param_count - count($purity_args);
 
-            // the bounds of type templates may use purity templates, which come after them
-            $previous_extended = [];
+            // a bound may name the template itself (`T of Comparable<T>`) or one after it
+            $extended_types = [];
 
             foreach ($parent_storage->template_types as $template_name => $type_map) {
-                $extended_purity = $storage->template_extended_params[$parent_storage->name][$template_name] ?? null;
+                $extended_type = $storage->template_extended_params[$parent_storage->name][$template_name] ?? null;
 
-                foreach ($type_map as $declaring_class => $template_type) {
-                    if ($extended_purity !== null
-                        && Capabilities::isPurityType($template_type)
-                        && Capabilities::isPurityType($extended_purity)
-                    ) {
-                        $previous_extended[$template_name] = [$declaring_class => $extended_purity];
-                    }
+                if ($extended_type !== null) {
+                    $extended_types[$template_name] = array_fill_keys(array_keys($type_map), $extended_type);
                 }
             }
 
             foreach ($parent_storage->template_types as $template_name => $type_map) {
-                // declares the variables
-                foreach ($type_map as $declaring_class => $template_type) {
-                }
+                $template_type = end($type_map);
 
                 if (isset($storage->template_extended_params[$parent_storage->name][$template_name])) {
                     $extended_type = $storage->template_extended_params[$parent_storage->name][$template_name];
@@ -1319,24 +1484,16 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                     // when no arguments are written, else a type template past the written type arguments (type
                     // templates come first, so $i is its position among them)
                     if (!$template_type->isMixed()
+                        && !TemplateDefaults::isLeftToBound($extended_type, $template_type)
                         && !(isset($parent_storage->template_defaults[$template_name])
                             && ($given_param_count === 0
                                 || ($i >= $written_type_arg_count
                                     && !isset($parent_storage->purity_templates[$template_name]))))
                     ) {
-                        $template_result = new TemplateResult(
-                            $previous_extended ?: [],
-                            [],
-                        );
-
-                        $template_type_copy = TemplateStandinTypeReplacer::replace(
+                        $template_type_copy = TemplateInferredTypeReplacer::replace(
                             $template_type,
-                            $template_result,
+                            new TemplateResult([], $extended_types),
                             $codebase,
-                            null,
-                            $extended_type,
-                            null,
-                            null,
                         );
 
                         // `static` in the bound is the class extending it: exactly that class, when it is final
@@ -1377,15 +1534,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                                 ),
                                 $storage->suppressed_issues + $this->getSuppressedIssues(),
                             );
-                        } else {
-                            $previous_extended[$template_name] = [
-                                $declaring_class => $extended_type,
-                            ];
                         }
-                    } else {
-                        $previous_extended[$template_name] = [
-                            $declaring_class => $extended_type,
-                        ];
                     }
                 }
 

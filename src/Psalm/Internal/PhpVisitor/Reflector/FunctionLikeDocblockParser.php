@@ -22,9 +22,10 @@ use Psalm\Storage\CapabilitiesParseException;
 use Psalm\Storage\TemplateVariance;
 use RuntimeException;
 
+use function array_filter;
 use function array_keys;
 use function array_shift;
-use function array_unique;
+use function array_values;
 use function count;
 use function explode;
 use function implode;
@@ -37,6 +38,7 @@ use function reset;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
+use function strcspn;
 use function stripos;
 use function strlen;
 use function strtolower;
@@ -73,10 +75,15 @@ final class FunctionLikeDocblockParser
 
         $info = new FunctionDocblockComment();
 
-        self::checkDuplicatedTags($parsed_docblock);
         self::checkUnexpectedTags($parsed_docblock, $info, $comment);
 
-        if (isset($parsed_docblock->combined_tags['return'])) {
+        // which of the duplicated tags is meant is not known: the type of the signature stands
+        if (self::hasDuplicatedReturn($parsed_docblock)) {
+            $info->docblock_issues[] = new InvalidDocblock(
+                'Found duplicated @return or prefixed @return tag in docblock for ' . $cased_function_id,
+                $code_location,
+            );
+        } elseif (isset($parsed_docblock->combined_tags['return'])) {
             self::extractReturnType(
                 $comment,
                 $parsed_docblock->combined_tags['return'],
@@ -95,7 +102,7 @@ final class FunctionLikeDocblockParser
                 $cased_function_id,
             );
 
-            self::checkDuplicatedParams($parsed_docblock, $info);
+            self::dropDuplicatedParams($parsed_docblock, $info, $code_location, $cased_function_id);
         }
 
         foreach (['param-out', 'param-closure-this'] as $tag) {
@@ -390,20 +397,83 @@ final class FunctionLikeDocblockParser
      * Registers the taint a docblock names. What is wrong with it is added to the issues found while scanning.
      *
      * @param list<CodeIssue> $scan_issues
+     * @param bool $escaped whether the docblock escapes the taint (see Codebase::getOrRegisterEscapedTaint())
      */
     public static function registerTaint(
         Codebase $codebase,
         string $taint_type,
         CodeLocation $code_location,
         array &$scan_issues,
+        bool $escaped = false,
     ): ?int {
         try {
-            return $codebase->getOrRegisterTaint($taint_type);
+            return $escaped
+                ? $codebase->getOrRegisterEscapedTaint($taint_type)
+                : $codebase->getOrRegisterTaint($taint_type);
         } catch (RuntimeException $e) {
             $scan_issues[] = new InvalidDocblock($e->getMessage(), $code_location);
 
             return null;
         }
+    }
+
+    /**
+     * The first word of the text of a tag, which the lines of the docblock after the tag may follow
+     *
+     * @psalm-pure
+     */
+    private static function getFirstWord(string $text): string
+    {
+        $text = trim($text);
+
+        return substr($text, 0, strcspn($text, " \t\r\n"));
+    }
+
+    /**
+     * The taints of `@psalm-taint-source` in the docblock of a $declaration (a constant, a property, a parameter):
+     * what reading it is a source of. Null without the annotation, and 0 for `@psalm-taint-source none` where
+     * $allows_none (a property: none of the sources of the property it overrides or implements).
+     *
+     * @param list<CodeIssue> $docblock_issues
+     * @param list<CodeIssue> $scan_issues
+     */
+    public static function getDeclarationTaintSources(
+        Codebase $codebase,
+        ParsedDocblock $docblock,
+        CodeLocation $location,
+        string $declaration,
+        bool $allows_none,
+        array &$docblock_issues,
+        array &$scan_issues,
+    ): ?int {
+        $sources = $docblock->tags['psalm-taint-source'] ?? [];
+
+        if ($sources === []) {
+            return null;
+        }
+
+        $taints = 0;
+
+        foreach ($sources as $source) {
+            $taint_type = self::getFirstWord($source);
+
+            if ($allows_none && $taint_type === 'none' && count($sources) === 1) {
+                return 0;
+            }
+
+            if ($taint_type === '' || $taint_type[0] === '(') {
+                $docblock_issues[] = new InvalidDocblock(
+                    '@psalm-taint-source of a ' . $declaration . ' expects a taint',
+                    $location,
+                );
+
+                continue;
+            }
+
+            $taints |= self::registerTaint($codebase, $taint_type, $location, $scan_issues) ?? 0;
+        }
+
+        return $taints;
     }
 
     /**
@@ -451,7 +521,7 @@ final class FunctionLikeDocblockParser
                 if (self::isPhpSapiAssertionTarget($line_parts[1])) {
                     $param_name = self::PHP_SAPI_ASSERTION_TARGET;
                 } else {
-                    $param_name = $line_parts[1][0] === '$' ? substr($line_parts[1], 1) : $line_parts[1];
+                    $param_name = str_starts_with($line_parts[1], '$') ? substr($line_parts[1], 1) : $line_parts[1];
                 }
 
                 $assertions[] = [
@@ -528,11 +598,14 @@ final class FunctionLikeDocblockParser
             }
         }
 
+        $return_source_count = 0;
+
         if (isset($parsed_docblock->tags['psalm-taint-source'])) {
             foreach ($parsed_docblock->tags['psalm-taint-source'] as $param) {
                 if (str_starts_with(trim($param), '(')) {
                     $line_parts = CommentAnalyzer::splitDocLine(trim($param));
                     $info->conditional_taint_sources[] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
+                    ++$return_source_count;
 
                     continue;
                 }
@@ -541,6 +614,17 @@ final class FunctionLikeDocblockParser
                 if ($param_parts === false) {
                     throw new AssertionError(preg_last_error_msg());
                 }
+
+                if (isset($param_parts[1]) && str_starts_with($param_parts[1], '$')) {
+                    $t = self::registerTaint($codebase, $param_parts[0], $code_location, $info->scan_issues);
+                    if ($t !== null) {
+                        $info->taint_source_params[] = ['name' => $param_parts[1], 'taint' => $t];
+                    }
+
+                    continue;
+                }
+
+                ++$return_source_count;
 
                 if ($param_parts[0] === 'none' && !str_starts_with($param_parts[1] ?? '', 'return[')) {
                     $info->no_taint_source = true;
@@ -573,7 +657,7 @@ final class FunctionLikeDocblockParser
                 }
             }
 
-            if ($info->no_taint_source && count($parsed_docblock->tags['psalm-taint-source']) > 1) {
+            if ($info->no_taint_source && $return_source_count > 1) {
                 $info->docblock_issues[] = new InvalidDocblock(
                     '@psalm-taint-source none can\'t be combined with another source in docblock for '
                         . $cased_function_id,
@@ -581,7 +665,10 @@ final class FunctionLikeDocblockParser
                 );
                 $info->no_taint_source = false;
             }
-        } elseif (isset($parsed_docblock->tags['return-taint'])) {
+        }
+
+        // a `@psalm-taint-source` naming a parameter says nothing of what the function-like returns
+        if ($return_source_count === 0 && isset($parsed_docblock->tags['return-taint'])) {
             // support for MediaWiki taint plugin
             foreach ($parsed_docblock->tags['return-taint'] as $param) {
                 $param_parts = preg_split('/\s+/', trim($param));
@@ -748,7 +835,7 @@ final class FunctionLikeDocblockParser
 
         $line_parts[0] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
 
-        if ($line_parts[1][0] === '$') {
+        if (str_starts_with($line_parts[1], '$')) {
             $param_name_parts = explode('->', $line_parts[1]);
 
             foreach ($param_name_parts as $i => $param_name_part) {
@@ -801,16 +888,14 @@ final class FunctionLikeDocblockParser
 
             $line_parts = CommentAnalyzer::splitDocLine($return_block);
 
-            if ($line_parts[0][0] !== '{') {
-                if ($line_parts[0][0] === '$'
-                    && !preg_match('/^\$this *(\||$)/', CommentAnalyzer::sanitizeDocblockType($line_parts[0]))
-                ) {
-                    throw new IncorrectDocblockException('Misplaced variable');
-                }
-
+            if (!str_starts_with($line_parts[0], '{')) {
                 $end = $offset + strlen($line_parts[0]);
 
                 $line_parts[0] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
+
+                if (CommentAnalyzer::startsWithMisplacedVariable($line_parts[0])) {
+                    throw new IncorrectDocblockException('Misplaced variable');
+                }
 
                 if ($line_parts[0] === '') {
                     $info->docblock_issues[] = new InvalidDocblock(
@@ -845,41 +930,67 @@ final class FunctionLikeDocblockParser
     }
 
     /**
-     * @throws DocblockParseException if a duplicate is found
      * @psalm-mutation-free
      */
-    private static function checkDuplicatedTags(ParsedDocblock $parsed_docblock): void
+    private static function hasDuplicatedReturn(ParsedDocblock $parsed_docblock): bool
     {
-        if (count($parsed_docblock->tags['return'] ?? []) > 1
+        return count($parsed_docblock->tags['return'] ?? []) > 1
             || count($parsed_docblock->tags['psalm-return'] ?? []) > 1
-            || count($parsed_docblock->tags['phpstan-return'] ?? []) > 1
-        ) {
-            throw new DocblockParseException('Found duplicated @return or prefixed @return tag');
-        }
+            || count($parsed_docblock->tags['phpstan-return'] ?? []) > 1;
     }
 
     /**
-     * The same name may be documented once per tag kind (`@param` and `@psalm-param`)
-     *
-     * @throws DocblockParseException if a duplicate is found
-     * @psalm-mutation-free
+     * The same name may be documented once per tag kind (`@param` and `@psalm-param`). Which of the duplicated tags
+     * is meant is not known, so the parameter keeps the type of the signature; the other parameters keep theirs.
      */
-    private static function checkDuplicatedParams(ParsedDocblock $parsed_docblock, FunctionDocblockComment $info): void
-    {
+    private static function dropDuplicatedParams(
+        ParsedDocblock $parsed_docblock,
+        FunctionDocblockComment $info,
+        CodeLocation $code_location,
+        string $cased_function_id,
+    ): void {
+        $duplicated_names = [];
+
         foreach (['param', 'psalm-param', 'phpstan-param'] as $tag) {
             $offsets = $parsed_docblock->tags[$tag] ?? [];
             $names = [];
 
             foreach ($info->params as $param) {
-                if (isset($offsets[$param['start']])) {
-                    $names[] = str_starts_with($param['name'], '...') ? substr($param['name'], 3) : $param['name'];
+                if (!isset($offsets[$param['start']])) {
+                    continue;
                 }
-            }
 
-            if (count($names) !== count(array_unique($names))) {
-                throw new DocblockParseException('Found duplicated @param or prefixed @param tag');
+                $name = self::getDocumentedParamName($param['name']);
+
+                if (isset($names[$name])) {
+                    $duplicated_names[$name] = true;
+                }
+
+                $names[$name] = true;
             }
         }
+
+        if ($duplicated_names === []) {
+            return;
+        }
+
+        $info->docblock_issues[] = new InvalidDocblock(
+            'Found duplicated @param or prefixed @param tag in docblock for ' . $cased_function_id,
+            $code_location,
+        );
+
+        $info->params = array_values(array_filter(
+            $info->params,
+            static fn(array $param): bool => !isset($duplicated_names[self::getDocumentedParamName($param['name'])]),
+        ));
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getDocumentedParamName(string $name): string
+    {
+        return str_starts_with($name, '...') ? substr($name, 3) : $name;
     }
 
     private static function checkUnexpectedTags(

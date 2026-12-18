@@ -10,9 +10,7 @@ use LogicException;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
-use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\InheritorViolation;
@@ -41,7 +39,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
         parent::__construct($interface, $source, $fq_interface_name);
     }
 
-    public function analyze(): void
+    public function analyze(?Context $global_context = null): void
     {
         if (!$this->class instanceof PhpParser\Node\Stmt\Interface_) {
             throw new LogicException('Something went badly wrong');
@@ -65,16 +63,19 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
 
         $class_storage = $codebase->classlike_storage_provider->get($fq_interface_name);
 
-        if ($this->class->name) {
-            self::checkDeprecatedName(
+        if ($this->class->name
+            && !self::checkClassLikeName(
                 $this,
                 'an interface',
                 $this->class->name,
+                $fq_interface_name,
                 $class_storage->suppressed_issues + $this->getSuppressedIssues(),
-            );
+            )
+        ) {
+            return;
         }
 
-        $class_context = new Context($fq_interface_name);
+        $class_context = $this->createClassLikeContext($global_context);
 
         if ($this->class->extends) {
             foreach ($this->class->extends as $extended_interface) {
@@ -97,7 +98,9 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 }
 
                 try {
-                    $extended_interface_storage = $codebase->classlike_storage_provider->get($extended_interface_name);
+                    $extended_interface_storage = $codebase->classlike_storage_provider->get(
+                        $codebase->classlikes->getUnAliasedName($extended_interface_name),
+                    );
                 } catch (InvalidArgumentException) {
                     continue;
                 }
@@ -134,7 +137,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                     $class_storage,
                     $extended_interface_storage,
                     $code_location,
-                    $class_storage->template_type_extends_count[strtolower($extended_interface_name)] ?? 0,
+                    $class_storage->template_type_extends_count[strtolower($extended_interface_storage->name)] ?? 0,
                 );
             }
         }
@@ -180,6 +183,13 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
             $class_storage->suppressed_issues + $this->getSuppressedIssues(),
         );
 
+        self::checkTemplateNames(
+            $this,
+            $class_storage,
+            new CodeLocation($this, $this->class),
+            $class_storage->suppressed_issues + $this->getSuppressedIssues(),
+        );
+
         self::checkMixins(
             $this,
             $class_storage,
@@ -204,12 +214,12 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
 
                 $method_analyzer->analyze($interface_context, $type_provider);
 
-                $actual_method_id = $method_analyzer->getMethodId();
-
                 if ($stmt->name->name !== '__construct'
                     && $stmt->name->name !== '__destruct'
                     && $config->reportIssueInFile('InvalidReturnType', $this->getFilePath())
                 ) {
+                    $actual_method_id = $method_analyzer->getMethodId();
+
                     ClassAnalyzer::analyzeClassMethodReturnType(
                         $stmt,
                         $method_analyzer,
@@ -247,24 +257,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 );
 
                 foreach ($stmt->consts as $const) {
-                    $const_id = strtolower($this->fq_class_name) . '::' . $const->name;
-
-                    foreach ($codebase->class_constants_to_rename as $original_const_id => $new_const_name) {
-                        if ($const_id === $original_const_id) {
-                            $file_manipulations = [
-                                new FileManipulation(
-                                    (int) $const->name->getAttribute('startFilePos'),
-                                    (int) $const->name->getAttribute('endFilePos') + 1,
-                                    $new_const_name,
-                                ),
-                            ];
-
-                            FileManipulationBuffer::add(
-                                $this->getFilePath(),
-                                $file_manipulations,
-                            );
-                        }
-                    }
+                    $this->renameClassConstant($codebase, $const);
                 }
             }
         }
