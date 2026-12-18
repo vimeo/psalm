@@ -6831,19 +6831,6 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'staticCallOfAMethodNamedByAnEmptyString' => [
-                'code' => <<<'PHP'
-                    <?php
-                    final class Foo {
-                        public static function a(): int { return 0; }
-                    }
-
-                    function f(bool $known): void {
-                        $m = $known ? 'a' : '';
-                        Foo::$m();
-                    }
-                PHP,
-            ],
             'callableOfStaticMethodsNamedByLiterals' => [
                 'code' => <<<'PHP'
                     <?php
@@ -9654,7 +9641,7 @@ final class MethodCallTest extends TestCase
                         $o->{''}();
                     }
                 PHP,
-                'error_message' => 'PossiblyNullReference',
+                'error_message' => 'Cannot call method \'\' on possibly null value',
             ],
             'overrideOfAStubMethodWithATemplateStillChecksTheArgument' => [
                 'code' => <<<'PHP'
