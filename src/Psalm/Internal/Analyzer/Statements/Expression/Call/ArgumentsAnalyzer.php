@@ -1536,6 +1536,7 @@ final class ArgumentsAnalyzer
 
             $closure_storage->template_types = null;
             $closure_storage->template_defaults = [];
+            $closure_storage->template_types_inferred = false;
         }
 
         if ($callable === null || $callable->templates === null) {
@@ -1602,6 +1603,7 @@ final class ArgumentsAnalyzer
         }
 
         $closure_storage->template_types = $template_types;
+        $closure_storage->template_types_inferred = true;
     }
 
     /**

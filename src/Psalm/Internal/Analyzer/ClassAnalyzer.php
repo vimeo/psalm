@@ -689,8 +689,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $storage->template_type_uses_count[strtolower($trait_storage->name)] ?? 0,
                     );
 
+                    $reset_trait_closures = false;
                     foreach ($trait_node->stmts as $trait_stmt) {
                         if ($trait_stmt instanceof PhpParser\Node\Stmt\Property) {
+                            if (!$reset_trait_closures && $trait_stmt->hooks !== []) {
+                                ClosureAnalyzer::resetInferredParamTypesInRange(
+                                    $codebase,
+                                    $trait_analyzer->getFilePath(),
+                                    $trait_node->getStartFilePos(),
+                                    $trait_node->getEndFilePos(),
+                                );
+                                $reset_trait_closures = true;
+                            }
+
                             $this->analyzeProperty($trait_analyzer, $trait_stmt, $class_context);
                         }
                     }
@@ -1979,6 +1990,17 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $constructor_analyzer->getFunctionLikeStorage(),
             );
 
+            $constructor_source = $constructor_analyzer->getSource();
+            if ($constructor_source instanceof TraitAnalyzer) {
+                $constructor_node = $constructor_analyzer->getFunctionNode();
+                ClosureAnalyzer::resetInferredParamTypesInRange(
+                    $codebase,
+                    $constructor_source->getFilePath(),
+                    $constructor_node->getStartFilePos(),
+                    $constructor_node->getEndFilePos(),
+                );
+            }
+
             $constructor_analyzer->analyze(
                 $method_context,
                 new NodeDataProvider(),
@@ -2422,6 +2444,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $trait_aliases,
                 $this->parent_fq_class_name,
                 $this->fq_class_name,
+            );
+
+            ClosureAnalyzer::resetInferredParamTypesInRange(
+                $codebase,
+                $trait_analyzer->getFilePath(),
+                $trait_node->getStartFilePos(),
+                $trait_node->getEndFilePos(),
             );
 
             foreach ($trait_node->stmts as $trait_stmt) {
