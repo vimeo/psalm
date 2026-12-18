@@ -1017,6 +1017,87 @@ final class ArrayAssignmentTest extends TestCase
                     '$byClass===' => "array{0: int, a: 'v'|int, ...<class-string, 'v'>}",
                 ],
             ],
+            'nestedWriteUnderAnUnknownKeyLeavesTheItemsThatCannotHoldItAsTheyWere' => [
+                'code' => '<?php
+                    /** @param array{name: string, options: array<string, int>} $user */
+                    function name(array $user, string $key): string {
+                        $user[$key]["done"] = 1;
+
+                        return $user["name"];
+                    }
+
+                    function page(string $region): int {
+                        $page = ["#type" => "page", "#attached" => ["library" => ["block"]]];
+                        $page[$region]["#type"] = "inline";
+                        $page["#attached"]["top"] = ["x"];
+
+                        return count($page);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
+            'nestedWriteUnderAnUnknownKeyOfAShapeKeepsTheTypesOfItsScalarItems' => [
+                'code' => '<?php
+                    /** @var array{name: string, options: array<string, int>} $user */
+                    $user = unserialize("");
+                    $key = uniqid();
+                    $user[$key]["done"] = 1;
+                ',
+                'assertions' => [
+                    '$user===' => 'array{name: string, options: array<string, int>, ...<non-empty-string, array{done: 1, ...<string, int>}>}',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
+            'nestedWriteOfAStringOffsetUnderAnUnknownKeyChangesTheStringItem' => [
+                'code' => '<?php
+                    /** @param array{name: \'abc\', options: array<int, string>} $a */
+                    function literal(array $a, string $k): bool {
+                        $a[$k][0] = "x";
+
+                        return $a["name"] === "xbc";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
+            'twoNestedWritesUnderTheSameUnknownKeyLeaveTheItemsThatCannotHoldThemAsTheyWere' => [
+                'code' => '<?php
+                    /** @var array{name: string, options: array<string, int>} $user */
+                    $user = unserialize("");
+                    $key = uniqid();
+                    $user[$key]["done"] = 1;
+                    $user[$key]["other"] = 2;
+                    $name = $user["name"];
+                ',
+                'assertions' => [
+                    '$name===' => 'string',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
+            'nestedWriteUnderAnUnknownKeyOfAShapeKeepsTheItemsPhpMakesAnArrayOf' => [
+                'code' => '<?php
+                    /** @var array{k: false, name: string} $false */
+                    $false = unserialize("");
+                    /** @var array{k: bool, name: string} $bool */
+                    $bool = unserialize("");
+                    /** @var array{k: true, name: string} $true */
+                    $true = unserialize("");
+                    $key = uniqid();
+                    $false[$key]["done"] = 1;
+                    $bool[$key]["done"] = 1;
+                    $true[$key]["done"] = 1;
+                ',
+                'assertions' => [
+                    '$false===' => 'array{k: array{done: 1}|false, name: string, ...<non-empty-string, array{done: 1}|false>}',
+                    '$bool===' => 'array{k: array{done: 1}|bool, name: string, ...<non-empty-string, array{done: 1}|bool>}',
+                    '$true===' => 'array{k: true, name: string, ...<non-empty-string, array{done: 1}>}',
+                ],
+                'ignored_issues' => [
+                    'InvalidArrayOffset',
+                    'PossiblyInvalidArrayOffset',
+                    'PossiblyInvalidArrayAssignment',
+                    'InvalidArrayAssignment',
+                ],
+            ],
             'writeUnderAnUnknownKeyKeepsTheItemsTheKeyCantBe' => [
                 'code' => '<?php
                     /**
