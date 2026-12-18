@@ -2086,10 +2086,12 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     private function getSourcesOf(int $taints): array
     {
-        foreach ($this->forward_edges as $destinations) {
-            foreach ($destinations as $path) {
-                if (($path->added_taints & $taints) !== 0) {
-                    return $this->sources;
+        if (($this->getAddedTaints() & $taints) !== 0) {
+            foreach ($this->forward_edges as $destinations) {
+                foreach ($destinations as $path) {
+                    if (($path->added_taints & $taints) !== 0) {
+                        return $this->sources;
+                    }
                 }
             }
         }
@@ -2491,6 +2493,8 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->speculative_calls[$key] = ($this->speculative_calls[$key] ?? []) + $map;
         }
 
+        $this->addPathsOf($other);
+
         foreach ($other->forward_edges as $key => $map) {
             if (!isset($this->forward_edges[$key])) {
                 $this->forward_edges[$key] = $map;
@@ -2874,7 +2878,7 @@ final class TaintFlowGraph extends DataFlowGraph
     {
         $input_taints = $codebase->getInputTaints();
         Perf\Collector::step('taint.prepare.secrets_reach');
-        $reached = $this->getNodesSecretsMayReach();
+        [$reached, $leaving_paths_of_secrets] = $this->getNodesSecretsMayReach();
 
         // in the same order whichever order the analysis of the files added them in
         ksort($this->comparison_paths);
@@ -2931,9 +2935,9 @@ final class TaintFlowGraph extends DataFlowGraph
         Perf\Collector::step('taint.prepare.incoming_paths');
         $incoming = $compared_hashes !== [] && $this->hasETags() ? $this->getIncomingPaths() : null;
 
-        // the paths only secrets take were followed above
+        // the paths only secrets take were followed above, and the graph hasn't changed since they were found
         Perf\Collector::step('taint.prepare.secret_paths');
-        $this->removePathsOfSecrets($reached);
+        $this->removePathsOfSecrets($reached, $leaving_paths_of_secrets);
         Perf\Collector::step('taint.prepare.timing_sinks');
 
         foreach ($compared_hashes as $index => [$operand, $hash, $hash_id]) {
@@ -3004,27 +3008,39 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * @param array<string, int> $reached see getNodesSecretsMayReach()
+     * @param list<string> $from_ids the nodes paths only secrets take leave, see getNodesSecretsMayReach()
      * @psalm-capabilities read-props|write-this-props
      */
-    private function removePathsOfSecrets(array $reached): void
+    private function removePathsOfSecrets(array $reached, array $from_ids): void
     {
-        foreach ($this->forward_edges as $from_id => $destinations) {
+        foreach ($from_ids as $from_id) {
             if (isset($reached[$from_id])) {
                 continue;
             }
 
+            $destinations = $this->forward_edges[$from_id];
             foreach ($destinations as $to_id => $path) {
-                if ($path->added_taints === 0 && (~$path->removed_taints & ~self::COMPARED_SECRETS) === 0) {
+                if (self::isPathOfSecrets($path)) {
                     unset($destinations[$to_id]);
                 }
             }
 
             if ($destinations === []) {
                 unset($this->forward_edges[$from_id]);
-            } elseif (count($destinations) !== count($this->forward_edges[$from_id])) {
+            } else {
                 $this->forward_edges[$from_id] = $destinations;
             }
         }
+    }
+
+    /**
+     * Whether only secrets take the path $path, such as that of a hash
+     *
+     * @psalm-pure
+     */
+    private static function isPathOfSecrets(Path $path): bool
+    {
+        return $path->added_taints === 0 && (~$path->removed_taints & ~self::COMPARED_SECRETS) === 0;
     }
 
     /**
@@ -3101,9 +3117,10 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * The nodes a secret may reach, found ignoring the calls and the keys it goes through: they are more than those
-     * the resolution finds
+     * the resolution finds. The same walk over the edges finds the nodes paths only secrets take leave.
      *
-     * @return array<string, int> the secrets, by the ids of the nodes
+     * @return array{array<string, int>, list<string>} the secrets, by the ids of the nodes, and the nodes paths only
+     *     secrets take leave (see isPathOfSecrets())
      * @psalm-mutation-free
      */
     private function getNodesSecretsMayReach(): array
@@ -3119,13 +3136,42 @@ final class TaintFlowGraph extends DataFlowGraph
             }
         }
 
+        // most code bases have no path adding secrets, and the walk over the edges is needed only if one has a path
+        // only secrets take
+        $has_paths_of_secrets = false;
+        foreach ($this->getRemovals() as $removed_taints => $_) {
+            if ((~$removed_taints & ~self::COMPARED_SECRETS) === 0) {
+                $has_paths_of_secrets = true;
+
+                break;
+            }
+        }
+
+        $leaving_paths_of_secrets = [];
+
         // a path adds its taints to whatever goes through it
-        foreach ($this->forward_edges as $destinations) {
-            foreach ($destinations as $to_id => $path) {
-                $secrets = $path->added_taints & self::COMPARED_SECRETS & ~($reached[$to_id] ?? 0);
-                if ($secrets !== 0) {
-                    $reached[$to_id] = ($reached[$to_id] ?? 0) | $secrets;
-                    $queue[] = $to_id;
+        if ($has_paths_of_secrets || ($this->getAddedTaints() & self::COMPARED_SECRETS) !== 0) {
+            foreach ($this->forward_edges as $from_id => $destinations) {
+                $leaves_path_of_secrets = false;
+
+                foreach ($destinations as $to_id => $path) {
+                    if ($path->added_taints === 0) {
+                        // see isPathOfSecrets(), inlined for the hundreds of thousands of edges
+                        $leaves_path_of_secrets = $leaves_path_of_secrets
+                            || (~$path->removed_taints & ~self::COMPARED_SECRETS) === 0;
+
+                        continue;
+                    }
+
+                    $secrets = $path->added_taints & self::COMPARED_SECRETS & ~($reached[$to_id] ?? 0);
+                    if ($secrets !== 0) {
+                        $reached[$to_id] = ($reached[$to_id] ?? 0) | $secrets;
+                        $queue[] = $to_id;
+                    }
+                }
+
+                if ($leaves_path_of_secrets) {
+                    $leaving_paths_of_secrets[] = $from_id;
                 }
             }
         }
@@ -3158,7 +3204,7 @@ final class TaintFlowGraph extends DataFlowGraph
             }
         }
 
-        return $reached;
+        return [$reached, $leaving_paths_of_secrets];
     }
 
     /**
