@@ -152,16 +152,20 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
-     * Records which union atom produced each lower bound added after $bound_counts was taken
+     * Records which union atom (its standin-replaced atomics and input type) produced each lower bound
+     * added after $bound_counts was taken
      *
      * @param ?array<string, array<string, int>> $bound_counts
-     * @param array<string, array<string, array<int, Atomic>>> $bound_sources
+     * @param list<Atomic> $handled_atomics
+     * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function recordBoundSourcesSince(
         TemplateResult $template_result,
         ?array $bound_counts,
         Atomic $source_atomic,
+        array $handled_atomics,
+        ?Union $source_input,
         array &$bound_sources,
     ): void {
         if ($bound_counts === null) {
@@ -174,7 +178,11 @@ final class TemplateStandinTypeReplacer
 
                 foreach ($bounds as $offset => $_bound) {
                     if ($offset >= $previous_count) {
-                        $bound_sources[$template_name][$defining_class][$offset] = $source_atomic;
+                        $bound_sources[$template_name][$defining_class][$offset] = [
+                            $source_atomic,
+                            $handled_atomics,
+                            $source_input,
+                        ];
                     }
                 }
             }
@@ -182,11 +190,47 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
-     * When a union parameter like `Bag<T>|iterable<T>` binds `T` with an equality bound from `Bag<T>`
-     * and also with a covariant bound of the same type from `iterable<T>` that accepts `Bag<T>`,
-     * the equality bound is redundant: a wider `T` is still accepted via the covariant branch.
+     * Checks whether every input atom that matches $source_handled is also contained by $covariant_handled.
+     * Bare TTemplateParam is excluded: e.g. `Box<int>` is not subsumed by bare `T` in `Box<T>|T`.
      *
-     * @param array<string, array<string, array<int, Atomic>>> $bound_sources
+     * @param list<Atomic> $source_handled
+     * @param list<Atomic> $covariant_handled
+     */
+    private static function inputMatchingAtomIsContainedBy(
+        Codebase $codebase,
+        ?Union $source_input,
+        array $source_handled,
+        Atomic $covariant_source,
+        array $covariant_handled,
+    ): bool {
+        if ($source_input === null || $covariant_source instanceof TTemplateParam) {
+            return false;
+        }
+
+        $matched_any = false;
+
+        foreach ($source_input->getAtomicTypes() as $input_atomic) {
+            if (!self::isContainedByAny($codebase, $input_atomic, $source_handled)) {
+                continue;
+            }
+
+            $matched_any = true;
+
+            if (!self::isContainedByAny($codebase, $input_atomic, $covariant_handled)) {
+                return false;
+            }
+        }
+
+        return $matched_any;
+    }
+
+    /**
+     * When a union parameter like `Bag<T>|iterable<T>` or `Arrayable<TKey, TValue>|iterable<TKey, TValue>`
+     * binds a template with an equality bound from one atom and also with a covariant bound of the same
+     * type from another atom that accepts either the parameter atom or every matching input atom,
+     * the equality bound is redundant: a wider template type is still accepted via the covariant branch.
+     *
+     * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
      */
     private static function dropEqualityBoundsSubsumedByCovariantBounds(
         Codebase $codebase,
@@ -201,14 +245,17 @@ final class TemplateStandinTypeReplacer
                     continue;
                 }
 
-                /** @var array<string, list<Atomic>> $covariant_sources */
+                /** @var array<string, list<array{Atomic, list<Atomic>}>> $covariant_sources */
                 $covariant_sources = [];
 
-                foreach ($sources_by_offset as $offset => $source_atomic) {
+                foreach ($sources_by_offset as $offset => [$source_atomic, $handled_atomics]) {
                     $bound = $bounds[$offset] ?? null;
 
                     if ($bound !== null && $bound->equality_bound_classlike === null) {
-                        $covariant_sources[$bound->arg_offset . ':' . $bound->type->getId()][] = $source_atomic;
+                        $covariant_sources[$bound->arg_offset . ':' . $bound->type->getId()][] = [
+                            $source_atomic,
+                            $handled_atomics,
+                        ];
                     }
                 }
 
@@ -220,15 +267,28 @@ final class TemplateStandinTypeReplacer
                 $dropped = false;
 
                 foreach ($bounds as $offset => $bound) {
-                    $source_atomic = $sources_by_offset[$offset] ?? null;
+                    $source_entry = $sources_by_offset[$offset] ?? null;
 
-                    if ($source_atomic !== null
+                    if ($source_entry !== null
                         && $bound->equality_bound_classlike !== null
                         && isset($covariant_sources[$key = $bound->arg_offset . ':' . $bound->type->getId()])
                         && array_any(
                             $covariant_sources[$key],
-                            static fn(Atomic $covariant_source): bool => $covariant_source !== $source_atomic
-                                && AtomicTypeComparator::isContainedBy($codebase, $source_atomic, $covariant_source),
+                            static fn(array $covariant_entry): bool => $covariant_entry[0] !== $source_entry[0]
+                                && (
+                                    AtomicTypeComparator::isContainedBy(
+                                        $codebase,
+                                        $source_entry[0],
+                                        $covariant_entry[0],
+                                    )
+                                    || self::inputMatchingAtomIsContainedBy(
+                                        $codebase,
+                                        $source_entry[2],
+                                        $source_entry[1],
+                                        $covariant_entry[0],
+                                        $covariant_entry[1],
+                                    )
+                                ),
                         )
                     ) {
                         $dropped = true;
@@ -385,7 +445,7 @@ final class TemplateStandinTypeReplacer
         // (`Foo::class` for `class-string<T>|T` is not a `T`), by template
         $class_string_atomic_types = self::getClassStringsOfTemplateParamClasses($original_atomic_types, $template_result);
 
-        /** @var array<string, array<string, array<int, Atomic>>> $bound_sources */
+        /** @var array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources */
         $bound_sources = [];
 
         foreach ($original_atomic_types as $key => $atomic_type) {
@@ -450,7 +510,7 @@ final class TemplateStandinTypeReplacer
 
             $atom_bound_counts = self::countLowerBoundsForUnion($input_type, $original_atomic_types, $template_result);
 
-            $atomic_types = [...$atomic_types, ...self::handleAtomicStandin(
+            $handled_atomics = self::handleAtomicStandin(
                 $atomic_type,
                 $key,
                 $template_result,
@@ -466,13 +526,21 @@ final class TemplateStandinTypeReplacer
                 $depth,
                 count($original_atomic_types) === 1,
                 $had_template,
-            )];
+            );
+            $atomic_types = [...$atomic_types, ...$handled_atomics];
 
             if ($bound_counts !== null) {
                 self::setDepthOfBoundsAddedSince($template_result, $bound_counts, $depth);
             }
 
-            self::recordBoundSourcesSince($template_result, $atom_bound_counts, $atomic_type, $bound_sources);
+            self::recordBoundSourcesSince(
+                $template_result,
+                $atom_bound_counts,
+                $atomic_type,
+                $handled_atomics,
+                $atomic_input_type,
+                $bound_sources,
+            );
         }
 
         self::dropEqualityBoundsSubsumedByCovariantBounds($codebase, $template_result, $bound_sources);
