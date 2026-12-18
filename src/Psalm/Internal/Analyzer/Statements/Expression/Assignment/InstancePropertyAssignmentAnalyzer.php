@@ -1910,10 +1910,9 @@ final class InstancePropertyAssignmentAnalyzer
                     $stmt,
                     $lhs_type_part,
                     $possible_name_arg ?? new VirtualString($prop_name, $stmt->name->getAttributes()),
-                    // the value is already analysed: passing the expression would analyse it, and apply its
-                    // side effects, a second time. Only a literal, which has none, keeps its own checks
-                    // (ArgumentAnalyzer verifies a string, an array or a concatenation as a callable, for instance)
-                    self::isSideEffectFreeLiteral($assignment_value)
+                    // the value is already analysed; only expressions safe to analyse again should be passed through
+                    // so `__set()` can narrow variables and infer closure parameter types without repeating effects
+                    self::canReanalyzeAssignmentValue($assignment_value)
                         && $statements_analyzer->node_data->getType($assignment_value) === $assignment_value_type
                         ? $assignment_value
                         : new VirtualPipeValue($assignment_value_type, $assignment_value->getAttributes()),
@@ -2475,23 +2474,22 @@ final class InstancePropertyAssignmentAnalyzer
     }
 
     /**
-     * Whether analysing the expression again cannot change anything: a string, a number, a constant, or an array
-     * or a concatenation made of those only
+     * Whether the expression can be passed to `__set()` without repeating side effects
      *
      * @psalm-capabilities read-props
      */
-    private static function isSideEffectFreeLiteral(Expr $expr): bool
+    private static function canReanalyzeAssignmentValue(Expr $expr): bool
     {
         if ($expr instanceof Expr\BinaryOp\Concat) {
-            return self::isSideEffectFreeLiteral($expr->left) && self::isSideEffectFreeLiteral($expr->right);
+            return self::canReanalyzeAssignmentValue($expr->left) && self::canReanalyzeAssignmentValue($expr->right);
         }
 
         if ($expr instanceof Expr\Array_) {
             foreach ($expr->items as $item) {
                 if ($item->unpack
                     || $item->byRef
-                    || ($item->key !== null && !self::isSideEffectFreeLiteral($item->key))
-                    || !self::isSideEffectFreeLiteral($item->value)
+                    || ($item->key !== null && !self::canReanalyzeAssignmentValue($item->key))
+                    || !self::canReanalyzeAssignmentValue($item->value)
                 ) {
                     return false;
                 }
@@ -2500,7 +2498,10 @@ final class InstancePropertyAssignmentAnalyzer
             return true;
         }
 
-        return $expr instanceof PhpParser\Node\Scalar\String_
+        return ($expr instanceof Expr\Variable && is_string($expr->name))
+            || $expr instanceof Expr\Closure
+            || $expr instanceof Expr\ArrowFunction
+            || $expr instanceof PhpParser\Node\Scalar\String_
             || $expr instanceof PhpParser\Node\Scalar\Int_
             || $expr instanceof PhpParser\Node\Scalar\Float_
             || $expr instanceof Expr\ConstFetch;

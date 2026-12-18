@@ -554,6 +554,57 @@ final class MagicPropertyTest extends TestCase
                         $s->handler = static fn(int $x): int => $x + 1;
                     }',
             ],
+            'magicSetterNarrowsAnAssignedVariable' => [
+                'code' => '<?php
+                    final class T {
+                        /** @psalm-assert int $v */
+                        public function __set(string $n, mixed $v): void {}
+                    }
+
+                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
+                    function g(T $t, mixed $m): void {
+                        $t->a = $m;
+                        /** @psalm-check-type-exact $m = int */
+                    }',
+            ],
+            'magicSetterInfersAnUntypedClosureParameter' => [
+                'code' => '<?php
+                    final class S {
+                        /** @param Closure(int): int $v */
+                        public function __set(string $n, Closure $v): void {}
+                    }
+
+                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
+                    function f(S $s): void {
+                        $s->h = function ($x) { return $x + 1; };
+                    }',
+            ],
+            'magicSetterInfersAnUntypedArrowFunctionParameter' => [
+                'code' => '<?php
+                    final class S {
+                        /** @param Closure(int): int $v */
+                        public function __set(string $n, Closure $v): void {}
+                    }
+
+                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
+                    function f(S $s): void {
+                        $s->h = fn($x) => $x + 1;
+                    }',
+            ],
+            'magicSetterDoesNotApplyByReferenceClosureEffectsToTheOuterScope' => [
+                'code' => '<?php
+                    final class S {
+                        /** @param Closure(): int $v */
+                        public function __set(string $n, Closure $v): void {}
+                    }
+
+                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
+                    function f(S $s): void {
+                        $i = 0;
+                        $s->h = function () use (&$i): int { return ++$i; };
+                        /** @psalm-check-type-exact $i = 0 */
+                    }',
+            ],
             'magicPropertyOfACallResultIsAssignedAValueOfItsType' => [
                 'code' => '<?php
                     /**
