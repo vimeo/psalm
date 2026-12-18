@@ -24512,6 +24512,104 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'storedRowFetchedFromPreparedStatementIsUnserialized' => [
+                'code' => '<?php
+                    function store(PDO $pdo, string $body): void {
+                        $pdo->prepare("INSERT INTO cache (id, value) VALUES (?, ?)")->execute([1, $body]);
+                    }
+
+                    function load(PDO $pdo): mixed {
+                        $stmt = $pdo->prepare("SELECT id, value FROM cache WHERE id = ?");
+                        $stmt->bindValue(1, 1, PDO::PARAM_INT);
+                        $stmt->execute();
+                        $stmt->setFetchMode(PDO::FETCH_NUM);
+                        foreach ($stmt as $row) {
+                            return unserialize($row[1]);
+                        }
+                        return null;
+                    }
+
+                    function run(PDO $pdo): void {
+                        store($pdo, $_GET["body"]);
+                        load($pdo);
+                    }',
+                'error_message' => 'TaintedUnserialize',
+            ],
+            'storedRowFetchedInGeneratorWithInterfaceMarshallerIsUnserialized' => [
+                'code' => '<?php
+                    interface MarshallerInterface {
+                        public function unmarshall(string $value): mixed;
+                    }
+
+                    final class DefaultMarshaller implements MarshallerInterface {
+                        public function unmarshall(string $value): mixed {
+                            if ("b:0;" === $value) {
+                                return false;
+                            }
+                            return unserialize($value);
+                        }
+                    }
+
+                    final class PdoCache {
+                        private MarshallerInterface $marshaller;
+
+                        private PDO|Closure|null $connection = null;
+
+                        public function __construct() {
+                            $this->marshaller = new DefaultMarshaller();
+                        }
+
+                        private function getConnection(): PDO {
+                            if (null === $this->connection) {
+                                $this->connection = new PDO("sqlite::memory:");
+                            }
+                            if ($this->connection instanceof Closure) {
+                                $this->connection = ($this->connection)();
+                            }
+                            return $this->connection;
+                        }
+
+                        public function save(string $id, string $data): void {
+                            $stmt = $this->getConnection()->prepare("INSERT INTO cache (id, value) VALUES (?, ?)");
+                            $stmt->bindValue(1, $id);
+                            $stmt->bindValue(2, $data);
+                            $stmt->execute();
+                        }
+
+                        /**
+                         * @param list<string> $ids
+                         * @return iterable<string, mixed>
+                         */
+                        protected function doFetch(array $ids): iterable {
+                            $sql = "SELECT id, value FROM cache WHERE id IN (?)";
+                            $stmt = $this->getConnection()->prepare($sql);
+                            foreach ($ids as $i => $id) {
+                                $stmt->bindValue(1 + $i, $id);
+                            }
+                            try {
+                                $stmt->execute();
+                            } catch (PDOException $e) {
+                                return;
+                            }
+                            $stmt->setFetchMode(PDO::FETCH_NUM);
+
+                            foreach ($stmt as $result) {
+                                yield $result[0] => $this->marshaller->unmarshall($result[1]);
+                            }
+                        }
+
+                        public function fetchAll(array $ids): void {
+                            foreach ($this->doFetch($ids) as $value) {
+                                echo "";
+                            }
+                        }
+                    }
+
+                    $cache = new PdoCache();
+                    $cache->save("a", (string) $_GET["body"]);
+                    $cache->fetchAll(["a"]);',
+                'error_message' => 'TaintedUnserialize',
+            ],
             'storedRowReadThroughParentIsTainted' => [
                 'code' => '<?php
                     final class Database extends PDO {

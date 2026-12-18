@@ -1682,6 +1682,13 @@ final class CapabilitiesTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedMethod'],
             ],
+            'pdoStatementSubclassAcceptsImpureGetIterator' => [
+                'code' => '<?php
+                    /** @extends PDOStatement<array<string, mixed>> */
+                    final class Statement extends PDOStatement {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'fillingAFreshSplObjectStorageWithoutATypeIsPure' => [
                 'code' => '<?php
                     /** @psalm-capabilities pure */
@@ -5620,6 +5627,19 @@ final class CapabilitiesTest extends TestCase
                         return $s;
                     }',
                 'error_message' => 'The context is pure but iterating over It requires write-props',
+            ],
+            'pureForeachOverPdoStatementRequiresImpure' => [
+                'code' => '<?php
+                    /** @psalm-pure
+                     * @param PDOStatement<int> $s */
+                    function fetchAll(PDOStatement $s): int {
+                        $n = 0;
+                        foreach ($s as $row) {
+                            $n++;
+                        }
+                        return $n;
+                    }',
+                'error_message' => 'The context is pure but iterating over PDOStatement<int> requires impure',
             ],
             'returnFreshCannotReturnAHeldObject' => [
                 'code' => '<?php
