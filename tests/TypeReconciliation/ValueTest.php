@@ -173,6 +173,21 @@ final class ValueTest extends TestCase
                     '$h_result===' => '\'\'|\'0.0\'|\'abc\'|0|null',
                 ],
             ],
+            'looseEqualityWithAnIntComparesAnIntegerStringAsAnIntBeforePhp8' => [
+                'code' => '<?php
+                    /**
+                     * @var "9007199254740992"|"9007199254740993"|"9007199254740993abc"|" 9007199254740993"|"9007199254740993.0" $a
+                     * @var 9007199254740992|9007199254740993 $b
+                     */
+                    $a_result = $a == 9007199254740992 ? $a : null;
+                    $b_result = $b == "9007199254740993abc" ? $b : null;
+                    $float_result = $a == 9007199254740992.0 ? $a : null;',
+                'assertions' => [
+                    '$a_result===' => '\'9007199254740992\'|\'9007199254740993.0\'|null',
+                    '$b_result===' => '9007199254740993|null',
+                    '$float_result===' => '\' 9007199254740993\'|\'9007199254740992\'|\'9007199254740993\'|\'9007199254740993.0\'|\'9007199254740993abc\'|null',
+                ],
+            ],
             'looseEqualityNarrowsAnIntOrFloatOffsetOfDisjointShapes' => [
                 'code' => '<?php
                     /** @var int|float|false $f */
