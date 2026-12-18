@@ -1990,6 +1990,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $constructor_analyzer->getFunctionLikeStorage(),
             );
 
+            $constructor_analyzer->forgetReturnVars();
+
             $constructor_source = $constructor_analyzer->getSource();
             if ($constructor_source instanceof TraitAnalyzer) {
                 $constructor_node = $constructor_analyzer->getFunctionNode();
@@ -3766,7 +3768,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 continue;
             }
 
-            if ($case_value !== null && $storage->enum_type === null) {
+            if (($case_value !== null || $case_storage->non_literal_value_type !== null)
+                && $storage->enum_type === null
+            ) {
                 IssueBuffer::maybeAdd(
                     new InvalidEnumCaseValue(
                         'Case of a non-backed enum should not have a value',
@@ -3774,6 +3778,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $storage->name,
                     ),
                 );
+            } elseif ($case_value === null
+                && $storage->enum_type !== null
+                && $case_storage->non_literal_value_type !== null
+            ) {
+                if ($case_storage->non_literal_value_type !== $storage->enum_type) {
+                    IssueBuffer::maybeAdd(
+                        new InvalidEnumCaseValue(
+                            'Enum case value type should be ' . $storage->enum_type,
+                            $case_storage->stmt_location,
+                            $storage->name,
+                        ),
+                    );
+                }
             } elseif ($case_value === null
                 && $storage->enum_type !== null
                 && !$case_storage->value instanceof TooDeepExpression

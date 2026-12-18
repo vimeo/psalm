@@ -2704,6 +2704,69 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'arrayCombineAndArrayFillKeysOfUnpackedCallResults' => [
+                'code' => '<?php
+                    /** @return array{list<string>, list<string>} */
+                    function headerAndValues(): array {
+                        return [["id", "name"], ["7", "Ada"]];
+                    }
+
+                    /** @return array{list<string>, bool} */
+                    function keysAndDefault(): array {
+                        return [["debug", "cache"], false];
+                    }
+
+                    /** @return list{list<string>} */
+                    function values(): array {
+                        return [["7", "Ada"]];
+                    }
+
+                    /** @return list{bool} */
+                    function aDefault(): array {
+                        return [false];
+                    }
+
+                    $record = array_combine(...headerAndValues());
+                    $flags = array_fill_keys(...keysAndDefault());
+                    $after_the_keys = array_combine(["id", "name"], ...values());
+                    $default_after_the_keys = array_fill_keys(["debug"], ...aDefault());',
+                'assertions' => [
+                    '$record===' => 'array<string, string>',
+                    '$flags===' => 'array<string, bool>',
+                    '$after_the_keys===' => "non-empty-array<'id'|'name', string>",
+                    '$default_after_the_keys===' => "non-empty-array<'debug', bool>",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayFillPadAndChunkOfUnpackedCallResults' => [
+                'code' => '<?php
+                    /** @return list{int} */
+                    function anInt(): array {
+                        return [1];
+                    }
+
+                    /** @return list{false} */
+                    function aFalse(): array {
+                        return [false];
+                    }
+
+                    /**
+                     * @param list<string> $names
+                     * @param array<string, int> $by_name
+                     */
+                    function f(array $names, array $by_name): void {
+                        $filled = array_fill(0, 2, ...anInt());
+                        $padded = array_pad($names, 3, ...anInt());
+                        $chunks = array_chunk($by_name, 2, ...aFalse());
+                        /** @psalm-check-type-exact $filled = array<int, mixed> */
+                        /** @psalm-check-type-exact $padded = array<array-key, mixed> */
+                        /** @psalm-check-type-exact $chunks = list<array<array-key, array<array-key, mixed>>> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayMergeOverWrite' => [
                 'code' => '<?php
                     $a1 = ["a" => "a1"];
@@ -5122,6 +5185,36 @@ final class ArrayFunctionCallTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedArgument'],
                 'php_version' => '8.0',
+            ],
+            'arrayColumnOfUnpackedArguments' => [
+                'code' => '<?php
+                    /** @return list{list<array{id: int, name: string}>, string} */
+                    function rowsAndColumn(): array {
+                        return [[["id" => 7, "name" => "Ada"]], "name"];
+                    }
+
+                    /** @return list{string, string} */
+                    function columnAndIndex(): array {
+                        return ["name", "id"];
+                    }
+
+                    /** @return list{string} */
+                    function anIndex(): array {
+                        return ["id"];
+                    }
+
+                    /** @param list<array{id: int, name: string}> $rows */
+                    function byId(array $rows): void {
+                        $names = array_column($rows, ...columnAndIndex());
+                        /** @psalm-check-type-exact $names = array<array-key, mixed> */
+                        $with_an_unpacked_index = array_column($rows, "name", ...anIndex());
+                        /** @psalm-check-type-exact $with_an_unpacked_index = array<array-key, string> */
+                    }
+
+                    $column = array_column(...rowsAndColumn());',
+                'assertions' => [
+                    '$column===' => 'array<array-key, mixed>',
+                ],
             ],
             'arrayColumnInference' => [
                 'code' => '<?php
