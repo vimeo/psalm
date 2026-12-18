@@ -30,7 +30,6 @@ use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
-use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -575,18 +574,6 @@ final class ReturnAnalyzer
                         );
                     }
 
-                    // PHP checks a callable where it is returned
-                    if ($is_contained_by
-                        && CallableTypeComparator::getNonStaticMethodsNotCallableInScope(
-                            $statements_analyzer,
-                            $inferred_type,
-                            $local_return_type,
-                            $context,
-                        ) !== []
-                    ) {
-                        $is_contained_by = false;
-                    }
-
                     $mismatch_reporter = new ReturnTypeMismatchReporter(
                         $statements_analyzer,
                         $inferred_type,
@@ -594,7 +581,7 @@ final class ReturnAnalyzer
                         new CodeLocation($source, $stmt->expr),
                         $stmt_type,
                         $cased_method_id,
-                        $context->strict_types,
+                        $context,
                     );
 
                     $mismatch_reporter->reportComparison($is_contained_by, $union_comparison_results);

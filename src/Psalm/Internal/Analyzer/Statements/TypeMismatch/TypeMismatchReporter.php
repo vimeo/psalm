@@ -46,6 +46,8 @@ abstract class TypeMismatchReporter
      */
     final public function reportComparison(bool $type_match_found, TypeComparisonResult $result): bool
     {
+        $type_match_found = $this->isMatchAccepted($type_match_found);
+
         if ($this->isStrict()) {
             // under strict_types, a native type casts neither a scalar nor an object
             $result->scalar_type_match_found = false;
@@ -74,6 +76,14 @@ abstract class TypeMismatchReporter
         $this->add($this->mismatch($result, $this->reportsPossiblyInvalid() && $this->canFit()));
 
         return false;
+    }
+
+    /**
+     * Whether the place accepts a match the comparison found: a place may check more than the types
+     */
+    protected function isMatchAccepted(bool $type_match_found): bool
+    {
+        return $type_match_found;
     }
 
     /**
