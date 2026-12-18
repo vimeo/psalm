@@ -695,7 +695,7 @@ final class Populator
                     $callee_storage = $this->getDeclaringMethodStorage($callee_class_storage, $parts[1]);
 
                     if ($callee_storage !== null && $callee_storage !== $method_storage) {
-                        $calls[] = [$method_storage, $callee_storage, $callee_class_storage, $class_storage];
+                        $calls[] = [$method_storage, $callee_storage, $callee_class_storage, $class_storage, $parts[1]];
                     }
                 }
             }
@@ -704,7 +704,20 @@ final class Populator
         do {
             $changed = false;
 
-            foreach ($calls as [$method_storage, $callee_storage, $callee_class_storage, $caller_class_storage]) {
+            foreach ($calls as [
+                $method_storage,
+                $callee_storage,
+                $callee_class_storage,
+                $caller_class_storage,
+                $callee_method_name,
+            ]) {
+                // `self` and `parent` of the callee are those of the class its method appears in
+                $appearing_class_name = $callee_class_storage->appearing_method_ids[$callee_method_name]->fq_class_name
+                    ?? $callee_class_storage->name;
+                $appearing_class_storage = $this->classlike_storage_provider->has($appearing_class_name)
+                    ? $this->classlike_storage_provider->get($appearing_class_name)
+                    : $callee_class_storage;
+
                 foreach ($callee_storage->static_property_mutations ?? [] as $mutation => $writes_property) {
                     $separator = strpos($mutation, '::$');
 
@@ -722,9 +735,9 @@ final class Populator
                     }
 
                     $mutation_classes = match ($mutation_class) {
-                        'self' => [$callee_class],
-                        'parent' => $callee_class_storage->parent_class !== null
-                            ? [strtolower($callee_class_storage->parent_class)]
+                        'self' => [strtolower($appearing_class_storage->name)],
+                        'parent' => $appearing_class_storage->parent_class !== null
+                            ? [strtolower($appearing_class_storage->parent_class)]
                             : [],
                         // the class the method is called on: the callee's, or the caller's own when it forwards it
                         'static' => $callee_class === strtolower($caller_class_storage->name)

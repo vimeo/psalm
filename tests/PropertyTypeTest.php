@@ -3668,6 +3668,33 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'staticPropertyAssignedByAnInheritedMethodIsTheOneOfTheClassTheMethodAppearsIn' => [
+                'code' => '<?php
+                    class RBase {
+                        public static bool $p = false;
+
+                        public static function mark(): void {
+                            self::$p = true;
+                        }
+                    }
+
+                    final class RChild extends RBase {
+                        public static bool $p = false;
+
+                        public static function go(): void {
+                            self::mark();
+                        }
+                    }
+
+                    function a(): void {
+                        RBase::$p = false;
+                        RChild::go();
+
+                        if (RBase::$p) {
+                            echo "written";
+                        }
+                    }',
+            ],
             'staticPropertyAssignedByAnInstanceMethodIsForgottenInALoop' => [
                 'code' => '<?php
                     final class Widget {
@@ -10456,6 +10483,34 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - Operand of type false is always falsy',
+            ],
+            'staticPropertyRedeclaredByTheChildIsKeptAfterACallOfAnInheritedMethodThatAssignsTheParentsOne' => [
+                'code' => '<?php
+                    class RBase {
+                        public static bool $p = false;
+
+                        public static function mark(): void {
+                            self::$p = true;
+                        }
+                    }
+
+                    final class RChild extends RBase {
+                        public static bool $p = false;
+
+                        public static function go(): void {
+                            self::mark();
+                        }
+                    }
+
+                    function b(): void {
+                        RChild::$p = false;
+                        RChild::go();
+
+                        if (RChild::$p) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:29 - Operand of type false is always falsy',
             ],
             'staticPropertyIsKeptAfterACallThatDoesNotAssignIt' => [
                 'code' => '<?php
