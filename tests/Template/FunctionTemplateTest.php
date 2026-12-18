@@ -217,6 +217,68 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => ['PossiblyUnusedProperty'],
                 'php_version' => '8.1',
             ],
+            'closureGivenToAConstructorAfterAListBindingItsClassTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Coll {
+                        /**
+                         * @param list<T> $values
+                         * @param Closure(T): void $map
+                         */
+                        public function __construct(public array $values, Closure $map) {
+                            foreach ($values as $value) {
+                                $map($value);
+                            }
+                        }
+                    }
+
+                    new Coll([1, 2], function ($v): void {
+                        /** @psalm-check-type-exact $v = 1|2 */;
+                    });
+
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        new Coll($list, function ($v): void {
+                            /** @psalm-check-type-exact $v = int */;
+                        });
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUnusedProperty'],
+                'php_version' => '8.1',
+            ],
+            'closureGivenToAnInheritedConstructorAfterTheArgumentBindingItsClassTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Events {
+                        /**
+                         * @param T $value
+                         * @param Closure(T): void $listener
+                         */
+                        public function __construct(public mixed $value, Closure $listener) {
+                            $listener($value);
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Events<T>
+                     */
+                    final class SubEvents extends Events {}
+
+                    /** @extends Events<int> */
+                    final class IntEvents extends Events {}
+
+                    new SubEvents("a", function ($value): void {
+                        /** @psalm-check-type-exact $value = "a" */;
+                    });
+
+                    new IntEvents(1, function ($value): void {
+                        /** @psalm-check-type-exact $value = int */;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUnusedProperty'],
+                'php_version' => '8.1',
+            ],
             'closureGivenToAConstructorAfterTwoArgumentsBindingTheirClassTemplates' => [
                 'code' => '<?php
                     /**
