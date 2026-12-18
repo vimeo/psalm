@@ -5403,6 +5403,13 @@ final class BinaryOperationTest extends TestCase
                     }',
                 'error_message' => 'RedundantCast',
             ],
+            'shiftOfAnIntIsAnInt' => [
+                'code' => '<?php
+                    function f(int $x): int {
+                        return (int) ($x >> 63);
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
             'chainedOperationWithoutOverflowIsAnInt' => [
                 'code' => '<?php
                     /** @param int<1, 10> $p */
