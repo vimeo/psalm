@@ -2767,6 +2767,41 @@ final class TypeParseTest extends TestCase
         );
     }
 
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function templateBoundOutsideTheClassStringMapTemplateProvider(): iterable
+    {
+        yield 'list' => [
+            'list<T of A>',
+            'A template bound is only allowed in the first parameter of class-string-map, not in list: '
+                . 'declare the template with @template T of A',
+        ];
+        yield 'class' => [
+            'Foo<T of Bar>',
+            'A template bound is only allowed in the first parameter of class-string-map, not in Foo: '
+                . 'declare the template with @template T of Bar',
+        ];
+        yield 'as in the value of an array' => [
+            'array<string, T as int>',
+            'A template bound is only allowed in the first parameter of class-string-map, not in array: '
+                . 'declare the template with @template T as int',
+        ];
+        yield 'value of a class-string-map' => [
+            'class-string-map<string, T of Foo>',
+            'Only the first parameter of class-string-map can declare a template: class-string-map<T of Foo, ...>',
+        ];
+    }
+
+    #[DataProvider('templateBoundOutsideTheClassStringMapTemplateProvider')]
+    public function testTemplateBoundOutsideTheClassStringMapTemplateIsInvalid(string $type, string $message): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage($message);
+        Type::parseString($type);
+    }
+
     public function testVeryLargeType(): void
     {
         $very_large_type = 'array{a: Closure[impure]():(array<array-key, mixed>|null), b?: Closure[impure]():array<array-key, mixed>, c?: Closure[impure]():array<array-key, mixed>, d?: Closure[impure]():array<array-key, mixed>, e?: Closure[impure]():(array{f: null|string, g: null|string, h: null|string, i: string, j: mixed, k: mixed, l: mixed, m: mixed, n: bool, o?: array{0: string}}|null), p?: Closure[impure]():(array{f: null|string, g: null|string, h: null|string, i: string, j: mixed, k: mixed, l: mixed, m: mixed, n: bool, o?: array{0: string}}|null), q: string, r?: Closure[impure]():(array<array-key, mixed>|null), s: array<array-key, mixed>}|null';
