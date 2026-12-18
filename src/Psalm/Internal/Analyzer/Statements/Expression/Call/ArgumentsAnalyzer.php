@@ -1857,8 +1857,18 @@ final class ArgumentsAnalyzer
             $codebase,
             $statements_analyzer,
             $context,
+            $uninferred,
         ): Union {
-            $replace_template_result = new TemplateResult($bounds, []);
+            $replace_lower_bounds = [];
+            foreach ($bounds as $k => $template_map) {
+                foreach ($template_map as $kk => $bound_type) {
+                    if (!isset($uninferred[$k][$kk])) {
+                        $replace_lower_bounds[$k][$kk] = $bound_type;
+                    }
+                }
+            }
+
+            $replace_template_result = new TemplateResult($bounds, $replace_lower_bounds);
             // the bounds are in the caller's terms: a caller's `TKey` given to a call of its own class is not the
             // callee's `TKey`
             $replace_template_result->of_receiver = true;

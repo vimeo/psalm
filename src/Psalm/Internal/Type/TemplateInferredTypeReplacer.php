@@ -278,7 +278,7 @@ final class TemplateInferredTypeReplacer
 
             $atomic_type = self::replaceInAtomic($atomic_type, $template_result, $codebase);
 
-            if ($atomic_type instanceof TTemplateParam) {
+            if ($atomic_type instanceof TTemplateParam && !$template_result->of_receiver) {
                 $template_type = self::replaceTemplateParam(
                     $codebase,
                     $atomic_type,

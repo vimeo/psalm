@@ -4207,6 +4207,38 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'conditionalOnClassTemplateInCallableParam' => [
+                'code' => '<?php
+                    final class Model {}
+                    final class Pivot {}
+
+                    /** @template TAccessor of string */
+                    final class Relation
+                    {
+                        /** @param callable((TAccessor is \'pivot\' ? Pivot : Model)): void $callback */
+                        public function each(callable $callback): void {}
+                    }
+
+                    /**
+                     * @param Relation<\'pivot\'> $withPivot
+                     * @param Relation<\'other\'> $withoutPivot
+                     * @param Relation<string> $unknown
+                     */
+                    function f(Relation $withPivot, Relation $withoutPivot, Relation $unknown): void
+                    {
+                        $withPivot->each(function (object $m): void {
+                            /** @psalm-check-type-exact $m = Pivot */
+                        });
+
+                        $withoutPivot->each(function (object $m): void {
+                            /** @psalm-check-type-exact $m = Model */
+                        });
+
+                        $unknown->each(function (object $m): void {
+                            /** @psalm-check-type-exact $m = Pivot|Model */
+                        });
+                    }',
+            ],
         ];
     }
 

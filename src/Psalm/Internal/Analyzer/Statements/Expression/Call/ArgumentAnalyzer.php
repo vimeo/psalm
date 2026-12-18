@@ -4081,19 +4081,23 @@ final class ArgumentAnalyzer
         // don’t get overwritten
         $readonly_template_result->readonly = true;
 
-        $receiver_template_result = new TemplateResult($class_generic_params, []);
+        $receiver_template_result = new TemplateResult($class_generic_params, $class_generic_params);
         $receiver_template_result->readonly = true;
         $receiver_template_result->of_receiver = true;
 
-        $bound_param_type = TemplateStandinTypeReplacer::replace(
-            $param_type,
+        $bound_param_type = TemplateInferredTypeReplacer::replace(
+            TemplateStandinTypeReplacer::replace(
+                $param_type,
+                $receiver_template_result,
+                $codebase,
+                $statements_analyzer,
+                $arg_value_type,
+                $argument_offset,
+                $context->self,
+                $context->calling_function_id ?: $context->calling_method_id,
+            ),
             $receiver_template_result,
             $codebase,
-            $statements_analyzer,
-            $arg_value_type,
-            $argument_offset,
-            $context->self,
-            $context->calling_function_id ?: $context->calling_method_id,
         );
 
         $bound_arg_value_type = TemplateStandinTypeReplacer::replace(
