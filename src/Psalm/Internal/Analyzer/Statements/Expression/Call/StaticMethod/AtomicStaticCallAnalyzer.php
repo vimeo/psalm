@@ -493,6 +493,9 @@ final class AtomicStaticCallAnalyzer
 
                 $context->remove('$__tmp_mixin_var__');
 
+                // the call also runs __callStatic(), which the arguments reach
+                self::taintMagicCall($statements_analyzer, $stmt, $fq_class_name, $context);
+
                 return $forwarded;
             }
 
@@ -519,6 +522,9 @@ final class AtomicStaticCallAnalyzer
                 );
 
                 $context->remove('$__tmp_mixin_var__');
+
+                // the call also runs __callStatic(), which the arguments reach
+                self::taintMagicCall($statements_analyzer, $stmt, $fq_class_name, $context);
 
                 return $forwarded;
             }
