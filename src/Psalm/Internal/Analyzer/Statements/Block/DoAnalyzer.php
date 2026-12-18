@@ -119,11 +119,14 @@ final class DoAnalyzer
 
         $cond_clauses = $while_clauses;
 
+        $checked_set_items = FormulaGenerator::getItemsCheckedWhereSet($while_clauses);
+
         // a clause on an offset or property of a mixed variable says nothing, but its negation is not true either
         $while_clauses = array_map(
             static fn(Clause $c): Clause => $c->forgetItemsOfMixedVars(
                 array_diff_key($mixed_vars, $c->possibilities),
                 $cond_id,
+                $checked_set_items,
             ),
             $while_clauses,
         );

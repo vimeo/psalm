@@ -7,11 +7,16 @@ namespace Psalm\Tests;
 use Override;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Perf\Collector;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_column;
 use function array_map;
+use function implode;
+use function range;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -115,13 +120,80 @@ final class EnumTest extends TestCase
         self::assertSame([], IssueBuffer::getIssuesDataForFile($namespaced_file));
     }
 
+    public function testCasesPastMaxShapedArraySizeAreCounted(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $cases = static fn(int $count): string => implode(' ', array_map(
+            static fn(int $i): string => 'case C' . $i . ';',
+            range(1, $count),
+        ));
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                enum AtTheLimit { ' . $cases(100) . ' }
+                enum PastTheLimit { ' . $cases(101) . ' }
+
+                $at = AtTheLimit::cases();
+                $past = PastTheLimit::cases();',
+        );
+
+        $context = new Context();
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile('somefile.php', $context);
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertStringStartsWith('list{', $context->vars_in_scope['$at']->getId());
+        $this->assertSame('non-empty-list<PastTheLimit>', $context->vars_in_scope['$past']->getId());
+        $this->assertNotNull($result);
+        $this->assertSame(['shaped_array.size' => 1], array_column($result['caps'], 'count', 'name'));
+    }
+
     /**
      * @psalm-pure
      */
     #[Override]
     public static function providerValidCodeParse(): iterable
     {
+        $hundred_cases = range(0, 99);
+
         return [
+            'casesOfAnEnumWithAsManyCasesAsAShapeHoldsAreAShape' => [
+                'code' => '<?php
+                    enum Icon {
+                        ' . implode("\n", array_map(static fn(int $i): string => "case C$i;", $hundred_cases)) . '
+                    }
+
+                    $cases = Icon::cases();',
+                'assertions' => [
+                    '$cases===' => 'list{'
+                        . implode(', ', array_map(static fn(int $i): string => "enum(Icon::C$i)", $hundred_cases))
+                        . '}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'casesOfAnEnumWithMoreCasesThanAShapeHoldsAreAList' => [
+                'code' => '<?php
+                    enum Icon: string {
+                        ' . implode("\n", array_map(static fn(int $i): string => "case C$i = \"v$i\";", range(0, 100))) . '
+                    }
+
+                    $cases = Icon::cases();
+                    foreach (Icon::cases() as $case) {}',
+                'assertions' => [
+                    '$cases===' => 'non-empty-list<Icon>',
+                    '$case===' => 'Icon',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'classStringOfAnEnumCaseIsTheClassStringOfTheEnum' => [
                 'code' => '<?php
                     enum Suit {
@@ -603,6 +675,21 @@ final class EnumTest extends TestCase
                         };
                     }',
                 'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'reflectionEnumBackingTypeIsANamedType' => [
+                'code' => '<?php
+                    enum Suit: string {
+                        case Hearts = "H";
+                    }
+
+                    $type = (new ReflectionEnum(Suit::class))->getBackingType();
+                    $name = $type?->getName();',
+                'assertions' => [
+                    '$type===' => 'ReflectionNamedType|null',
+                    '$name===' => 'non-empty-string|null',
+                ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
@@ -1176,6 +1263,19 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'backedEnumCaseValueNestingTooDeep' => [
+                'code' => '<?php
+                    enum Flags: int {
+                        case All = B::N' . str_repeat(' | B::N', 300) . ';
+                    }
+                    final class B {
+                        const N = 1;
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'stringBackedEnumCaseValueFromStringGlobalConstant' => [
                 'code' => '<?php
                     enum Bar: string
@@ -1218,6 +1318,32 @@ final class EnumTest extends TestCase
                         }
                         if ($i instanceof BE) {
                             echo $i->name;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'allowPropertiesOnIntersectionsWithEnums' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface I {}
+
+                    enum Suit { case Hearts; }
+                    enum Num: int { case One = 1; }
+
+                    /** @param I&Suit $i */
+                    function docblock($i): void {
+                        $_name = $i->name;
+                    }
+
+                    function narrowed(I $i): void {
+                        if ($i instanceof Suit) {
+                            $_unit_name = $i->name;
+                        }
+                        if ($i instanceof Num) {
+                            $_value = $i->value;
                         }
                     }
                     PHP,
@@ -1619,6 +1745,20 @@ final class EnumTest extends TestCase
                     }
 
                     echo Suit::Hearts->value;',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'undefinedPropertyOnIntersectionWithEnum' => [
+                'code' => '<?php
+                    interface I {}
+                    enum Suit { case Hearts; }
+
+                    function f(I $i): void {
+                        if ($i instanceof Suit) {
+                            $_value = $i->value;
+                        }
+                    }',
                 'error_message' => 'UndefinedPropertyFetch',
                 'error_levels' => [],
                 'php_version' => '8.1',

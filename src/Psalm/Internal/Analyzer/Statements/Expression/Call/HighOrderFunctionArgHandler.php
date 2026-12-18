@@ -7,15 +7,20 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
@@ -23,11 +28,13 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function is_string;
+use function ltrim;
 use function str_contains;
 use function strtolower;
 
 /**
  * @internal
+ * @psalm-import-type CapabilitySet from Capabilities
  */
 final class HighOrderFunctionArgHandler
 {
@@ -100,7 +107,10 @@ final class HighOrderFunctionArgHandler
             }
 
             foreach ($container_type->getAtomicTypes() as $container_atomic) {
-                if (!$container_atomic instanceof TClosure && !$container_atomic instanceof TCallable) {
+                // a generic callable passes no type of its own: what it is called with is up to its caller
+                if ((!$container_atomic instanceof TClosure && !$container_atomic instanceof TCallable)
+                    || $container_atomic->templates !== null
+                ) {
                     continue;
                 }
 
@@ -134,6 +144,23 @@ final class HighOrderFunctionArgHandler
         // But can't infer first-class-callable or high-order function.
         if ($high_order_callable_info->getType() === HighOrderFunctionArgInfo::TYPE_CALLABLE) {
             return;
+        }
+
+        $callable_id = $high_order_callable_info->getCallableId();
+        if ($high_order_callable_info->getType() === HighOrderFunctionArgInfo::TYPE_STRING_CALLABLE
+            && $callable_id !== null
+            && str_contains($callable_id, '::')
+        ) {
+            // the method the string names is used, which its callable form no longer tells
+            $statements_analyzer->getCodebase()->methodExists(
+                $callable_id,
+                $context->calling_method_id,
+                new CodeLocation($statements_analyzer->getSource(), $arg_expr),
+                $statements_analyzer,
+                $statements_analyzer->getFilePath(),
+                true,
+                $context->insideUse(),
+            );
         }
 
         // the closure of a method has the class templates of its object bound and `static` expanded, unlike its storage
@@ -214,12 +241,17 @@ final class HighOrderFunctionArgHandler
                     )
                     : null;
 
+                $storage = $dynamic_storage ?? $codebase->functions->getStorage($statements_analyzer, $function_id);
+
                 return new HighOrderFunctionArgInfo(
                     $input_arg_expr->isFirstClassCallable()
                         ? HighOrderFunctionArgInfo::TYPE_FIRST_CLASS_CALLABLE
                         : HighOrderFunctionArgInfo::TYPE_CALLABLE,
-                    $dynamic_storage ?? $codebase->functions->getStorage($statements_analyzer, $function_id),
+                    $storage,
                     callable_id: $function_id,
+                    capabilities: $input_arg_expr->isFirstClassCallable()
+                        ? self::getNativeCapabilities($statements_analyzer, $context, $function_id, $storage)
+                        : null,
                 );
             }
 
@@ -244,28 +276,31 @@ final class HighOrderFunctionArgHandler
                     $input_arg_expr->isFirstClassCallable()
                         ? HighOrderFunctionArgInfo::TYPE_FIRST_CLASS_CALLABLE
                         : HighOrderFunctionArgInfo::TYPE_CALLABLE,
-                    $codebase->methods->getStorage($method_id),
+                    self::getMethodStorage($statements_analyzer, $method_id),
                 );
             }
 
             if ($input_arg_expr instanceof PhpParser\Node\Expr\StaticCall &&
                 $input_arg_expr->name instanceof PhpParser\Node\Identifier
             ) {
-                $method_id = new MethodIdentifier(
-                    (string)$input_arg_expr->class->getAttribute('resolvedName'),
-                    strtolower($input_arg_expr->name->toString()),
-                );
+                $class_name = self::getClassName($statements_analyzer, $context, $input_arg_expr->class);
+
+                if ($class_name === null) {
+                    return null;
+                }
+
+                $method_id = new MethodIdentifier($class_name, strtolower($input_arg_expr->name->toString()));
 
                 return new HighOrderFunctionArgInfo(
                     $input_arg_expr->isFirstClassCallable()
                         ? HighOrderFunctionArgInfo::TYPE_FIRST_CLASS_CALLABLE
                         : HighOrderFunctionArgInfo::TYPE_CALLABLE,
-                    $codebase->methods->getStorage($method_id),
+                    self::getMethodStorage($statements_analyzer, $method_id),
                 );
             }
 
             if ($input_arg_expr instanceof PhpParser\Node\Scalar\String_) {
-                return self::fromLiteralString(Type::getString($input_arg_expr->value), $statements_analyzer);
+                return self::fromLiteralString(Type::getString($input_arg_expr->value), $statements_analyzer, $context);
             }
 
             if ($input_arg_expr instanceof PhpParser\Node\Expr\ConstFetch) {
@@ -281,44 +316,48 @@ final class HighOrderFunctionArgHandler
                 );
 
                 return null !== $constant
-                    ? self::fromLiteralString($constant, $statements_analyzer)
+                    ? self::fromLiteralString($constant, $statements_analyzer, $context)
                     : null;
             }
 
             if ($input_arg_expr instanceof PhpParser\Node\Expr\ClassConstFetch &&
                 $input_arg_expr->name instanceof PhpParser\Node\Identifier
             ) {
-                $storage = $codebase->classlikes
-                    ->getStorageFor((string)$input_arg_expr->class->getAttribute('resolvedName'));
+                $class_name = self::getClassName($statements_analyzer, $context, $input_arg_expr->class);
+                $storage = $class_name !== null ? $codebase->classlikes->getStorageFor($class_name) : null;
 
                 $constant = null !== $storage
                     ? $storage->constants[$input_arg_expr->name->toString()] ?? null
                     : null;
 
                 return null !== $constant && null !== $constant->type
-                    ? self::fromLiteralString($constant->type, $statements_analyzer)
+                    ? self::fromLiteralString($constant->type, $statements_analyzer, $context)
                     : null;
             }
 
             if ($input_arg_expr instanceof PhpParser\Node\Expr\New_ &&
                 $input_arg_expr->class instanceof PhpParser\Node\Name
             ) {
-                $class_storage = $codebase->classlikes
-                    ->getStorageFor((string) $input_arg_expr->class->getAttribute('resolvedName'));
+                $class_name = self::getClassName($statements_analyzer, $context, $input_arg_expr->class);
+                $class_storage = $class_name !== null ? $codebase->classlikes->getStorageFor($class_name) : null;
 
-                $invoke_storage = $class_storage && isset($class_storage->methods['__invoke'])
-                    ? $class_storage->methods['__invoke']
-                    : null;
+                if (!$class_storage) {
+                    return null;
+                }
 
-                if (!$class_storage || !$invoke_storage) {
+                $invoke_id = $codebase->methods->getDeclaringMethodId(
+                    new MethodIdentifier($class_storage->name, '__invoke'),
+                );
+
+                if ($invoke_id === null) {
                     return null;
                 }
 
                 return new HighOrderFunctionArgInfo(
                     HighOrderFunctionArgInfo::TYPE_CLASS_CALLABLE,
-                    $invoke_storage,
+                    $codebase->methods->getStorage($invoke_id),
                     $class_storage,
-                    strtolower($class_storage->name . '::__invoke'),
+                    strtolower((string) $invoke_id),
                 );
             }
         } catch (UnexpectedValueException) {
@@ -343,6 +382,11 @@ final class HighOrderFunctionArgHandler
                 return false;
             }
 
+            // a generic callable takes a generic argument as it is: no call infers the argument's templates
+            if (($a instanceof TClosure || $a instanceof TCallable) && $a->templates !== null) {
+                return false;
+            }
+
             if ($a instanceof Type\Atomic\TCallableString ||
                 ($a instanceof Type\Atomic\TKeyedArray && $a->is_callable)
             ) {
@@ -354,11 +398,35 @@ final class HighOrderFunctionArgHandler
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * What a native function may do, which its storage doesn't tell: the same rule direct calls follow
+     *
+     * @return CapabilitySet|null null for another function, or one whose purity comes from its templates
      */
+    private static function getNativeCapabilities(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $function_id,
+        FunctionLikeStorage $storage,
+    ): ?int {
+        if ($storage->purity_from_templates !== [] || !InternalCallMapHandler::inCallMap($function_id)) {
+            return null;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        return $codebase->functions->getCallMapFunctionCapabilities(
+            $statements_analyzer,
+            $context,
+            $codebase,
+            $function_id,
+            null,
+        );
+    }
+
     private static function fromLiteralString(
         Union $constant,
         StatementsAnalyzer $statements_analyzer,
+        Context $context,
     ): ?HighOrderFunctionArgInfo {
         $literal = $constant->isSingleAtomic() ? $constant->getSingleAtomic() : null;
 
@@ -369,12 +437,25 @@ final class HighOrderFunctionArgHandler
         $codebase = $statements_analyzer->getCodebase();
 
         if (!str_contains($literal->value, '::')) {
-            $function_id = strtolower($literal->value);
+            $function_id = strtolower(ltrim($literal->value, '\\'));
+
+            // a native function has no storage before its first use
+            if ($function_id === '' || !$codebase->functions->functionExists($statements_analyzer, $function_id)) {
+                return null;
+            }
+
+            $storage = $codebase->functions->getStorage($statements_analyzer, $function_id);
+
+            // which of its signatures is used depends on the callable expected
+            if ($codebase->functions->hasSeveralSignatures($function_id, $storage)) {
+                return null;
+            }
 
             return new HighOrderFunctionArgInfo(
                 HighOrderFunctionArgInfo::TYPE_STRING_CALLABLE,
-                $codebase->functions->getStorage($statements_analyzer, $function_id),
+                $storage,
                 callable_id: $function_id,
+                capabilities: self::getNativeCapabilities($statements_analyzer, $context, $function_id, $storage),
             );
         }
 
@@ -382,8 +463,50 @@ final class HighOrderFunctionArgHandler
 
         return new HighOrderFunctionArgInfo(
             HighOrderFunctionArgInfo::TYPE_STRING_CALLABLE,
-            $codebase->methods->getStorage($method_id),
+            self::getMethodStorage($statements_analyzer, $method_id),
             callable_id: strtolower((string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id)),
         );
+    }
+
+    /**
+     * The storage of the method, declared in the class or one it inherits it from; for a class that doesn't exist
+     * (`'self::m'` too), getStorage() throws the UnexpectedValueException the caller catches
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getMethodStorage(
+        StatementsAnalyzer $statements_analyzer,
+        MethodIdentifier $method_id,
+    ): MethodStorage {
+        $codebase = $statements_analyzer->getCodebase();
+        $fq_class_name = $codebase->classlikes->getUnAliasedName($method_id->fq_class_name);
+        $declaring_method_id = $codebase->classlike_storage_provider->has($fq_class_name)
+            ? $codebase->methods->getDeclaringMethodId($method_id)
+            : null;
+
+        return $codebase->methods->getStorage($declaring_method_id ?? $method_id);
+    }
+
+    /**
+     * The class a class name in the code stands for: `self` and `static` the class the code is in, `parent` its parent
+     */
+    private static function getClassName(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr|PhpParser\Node\Name $class,
+    ): ?string {
+        if (!$class instanceof PhpParser\Node\Name) {
+            return null;
+        }
+
+        $class_name = ClassLikeAnalyzer::getFQCLNFromNameObject($class, $statements_analyzer->getAliases());
+
+        return match (strtolower($class_name)) {
+            'self', 'static' => $context->self,
+            'parent' => $context->self !== null
+                ? $statements_analyzer->getCodebase()->classlikes->getStorageFor($context->self)?->parent_class
+                : null,
+            default => $class_name,
+        };
     }
 }

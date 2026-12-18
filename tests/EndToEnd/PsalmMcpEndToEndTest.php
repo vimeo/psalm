@@ -26,6 +26,7 @@ use function count;
 use function define;
 use function defined;
 use function dirname;
+use function end;
 use function exec;
 use function extension_loaded;
 use function fclose;
@@ -306,6 +307,90 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             @rmdir(dirname($thing));
             file_put_contents(self::$tmpDir . '/composer.json', $composer_json);
             $this->dumpAutoload();
+        }
+    }
+
+    public function testAMissingClassCreatedOutsideProjectFilesIsLoaded(): void
+    {
+        $this->initPsalm();
+        file_put_contents(self::$tmpDir . '/src/UsesThing.php', <<<'PHP'
+        <?php
+        namespace Acme\SampleProject;
+
+        final class UsesThing
+        {
+            public function go(): int
+            {
+                return (new \Acme\Lib\Thing())->go();
+            }
+        }
+
+        PHP);
+
+        $composer_json = (string) file_get_contents(self::$tmpDir . '/composer.json');
+        $thing = self::$tmpDir . '/lib/Thing.php';
+        $contents = "<?php\nnamespace Acme\\Lib;\nfinal class Thing { public function go(): int { return 1; } }\n";
+
+        try {
+            mkdir(dirname($thing));
+            file_put_contents(self::$tmpDir . '/composer.json', str_replace(
+                '"psr-4": {',
+                '"psr-4": {"Acme\\\\Lib\\\\": "lib/",',
+                $composer_json,
+            ));
+            $this->dumpAutoload();
+
+            $this->startServer();
+
+            $output = $this->callTool('psalm_check', ['paths' => ['src/UsesThing.php']]);
+            $this->assertStringContainsString('UndefinedClass - src/UsesThing.php:8:', $output);
+
+            // created outside <projectFiles>, without regenerating the Composer autoloader
+            file_put_contents($thing, $contents);
+
+            $output = $this->callTool('psalm_check', ['paths' => ['src/UsesThing.php']]);
+            $this->assertStringContainsString('No issues found in 1 file.', $output);
+        } finally {
+            @unlink($thing);
+            @rmdir(dirname($thing));
+            file_put_contents(self::$tmpDir . '/composer.json', $composer_json);
+            $this->dumpAutoload();
+        }
+    }
+
+    public function testAMissingClassCreatedInsideProjectFilesDoesNotRestartWorker(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Needs pgrep');
+        }
+
+        $this->initPsalm();
+        file_put_contents(
+            self::$tmpDir . '/src/UsesThing.php',
+            "<?php\nnamespace Acme\\SampleProject;\nfunction useThing(): int { return (new Thing())->go(); }\n",
+        );
+
+        $thing = self::$tmpDir . '/src/Thing.php';
+
+        try {
+            $this->startServer();
+
+            $output = $this->callTool('psalm_check', ['paths' => ['src/UsesThing.php']]);
+            $this->assertStringContainsString('UndefinedClass - src/UsesThing.php:3:', $output);
+
+            $pids_before = $this->workerPids();
+            $this->assertCount(1, $pids_before);
+
+            file_put_contents(
+                $thing,
+                "<?php\nnamespace Acme\\SampleProject;\nfinal class Thing { public function go(): int { return 1; } }\n",
+            );
+
+            $output = $this->callTool('psalm_check', ['paths' => ['src/UsesThing.php']]);
+            $this->assertStringContainsString('No issues found in 1 file.', $output);
+            $this->assertSame($pids_before, $this->workerPids());
+        } finally {
+            @unlink($thing);
         }
     }
 
@@ -1366,13 +1451,23 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
     /**
      * The processes that the server runs
+     *
+     * @return list<string>
      */
-    private function countWorkers(): int
+    private function workerPids(): array
     {
         $status = is_resource($this->process) ? proc_get_status($this->process) : ['pid' => 0];
         exec('pgrep -P ' . $status['pid'], $pids);
 
-        return count($pids);
+        return $pids;
+    }
+
+    /**
+     * The number of processes that the server runs
+     */
+    private function countWorkers(): int
+    {
+        return count($this->workerPids());
     }
 
     /**
@@ -1777,6 +1872,58 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertNull($this->readLine(), 'the check was answered');
     }
 
+    public function testACrashedAnalysisLeavesNoIssuesBehind(): void
+    {
+        $this->initPsalm();
+        $dir = self::$tmpDir;
+        file_put_contents($dir . '/CrashPlugin.php', <<<'PHP'
+            <?php
+            use Psalm\Plugin\EventHandler\AfterFileAnalysisInterface;
+            use Psalm\Plugin\EventHandler\Event\AfterFileAnalysisEvent;
+
+            final class CrashPlugin implements AfterFileAnalysisInterface
+            {
+                public static function afterAnalyzeFile(AfterFileAnalysisEvent $event): void
+                {
+                    if (basename($event->getStatementsSource()->getFilePath()) !== 'FileWithErrors.php') {
+                        return;
+                    }
+
+                    file_put_contents(__DIR__ . '/pids.txt', getmypid() . "\n", FILE_APPEND);
+                    if (is_file(__DIR__ . '/crash.txt')) {
+                        throw new RuntimeException('test analysis crash');
+                    }
+                }
+            }
+            PHP);
+        // a server loads the project again if one of these was written in the second it started
+        touch($dir . '/CrashPlugin.php', time() - 60);
+        $config = (string) file_get_contents($dir . '/psalm.xml');
+        file_put_contents($dir . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><plugin filename="CrashPlugin.php" /></plugins></psalm>',
+            $config,
+        ));
+        $this->startServer([__DIR__ . '/../../psalm-mcp', '--threads=1']);
+
+        $check = ['paths' => ['src/FileWithErrors.php']];
+        $this->assertStringContainsString('InvalidReturnType', $this->callTool('psalm_check', $check));
+        $this->callFailingTool('psalm_check', ['paths' => ['no-such-file.php']]);
+        $this->assertStringContainsString('InvalidReturnType', $this->callTool('psalm_check', $check));
+        $this->assertCount(1, array_unique(self::readLines($dir . '/pids.txt')), 'an error kept the worker');
+
+        touch($dir . '/crash.txt');
+        $this->assertStringContainsString('test analysis crash', $this->callFailingTool('psalm_check', $check));
+        $pids = self::readLines($dir . '/pids.txt');
+        $crashed = end($pids);
+
+        unlink($dir . '/crash.txt');
+        file_put_contents($dir . '/src/FileWithErrors.php', '<?php function nowFixed(): int { return 1; }');
+        $this->assertStringContainsString('No issues found in 1 file.', $this->callTool('psalm_check', $check));
+        $pids = self::readLines($dir . '/pids.txt');
+        $this->assertNotSame($crashed, end($pids), 'a crash stopped the worker');
+    }
+
     public function testWithoutAConfigTheToolsSayHowToCreateOne(): void
     {
         $this->startServer();
@@ -1857,6 +2004,17 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
         // the separator in paths depends on how Psalm found the file, not only on the system
         return str_replace(['src\\', 'vendor\\'], ['src/', 'vendor/'], $text);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function readLines(string $path): array
+    {
+        $lines = file($path, FILE_IGNORE_NEW_LINES);
+        self::assertIsArray($lines);
+
+        return $lines;
     }
 
     /**
