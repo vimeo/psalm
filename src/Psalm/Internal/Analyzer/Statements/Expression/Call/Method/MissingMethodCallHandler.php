@@ -478,11 +478,11 @@ final class MissingMethodCallHandler
                     $lhs_type_part,
                 );
             } else {
-                $result->return_type = Type::getClosure();
+                $result->return_type = Type::combineUnionTypes(Type::getClosure(), $result->return_type, $codebase);
             }
         } else {
             $result->non_existent_magic_method_ids[] = $method_id->__toString();
-            $result->return_type = Type::getClosure();
+            $result->return_type = Type::combineUnionTypes(Type::getClosure(), $result->return_type, $codebase);
         }
     }
 
