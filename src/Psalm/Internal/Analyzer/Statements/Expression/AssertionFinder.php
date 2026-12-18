@@ -119,6 +119,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
@@ -3850,6 +3851,49 @@ final class AssertionFinder
     }
 
     /**
+     * The atoms of a type, with a template replaced by the atoms of its bound, at any depth
+     *
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function getAtomicsOfTemplateBounds(?Union $type, int $depth = 0): array
+    {
+        $atomics = [];
+
+        foreach ($type?->getAtomicTypes() ?? [] as $atomic) {
+            if ($atomic instanceof TTemplateParam && $depth < 10) {
+                $atomics = [...$atomics, ...self::getAtomicsOfTemplateBounds($atomic->as, $depth + 1)];
+            } else {
+                $atomics[] = $atomic;
+            }
+        }
+
+        return $atomics;
+    }
+
+    /**
+     * Whether nothing tells if the atom can be null, false or an array: `value-of<T>`, `T[K]`, a conditional type
+     *
+     * @psalm-pure
+     */
+    private static function isOfAnUnknownKind(Atomic $atomic): bool
+    {
+        return !($atomic instanceof Scalar
+            || $atomic instanceof TNull
+            || $atomic instanceof TMixed
+            || $atomic instanceof TArray
+            || $atomic instanceof TKeyedArray
+            || $atomic instanceof TClassStringMap
+            || $atomic instanceof TIterable
+            || $atomic instanceof TObject
+            || $atomic instanceof TNamedObject
+            || $atomic instanceof TCallable
+            || $atomic instanceof TResource
+            || $atomic instanceof TClosedResource
+            || $atomic instanceof TNever);
+    }
+
+    /**
      * Only null, false and `[]` are loosely equal to `[]` (not '', '0', 0 or 0.0). The alternatives the type cannot
      * hold are left out, as they would make the condition look redundant.
      *
@@ -3861,24 +3905,14 @@ final class AssertionFinder
         ?Union $var_type,
         bool $negated,
     ): array {
-        // a template holds what its bound does
-        $atomics = [];
-
-        foreach ($var_type?->getAtomicTypes() ?? [] as $atomic) {
-            if ($atomic instanceof TTemplateParam) {
-                foreach ($atomic->as->getAtomicTypes() as $bound_atomic) {
-                    $atomics[] = $bound_atomic;
-                }
-            } else {
-                $atomics[] = $atomic;
-            }
-        }
+        $atomics = self::getAtomicsOfTemplateBounds($var_type);
 
         // non-empty-mixed can't be null, false or an empty array
         $may_be_any = !$var_type
             || array_any(
                 $atomics,
-                static fn(Atomic $atomic): bool => $atomic instanceof TMixed && !$atomic instanceof TNonEmptyMixed,
+                static fn(Atomic $atomic): bool => $atomic instanceof TMixed && !$atomic instanceof TNonEmptyMixed
+                    || self::isOfAnUnknownKind($atomic),
             );
         $alternatives = [];
 
@@ -3950,8 +3984,9 @@ final class AssertionFinder
             $clauses[] = array_map(static fn(Atomic $alternative): IsType => new IsType($alternative), $alternatives);
         }
 
-        // the type clause applies first, so this is checked on an array, which is empty when it can't be non-empty
-        if ($may_be_any
+        // the type clause applies first, so this is checked on an array, which is empty when it can't be non-empty.
+        // A type of an unknown kind may be left with null or false only, which are falsy already.
+        if (($may_be_any && !array_any($atomics, self::isOfAnUnknownKind(...)))
             || array_any(
                 $atomics,
                 static fn(Atomic $atomic): bool => $atomic instanceof TIterable
