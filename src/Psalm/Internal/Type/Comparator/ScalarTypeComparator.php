@@ -407,6 +407,15 @@ final class ScalarTypeComparator
             return true;
         }
 
+        // the name of a function is never numeric
+        if ($container_type_part instanceof TCallableString
+            && $input_type_part instanceof TString
+            && !$input_type_part instanceof TCallableString
+            && (StringRefinement::getImplied($input_type_part) & StringRefinement::NUMERIC) !== 0
+        ) {
+            return false;
+        }
+
         if ($container_type_part instanceof TNonFalsyString
             && $input_type_part instanceof TNonFalsyString
             && (!$container_type_part instanceof TCallableString || $input_type_part instanceof TCallableString)

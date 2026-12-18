@@ -466,10 +466,11 @@ final class AtomicTypeComparator
             return true;
         }
 
-        // a string may name a function
+        // a string may name a function, which is never numeric
         if ($container_type_part instanceof TCallable
             && $input_type_part instanceof TString
             && !$input_type_part instanceof TLiteralString
+            && (StringRefinement::getImplied($input_type_part) & StringRefinement::NUMERIC) === 0
         ) {
             if ($atomic_comparison_result) {
                 $atomic_comparison_result->type_coerced = true;
