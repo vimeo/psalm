@@ -475,7 +475,11 @@ final class Algebra
                             [],
                         ));
 
-                        unset($simplified_clauses[$conflict_clause->hash]);
+                        // a resolvent on one variable (`$c is A || $c is B`) says more than its parents, which each
+                        // name another variable: only the reconciler can use it
+                        if (count($new_possibilities) > 1) {
+                            unset($simplified_clauses[$conflict_clause->hash]);
+                        }
                     }
                 }
             }

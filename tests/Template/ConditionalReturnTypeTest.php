@@ -2502,6 +2502,58 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'conditionalOnAClassNamedLikeAKeyword' => [
+                'code' => '<?php
+                    namespace NS;
+
+                    final class super {}
+                    final class of {}
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return (T is super ? "super" : (T is not of ? "other" : "of"))
+                     */
+                    function check(mixed $value): string {
+                        return $value instanceof super ? "super" : ($value instanceof of ? "of" : "other");
+                    }
+
+                    $super = check(new super());
+                    $of = check(new of());
+                    $zero = check(0);',
+                'assertions' => [
+                    '$super===' => "'super'",
+                    '$of===' => "'of'",
+                    '$zero===' => "'other'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'conditionalOnAClassNamedLikeAKeywordInTheGlobalNamespace' => [
+                'code' => '<?php
+                    final class super {}
+                    final class of {}
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return (T is super ? "super" : (T is of ? "of" : "other"))
+                     */
+                    function check(mixed $value): string {
+                        return $value instanceof super ? "super" : ($value instanceof of ? "of" : "other");
+                    }
+
+                    $super = check(new super());
+                    $of = check(new of());
+                    $zero = check(0);',
+                'assertions' => [
+                    '$super===' => "'super'",
+                    '$of===' => "'of'",
+                    '$zero===' => "'other'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'conditionalOnAConstantOfAClassNamedFalsy' => [
                 'code' => '<?php
                     final class falsy {
