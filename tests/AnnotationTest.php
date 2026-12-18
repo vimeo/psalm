@@ -5022,7 +5022,7 @@ final class AnnotationTest extends TestCase
                      * @param    *   $reference
                      */
                     function f($reference) {}',
-                'error_message' => 'MissingDocblockType',
+                'error_message' => 'Invalid type \'*\' in docblock for f',
             ],
             'canNeverReturnDeclaredType' => [
                 'code' => '<?php
@@ -5217,7 +5217,7 @@ final class AnnotationTest extends TestCase
                     function f(int $x): void {
                         echo $x;
                     }',
-                'error_message' => 'Invalid @psalm-assert union type: Type is empty',
+                'error_message' => 'Invalid @psalm-assert union type: Invalid type',
             ],
             'assertionWithOnlyANegationInPlaceOfTheType' => [
                 'code' => '<?php

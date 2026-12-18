@@ -107,6 +107,7 @@ use function ltrim;
 use function pathinfo;
 use function preg_match;
 use function preg_quote;
+use function preg_replace;
 use function preg_split;
 use function sprintf;
 use function str_contains;
