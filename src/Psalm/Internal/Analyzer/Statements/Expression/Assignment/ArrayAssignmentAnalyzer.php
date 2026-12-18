@@ -3403,6 +3403,8 @@ final class ArrayAssignmentAnalyzer
     /**
      * The keys an offset of this type writes to, an int for a string that may be a decimal integer, any key for an
      * offset that isn't a scalar
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getArrayKeysOfOffsetType(Union $offset_type): Union
     {
