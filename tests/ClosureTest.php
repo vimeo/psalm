@@ -1503,6 +1503,72 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'closureGivenToAStaticMethodOfATemplateBoundedByAUnionIsRedundantOnlyIfItIsForEachOfTheBounds' => [
+                'code' => '<?php
+                    final class Ints {
+                        /** @param callable(int): int $cb */
+                        public static function map(callable $cb): int { return $cb(1); }
+                        public static function onlyHere(): int { return 1; }
+                    }
+                    final class NullableInts {
+                        /** @param callable(?int): int $cb */
+                        public static function map(callable $cb): int { return $cb(null); }
+                    }
+
+                    /**
+                     * @template T of Ints|NullableInts
+                     * @param T $object
+                     */
+                    function f(object $object): int {
+                        return $object::map(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticFactoryOfAClassStringOfATemplateBoundedByAUnionReturnsTheTemplate' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    abstract class Base {
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+                    final class A extends Base {}
+                    final class B extends Base {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $class
+                     * @return T
+                     */
+                    function make(string $class): Base {
+                        return $class::create();
+                    }',
+            ],
+            'closureGivenToAStaticMethodOfAClassStringOfATemplateBoundedByAUnionIsRedundantOnlyIfItIsForEachOfTheBounds' => [
+                'code' => '<?php
+                    final class Ints {
+                        /** @param callable(int): int $cb */
+                        public static function map(callable $cb): int { return $cb(1); }
+                        public static function onlyHere(): int { return 1; }
+                    }
+                    final class NullableInts {
+                        /** @param callable(?int): int $cb */
+                        public static function map(callable $cb): int { return $cb(null); }
+                    }
+
+                    /**
+                     * @template T of Ints|NullableInts
+                     * @param class-string<T> $class
+                     */
+                    function f(string $class): int {
+                        return $class::map(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureGivenToOneOfSeveralMethodsIsRedundantOnlyIfItIsForEachOfThem' => [
                 'code' => '<?php
                     final class Ints {
@@ -5806,6 +5872,52 @@ final class ClosureTest extends TestCase
                         return $q->map(fn(?int $i): int => abs($i));
                     }',
                 'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:64',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfOneBoundOfATemplateBoundedByAUnionIsMissingOnTheOther' => [
+                'code' => '<?php
+                    final class Ints {
+                        /** @param callable(int): int $cb */
+                        public static function map(callable $cb): int { return $cb(1); }
+                        public static function onlyHere(): int { return 1; }
+                    }
+                    final class NullableInts {
+                        /** @param callable(?int): int $cb */
+                        public static function map(callable $cb): int { return $cb(null); }
+                    }
+
+                    /**
+                     * @template T of Ints|NullableInts
+                     * @param T $object
+                     */
+                    function f(object $object): int {
+                        return $object::onlyHere();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:32 - Method NullableInts::onlyhere does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfOneBoundOfAClassStringOfATemplateBoundedByAUnionIsMissingOnTheOther' => [
+                'code' => '<?php
+                    final class Ints {
+                        /** @param callable(int): int $cb */
+                        public static function map(callable $cb): int { return $cb(1); }
+                        public static function onlyHere(): int { return 1; }
+                    }
+                    final class NullableInts {
+                        /** @param callable(?int): int $cb */
+                        public static function map(callable $cb): int { return $cb(null); }
+                    }
+
+                    /**
+                     * @template T of Ints|NullableInts
+                     * @param class-string<T> $class
+                     */
+                    function f(string $class): int {
+                        return $class::onlyHere();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:32 - Method NullableInts::onlyhere does not exist',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
