@@ -862,8 +862,6 @@ final class AssertionFinder
             || !($value_type = $source->node_data->getType($value_expr))
             || !self::isSingleScalarLiteral($default_type)
             || !self::isSingleScalarLiteral($value_type)
-            // the default may assign `$a`
-            || FormulaGenerator::getAssignedVarIds($coalesce->right, $this_class_name, $source->node_data) !== []
         ) {
             return [];
         }
@@ -875,6 +873,17 @@ final class AssertionFinder
         $not_value = $value->getNegation();
 
         if ($default_type->getId() === $value_type->getId()) {
+            // after `$a ?? ($a = D)`, `$a` is set on both branches, and may be `D` whatever its type was
+            if (FormulaGenerator::isChangedByAnyAssigned(
+                $var_id,
+                FormulaGenerator::getAssignedVarIds($coalesce->right, $this_class_name, $source->node_data),
+            )) {
+                return [[$var_id => $negated
+                    ? [[new IsEqualIsset()], [$not_value]]
+                    : [[new IsNotIsset(), $value]],
+                ]];
+            }
+
             $set_type = $source->node_data->getType($coalesce->left);
 
             // where no value of `$a` is `D`, the comparison only checks that `$a` is set

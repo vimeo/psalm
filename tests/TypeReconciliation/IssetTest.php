@@ -3915,19 +3915,48 @@ final class IssetTest extends TestCase
                         }
                     }',
             ],
-            'comparisonOfACoalesceWhoseDefaultAssignsTheLeftOperandDoesNotNarrowIt' => [
+            'comparisonOfACoalesceWhoseDefaultAssignsTheLeftOperandNarrowsTheAssignedValue' => [
                 'code' => '<?php
-                    function ofFalse(?string $s): void
+                    function isDefault(?string $s): int
                     {
                         if (($s ?? ($s = false)) === false) {
-                            echo $s === false ? "a" : "b";
+                            /** @psalm-check-type-exact $s = false */
+                            return 0;
                         }
+
+                        /** @psalm-check-type-exact $s = string */
+                        return strlen($s);
                     }
 
-                    function ofAString(?string $s): void
+                    function isNotDefault(?string $s): int
                     {
                         if (($s ?? ($s = "")) !== "") {
+                            /** @psalm-check-type-exact $s = non-empty-string */
+                            return strlen($s);
                         }
+
+                        return 0;
+                    }',
+            ],
+            'comparisonOfACoalesceWhoseDefaultAssignsAnotherVariableNarrowsTheLeftOperand' => [
+                'code' => '<?php
+                    function f(?string $s): string
+                    {
+                        if (($s ?? ($missing = "")) === "") {
+                            return "";
+                        }
+
+                        return $s;
+                    }
+
+                    /** @param array{k?: string} $a */
+                    function ofAnOffset(array $a): string
+                    {
+                        if (($a["k"] ?? ($missing = false)) === false) {
+                            return "";
+                        }
+
+                        return $a["k"];
                     }',
             ],
             'comparisonOfACoalesceWithAClassConstantDefaultSetsTheOffset' => [
