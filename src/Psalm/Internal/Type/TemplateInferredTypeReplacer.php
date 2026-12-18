@@ -1116,7 +1116,7 @@ final class TemplateInferredTypeReplacer
             // the condition is on what the result of a call holds
             $template_type = TypeVariableResolver::resolveTopLevel($template_type, $codebase, from_call: true);
 
-            // an array is a copy: the values it holds are what the condition is decided on, not a variable that
+            // the condition is decided on the values the variables of an array hold so far, not on a variable that
             // accepts any type
             $template_type = TypeVariableResolver::resolveInArrays($template_type, $codebase);
         }

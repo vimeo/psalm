@@ -107,7 +107,8 @@ final class TypeVariableResolver extends MutableTypeVisitor
 
     /**
      * Replaces the variables the arrays of a type hold with the values they stand for so far, leaving those of
-     * objects live. An array is a copy: what is added to the collection it was read from later is not in it.
+     * objects live. The variables are resolved where this is called, not where the array was read: what is added to
+     * the collection it was read from before then counts too.
      */
     public static function resolveInArrays(Union $type, ?Codebase $codebase): Union
     {
