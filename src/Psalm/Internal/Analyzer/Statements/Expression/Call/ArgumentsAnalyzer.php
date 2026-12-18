@@ -1485,8 +1485,18 @@ final class ArgumentsAnalyzer
             $extended_params = $constructed_storage->template_extended_params[$declaring_class] ?? [];
 
             foreach ($extended_params as $template_name => $extended_type) {
-                if (!$extended_type->hasTemplate()) {
+                if ($extended_type->hasTemplate()) {
+                    continue;
+                }
+
+                $collector = new TemplateTypeCollector(true);
+                $collector->traverseArray($extended_type->getAtomicTypes());
+
+                if ($collector->getTemplateTypes() === []) {
                     $result->lower_bounds[$template_name][$declaring_class] = [new TemplateBound($extended_type)];
+                } else {
+                    // it holds templates of the constructed class, which only the whole call binds
+                    unset($result->lower_bounds[$template_name][$declaring_class]);
                 }
             }
         }
