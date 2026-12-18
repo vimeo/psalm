@@ -9,6 +9,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Provider\ReturnTypeProvider\ArrayChangeKeyCaseReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayChunkReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayColumnReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayCombineReturnTypeProvider;
@@ -72,6 +73,7 @@ use Psalm\Internal\Provider\ReturnTypeProvider\ScalarCastFunctionReturnTypeProvi
 use Psalm\Internal\Provider\ReturnTypeProvider\SprintfReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\StrReplaceReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\StrTrReturnTypeProvider;
+use Psalm\Internal\Provider\ReturnTypeProvider\StrlenReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\StrtolowerReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\StrtotimeReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\StrvalReturnTypeProvider;
@@ -103,6 +105,7 @@ final class FunctionReturnTypeProvider
     {
         self::$handlers = [];
 
+        $this->registerClass(ArrayChangeKeyCaseReturnTypeProvider::class);
         $this->registerClass(ArrayChunkReturnTypeProvider::class);
         $this->registerClass(ArrayColumnReturnTypeProvider::class);
         $this->registerClass(ArrayCombineReturnTypeProvider::class);
@@ -138,6 +141,7 @@ final class FunctionReturnTypeProvider
         $this->registerClass(ParseUrlReturnTypeProvider::class);
         $this->registerClass(PropertyExistsReturnTypeProvider::class);
         $this->registerClass(StrReplaceReturnTypeProvider::class);
+        $this->registerClass(StrlenReturnTypeProvider::class);
         $this->registerClass(StrtolowerReturnTypeProvider::class);
         $this->registerClass(StrTrReturnTypeProvider::class);
         $this->registerClass(StrvalReturnTypeProvider::class);

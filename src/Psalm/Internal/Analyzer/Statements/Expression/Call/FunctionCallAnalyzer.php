@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
@@ -57,6 +58,7 @@ use Psalm\Issue\InternalClass;
 use Psalm\Issue\InternalFunction;
 use Psalm\Issue\InvalidArrayOffset;
 use Psalm\Issue\InvalidFunctionCall;
+use Psalm\Issue\MissingStrictParameter;
 use Psalm\Issue\MixedFunctionCall;
 use Psalm\Issue\NullFunctionCall;
 use Psalm\Issue\PossiblyInvalidFunctionCall;
@@ -68,6 +70,7 @@ use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\Expr\VirtualStaticCall;
 use Psalm\Node\Name\VirtualFullyQualified;
+use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
@@ -203,14 +206,32 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         'preg_match' => true,
     ];
 
-    /**
-     * @psalm-suppress ComplexMethod
-     */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
         Context $context,
         ?TemplateResult $template_result = null,
+    ): bool {
+        $union_receiver_assertions = $context->union_receiver_assertions;
+
+        try {
+            return self::analyzeCall($statements_analyzer, $stmt, $context, $template_result);
+        } finally {
+            // of the call of one of several callables
+            if ($context->union_receiver_assertions !== $union_receiver_assertions) {
+                $context->union_receiver_assertions?->endCall($context, $statements_analyzer->getCodebase());
+            }
+        }
+    }
+
+    /**
+     * @psalm-suppress ComplexMethod
+     */
+    private static function analyzeCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        Context $context,
+        ?TemplateResult $template_result,
     ): bool {
         $function_name = $stmt->name;
 
@@ -229,6 +250,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $args = $is_first_class_callable ? [] : $stmt->getArgs();
 
+        $passes_list_references = false;
+        // what the callees of a union other than the named function return, null when it is the only one
+        $other_callees_type = null;
+        // the params of the callees of a union whose params aren't those of the call, and whether one has none known
+        $other_callees_params = [];
+        $has_unknown_callee = false;
+
         if ($function_name instanceof PhpParser\Node\Name
             && !$is_first_class_callable
             && isset($args[0])
@@ -241,7 +269,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 return CloneAnalyzer::analyzeFuncCall($statements_analyzer, $stmt, $context);
             }
 
-            if ($original_function_id === 'call_user_func') {
+            $calls_builtin_caller = ($original_function_id === 'call_user_func'
+                    || $original_function_id === 'call_user_func_array')
+                && self::callsGlobalFunction($statements_analyzer, $function_name, $original_function_id);
+
+            if ($calls_builtin_caller && $original_function_id === 'call_user_func') {
                 $other_args = array_slice($args, 1);
 
                 $function_name = $args[0]->value;
@@ -253,29 +285,30 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            if ($original_function_id === 'call_user_func_array' && isset($args[1])) {
+            if ($calls_builtin_caller && $original_function_id === 'call_user_func_array' && isset($args[1])) {
                 $function_name = $args[0]->value;
 
                 $list = $args[1]->value;
 
                 // a literal list with a reference (`[&$a, $b]`) is the call `f($a, $b)`: as an unpacked array the
                 // variable would be turned into mixed and its by-reference parameter would get no variable
+                $passes_list_references = $list instanceof PhpParser\Node\Expr\Array_
+                    && array_all(
+                        $list->items,
+                        static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack && $item->key === null,
+                    )
+                    && array_any(
+                        $list->items,
+                        static fn(PhpParser\Node\ArrayItem $item): bool => $item->byRef,
+                    );
+
                 $stmt = new VirtualFuncCall(
                     $function_name,
-                    $list instanceof PhpParser\Node\Expr\Array_
-                        && array_all(
-                            $list->items,
-                            static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack
-                                && $item->key === null,
-                        )
-                        && array_any(
-                            $list->items,
-                            static fn(PhpParser\Node\ArrayItem $item): bool => $item->byRef,
-                        )
+                    $passes_list_references
                         ? array_map(
                             static fn(PhpParser\Node\ArrayItem $item): VirtualArg => new VirtualArg(
                                 $item->value,
-                                false,
+                                $item->byRef,
                                 false,
                                 $item->getAttributes(),
                             ),
@@ -288,6 +321,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         if ($function_name instanceof PhpParser\Node\Expr) {
+            // of an earlier analysis of the call, as of the condition of a `do`
+            $previous_type = $statements_analyzer->node_data->getType($real_stmt);
+
             $function_call_info = self::getAnalyzeNamedExpression(
                 $statements_analyzer,
                 $stmt,
@@ -296,6 +332,26 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context,
             );
 
+            $other_callees_params = $function_call_info->other_callees_params;
+            $has_unknown_callee = $function_call_info->has_unknown_callee;
+
+            if ($function_call_info->has_callable) {
+                if ($function_call_info->new_function_name) {
+                    // the arguments are analysed with the params of the function the callee names
+                    $other_callees_params[] = $function_call_info->function_params;
+                } elseif ($function_call_info->function_params === null) {
+                    $has_unknown_callee = true;
+                }
+            }
+
+            $unnamed_callees_type = $statements_analyzer->node_data->getType($real_stmt);
+
+            if ($unnamed_callees_type === null) {
+                $statements_analyzer->node_data->setType($real_stmt, Type::getMixed());
+            } elseif ($unnamed_callees_type === $previous_type) {
+                $unnamed_callees_type = null;
+            }
+
             if ($function_call_info->function_exists === false) {
                 return true;
             }
@@ -303,6 +359,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             if ($function_call_info->new_function_name) {
                 // a literal callable string: from here on it is a call of the named function
                 $function_name = $function_call_info->new_function_name;
+
+                if (!$is_first_class_callable) {
+                    $other_callees_type = self::addTypeOfOtherFunctions(
+                        $statements_analyzer,
+                        $context,
+                        $stmt,
+                        $function_call_info,
+                        $unnamed_callees_type,
+                    );
+                }
 
                 $named_function_id = strtolower(implode('\\', $function_name->getParts()));
 
@@ -325,6 +391,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 } else {
                     // an unknown function may do anything
                     $function_call_info->addCallable(Capabilities::ALL);
+                    self::addToTypeOfCall($statements_analyzer, $real_stmt, null);
 
                     $statements_analyzer->signalMutation(
                         Capabilities::ALL,
@@ -427,11 +494,46 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             }
 
             // the `__invoke()` call of an invoked object analysed the arguments, and no other callee needs them
-            if (!$function_call_info->arguments_counted || $function_call_info->function_params !== null) {
-                // one of several callees: the arguments are analysed again, but counted once
-                $analyzer = $codebase->analyzer;
-                $file_path = $statements_analyzer->getFilePath();
-                $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+            $analyzes_arguments = !$function_call_info->arguments_counted
+                || $function_call_info->function_params !== null;
+
+            $union_receiver_assertions = UnionReceiverAssertions::forArguments($stmt->getArgs(), $context);
+
+            // one of several callees: the arguments are analysed again, but counted once
+            $analyzer = $codebase->analyzer;
+            $file_path = $statements_analyzer->getFilePath();
+            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
+            if ($union_receiver_assertions !== null) {
+                // a callee of unknown params gives the closures no type, as the call does when it has no params
+                if ($has_unknown_callee && (!$analyzes_arguments || $function_call_info->function_params !== null)) {
+                    $other_callees_params[] = null;
+                }
+
+                // the closures given to the call take the parameters each of the other callees gives them too: the
+                // arguments are evaluated once, with those of the last callee
+                foreach ($other_callees_params as $callee_params) {
+                    $callee_context = clone $context;
+                    $union_receiver_assertions->startCallee($callee_context, $callee_params === null);
+
+                    ArgumentsAnalyzer::analyze(
+                        $statements_analyzer,
+                        $stmt->getArgs(),
+                        $callee_params,
+                        null,
+                        $callee_context,
+                        clone $template_result,
+                    );
+
+                    $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+                }
+            }
+
+            if ($analyzes_arguments) {
+                UnionReceiverAssertions::forCall($stmt, $context)?->startLastCallee(
+                    $context,
+                    $function_call_info->function_params === null,
+                );
 
                 ArgumentsAnalyzer::analyze(
                     $statements_analyzer,
@@ -499,6 +601,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 null,
                 $template_result,
                 $code_location,
+                $context,
+            );
+        }
+
+        if ($passes_list_references) {
+            self::forgetVarsPassedByReferenceToUnknownParams(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                $function_call_info,
                 $context,
             );
         }
@@ -576,6 +687,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 // a generator function always returns a new generator, and `@psalm-return-fresh` a new object:
                 // nothing else holds it
                 $stmt_type = $stmt_type->setProperties(['reference_free' => true]);
+            }
+
+            if ($other_callees_type !== null) {
+                $stmt_type = Type::combineUnionTypes($stmt_type, $other_callees_type, $codebase);
             }
 
             // the result of a pure function called with the same arguments is the same every time: what is known
@@ -701,6 +816,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         if ($function_call_info->callable_ids === []) {
             FunctionCallReturnTypeFetcher::taintCallableParamCall($statements_analyzer, $stmt, $real_stmt, $context);
+            self::taintCallOfUnknownCallable($statements_analyzer, $stmt, $real_stmt);
         }
 
         if ($function_name instanceof PhpParser\Node\Expr) {
@@ -759,6 +875,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         if ($function_name instanceof PhpParser\Node\Name
             && $function_name->getParts() === ['assert']
+            && $other_callees_type === null
             && isset($stmt->getArgs()[0])
         ) {
             self::processAssertFunctionEffects(
@@ -826,6 +943,26 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context,
         );
 
+        if (!$stmt->isFirstClassCallable()) {
+            // the builtin called by name, and those a called closure was made from (`$f = in_array(...)`)
+            $callee_ids = $function_call_info->callable_ids;
+
+            if ($function_call_info->in_call_map && $function_call_info->function_id !== null) {
+                $callee_ids[strtolower($function_call_info->function_id)] = true;
+            }
+
+            foreach ($callee_ids as $callee_id => $_) {
+                if (isset(self::LOOSE_SEARCH_ARGS[$callee_id])) {
+                    self::checkStrictParameter(
+                        $statements_analyzer,
+                        $stmt,
+                        $callee_id,
+                        self::LOOSE_SEARCH_ARGS[$callee_id][1],
+                    );
+                }
+            }
+        }
+
         if ($function_call_info->in_call_map
             && $function_call_info->function_id !== null
             && !$stmt->isFirstClassCallable()
@@ -844,7 +981,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             self::chargeStringConversions($statements_analyzer, $stmt, $context, $builtin_id);
         }
 
-        if ($function_call_info->function_storage) {
+        // another callee of the union may not assert anything
+        if ($function_call_info->function_storage && $other_callees_type === null) {
             $function_storage = $function_call_info->function_storage;
             // the conditions holding the call look these assertions up by the call written in them
             $written_stmt = $stmt->name === $real_stmt->name ? $real_stmt : $stmt;
@@ -855,7 +993,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     null,
                     self::resolveStaticPropertyAssertionClasses(
                         self::getAssertionsOnArgs(
-                            $function_storage->assertions,
+                            self::markUnknownClasses($function_storage->assertions, $template_result, $written_stmt),
                             $function_storage,
                             $stmt->getArgs(),
                             $statements_analyzer->node_data,
@@ -880,7 +1018,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         static fn(Possibilities $assertion): Possibilities =>
                             $assertion->getUntemplatedCopy($template_result, null, $codebase),
                         self::getAssertionsOnArgs(
-                            $function_storage->if_true_assertions,
+                            self::markUnknownClasses(
+                                $function_storage->if_true_assertions,
+                                $template_result,
+                                $written_stmt,
+                            ),
                             $function_storage,
                             $written_stmt->getArgs(),
                             $statements_analyzer->node_data,
@@ -897,7 +1039,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         static fn(Possibilities $assertion): Possibilities =>
                             $assertion->getUntemplatedCopy($template_result, null, $codebase),
                         self::getAssertionsOnArgs(
-                            $function_storage->if_false_assertions,
+                            self::markUnknownClasses(
+                                $function_storage->if_false_assertions,
+                                $template_result,
+                                $written_stmt,
+                            ),
                             $function_storage,
                             $written_stmt->getArgs(),
                             $statements_analyzer->node_data,
@@ -920,6 +1066,18 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 strtolower($function_call_info->function_id),
                 $context,
             );
+
+            // the handler gives the calls of some functions their type
+            if ($other_callees_type !== null) {
+                $statements_analyzer->node_data->setType(
+                    $real_stmt,
+                    Type::combineUnionTypes(
+                        $statements_analyzer->node_data->getType($real_stmt),
+                        $other_callees_type,
+                        $codebase,
+                    ),
+                );
+            }
         }
 
         if (!$statements_analyzer->node_data->getType($real_stmt)) {
@@ -927,6 +1085,51 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * A call of a closure the analysis doesn't know the target of, e.g. of one a function-like returned, gives what
+     * the closure holds: what the closures it may be return (see ClosureAnalyzer::analyzeExpression()). Other callable
+     * values hold more than what calling them gives, as the object of a callable array.
+     */
+    private static function taintCallOfUnknownCallable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Expr $real_stmt,
+    ): void {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph === null || $stmt->isFirstClassCallable() || !$stmt->name instanceof PhpParser\Node\Expr) {
+            return;
+        }
+
+        $callable_type = $statements_analyzer->node_data->getType($stmt->name);
+        $stmt_type = $statements_analyzer->node_data->getType($real_stmt);
+
+        if ($callable_type === null
+            || $stmt_type === null
+            || $callable_type->parent_nodes === []
+            || !array_all(
+                $callable_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TClosure,
+            )
+        ) {
+            return;
+        }
+
+        $result_node = DataFlowNode::getForAssignment('closure result', new CodeLocation($statements_analyzer, $stmt));
+        $graph->addNode($result_node);
+        // the call already uses the variable the closure is in
+        $statements_analyzer->variable_use_graph?->addTaintOnlySource($result_node);
+
+        foreach ($callable_type->parent_nodes as $parent_node) {
+            $graph->addPath($parent_node, $result_node, '=');
+        }
+
+        $statements_analyzer->node_data->setType(
+            $real_stmt,
+            $stmt_type->addParentNodes([$result_node->id => $result_node]),
+        );
     }
 
     /**
@@ -1063,7 +1266,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         foreach ($function_call_info->callable_methods as [$method_id, $object_type]) {
-            $name = new VirtualIdentifier($method_id->method_name, $function_name->getAttributes());
+            // `\::method` names no class
+            if ($method_id->fq_class_name === '') {
+                continue;
+            }
+
+            // no identifier holds the empty name __call() may be given
+            $name = $method_id->method_name === ''
+                ? new VirtualString('', $function_name->getAttributes())
+                : new VirtualIdentifier($method_id->method_name, $function_name->getAttributes());
 
             if ($object_type?->hasObjectType() === true) {
                 $object = $function_name instanceof PhpParser\Node\Expr\Array_
@@ -1082,23 +1293,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            $statements_analyzer->node_data->startTrial();
-            IssueBuffer::startRecording();
-
-            // the call's arguments were counted already
-            $analyzer = $statements_analyzer->getCodebase()->analyzer;
-            $file_path = $statements_analyzer->getFilePath();
-            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
-
-            try {
-                ExpressionAnalyzer::analyze($statements_analyzer, $call, clone $context);
-                $parent_nodes = $statements_analyzer->node_data->getType($call)->parent_nodes ?? [];
-            } finally {
-                $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
-                IssueBuffer::clearRecordingLevel();
-                IssueBuffer::stopRecording();
-                $statements_analyzer->node_data->rollbackTrial();
-            }
+            $parent_nodes = self::getTypeOfTrialCall($statements_analyzer, $context, $call)->parent_nodes ?? [];
 
             if ($parent_nodes !== []) {
                 $statements_analyzer->node_data->setType(
@@ -1108,6 +1303,77 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * The type of a call one of the callables of a call gives, from a trial analysis that leaves the context, the node
+     * types and the issues alone
+     */
+    private static function getTypeOfTrialCall(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $call,
+    ): ?Union {
+        $statements_analyzer->node_data->startTrial();
+        IssueBuffer::startRecording();
+
+        // the arguments are counted by the analysis of the real call
+        $analyzer = $statements_analyzer->getCodebase()->analyzer;
+        $file_path = $statements_analyzer->getFilePath();
+        $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
+        try {
+            ExpressionAnalyzer::analyze($statements_analyzer, $call, clone $context);
+
+            return $statements_analyzer->node_data->getType($call);
+        } finally {
+            $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+            $statements_analyzer->node_data->rollbackTrial();
+        }
+    }
+
+    /**
+     * Adds what the functions named by a union return for the arguments of the call to $type, what its other callables
+     * return, except the last function: the call is analysed as a call of it
+     */
+    private static function addTypeOfOtherFunctions(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        FunctionCallInfo $function_call_info,
+        ?Union $type,
+    ): ?Union {
+        $union_receiver_assertions = UnionReceiverAssertions::forArguments($stmt->getArgs(), $context);
+
+        foreach (array_slice($function_call_info->function_names, 0, -1) as $function_name) {
+            // their taints are still followed, and each types the closures it is given
+            if ($type?->isMixed()
+                && $statements_analyzer->getTaintFlowGraphWithSuppressed() === null
+                && $union_receiver_assertions === null
+            ) {
+                break;
+            }
+
+            $union_receiver_assertions?->startTrialCallee();
+
+            try {
+                $type = Type::combineUnionTypes(
+                    self::getTypeOfTrialCall(
+                        $statements_analyzer,
+                        $context,
+                        new VirtualFuncCall($function_name, $stmt->getArgs(), $stmt->getAttributes()),
+                    ) ?? Type::getMixed(),
+                    $type,
+                    $statements_analyzer->getCodebase(),
+                );
+            } finally {
+                $union_receiver_assertions?->endTrialCallee();
+            }
+        }
+
+        return $type;
     }
 
     /**
@@ -1207,6 +1473,25 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         } elseif (!$var_type_part instanceof TLiteralString) {
             // a literal string names a function, whose call gives the type
             self::addToTypeOfCall($statements_analyzer, $real_stmt, null);
+        }
+
+        // a literal string names a function, whose params are those of the call
+        if ($potential_method_id) {
+            $callable = CallableTypeComparator::getCallableFromAtomic(
+                $codebase,
+                $var_type_part,
+                null,
+                $statements_analyzer,
+                $context,
+            );
+
+            if ($callable instanceof TCallable || $callable instanceof TClosure) {
+                $function_call_info->other_callees_params[] = $callable->params;
+            } else {
+                $function_call_info->has_unknown_callee = true;
+            }
+        } elseif (!$var_type_part instanceof TLiteralString) {
+            $function_call_info->has_unknown_callee = true;
         }
 
         if ($potential_method_id && $codebase->methods->hasStorage($potential_method_id)) {
@@ -2235,6 +2520,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         TMixed $var_type_part,
         FunctionCallInfo $function_call_info,
     ): void {
+        $function_call_info->has_unknown_callee = true;
+
         IssueBuffer::maybeAdd(
             new MixedFunctionCall(
                 'Cannot call function on ' . $var_type_part->getId(),
@@ -2307,7 +2594,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         // of several takes and returns what the bounds of its templates allow
         $var_type_part = CallableTemplates::atBounds($codebase, $var_type_part);
 
+        if ($function_call_info->has_callable) {
+            $function_call_info->other_callees_params[] = $function_call_info->function_params;
+        }
+
         $function_call_info->function_params = $var_type_part->params;
+        $function_call_info->has_callable = true;
 
         // the type variables the closure returns resolve as those a method call returns
         $closure_return_type = $var_type_part->return_type
@@ -2625,6 +2917,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             $var_atomic_types = $stmt_name_type->getAtomicTypes();
 
+            UnionReceiverAssertions::startCall(
+                $stmt,
+                $context,
+                count($var_atomic_types),
+                array_any($var_atomic_types, UnionReceiverAssertions::hasSeveralBounds(...)),
+            );
+
             while ($var_atomic_types) {
                 $var_type_part = array_shift($var_atomic_types);
 
@@ -2674,6 +2973,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 ) {
                     // this is fine, but the callee is unknown, so it may do anything
                     $has_valid_function_call_type = true;
+                    $function_call_info->has_unknown_callee = true;
                     $function_call_info->addCallable(Capabilities::ALL);
 
                     $statements_analyzer->signalMutation(
@@ -2725,6 +3025,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                                 $var_type_part->value,
                                 $function_name->getAttributes(),
                             );
+                            $function_call_info->function_names[] = $function_call_info->new_function_name;
                         }
                     }
 
@@ -2850,10 +3151,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             }
         }
 
-        if (!$statements_analyzer->node_data->getType($real_stmt)) {
-            $statements_analyzer->node_data->setType($real_stmt, Type::getMixed());
-        }
-
         return $function_call_info;
     }
 
@@ -2870,6 +3167,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $atomic_type = CallableTypeComparator::getInvokeMember($statements_analyzer->getCodebase(), $atomic_type)
                 ?? $atomic_type;
         }
+
+        $union_receiver_assertions = UnionReceiverAssertions::forCall($stmt, $context);
+        $union_receiver_assertions?->startCallee(
+            $context,
+            $atomic_type instanceof TCallableObject && $atomic_type->callable === null,
+        );
 
         $fake_method_call = new VirtualMethodCall(
             $function_name,
@@ -2893,6 +3196,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context,
             false,
         );
+
+        $union_receiver_assertions?->endCallee($context);
 
         if ($function_name_type !== null) {
             $statements_analyzer->node_data->setType($function_name, $function_name_type);
@@ -3005,6 +3310,71 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         $context->clauses = $simplified_clauses;
+    }
+
+    /**
+     * @param array{int, string} $needle_param
+     */
+    private static function checkStrictParameter(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $function_id,
+        array $needle_param,
+    ): void {
+        $positional_count = 0;
+        $names = [];
+
+        foreach ($stmt->getArgs() as $arg) {
+            if (!$arg->unpack) {
+                if ($arg->name === null) {
+                    ++$positional_count;
+                } else {
+                    $names[$arg->name->name] = true;
+                }
+
+                continue;
+            }
+
+            // a sealed shape unpacks one argument per key (`call_user_func_array('in_array', [$n, $h])`)
+            $unpacked_type = $statements_analyzer->node_data->getType($arg->value);
+            $shape = $unpacked_type !== null && $unpacked_type->isSingleAtomic()
+                ? $unpacked_type->getSingleAtomic()
+                : null;
+
+            if (!$shape instanceof TKeyedArray || $shape->fallback_params !== null) {
+                return;
+            }
+
+            foreach ($shape->properties as $key => $property) {
+                if ($property->possibly_undefined) {
+                    return;
+                }
+
+                if (is_int($key)) {
+                    ++$positional_count;
+                } else {
+                    $names[$key] = true;
+                }
+            }
+        }
+
+        [$needle_position, $needle_name] = $needle_param;
+
+        // array_keys() without a search value doesn't compare
+        if (($positional_count <= $needle_position && !isset($names[$needle_name]))
+            || $positional_count > 2
+            || isset($names['strict'])
+        ) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new MissingStrictParameter(
+                $function_id . '() is called without $strict, so it compares with ==',
+                new CodeLocation($statements_analyzer, $stmt),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
     }
 
     /**
@@ -3503,6 +3873,46 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * A reference in the list given to call_user_func_array() (`[&$a]`) changes the variable when the callee takes
+     * it by reference. A callable type or an unknown callee may do that. A known function that takes it by value
+     * leaves it unchanged, and one that takes it by reference assigned it already, as did `__invoke()` of an
+     * invoked object.
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     */
+    private static function forgetVarsPassedByReferenceToUnknownParams(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        FunctionCallInfo $function_call_info,
+        Context $context,
+    ): void {
+        $params = $function_call_info->function_params;
+
+        if ($function_call_info->function_id !== null
+            || ($function_call_info->arguments_counted && $params === null)
+        ) {
+            return;
+        }
+
+        $last_param = $params !== null && $params !== [] ? $params[count($params) - 1] : null;
+
+        foreach ($args as $offset => $arg) {
+            if (!$arg->byRef || ($params[$offset] ?? ($last_param?->is_variadic ? $last_param : null))?->by_ref) {
+                continue;
+            }
+
+            AssignmentAnalyzer::assignByRefParam(
+                $statements_analyzer,
+                $arg->value,
+                Type::getMixed(),
+                Type::getMixed(),
+                $context,
+                false,
+            );
+        }
+    }
+
+    /**
      * @psalm-mutation-free
      */
     private static function callUsesByReferenceArguments(
@@ -3629,6 +4039,27 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Whether the name calls the global function, resolved as handleNamedFunction() resolves it: not a function of
+     * the namespace or one `use function` imports under that name
+     */
+    private static function callsGlobalFunction(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Name $function_name,
+        string $global_function_id,
+    ): bool {
+        $functions = $statements_analyzer->getCodebase()->functions;
+        $function_id = strtolower(
+            $function_name->isFullyQualified()
+                ? $function_name->toString()
+                : $functions->getFullyQualifiedFunctionNameFromString($function_name->toString(), $statements_analyzer),
+        );
+
+        return $function_id === $global_function_id
+            || (self::canBeGlobalFunction($statements_analyzer, $function_name)
+                && !$functions->functionExists($statements_analyzer, $function_id));
     }
 
     /**

@@ -9,6 +9,8 @@ use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class ClassStringMapTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
@@ -371,6 +373,66 @@ final class ClassStringMapTest extends TestCase
                         return $i;
                     }',
             ],
+            'foreachOverClassStringMapWithItsTemplateLastInAnIntersection' => [
+                'code' => '<?php
+                    interface Mock {}
+
+                    function takesMock(Mock $_mock): void {}
+
+                    /** @param class-string-map<T, Mock&T> $mocks */
+                    function f(array $mocks): void {
+                        foreach ($mocks as $mock) {
+                            takesMock($mock);
+                        }
+                    }',
+            ],
+            'foreachOverClassStringMapWithItsTemplateIntersectedWithTypesThatMayBeNoObjects' => [
+                'code' => '<?php
+                    function takesObject(object $_o): void {}
+
+                    /**
+                     * @template U
+                     * @param class-string-map<T, iterable<int, string>&T> $iterableFirst
+                     * @param class-string-map<T, T&iterable<int, string>> $iterableLast
+                     * @param class-string-map<T, U&T> $templateFirst
+                     * @param class-string-map<T, T&U> $templateLast
+                     */
+                    function f(
+                        array $iterableFirst,
+                        array $iterableLast,
+                        array $templateFirst,
+                        array $templateLast
+                    ): void {
+                        foreach ($iterableFirst as $v) {
+                            takesObject($v);
+                        }
+                        foreach ($iterableLast as $v) {
+                            takesObject($v);
+                        }
+                        foreach ($templateFirst as $v) {
+                            takesObject($v);
+                        }
+                        foreach ($templateLast as $v) {
+                            takesObject($v);
+                        }
+                    }',
+            ],
+            'classStringMapWithItsTemplateLastInAnIntersectionCombinedWithAnotherArray' => [
+                'code' => '<?php
+                    interface Mock {}
+                    class Foo {}
+
+                    /** @param array<class-string, Mock> $_mocks */
+                    function takesMocks(array $_mocks): void {}
+
+                    /**
+                     * @param class-string-map<T, Mock&T> $mocks
+                     * @param array<class-string<Foo>, Mock&Foo> $fooMocks
+                     */
+                    function f(array $mocks, array $fooMocks): void {
+                        takesMocks(rand(0, 1) ? $mocks : $fooMocks);
+                    }',
+            ],
             'classStringMapBoundWithOfInANamespace' => [
                 'code' => '<?php
                     namespace NS;
@@ -613,6 +675,29 @@ final class ClassStringMapTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'templateBoundOutsideAClassStringMap' => [
+                'code' => '<?php
+                    namespace NS;
+
+                    final class A {}
+
+                    /** @return list<T of A> */
+                    function f(): array {
+                        return [new A()];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:21 - A template bound '
+                    . 'is only allowed in the first parameter of class-string-map, not in list: declare the template '
+                    . 'with @template T of A',
+            ],
+            'templateBoundInTheValueOfAClassStringMap' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param class-string-map<string, T of Foo> $map */
+                    function f(array $map): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Only the first '
+                    . 'parameter of class-string-map can declare a template: class-string-map<T of Foo',
             ],
             'assignInvalidClass' => [
                 'code' => '<?php

@@ -201,7 +201,7 @@ final class OrAnalyzer
             $negated_left_clauses = array_values(
                 array_filter(
                     $negated_left_clauses,
-                    static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses),
+                    static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
                 ),
             );
 
@@ -315,7 +315,7 @@ final class OrAnalyzer
             return false;
         }
 
-        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right);
+        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right, $right_context);
 
         $context->phantom_classes = array_merge($context->phantom_classes, $right_context->phantom_classes);
 
@@ -811,6 +811,7 @@ final class OrAnalyzer
      */
     private static function isSameType(Union $a, Union $b): bool
     {
+        /** @psalm-suppress LooseEqualityComparison compares the types of two objects */
         return $a === $b
             || ($a->getId() === $b->getId()
                 && array_keys($a->getAtomicTypes()) === array_keys($b->getAtomicTypes())

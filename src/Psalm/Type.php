@@ -710,7 +710,7 @@ abstract class Type
     public static function combineArrayWithWrite(
         Union $array_type,
         Union $written_array_type,
-        Codebase $codebase,
+        ?Codebase $codebase,
         bool $overwrite_array_values,
     ): Union {
         return self::combineUnions(
@@ -823,6 +823,10 @@ abstract class Type
                 $combined_type->from_calculation = true;
             }
 
+            if ($type_1->from_array_key || $type_2->from_array_key) {
+                $combined_type->from_array_key = true;
+            }
+
             if ($type_1->ignore_nullable_issues || $type_2->ignore_nullable_issues) {
                 $combined_type->ignore_nullable_issues = true;
             }
@@ -861,6 +865,11 @@ abstract class Type
 
             if ($type_1->closure_state && $type_2->closure_state) {
                 $combined_type->closure_state = true;
+            }
+
+            // `$this` of a mutation-free method stays immutable in every branch
+            if (!$type_1->allow_mutations || !$type_2->allow_mutations) {
+                $combined_type->allow_mutations = false;
             }
 
             $combined_type->int_mask_bits = IntMask::combineBits($type_1, $type_2);
@@ -1120,6 +1129,10 @@ abstract class Type
 
                 if ($type_1->from_calculation && $type_2->from_calculation) {
                     $combined_type->from_calculation = true;
+                }
+
+                if ($type_1->from_array_key && $type_2->from_array_key) {
+                    $combined_type->from_array_key = true;
                 }
 
                 if ($type_1->ignore_nullable_issues && $type_2->ignore_nullable_issues) {
