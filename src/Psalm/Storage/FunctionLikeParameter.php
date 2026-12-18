@@ -46,6 +46,13 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
      */
     public bool $declares_sinks = false;
 
+    /**
+     * The taints the value the body of the function-like gets in the parameter is a source of (`@psalm-taint-source`)
+     *
+     * @internal
+     */
+    public int $taint_source_types = 0;
+
     public bool $assert_untainted = false;
 
     public bool $type_inferred = false;
@@ -53,6 +60,12 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public bool $expect_variable = false;
 
     public bool $promoted_property = false;
+
+    /**
+     * Whether the function-like may still hold the reference of a by-reference parameter once it has returned
+     * (`$this->foo = &$foo`): what the caller then assigns to its variable is written there too
+     */
+    public bool $may_keep_reference = false;
 
     /**
      * @var list<AttributeStorage>

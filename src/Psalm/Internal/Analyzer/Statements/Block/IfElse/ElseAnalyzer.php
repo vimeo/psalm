@@ -168,13 +168,15 @@ final class ElseAnalyzer
             );
         }
 
-        $final_actions = $else
-            ? ScopeAnalyzer::getControlActions(
+        $final_actions = match (true) {
+            $else === null => [ScopeAnalyzer::ACTION_NONE],
+            $else_context->isUnreachableForThis() => [ScopeAnalyzer::ACTION_END],
+            default => ScopeAnalyzer::getControlActions(
                 $else->stmts,
                 $statements_analyzer->node_data,
                 [],
-            )
-            : [ScopeAnalyzer::ACTION_NONE];
+            ),
+        };
         // has a return/throw at end
         $has_ending_statements = $final_actions === [ScopeAnalyzer::ACTION_END];
         $has_leaving_statements = $has_ending_statements
@@ -239,6 +241,7 @@ final class ElseAnalyzer
                 $has_leaving_statements,
                 array_keys($if_scope->negatable_if_types),
                 $if_scope->updated_vars,
+                $statements_analyzer->getCodebase(),
             );
         }
 
@@ -285,6 +288,7 @@ final class ElseAnalyzer
             $old_else_context,
             $else_context,
             $has_ending_statements,
+            $else ? $if_scope : null,
         );
 
         return null;

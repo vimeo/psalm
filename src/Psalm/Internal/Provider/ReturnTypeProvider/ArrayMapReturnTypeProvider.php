@@ -28,6 +28,7 @@ use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
+use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualFuncCall;
@@ -72,6 +73,7 @@ use function ltrim;
 use function max;
 use function reset;
 use function str_contains;
+use function str_starts_with;
 use function strtolower;
 use function substr;
 
@@ -233,11 +235,43 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $closure_atomic_type = reset($closure_types);
                 assert($closure_atomic_type !== false);
 
+                $template_expression_visitor = new ContainsTemplateExpressionVisitor();
+
+                if ($closure_atomic_type->return_type) {
+                    $template_expression_visitor->traverse($closure_atomic_type->return_type);
+                }
+
+                // a type computed from the templates of a function (`list<key-of<T>>`) is not known without the
+                // elements, so its closure `f(...)` maps like its name `'f'`: by a call with them
+                $computed_from_templates_id = null;
+
+                if ($closure_atomic_type instanceof TClosure
+                    && $template_expression_visitor->matches()
+                    && $closure_atomic_type->callable_id !== null
+                    && !str_contains($closure_atomic_type->callable_id, '::')
+                    && $statements_source->getCodebase()->functions->functionExists(
+                        $statements_source,
+                        $closure_atomic_type->callable_id,
+                    )
+                ) {
+                    $computed_from_templates_id = $statements_source->getCodebase()->functions
+                        ->getStorage($statements_source, $closure_atomic_type->callable_id)
+                        ->cased_name ?? $closure_atomic_type->callable_id;
+                }
+
                 $closure_atomic_type = CallableTemplates::atBounds(
                     $statements_source->getCodebase(),
                     $closure_atomic_type,
                 );
-                $closure_return_type = $closure_atomic_type->return_type ?: Type::getMixed();
+                $closure_return_type = $computed_from_templates_id !== null
+                    ? self::getReturnTypeFromMappingIds(
+                        $statements_source,
+                        [$computed_from_templates_id],
+                        $context,
+                        $function_call_arg,
+                        array_slice($call_args, 1),
+                    )
+                    : ($closure_atomic_type->return_type ?: Type::getMixed());
 
                 if ($closure_return_type->isVoid()) {
                     $closure_return_type = Type::getNull();
@@ -269,6 +303,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                     && isset($function_call_arg->value->items[0])
                     && isset($function_call_arg->value->items[1])
                     && $function_call_arg->value->items[1]->value instanceof PhpParser\Node\Scalar\String_
+                    && $function_call_arg->value->items[1]->value->value !== ''
                     && $function_call_arg->value->items[0]->value instanceof PhpParser\Node\Expr\Variable
                     && ($variable_type
                         = $statements_source->node_data->getType($function_call_arg->value->items[0]->value))
@@ -947,7 +982,8 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
      * @param list<PhpParser\Node\Arg> $array_args
      * @param int|null $fake_var_discriminator Set the fake variable id to a known value with the discriminator
      *                                         as a substring, and don't clear it from the context.
-     * @param array<string, array<array<int, Assertion>>>|null $assertions
+     * @param list<array<string, array<array<int, Assertion>>>>|null $assertions Filled with what holds when each
+     *                                                                           function returns true.
      */
     public static function getReturnTypeFromMappingIds(
         StatementsAnalyzer $statements_source,
@@ -968,9 +1004,9 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             $mapping_function_id_parts = explode('&', $mapping_function_id);
 
             // the methods of an intersection (`$Foo::m&Bar::m`) are all called on the same object
-            if ($mapping_function_id[0] === '$') {
+            if (str_starts_with($mapping_function_id, '$')) {
                 $mapping_function_id_parts = array_map(
-                    static fn(string $part): string => $part[0] === '$' ? $part : '$' . $part,
+                    static fn(string $part): string => str_starts_with($part, '$') ? $part : '$' . $part,
                     $mapping_function_id_parts,
                 );
             }
@@ -984,6 +1020,11 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $fake_var_discriminator = $function_call_arg->getStartFilePos();
                 $clean_context = true;
             }
+
+            // what a function asserts on its argument doesn't hold when another one is called instead
+            self::cleanContext($context, $fake_var_discriminator, 'offset_var__');
+
+            $function_assertions = $assertions === null ? null : [];
 
             foreach ($mapping_function_id_parts as $mapping_function_id_part) {
                 $fake_args = [];
@@ -1038,15 +1079,21 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 }
 
                 $context->vars_in_scope["\$__fake_{$fake_var_discriminator}_offset_var__"] = Type::getMixed();
-                $function_id_return_type = self::executeFakeCall($statements_source, $call, $context, $assertions)
-                    ?? Type::getMixed();
+                $function_id_return_type = self::executeFakeCall(
+                    $statements_source,
+                    $call,
+                    $context,
+                    $function_assertions,
+                ) ?? Type::getMixed();
             }
 
             if ($clean_context) {
                 self::cleanContext($context, $fake_var_discriminator);
             }
 
-            $fake_var_discriminator = null;
+            if ($assertions !== null) {
+                $assertions[] = $function_assertions ?? [];
+            }
 
             $mapping_return_type = Type::combineUnionTypes(
                 $function_id_return_type,
@@ -1099,10 +1146,13 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         return $receiver_types === [] ? $receiver_type : $receiver_type->setTypes($receiver_types);
     }
 
-    public static function cleanContext(Context $context, int $fake_var_discriminator): void
-    {
+    public static function cleanContext(
+        Context $context,
+        int $fake_var_discriminator,
+        string $fake_var_suffix = '',
+    ): void {
         foreach ($context->vars_in_scope as $var_in_scope => $_) {
-            if (str_contains($var_in_scope, "__fake_{$fake_var_discriminator}_")) {
+            if (str_contains($var_in_scope, "__fake_{$fake_var_discriminator}_{$fake_var_suffix}")) {
                 unset($context->vars_in_scope[$var_in_scope]);
             }
         }

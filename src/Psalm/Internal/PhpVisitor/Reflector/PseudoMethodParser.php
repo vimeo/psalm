@@ -13,6 +13,7 @@ use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\TypeParseTreeException;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Type\ParseTree;
@@ -27,6 +28,7 @@ use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Type;
 use Psalm\Type\Union;
 
+use function array_filter;
 use function array_shift;
 use function count;
 use function implode;
@@ -143,9 +145,7 @@ final class PseudoMethodParser
 
                 // Optionally consume return type annotation after the closing paren, which
                 // is a whole type (`: Closure[pure](): int`), and may be followed by a description
-                if (preg_match('/^ ?: ?(\S.*)$/s', $after_paren, $return_matches)
-                    && isset($return_matches[1])
-                ) {
+                if (preg_match('/^ ?: ?(\S.*)$/s', $after_paren, $return_matches)) {
                     $return_type = rtrim(CommentAnalyzer::splitDocLine($return_matches[1])[0], ';');
                     if ($return_type !== '') {
                         $method_entry .= ':' . CommentAnalyzer::sanitizeDocblockType($return_type);
@@ -172,24 +172,32 @@ final class PseudoMethodParser
         $method_name = null;
         $tokenized_entry = $method_entry;
 
-        if (preg_match('/^([a-zA-Z_]\w*)(?= ?\()/', $method_entry, $name_matches)
-            && isset($name_matches[1])
-        ) {
+        if (preg_match('/^([a-zA-Z_]\w*)(?= ?\()/', $method_entry, $name_matches)) {
             $method_name = $name_matches[1];
             $tokenized_entry = 'psalm_method_name' . substr($method_entry, strlen($method_name));
         }
+
+        $parent_fqcln = $node instanceof Class_ && $node->extends !== null
+            ? ClassLikeAnalyzer::getFQCLNFromNameObject($node->extends, $aliases)
+            : null;
 
         try {
             $method_tokens = TypeTokenizer::getFullyQualifiedTokens(
                 $tokenized_entry,
                 $aliases,
                 $purity_template_map,
+                parent_fqcln: $parent_fqcln,
             );
 
             if ($param_template_map !== $purity_template_map) {
                 $method_tokens = self::keepTemplatesInParamTypes(
                     $method_tokens,
-                    TypeTokenizer::getFullyQualifiedTokens($tokenized_entry, $aliases, $param_template_map),
+                    TypeTokenizer::getFullyQualifiedTokens(
+                        $tokenized_entry,
+                        $aliases,
+                        $param_template_map,
+                        parent_fqcln: $parent_fqcln,
+                    ),
                     $param_template_map,
                     $aliases->uses,
                 );
@@ -235,8 +243,24 @@ final class PseudoMethodParser
                     );
                 }
 
+                // an import named like a template of the class stays the imported class here, and a class that would be
+                // written as the name of a template is written in full
+                $aliased_classes = array_filter(
+                    $aliases->uses_flipped,
+                    static fn(string $alias): bool => !isset($param_template_map[$alias]),
+                );
+
+                foreach ($param_template_map as $template_name => $_) {
+                    $aliased_classes[strtolower($template_name)] = '\\' . $template_name;
+
+                    $class_name = $aliases->namespace !== null && $aliases->namespace !== ''
+                        ? $aliases->namespace . '\\' . $template_name
+                        : $template_name;
+                    $aliased_classes[strtolower($class_name)] = '\\' . $class_name;
+                }
+
                 $docblock_lines[] = '@return '
-                    . $return_type->toNamespacedString($aliases->namespace, $aliases->uses, null, false);
+                    . $return_type->toNamespacedString($aliases->namespace, $aliased_classes, null, false);
             }
 
             $method_tree = $method_tree->children[0];
@@ -256,7 +280,7 @@ final class PseudoMethodParser
             $args[] = ($method_tree_child->byref ? '&' : '')
                 . ($method_tree_child->variadic ? '...' : '')
                 . $method_tree_child->name
-                . ($method_tree_child->default != '' ? ' = ' . $method_tree_child->default : '');
+                . ($method_tree_child->default !== '' ? ' = ' . $method_tree_child->default : '');
 
 
             if ($method_tree_child->children) {
@@ -273,7 +297,7 @@ final class PseudoMethodParser
                     );
                 } catch (Exception $e) {
                     throw new DocblockParseException(
-                        'Badly-formatted @method string ' . $method_entry . ' - ' . $e,
+                        'Badly-formatted @method string ' . $method_entry . ' - ' . $e->getMessage(),
                     );
                 }
 
@@ -344,12 +368,12 @@ final class PseudoMethodParser
      * there would be read as a same-named import alias. A name in the return type that is not imported is read as the
      * template it names, as the return type is parsed with them and prints a template by its name.
      *
-     * @param list<array{0: string, 1: int, 2?: string}> $tokens
-     * @param list<array{0: string, 1: int, 2?: string}> $template_tokens the same entry, tokenized with the
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $tokens
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $template_tokens the same entry, tokenized with the
      *                                                                   class's templates in scope
      * @param array<string, mixed> $template_map the templates of the class
      * @param array<lowercase-string, string> $imports the classes the docblock imports, by their aliases
-     * @return list<array{0: string, 1: int, 2?: string}>
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
      * @psalm-pure
      */
     private static function keepTemplatesInParamTypes(

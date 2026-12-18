@@ -390,6 +390,69 @@ final class ArgTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'unsealedShapeForAnUnsealedShapeWithAnOptionalKeyItMayHold' => [
+                'code' => '<?php
+                    /** @param array{a: int, b?: int, ...<string, mixed>} $x */
+                    function takes(array $x): int {
+                        return $x["b"] ?? 0;
+                    }
+
+                    /** @param array{a: int, 0?: int, ...<array-key, mixed>} $x */
+                    function takesIntKey(array $x): void {}
+
+                    /**
+                     * @param array{a: int, ...<string, int>} $ints
+                     * @param array{a: int} $sealed
+                     * @param array{a: int, b: int, ...<string, string>} $declared
+                     * @param array{a: int, ...<string, string>} $string_keys
+                     */
+                    function f(array $ints, array $sealed, array $declared, array $string_keys): void {
+                        takes($ints);
+                        takes($sealed);
+                        takes($declared);
+                        takesIntKey($string_keys);
+                    }',
+            ],
+            'arrayKeyAndNumericForTheWholeIntAndStringTypes' => [
+                'code' => '<?php
+                    /** @param int|string $x */
+                    function takesIntOrString($x): void { echo $x; }
+
+                    /** @param int|float|string $x */
+                    function takesIntFloatOrString($x): void { echo $x; }
+
+                    /** @param int|float|numeric-string $x */
+                    function takesNumericParts($x): void { echo $x; }
+
+                    /**
+                     * @param array-key $k
+                     * @param numeric $n
+                     */
+                    function f($k, $n): void {
+                        takesIntOrString($k);
+                        takesIntFloatOrString($k);
+                        takesIntFloatOrString($n);
+                        takesNumericParts($n);
+                    }',
+            ],
+            'numericForAnArrayKeyOrAFloat' => [
+                'code' => '<?php
+                    /** @param array-key|float $x */
+                    function takesArrayKeyOrFloat($x): void { echo $x; }
+
+                    /** @param array-key|float|null $x */
+                    function takesArrayKeyFloatOrNull($x): void { echo (string) $x; }
+
+                    /** @param int|float|non-empty-string $x */
+                    function takesIntFloatOrNonEmptyString($x): void { echo $x; }
+
+                    /** @param numeric $n */
+                    function f($n): void {
+                        takesArrayKeyOrFloat($n);
+                        takesArrayKeyFloatOrNull($n);
+                        takesIntFloatOrNonEmptyString($n);
+                    }',
+            ],
             'unpackedShapeWithAnOptionalIntKeyPassesItsItemsByPosition' => [
                 'code' => '<?php
                     /** @return array{0: string, 1?: array<int, int>} */
@@ -432,6 +495,54 @@ final class ArgTest extends TestCase
                     }
 
                     bar(...foo());',
+            ],
+            'unpackedFilteredShapeThatIsNotEmptyPassesTheFirstArgument' => [
+                'code' => '<?php
+                    function connect(int $port, int ...$fallbacks): int {
+                        return $port + count($fallbacks);
+                    }
+
+                    function run(?int $main, ?int $backup, ?int $last): int {
+                        $ports = array_filter([$main, $backup, $last]);
+                        if ($ports === []) {
+                            return 0;
+                        }
+
+                        return connect(...$ports);
+                    }',
+            ],
+            'unpackedUnionOfShapesPassesTheArgumentsEachShapeHas' => [
+                'code' => '<?php
+                    function one(int $a, int $b = 0): void {
+                        echo $a, $b;
+                    }
+
+                    function two(int $a, int $b): void {
+                        echo $a, $b;
+                    }
+
+                    /**
+                     * @param array{0: int, 1?: int}|array{0?: int, 1: int} $atLeastOne
+                     * @param array{0: int, 1: int}|array{1: int, 2: int} $alwaysTwo
+                     */
+                    function run(array $atLeastOne, array $alwaysTwo): void {
+                        one(...$atLeastOne);
+                        two(...$alwaysTwo);
+                    }',
+            ],
+            'unpackedUnionOfShapesLeavesTheDefaultOfAParameterNoShapeReaches' => [
+                'code' => '<?php
+                    function foo(int $a, int|string $b, int $c = 0): void {
+                        echo $a, $b, $c;
+                    }
+
+                    /** @param array{0: int, 1: string}|array{1: int, 2: string} $items */
+                    function run(array $items): void {
+                        foo(...$items);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'iterablePartOfAUnionForItsArrayAndTraversableForms' => [
                 'code' => '<?php
@@ -1031,6 +1142,21 @@ final class ArgTest extends TestCase
 
                     foo("first", ...$rest);',
             ],
+            'unpackListOfAnyLengthLikeAnArray' => [
+                'code' => '<?php
+                    function echoThings(string $first, string ...$rest): void {
+                        echo $first;
+                    }
+
+                    /**
+                     * @param list<string> $list
+                     * @param array<int, string> $array
+                     */
+                    function f(array $list, array $array): void {
+                        echoThings(...$list);
+                        echoThings(...$array);
+                    }',
+            ],
             'useNamedArguments' => [
                 'code' => '<?php
                     class CustomerData {
@@ -1173,6 +1299,71 @@ final class ArgTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'unpackedArrayThatMayBeEmptyIsNotTooManyArguments' => [
+                'code' => '<?php
+                    /** @param array<int> $extra */
+                    function length(string $s, array $extra = []): int {
+                        return strlen($s, ...$extra);
+                    }
+
+                    function lengthOfNone(string $s): int {
+                        $extra = [];
+
+                        return strlen($s, ...$extra);
+                    }
+
+                    function userFunction(int $a): void {}
+
+                    /** @param list<int> $items */
+                    function afterAnArgument(array $items): void {
+                        userFunction(1, ...$items);
+                    }',
+            ],
+            'unpackedUnionWithAnEmptyableArrayIsNotTooManyArguments' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int>|array<int, int> $items */
+                    function fine(string $s, array $items): int {
+                        return strlen($s, ...$items);
+                    }',
+            ],
+            'unpackedArrayThatMayBeEmptyIsNotAnArgumentOfANewWithoutAConstructor' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param array<int, int> $extra */
+                    function make(array $extra): void {
+                        new Foo(...$extra);
+                        new stdClass(...$extra);
+                    }',
+            ],
+            'unpackedListOfTwoItemsSelectsTheOverloadThatTakesTwo' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-overload (string $a): string
+                     * @psalm-overload (string $a, string $b): string
+                     */
+                    function over(string $a, string $b = ""): string {
+                        return $a . $b;
+                    }
+
+                    /** @param list{string, string} $pair */
+                    function f(array $pair): string {
+                        return over(...$pair);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackedListOfTwoItemsSelectsTheCallMapVariantThatTakesTwo' => [
+                'code' => '<?php
+                    /** @param list{class-string, non-empty-string} $pair */
+                    function f(array $pair): ReflectionMethod {
+                        return new ReflectionMethod(...$pair);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'unpackedListBeyondTheDeclaredParametersFitsTheVariadic' => [
                 'code' => '<?php
@@ -1403,6 +1594,159 @@ final class ArgTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'unpackedNonEmptyListAfterTheLastParameterIsTooManyArguments' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int> $extra */
+                    function lengthOfSome(string $s, array $extra): int {
+                        return strlen($s, ...$extra);
+                    }',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Too many arguments for strlen - expecting 1 but saw 2',
+            ],
+            'unpackedUnionOfNonEmptyArraysAfterTheLastParameterIsTooManyArguments' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int>|non-empty-array<int, int> $items */
+                    function tooMany(string $s, array $items): int {
+                        return strlen($s, ...$items);
+                    }',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Too many arguments for strlen - expecting 1 but saw 2',
+            ],
+            'argumentsAfterTheParametersWithAnUnpackedArrayAreTooManyArguments' => [
+                'code' => '<?php
+                    function userFunction(int $a): void {}
+
+                    /** @param list<int> $items */
+                    function tooMany(array $items): void {
+                        userFunction(1, 2, ...$items);
+                    }',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Too many arguments for userFunction - expecting 1 but saw 2',
+            ],
+            'unpackedListOfSeveralItemsIsSeveralArgumentsOfAUserFunction' => [
+                'code' => '<?php
+                    function userFunction(int $a): void {}
+
+                    userFunction(...[1, 2]);',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:21 - Too many arguments for userFunction - expecting 1 but saw 2',
+            ],
+            'unpackedListOfAnItemIsAnArgumentOfANewWithoutAConstructor' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    new Foo(...[1]);',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:21 - Class Foo has no __construct, but arguments were passed',
+            ],
+            'argumentsOfANewWithoutAConstructorAreAnalyzed' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    new Foo($undefined);',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['TooManyArguments'],
+            ],
+            'unsealedShapeForAnUnsealedShapeWithAnOptionalKeyOfAnotherType' => [
+                'code' => '<?php
+                    /** @param array{a: int, b?: int, ...<string, mixed>} $x */
+                    function takes(array $x): int {
+                        return $x["b"] ?? 0;
+                    }
+
+                    /** @param array{a: int, ...<string, string>} $in */
+                    function f(array $in): int {
+                        return takes($in);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'unsealedShapeWithAnotherRequiredKeyForAnUnsealedShapeWithARequiredKeyIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array{a: int, ...<string, mixed>} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{b: int, ...<string, mixed>} $in */
+                    function f(array $in): void {
+                        takes($in);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31 - Argument 1 of takes expects array{a: int, ...<string, mixed>}, but array{b: int, ...<string, mixed>} provided' . "\n  key 'a' is possibly undefined",
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unsealedShapeWithARequiredKeyOfAnotherTypeForAShapeWithARequiredKeyNamesTheKey' => [
+                'code' => '<?php
+                    /** @param array{a: int, ...<string, string>} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{b: int, ...<string, string>} $in */
+                    function f(array $in): void {
+                        takes($in);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31 - Argument 1 of takes expects array{a: int, ...<string, string>}, but array{b: int, ...<string, string>} provided' . "\n  key 'a' is possibly undefined\n  offset 'b' expects string, int provided",
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unsealedShapeReturnedAsAnUnsealedShapeWithAnOptionalKeyOfAnotherType' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, ...<string, string>} $in
+                     * @return array{a: int, b?: int, ...<string, mixed>}
+                     */
+                    function f(array $in): array {
+                        return $in;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'unsealedShapeWithIntKeysForAnUnsealedShapeWithAnOptionalIntKeyOfAnotherType' => [
+                'code' => '<?php
+                    /** @param array{a: int, 0?: int, ...<array-key, mixed>} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{a: int, ...<int, string>} $in */
+                    function f(array $in): void {
+                        takes($in);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayKeyForAnIntRangeOrAString' => [
+                'code' => '<?php
+                    /** @param positive-int|string $x */
+                    function takes($x): void { echo $x; }
+
+                    /** @param array-key $k */
+                    function f($k): void {
+                        takes($k);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'arrayKeyForAnIntOrANonEmptyString' => [
+                'code' => '<?php
+                    /** @param int|non-empty-string $x */
+                    function takes($x): void { echo $x; }
+
+                    /** @param array-key $k */
+                    function f($k): void {
+                        takes($k);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'arrayKeyForALiteralIntOrString' => [
+                'code' => '<?php
+                    /** @param 1|"a" $x */
+                    function takes($x): void { echo $x; }
+
+                    /** @param array-key $k */
+                    function f($k): void {
+                        takes($k);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'numericForAnIntAFloatOrALiteralString' => [
+                'code' => '<?php
+                    /** @param int|float|"1" $x */
+                    function takes($x): void { echo $x; }
+
+                    /** @param numeric $n */
+                    function f($n): void {
+                        takes($n);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
             'unpackedShapeWithAnOptionalIntKeyIsCheckedByPosition' => [
                 'code' => '<?php
                     /** @return array{0: string, 1?: array<int, int>} */
@@ -1430,6 +1774,46 @@ final class ArgTest extends TestCase
 
                     bar(...foo());',
                 'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:28 - Argument 1 of bar expects string, but int|string provided',
+            ],
+            'unpackedUnionOfShapesMayMissTheSecondArgument' => [
+                'code' => '<?php
+                    function foo(int $a, int $b): void {}
+
+                    /** @param array{0: int, 1?: int}|array{0?: int, 1: int} $items */
+                    function run(array $items): void {
+                        foo(...$items);
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32 - Argument 2 of foo expects int, but possibly undefined int provided',
+            ],
+            'unpackedUnionOfShapesWithTheEmptyArrayMayMissTheFirstArgument' => [
+                'code' => '<?php
+                    function foo(int $a, int $b = 0): void {}
+
+                    /** @param array{0: int, 1?: int}|array{0?: int, 1: int}|array{} $items */
+                    function run(array $items): void {
+                        foo(...$items);
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32 - Argument 1 of foo expects int, but possibly undefined int provided',
+            ],
+            'unpackedUnionOfShapesMayPassALaterItemAsTheFirstArgument' => [
+                'code' => '<?php
+                    function foo(string $a, int $b = 0): void {}
+
+                    /** @param array{0: string, 1?: int}|array{0?: string, 1: int} $items */
+                    function run(array $items): void {
+                        foo(...$items);
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32 - Argument 1 of foo expects string, but int|string provided',
+            ],
+            'unpackedUnionOfShapesNeverPassesTheThirdArgument' => [
+                'code' => '<?php
+                    function foo(int $a, int $b, int $c): void {}
+
+                    /** @param array{0: int, 1: int}|array{1: int, 2: int} $items */
+                    function run(array $items): void {
+                        foo(...$items);
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32 - Argument 3 of foo expects int, but possibly undefined int provided',
             ],
             'coercibleIterablePartDoesNotHideAStringNoPartAccepts' => [
                 'code' => '<?php
@@ -1947,6 +2331,21 @@ final class ArgTest extends TestCase
                     write("Hi", args: "X", args: "Y");',
                 'error_message' => 'InvalidNamedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:44',
                 'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackedArgumentOfABuiltinNamedByAnEmptyString' => [
+                'code' => '<?php
+                    echo strlen(...["" => "a"]);',
+                'error_message' => 'InvalidNamedArgument',
+                'error_levels' => ['TooFewArguments'],
+                'php_version' => '8.1',
+            ],
+            'unpackedVariableArgumentOfABuiltinNamedByAnEmptyString' => [
+                'code' => '<?php
+                    $args = ["" => "a"];
+                    echo strlen(...$args);',
+                'error_message' => 'InvalidNamedArgument',
+                'error_levels' => ['TooFewArguments'],
                 'php_version' => '8.1',
             ],
             'unpackedKeyRepeatedByNamedVariadicParamName' => [
@@ -3251,7 +3650,23 @@ final class ArgTest extends TestCase
                     PHP,
                 'error_message' => 'MixedArgumentTypeCoercion',
             ],
-            'mixedIterableCannotBeArray' => [
+            'iterableMayBeAnArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function arrayOnly(array $items): int { return count($items); }
+                    function ofIterable(iterable $items): int { return arrayOnly($items); }
+                    PHP,
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'iterableMayBeTraversable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function objectsOnly(Traversable $items): void {}
+                    function ofIterable(iterable $items): void { objectsOnly($items); }
+                    PHP,
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'mixedIterableMayBeAnArrayOfStrings' => [
                 'code' => <<<'PHP'
                     <?php
                     /** @param array<string> $values */
@@ -3259,7 +3674,17 @@ final class ArgTest extends TestCase
                     /** @param iterable<mixed, mixed> $values */
                     function test(iterable $values): void { accept($values); }
                     PHP,
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'iterableMayMatchListAlongsideIterableIntersection' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<int>|(iterable<int, int>&Iterator) $x */
+                    function accept($x): void {}
+                    /** @param iterable<int, int> $i */
+                    function test(iterable $i): void { accept($i); }
+                    PHP,
+                'error_message' => 'PossiblyInvalidArgument',
             ],
             'incompatibleIterableArgument' => [
                 'code' => <<<'PHP'
@@ -3346,6 +3771,16 @@ final class ArgTest extends TestCase
                     PHP,
                 'error_message' => 'InvalidReturnStatement',
                 'error_levels' => ['MixedArgumentTypeCoercion', 'MixedReturnTypeCoercion'],
+            ],
+            'unpackSealedListWithAnOptionalItem' => [
+                'code' => '<?php
+                    function two(string $a, string $b): void {}
+
+                    /** @param list{0: string, 1?: string} $list */
+                    function f(array $list): void {
+                        two(...$list);
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32 - Argument 2 of two expects string, but possibly undefined string provided',
             ],
         ];
     }

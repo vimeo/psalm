@@ -4119,12 +4119,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'decimal_number' => 'int',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'num' => 'int',
       ),
     ),
@@ -4132,12 +4132,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'decimal_number' => 'int',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'num' => 'int',
       ),
     ),
@@ -4145,12 +4145,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'decimal_number' => 'int',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'num' => 'int',
       ),
     ),
@@ -8306,12 +8306,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'array<string, int>',
+        0 => 'array{dsttime: int, minuteswest: int, sec: int, usec: int}',
         'get_as_float=' => 'mixed',
       ),
       'new' => 
       array (
-        0 => 'array<string, int>',
+        0 => 'array{dsttime: int, minuteswest: int, sec: int, usec: int}',
         'as_float=' => 'bool',
       ),
     ),
@@ -19440,12 +19440,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'non-falsy-string',
         'get_as_float=' => 'false',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'non-falsy-string',
         'as_float=' => 'false',
       ),
     ),
@@ -21587,7 +21587,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'number' => 'float',
         'num_decimal_places=' => 'int',
         'dec_separator=' => 'mixed',
@@ -21595,7 +21595,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'num' => 'float',
         'decimals=' => 'int',
         'decimal_separator=' => 'null|string',
@@ -31857,14 +31857,14 @@ return array (
         0 => 'float',
         'number' => 'float|int',
         'precision=' => 'int',
-        'mode=' => 'int<0, max>',
+        'mode=' => 'int<1, 4>',
       ),
       'new' => 
       array (
         0 => 'float',
         'num' => 'float|int',
         'precision=' => 'int',
-        'mode=' => 'int<0, max>',
+        'mode=' => 'int<1, 4>',
       ),
     ),
     'rsort' => 
@@ -32019,12 +32019,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'var' => 'mixed',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'value' => 'mixed',
       ),
     ),
@@ -32369,13 +32369,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'non-falsy-string',
         'str' => 'string',
         'raw_output=' => 'bool',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'non-falsy-string',
         'string' => 'string',
         'binary=' => 'bool',
       ),
@@ -34861,7 +34861,7 @@ return array (
         '&w state' => 'string',
         'string' => 'string',
         'string_3=' => 'string',
-        'long=' => 'string',
+        'long=' => 'int',
       ),
       'new' => 
       array (
@@ -35231,12 +35231,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'non-falsy-string',
         'obj' => 'object',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'non-falsy-string',
         'object' => 'object',
       ),
     ),

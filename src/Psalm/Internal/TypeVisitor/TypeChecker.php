@@ -38,6 +38,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\TemplateVariance;
+use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
@@ -60,11 +61,12 @@ use Psalm\Type\Union;
 use ReflectionProperty;
 
 use function array_any;
+use function array_diff_key;
+use function array_flip;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_search;
-use function array_slice;
 use function array_values;
 use function count;
 use function explode;
@@ -81,8 +83,8 @@ final class TypeChecker extends TypeVisitor
     private bool $has_errors = false;
 
     /**
-     * Whether the result of the check holds wherever the type is: not when a phantom class (a class_exists() check
-     * around the code) let a class pass, or the type holds a template with a variance
+     * Whether the result of the check holds wherever the type is: not when the type names a class (the check records
+     * where it is used, and a deprecated class isn't reported in itself) or holds a template with a variance
      */
     private bool $context_free = true;
 
@@ -102,11 +104,27 @@ final class TypeChecker extends TypeVisitor
     private array $checked_positions = [];
 
     /**
+     * The names that are constants, by object id: those of a union, as e.g. a `class-string` or an intersection only
+     * holds classes
+     *
+     * @var array<int, true>
+     */
+    private array $constants = [];
+
+    /**
      * In the bound of a method's template, the position a contravariant template is checked in: Hack checks the
      * bound (`@template U of T`) as an input position of the method, wherever the method's template is used.
      * A covariant template is still checked where the method's template is used, as it always was
      */
     private ?TemplateVariance $bound_position = null;
+
+    /**
+     * The templates of functions whose bound is being checked: a template named inside its own bound
+     * (`Q of Model<Q>`) is declared there without the bound it is declared with
+     *
+     * @var array<string, TTemplateParam>
+     */
+    private array $templates_in_their_bound = [];
 
     /**
      * @param array<string>    $suppressed_issues
@@ -183,7 +201,15 @@ final class TypeChecker extends TypeVisitor
             $this->checkCallableTemplateDefaults($type);
         }
 
-        if ($type instanceof TNamedObject) {
+        if (!$type instanceof Atomic) {
+            foreach ($type->getAtomicTypes() as $atomic_type) {
+                if ($atomic_type instanceof TNamedObject
+                    && ConstFetchAnalyzer::getDocblockConstant($this->source->getCodebase(), $atomic_type) !== null
+                ) {
+                    $this->constants[spl_object_id($atomic_type)] = true;
+                }
+            }
+        } elseif ($type instanceof TNamedObject) {
             $param_variances = $this->checkNamedObject($type);
 
             if ($type instanceof TGenericObject && $param_variances !== null) {
@@ -233,7 +259,17 @@ final class TypeChecker extends TypeVisitor
 
                 $outer_bound_position = $this->bound_position;
                 $this->bound_position = TemplateVariance::Contravariant;
+                $template_key = $type->param_name . ':' . $type->defining_class;
+                $outer_template = $this->templates_in_their_bound[$template_key] ?? null;
+                $this->templates_in_their_bound[$template_key] = $type;
                 $this->traverse($type->as);
+
+                if ($outer_template === null) {
+                    unset($this->templates_in_their_bound[$template_key]);
+                } else {
+                    $this->templates_in_their_bound[$template_key] = $outer_template;
+                }
+
                 $this->bound_position = $outer_bound_position;
 
                 return self::DONT_TRAVERSE_CHILDREN;
@@ -357,6 +393,8 @@ final class TypeChecker extends TypeVisitor
      */
     private function checkNamedObject(TNamedObject $atomic): ?array
     {
+        $this->context_free = false;
+
         $codebase = $this->source->getCodebase();
 
         if ($this->code_location instanceof DocblockTypeLocation
@@ -388,6 +426,10 @@ final class TypeChecker extends TypeVisitor
             );
         }
 
+        if (isset($this->constants[spl_object_id($atomic)])) {
+            return null;
+        }
+
         if (!isset($this->phantom_classes[strtolower($atomic->value)])) {
             if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                 $this->source,
@@ -400,17 +442,29 @@ final class TypeChecker extends TypeVisitor
                 $this->has_errors = true;
                 return null;
             }
-        } else {
-            $this->context_free = false;
         }
 
-        $fq_class_name_lc = strtolower($atomic->value);
+        $fq_class_name = $atomic->value;
+
+        if (!$this->inherited && $atomic->text !== null && $atomic->text !== '') {
+            $written_name = Type::getFQCLNFromString($atomic->text, $this->source->getAliases());
+
+            // a type inherited from another file may be written there with a name that means another class here
+            if ($codebase->classlikes->isDeprecatedAlias($written_name)
+                && $codebase->classlikes->getUnAliasedName($written_name)
+                    === $codebase->classlikes->getUnAliasedName($atomic->value)
+            ) {
+                $fq_class_name = $written_name;
+            }
+        }
+
+        $fq_class_name_lc = strtolower($fq_class_name);
 
         if (!$this->inherited
             && $codebase->classlike_storage_provider->has($fq_class_name_lc)
-            && $this->source->getFQCLN() !== $atomic->value
+            && $this->source->getFQCLN() !== $fq_class_name
             // a method of a trait is checked as a method of the class that uses it
-            && $this->context?->self !== $atomic->value
+            && $this->context?->self !== $fq_class_name
         ) {
             $class_storage = $codebase->classlike_storage_provider->get($fq_class_name_lc);
 
@@ -418,18 +472,18 @@ final class TypeChecker extends TypeVisitor
                 if ($class_storage->is_interface) {
                     IssueBuffer::maybeAdd(
                         new DeprecatedInterface(
-                            'Interface ' . $atomic->value . ' is marked as deprecated',
+                            'Interface ' . $fq_class_name . ' is marked as deprecated',
                             $this->code_location,
-                            $atomic->value,
+                            $fq_class_name,
                         ),
                         $this->source->getSuppressedIssues() + $this->suppressed_issues,
                     );
                 } else {
                     IssueBuffer::maybeAdd(
                         new DeprecatedClass(
-                            'Class ' . $atomic->value . ' is marked as deprecated',
+                            'Class ' . $fq_class_name . ' is marked as deprecated',
                             $this->code_location,
-                            $atomic->value,
+                            $fq_class_name,
                         ),
                         $this->source->getSuppressedIssues() + $this->suppressed_issues,
                     );
@@ -459,8 +513,10 @@ final class TypeChecker extends TypeVisitor
 
         $expected_type_params = $class_storage->template_types ?: [];
 
-        $template_type_count = count($expected_type_params);
         $template_param_count = count($atomic->type_params);
+        [$type_args, $purity_args] = PurityArguments::split($atomic->type_params);
+        $type_template_count = PurityArguments::countTypeTemplates($class_storage);
+        $purity_template_count = count($expected_type_params) - $type_template_count;
 
         // trailing templates with a default need not be given
         if ($class_storage->getRequiredTemplateParamCount() > $template_param_count) {
@@ -472,25 +528,31 @@ final class TypeChecker extends TypeVisitor
                 ),
                 $this->suppressed_issues,
             );
-        } elseif ($template_type_count < $template_param_count
-            || !PurityArguments::fit($atomic->type_params, $class_storage)
-        ) {
+        } elseif (count($type_args) > $type_template_count) {
             IssueBuffer::maybeAdd(
                 new TooManyTemplateParams(
-                    $atomic->getId(). ' has too many template params, expecting '
-                        . $template_type_count,
+                    $atomic->getId(). ' has too many template params, expecting ' . $type_template_count,
+                    $this->code_location,
+                ),
+                $this->suppressed_issues,
+            );
+        } elseif (count($purity_args) > $purity_template_count) {
+            IssueBuffer::maybeAdd(
+                new TooManyTemplateParams(
+                    $atomic->getId(). ' has too many purity params, expecting ' . $purity_template_count,
                     $this->code_location,
                 ),
                 $this->suppressed_issues,
             );
         }
 
-        $expected_type_param_keys = array_keys($expected_type_params);
+        $template_names = PurityArguments::getTemplateNames($atomic->type_params, $class_storage);
+        $template_offsets = array_flip(array_keys($expected_type_params));
         $template_result = new TemplateResult($expected_type_params, []);
 
         // the bounds of type templates may use purity templates, which come after them
         foreach ($atomic->type_params as $i => $type_param) {
-            $expected_template_name = $expected_type_param_keys[$i] ?? null;
+            $expected_template_name = $template_names[$i] ?? null;
 
             if ($expected_template_name === null || !Capabilities::isPurityType($type_param)) {
                 continue;
@@ -504,8 +566,8 @@ final class TypeChecker extends TypeVisitor
             }
         }
 
-        // an omitted trailing purity template takes its default, also in the bounds of the type templates
-        foreach (array_slice($expected_type_param_keys, $template_param_count) as $expected_template_name) {
+        // an omitted purity template takes its default, also in the bounds of the type templates
+        foreach (array_diff_key($template_offsets, array_flip($template_names)) as $expected_template_name => $_) {
             $default = $class_storage->template_defaults[$expected_template_name] ?? null;
 
             if ($default === null || !Capabilities::isPurityType($default)) {
@@ -522,16 +584,19 @@ final class TypeChecker extends TypeVisitor
         $written_types = [];
 
         foreach ($atomic->type_params as $i => $type_param) {
-            if (isset($expected_type_param_keys[$i]) && $atomic->getProjection($i) !== TypeArgumentProjection::Star) {
-                foreach ($expected_type_params[$expected_type_param_keys[$i]] as $defining_class => $_) {
-                    $written_types[$expected_type_param_keys[$i]][$defining_class] = $type_param;
+            if (isset($template_names[$i]) && $atomic->getProjection($i) !== TypeArgumentProjection::Star) {
+                foreach ($expected_type_params[$template_names[$i]] as $defining_class => $_) {
+                    $written_types[$template_names[$i]][$defining_class] = $type_param;
                 }
             }
         }
 
         $param_variances = [];
         foreach ($atomic->type_params as $i => $type_param) {
-            $declared_variance = $class_storage->getTemplateVariance($i);
+            $expected_template_name = $template_names[$i] ?? null;
+            $declared_variance = $expected_template_name === null
+                ? TemplateVariance::Invariant
+                : $class_storage->getTemplateVariance($template_offsets[$expected_template_name]);
             // a `covariant` or `contravariant` argument is in that position, whatever the template is declared as
             $variance = match ($atomic->getProjection($i)) {
                 TypeArgumentProjection::Covariant => TemplateVariance::Covariant,
@@ -543,7 +608,7 @@ final class TypeChecker extends TypeVisitor
                 IssueBuffer::maybeAdd(
                     new InvalidTemplateParam(
                         'The ' . strtolower($variance->name) . ' argument of ' . $atomic->getId()
-                            . ' conflicts with template param ' . ($expected_type_param_keys[$i] ?? $i)
+                            . ' conflicts with template param ' . ($expected_template_name ?? $i)
                             . ' of ' . $class_storage->name . ', which is ' . strtolower($declared_variance->name),
                         $this->code_location,
                     ),
@@ -553,9 +618,7 @@ final class TypeChecker extends TypeVisitor
 
             $param_variances[] = $variance;
 
-            if (isset($expected_type_param_keys[$i])) {
-                $expected_template_name = $expected_type_param_keys[$i];
-
+            if ($expected_template_name !== null) {
                 foreach ($expected_type_params[$expected_template_name] as $defining_class => $expected_type_param) {
                     if (TemplateDefaults::isLeftToBound($type_param, $expected_type_param)) {
                         continue;
@@ -591,6 +654,17 @@ final class TypeChecker extends TypeVisitor
                         null,
                         null,
                     );
+
+                    // a template inside its own bound is the template with that bound
+                    $self_template = $type_param->isSingleAtomic() ? $type_param->getSingleAtomic() : null;
+
+                    if ($self_template instanceof TTemplateParam) {
+                        $self_template_key = $self_template->param_name . ':' . $self_template->defining_class;
+
+                        if (isset($this->templates_in_their_bound[$self_template_key])) {
+                            $type_param = new Union([$this->templates_in_their_bound[$self_template_key]]);
+                        }
+                    }
 
                     $lower_bound = $class_storage->template_lower_bounds[$expected_template_name] ?? null;
 
