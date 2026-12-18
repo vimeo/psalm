@@ -410,16 +410,6 @@ final class FileReferenceProvider
     }
 
     /**
-     * Whether a run that recorded the references scanned the file, and it was not deleted since
-     *
-     * @psalm-capabilities read-globals
-     */
-    public function hasFile(string $file): bool
-    {
-        return isset(self::$file_references[$file]);
-    }
-
-    /**
      * The xxh128 hash of the contents of the file that the run recording the references scanned
      *
      * @psalm-capabilities read-globals

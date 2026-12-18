@@ -81,6 +81,7 @@ use function end;
 use function explode;
 use function file_exists;
 use function fwrite;
+use function hash;
 use function implode;
 use function in_array;
 use function max;
@@ -567,9 +568,18 @@ final class ProjectAnalyzer
             $this->progress->debug('    ' . implode(PHP_EOL."    ", $diff_files) . PHP_EOL);
 
             $this->codebase->analyzer->addFilesToShowResults($project_files);
-            $this->codebase->analyzer->setFilesChangedSincePreviousRun(
-                array_values(array_diff($diff_files, $deleted_files)),
-            );
+
+            $changed_files = [];
+            foreach (array_diff($diff_files, $deleted_files) as $file_path) {
+                // the statements in the parser cache tell which members changed only if they are of the contents the
+                // previous run scanned, and a run with another composer.lock, or one before the file was deleted and
+                // added again, can have parsed other contents
+                $previous_contents = $this->parser_cache_provider?->getHash($file_path);
+                $changed_files[$file_path] = $previous_contents !== null
+                    && hash('xxh128', $previous_contents)
+                        === $this->file_reference_provider->getScannedFileHash($file_path);
+            }
+            $this->codebase->analyzer->setFilesChangedSincePreviousRun($changed_files);
 
             if ($diff_files) {
                 // read before a scan replaces them
@@ -1220,29 +1230,13 @@ final class ProjectAnalyzer
      */
     private function getDiffFiles(): array
     {
-        if (!$this->parser_cache_provider || !$this->project_cache_provider) {
-            throw new UnexpectedValueException('Parser cache provider cannot be null here');
-        }
         $diff_files = [];
-        $project_files = $this->initProjectFiles();
 
-        foreach ($project_files as $file_path) {
-            // the previous run did not have a file added since, or added again after its deletion, and the parser cache
-            // may hold no statements of a file, or those of contents the previous run did not see
-            if (!$this->file_reference_provider->hasFile($file_path)
-                || $this->parser_cache_provider->getHash($file_path) !== $this->file_provider->getContents($file_path)
-            ) {
-                $diff_files[] = $file_path;
-            }
-        }
-
-        // the project files that depend on an extra file are analysed again, not the extra file itself; it is only
-        // scanned, and neither the parser cache nor the storage cache keeps every one of them (none in a vendor
-        // directory, none declaring a class declared elsewhere too)
-        foreach ($this->extra_files as $file_path) {
-            if (!isset($project_files[$file_path])
-                && $this->file_reference_provider->getScannedFileHash($file_path)
-                    !== $this->file_provider->getContentsHash($file_path)
+        // the hash of the contents the previous run scanned, which a file added since, or added again after its
+        // deletion, has none of. The parser cache is no reference: runs with another composer.lock share it.
+        foreach ($this->initProjectFiles() + $this->extra_files as $file_path) {
+            if ($this->file_reference_provider->getScannedFileHash($file_path)
+                !== $this->file_provider->getContentsHash($file_path)
             ) {
                 $diff_files[] = $file_path;
             }

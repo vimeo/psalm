@@ -245,10 +245,12 @@ final class CacheTest extends TestCase
      *     is_diff?: bool,
      *     new_parser_cache?: bool,
      *     new_storage_caches?: bool,
+     *     lock?: string,
      * }> $interactions
      * @param bool $is_diff the diff mode, which the command line does not use, unless the interaction says otherwise
      */
     #[DataProvider('provideCacheInteractions')]
+    #[DataProvider('provideCacheInteractionsAfterARunWithAnotherLockFile')]
     public function testCacheInteractions(
         array $interactions,
         bool $is_diff = true,
@@ -276,6 +278,8 @@ final class CacheTest extends TestCase
         $reference_cache = new FileReferenceCacheProvider($config, '', CacheMode::Memory);
         $project_cache = new ProjectCacheProvider();
         $providers = null;
+        $lock = '';
+        $caches_of_other_locks = [];
 
         foreach ($interactions as $interaction) {
             foreach ($interaction['files'] as $file_path => $file_contents) {
@@ -285,6 +289,19 @@ final class CacheTest extends TestCase
                 } else {
                     $file_provider->registerFile($file_path, $file_contents);
                 }
+            }
+
+            // like a run after composer.lock changed: the caches keyed by it are those of the runs with that lock, the
+            // parser cache is shared
+            if (($interaction['lock'] ?? '') !== $lock) {
+                $caches_of_other_locks[$lock] = [$file_storage_cache, $classlike_storage_cache, $reference_cache];
+                $lock = $interaction['lock'] ?? '';
+                [$file_storage_cache, $classlike_storage_cache, $reference_cache] = $caches_of_other_locks[$lock] ?? [
+                    new FileStorageCacheProvider($config, $lock, CacheMode::Memory),
+                    new ClassLikeStorageCacheProvider($config, $lock, CacheMode::Memory),
+                    new FileReferenceCacheProvider($config, $lock, CacheMode::Memory),
+                ];
+                $providers = null;
             }
 
             // like `--no-file-cache`: the other caches still hold what the previous runs wrote
@@ -2218,9 +2235,9 @@ final class CacheTest extends TestCase
                 ],
                 [
                     'files' => ['src/A.php' => str_replace('function untyped', 'function alsoUntyped', $untyped)],
-                    'issues' => ['src/A.php' => $mixed_argument, 'src/Untyped.php' => $mixed_argument],
-                    // no file can be compared with the previous run
-                    'analyzed_files' => ['src/A.php', 'src/Untyped.php'],
+                    'issues' => ['src/Untyped.php' => $mixed_argument, 'src/A.php' => $mixed_argument],
+                    // the references hold the hash of the contents of each file the previous run scanned
+                    'analyzed_files' => ['src/A.php'],
                     'new_parser_cache' => true,
                 ],
             ],
@@ -2391,6 +2408,27 @@ final class CacheTest extends TestCase
             ],
         ];
 
+        // the parser cache holds the statements of the deleted file, parsed from the same contents, and the analysed
+        // methods of the file are those of the run before its deletion
+        yield 'methodOfAFileAddedAgainAfterItsDeletionIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => ['ext/E.php' => $extra_class, 'src/A.php' => $uses_extra_class],
+                ],
+                [
+                    'files' => ['src/A.php' => null],
+                ],
+                [
+                    'files' => ['ext/E.php' => $extra_class_returning_string],
+                ],
+                [
+                    'files' => ['src/A.php' => $uses_extra_class],
+                    'issues' => $string_returned_issues,
+                    'analyzed_files' => ['src/A.php'],
+                ],
+            ],
+        ];
+
         yield 'renamedFileIsCountedOnceInTheTypeCoverageOfADiffRun' => [$renamed_file_interactions];
 
         yield 'deletedFileIssuesAreNotCachedAgainWithoutDiff' => [
@@ -2428,5 +2466,63 @@ final class CacheTest extends TestCase
         ];
 
         yield 'renamedFileIsCountedOnceInTheTypeCoverage' => [$renamed_file_interactions, false];
+    }
+
+    /**
+     * The parser cache is shared by the runs with any composer.lock, which have caches of storages and references of
+     * their own
+     *
+     * @return iterable<string, array{list<array{
+     *     files: array<string, string|null>,
+     *     issues?: array<string, list<string>>,
+     *     analyzed_files?: list<string>,
+     *     lock?: string,
+     * }>}>
+     * @psalm-pure
+     */
+    public static function provideCacheInteractionsAfterARunWithAnotherLockFile(): iterable
+    {
+        $returns_int = "<?php\nfinal class E {\n    public static function f(): int { return 1; }\n}\n";
+        $returns_string = "<?php\nfinal class E {\n    public static function f(): string { return 'a'; }\n}\n";
+        $uses_e = "<?php\nfinal class A {\n    public function g(): int { return E::f(); }\n}\n";
+        $string_returned_issues = [
+            'src/A.php' => [
+                'InvalidReturnStatement: The inferred type \'string\' does not match the declared return type \'int\''
+                    . ' for A::g',
+                'InvalidReturnType: The declared return type \'int\' for A::g is incorrect, got \'string\'',
+            ],
+        ];
+
+        // the parser cache holds the statements the run with the other lock parsed, not those the references are of
+        yield 'dependentOfAFileChangedInARunWithAnotherLockFileIsAnalysedInADiffRun' => [[
+            ['files' => ['src/E.php' => $returns_int, 'src/A.php' => $uses_e]],
+            ['files' => ['src/E.php' => $returns_string], 'issues' => $string_returned_issues, 'lock' => 'B'],
+            ['files' => [], 'issues' => $string_returned_issues, 'analyzed_files' => ['src/A.php', 'src/E.php']],
+        ]];
+
+        $returns_string_as_int_issues = [
+            'src/E.php' => [
+                'InvalidReturnStatement: The inferred type \'\'a\'\' does not match the declared return type \'int\''
+                    . ' for E::f',
+                'InvalidReturnType: The declared return type \'int\' for E::f is incorrect, got \'\'a\'\'',
+            ],
+        ];
+
+        yield 'methodOfAFileChangedInARunWithAnotherLockFileIsAnalysedInADiffRun' => [[
+            ['files' => ['src/E.php' => $returns_int]],
+            [
+                'files' => ['src/E.php' => str_replace('return 1', "return 'a'", $returns_int)],
+                'issues' => $returns_string_as_int_issues,
+                'lock' => 'B',
+            ],
+            ['files' => [], 'issues' => $returns_string_as_int_issues],
+        ]];
+
+        yield 'fileChangedBackInARunWithAnotherLockFileIsNotAnalysedInADiffRun' => [[
+            ['files' => ['src/E.php' => $returns_int, 'src/A.php' => $uses_e]],
+            ['files' => ['src/E.php' => $returns_string], 'issues' => $string_returned_issues, 'lock' => 'B'],
+            ['files' => ['src/E.php' => $returns_int], 'lock' => 'B'],
+            ['files' => [], 'analyzed_files' => []],
+        ]];
     }
 }
