@@ -1082,6 +1082,65 @@ final class ForTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'forVarAssignedBeforeTheContinueOfABodyEndingInAForeachWhoseBodyCallsAFunctionThatNeverReturns' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function check(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function stop(int $value): never {
+                        exit($value);
+                    }
+
+                    function f(): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (check()) {
+                                $z = 1;
+                                continue;
+                            }
+
+                            foreach ([1, 2] as $value) {
+                                stop($value);
+                            }
+                        }
+
+                        return $z;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'forVarAssignedBeforeTheContinueOfABodyEndingInADoWhileTrueWhoseBodyContinuesToTheCondition' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function check(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (check()) {
+                                $z = 1;
+                                continue;
+                            }
+
+                            do {
+                                if (check()) {
+                                    return 1;
+                                }
+
+                                continue;
+                            } while (true);
+                        }
+
+                        return $z;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'forVarAssignedBeforeTheContinueOfABodyEndingInADoWhileThatReturns' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1847,6 +1906,35 @@ final class ForTest extends TestCase
                                     break;
                                 }
                             }
+                        }
+
+                        return $z;
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+            ],
+            'forVarAssignedBeforeTheContinueOfABodyEndingInADoWhileTrueLeftByABreakAfterAContinue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function check(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (check()) {
+                                $z = 1;
+                                continue;
+                            }
+
+                            do {
+                                if (check()) {
+                                    continue;
+                                }
+
+                                break;
+                            } while (true);
                         }
 
                         return $z;
