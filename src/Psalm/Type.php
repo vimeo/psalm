@@ -710,7 +710,7 @@ abstract class Type
     public static function combineArrayWithWrite(
         Union $array_type,
         Union $written_array_type,
-        Codebase $codebase,
+        ?Codebase $codebase,
         bool $overwrite_array_values,
     ): Union {
         return self::combineUnions(
@@ -821,6 +821,10 @@ abstract class Type
 
             if ($type_1->from_calculation || $type_2->from_calculation) {
                 $combined_type->from_calculation = true;
+            }
+
+            if ($type_1->from_array_key || $type_2->from_array_key) {
+                $combined_type->from_array_key = true;
             }
 
             if ($type_1->ignore_nullable_issues || $type_2->ignore_nullable_issues) {
@@ -1125,6 +1129,10 @@ abstract class Type
 
                 if ($type_1->from_calculation && $type_2->from_calculation) {
                     $combined_type->from_calculation = true;
+                }
+
+                if ($type_1->from_array_key && $type_2->from_array_key) {
+                    $combined_type->from_array_key = true;
                 }
 
                 if ($type_1->ignore_nullable_issues && $type_2->ignore_nullable_issues) {

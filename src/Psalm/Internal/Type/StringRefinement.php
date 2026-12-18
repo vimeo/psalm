@@ -16,6 +16,7 @@ use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyLowercaseNumericString;
 use Psalm\Type\Atomic\TNonFalsyLowercaseString;
+use Psalm\Type\Atomic\TNonFalsyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonFalsyNumericString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
@@ -68,6 +69,7 @@ final class StringRefinement
                 | self::NUMERIC,
             TNonspecificLiteralString::class => self::LITERAL,
             TNonEmptyNonspecificLiteralString::class => self::NON_EMPTY | self::LITERAL,
+            TNonFalsyNonspecificLiteralString::class => self::NON_EMPTY | self::NON_FALSY | self::LITERAL,
             default => null,
         };
     }
@@ -112,6 +114,8 @@ final class StringRefinement
                 => new TNonFalsyLowercaseNumericString($from_docblock),
             self::LITERAL => new TNonspecificLiteralString($from_docblock),
             self::NON_EMPTY | self::LITERAL => new TNonEmptyNonspecificLiteralString($from_docblock),
+            self::NON_EMPTY | self::NON_FALSY | self::LITERAL
+                => new TNonFalsyNonspecificLiteralString($from_docblock),
             default => null,
         };
     }
@@ -155,8 +159,8 @@ final class StringRefinement
     /**
      * The string type that a string of the first type being asserted to be of the second has, where neither contains
      * the other: the intersection of the refinements, or where Psalm has no type for the intersection of the two,
-     * - for a literal string and a lowercase, non-falsy or numeric string, the first type with the refinements of
-     *   the second that it can have: a literal string stays one (non-empty if the second type is), and another
+     * - for a literal string and a lowercase or numeric string, the first type with the refinements of the second
+     *   that it can have: a literal string stays one (non-empty or non-falsy if the second type is), and another
      *   string gets the refinements of the literal string except being one
      * - for the name of a class, a callable or a trait (which can be lowercase and a literal, but never numeric) and
      *   a refined string, the name string
@@ -186,7 +190,11 @@ final class StringRefinement
                     return self::getType($refinements & ~self::LITERAL);
                 }
 
-                return ($refinements & (self::NON_EMPTY | self::NON_FALSY | self::NUMERIC)) !== 0
+                if (($refinements & self::NON_FALSY) !== 0) {
+                    return new TNonFalsyNonspecificLiteralString();
+                }
+
+                return ($refinements & (self::NON_EMPTY | self::NUMERIC)) !== 0
                     ? new TNonEmptyNonspecificLiteralString()
                     : new TNonspecificLiteralString();
             }
@@ -226,6 +234,7 @@ final class StringRefinement
     public static function isCombinedRefinement(TString $type): bool
     {
         return $type instanceof TNonFalsyLowercaseString
+            || $type instanceof TNonFalsyNonspecificLiteralString
             || $type instanceof TNonFalsyNumericString
             || $type instanceof TLowercaseNumericString;
     }
