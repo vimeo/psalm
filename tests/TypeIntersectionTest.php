@@ -113,7 +113,8 @@ final class TypeIntersectionTest extends TestCase
         foreach ([
             ['literal-string', 'lowercase-string', 'literal-string'],
             ['literal-string', 'non-empty-lowercase-string', 'non-empty-literal-string'],
-            ['literal-string', 'non-falsy-string', 'non-empty-literal-string'],
+            ['literal-string', 'lowercase-string&non-falsy-string', 'literal-string&non-falsy-string'],
+            ['non-empty-literal-string', 'non-falsy-string&numeric-string', 'literal-string&non-falsy-string'],
             ['literal-string', 'numeric-string', 'non-empty-literal-string'],
             ['non-empty-literal-string', 'lowercase-string', 'non-empty-literal-string'],
             ['non-empty-literal-string', 'lowercase-string&numeric-string', 'non-empty-literal-string'],
