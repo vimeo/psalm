@@ -186,8 +186,12 @@ final class StatementsProvider
 
             $parse_errors = [];
 
-            $stmts = self::parseStatements($file_contents, $analysis_php_version_id, $parse_errors,
-                is_stub_file: $is_stub_file);
+            $stmts = self::parseStatements(
+                $file_contents,
+                $analysis_php_version_id,
+                $parse_errors,
+                is_stub_file: $is_stub_file,
+            );
 
             if (Perf\Collector::$enabled) {
                 Perf\Collector::parsed();
