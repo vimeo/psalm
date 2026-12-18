@@ -275,6 +275,11 @@ final class AtomicStaticCallAnalyzer
 
             // the name may be that of no method of the class
             if ($stmt->name instanceof PhpParser\Node\Expr) {
+                $statements_analyzer->node_data->setType(
+                    $stmt,
+                    Type::combineUnionTypes($statements_analyzer->node_data->getType($stmt), Type::getMixed()),
+                );
+
                 self::taintMagicCall($statements_analyzer, $stmt, $fq_class_name, $context);
             }
         }
