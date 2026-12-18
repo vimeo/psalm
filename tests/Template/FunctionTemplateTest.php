@@ -1386,6 +1386,69 @@ final class FunctionTemplateTest extends TestCase
                         return $again ? recursive($a, false) : $a;
                     }',
             ],
+            'selfBoundedTemplateTakesAnObjectWhoseClassTemplateHasABound' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    interface Currency {}
+                    final class Eur implements Currency {}
+
+                    /**
+                     * @template C of Currency
+                     * @implements Comparable<Money<C>>
+                     */
+                    final class Money implements Comparable {}
+
+                    /**
+                     * @template U of Comparable<U>
+                     * @param U $a
+                     * @return U
+                     */
+                    function f(Comparable $a): Comparable
+                    {
+                        return $a;
+                    }
+
+                    /** @param Money<Eur> $money */
+                    function g(Money $money): void
+                    {
+                        f($money);
+                    }',
+            ],
+            'selfBoundedTemplateTakesAnObjectWhoseClassTemplateHasABoundFromAGenericFunction' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    interface Currency {}
+                    final class Eur implements Currency {}
+
+                    /**
+                     * @template C of Currency
+                     * @implements Comparable<Money<C>>
+                     */
+                    final class Money implements Comparable {}
+
+                    /**
+                     * @template U of Comparable<U>
+                     * @param U $a
+                     * @return U
+                     */
+                    function f(Comparable $a): Comparable
+                    {
+                        return $a;
+                    }
+
+                    /**
+                     * @template X of Eur
+                     * @param Money<X> $money
+                     */
+                    function h(Money $money): void
+                    {
+                        f($money);
+                    }',
+            ],
             'functionTemplateBoundedByAClassWhoseTemplateHasTheSameSelfBound' => [
                 'code' => '<?php
                     /** @template T of Model<T> */
@@ -8485,6 +8548,39 @@ final class FunctionTemplateTest extends TestCase
 
                     map(fn($i) => $i->foo(), $ints);',
                 'error_message' => 'InvalidMethodCall',
+            ],
+            'selfBoundedTemplateRejectsAnObjectWhoseClassTemplatesAreSwappedInWhatItComparesTo' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    interface Currency {}
+                    final class Eur implements Currency {}
+                    final class Usd implements Currency {}
+
+                    /**
+                     * @template A of Currency
+                     * @template B of Currency
+                     * @implements Comparable<Pair<B, A>>
+                     */
+                    final class Pair implements Comparable {}
+
+                    /**
+                     * @template U of Comparable<U>
+                     * @param U $a
+                     * @return U
+                     */
+                    function f(Comparable $a): Comparable
+                    {
+                        return $a;
+                    }
+
+                    /** @param Pair<Eur, Usd> $pair */
+                    function g(Pair $pair): void
+                    {
+                        f($pair);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:29:27 - Argument 1 of f expects Comparable<Pair<Eur, Usd>>, but Pair<Eur, Usd> provided',
             ],
             'functionTemplateBoundedByAClassWhoseTemplateHasAnotherSelfBound' => [
                 'code' => '<?php
