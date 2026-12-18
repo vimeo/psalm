@@ -2637,7 +2637,16 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->removeCliOutputTaints($codebase);
 
         Perf\Collector::step('taint.prepare.property_types');
-        $this->removeTaintsPropertyTypesCantHold($codebase);
+
+        // Without a class with a property bag, no node is of an element of one (see getTaintsPropertyTypeCantHold()):
+        // most code bases have none, and the ids of the nodes of the whole graph needn't be read then
+        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+            if ($class_storage->taint_property_bag !== null) {
+                $this->removeTaintsPropertyTypesCantHold($codebase);
+
+                break;
+            }
+        }
 
         Perf\Collector::step('taint.prepare.despecialize');
         $this->despecializeImpureCalls($codebase);
