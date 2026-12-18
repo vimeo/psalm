@@ -431,9 +431,17 @@ final class StaticCallAnalyzer extends CallAnalyzer
             foreach ($bound_objects as $bound_object) {
                 // what the call returns of the object stays linked to the template, as for a call of an instance
                 // method
-                $expanded[] = $lhs_type_part instanceof TTemplateParam
-                    ? $bound_object->addIntersectionType($lhs_type_part)
-                    : new TClassString($bound_object->value, $bound_object);
+                if ($lhs_type_part instanceof TTemplateParamClass) {
+                    $expanded[] = new TTemplateParamClass(
+                        $lhs_type_part->param_name,
+                        $bound_object->value,
+                        $bound_object,
+                        $lhs_type_part->defining_class,
+                        $lhs_type_part->from_docblock,
+                    );
+                } elseif ($lhs_type_part instanceof TTemplateParam) {
+                    $expanded[] = $bound_object->addIntersectionType($lhs_type_part);
+                }
             }
         }
 

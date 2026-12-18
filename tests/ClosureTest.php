@@ -962,6 +962,26 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticFactoryOfAClassStringOfATemplateBoundedByAUnionReturnsTheTemplate' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    abstract class Base {
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+                    final class A extends Base {}
+                    final class B extends Base {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $class
+                     * @return T
+                     */
+                    function make(string $class): Base {
+                        return $class::create();
+                    }',
+            ],
             'closureGivenToAStaticMethodOfAClassStringOfATemplateBoundedByAUnionIsRedundantOnlyIfItIsForEachOfTheBounds' => [
                 'code' => '<?php
                     final class Ints {
