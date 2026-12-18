@@ -42,6 +42,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TFalse;
@@ -57,6 +58,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
@@ -77,6 +79,7 @@ use function count;
 use function end;
 use function implode;
 use function is_int;
+use function is_numeric;
 use function is_string;
 use function preg_match;
 use function reset;
@@ -250,6 +253,7 @@ final class ArrayAssignmentAnalyzer
                 $offset_already_existed,
                 $parent_var_id,
                 $stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch,
+                count($child_stmts) === 2 && self::canBeAStringOffset($statements_analyzer, $stmt->dim),
             );
         } else {
             $new_child_type = $root_type;
@@ -613,6 +617,7 @@ final class ArrayAssignmentAnalyzer
         bool $offset_already_existed,
         ?string $parent_var_id,
         bool $is_nested_write,
+        bool $is_string_offset_write,
     ): Union {
         $item_var_id = ExpressionIdentifier::getExtendedVarId(
             $child_stmts[count($child_stmts) - 1],
@@ -639,6 +644,7 @@ final class ArrayAssignmentAnalyzer
             ),
             $parent_var_id,
             $fills_items,
+            $is_nested_write && $current_dim !== null && !$is_string_offset_write,
         );
         $new_child_type = self::withoutDisjointShapesOfAWrite($new_child_type, $array_type, $current_type);
 
@@ -2158,6 +2164,7 @@ final class ArrayAssignmentAnalyzer
         bool $offset_already_existed,
         ?string $parent_var_id,
         bool $is_nested_write,
+        bool $holds_nested_write = false,
     ): Union {
         $templated_assignment = false;
 
@@ -2278,7 +2285,7 @@ final class ArrayAssignmentAnalyzer
             $array_atomic_key_type,
             $value_type,
             $offset_already_existed,
-            $is_nested_write,
+            $holds_nested_write,
         );
         if ($array_atomic_type === null && !$current_dim && !$context->inside_loop) {
             $atomic_root_types = $root_type->getAtomicTypes();
@@ -2712,6 +2719,41 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * Whether an offset written on a string can be one: a string takes a write at an integer offset
+     * (`$string[0] = 'x'`)
+     *
+     * @psalm-external-mutation-free
+     */
+    private static function canBeAStringOffset(
+        StatementsAnalyzer $statements_analyzer,
+        ?PhpParser\Node\Expr $dim,
+    ): bool {
+        if ($dim === null) {
+            return false;
+        }
+
+        $offset_type = $statements_analyzer->node_data->getType($dim);
+
+        if ($offset_type === null) {
+            return true;
+        }
+
+        foreach ($offset_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TInt
+                || $atomic_type instanceof TMixed
+                || $atomic_type instanceof TArrayKey
+                || $atomic_type instanceof TNumeric
+                || ($atomic_type instanceof TString
+                    && !($atomic_type instanceof TLiteralString && !is_numeric($atomic_type->value)))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
      * @param array<int, bool> $existing_offsets
      * @param list<string> $var_id_additions
@@ -2731,6 +2773,9 @@ final class ArrayAssignmentAnalyzer
     ): void {
         $written_child_stmt = array_shift($child_stmts);
         $previous_child_stmt = null;
+        // a string item holds a write whose offset is the last one and can be an int (`$a[$k][0] = 'x'`)
+        $is_string_offset_write = self::canBeAStringOffset($statements_analyzer, $written_child_stmt->dim);
+        $level = 0;
 
         // only update as many child stmts are we were able to process above
         foreach ($child_stmts as $child_stmt) {
@@ -2803,7 +2848,7 @@ final class ArrayAssignmentAnalyzer
                             : null,
                         $current_type,
                         $is_existing_offset_of_list,
-                        $previous_child_stmt !== null,
+                        $previous_child_stmt !== null && !($level === 1 && $is_string_offset_write),
                     );
 
                 $new_child_type = $child_shape
@@ -2845,6 +2890,7 @@ final class ArrayAssignmentAnalyzer
             $current_type = $child_stmt_type;
             $current_dim = $child_stmt->dim;
             $previous_child_stmt = $child_stmt;
+            ++$level;
 
             array_pop($var_id_additions);
 

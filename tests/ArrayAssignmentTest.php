@@ -867,6 +867,31 @@ final class ArrayAssignmentTest extends TestCase
                 ],
                 'ignored_issues' => ['PossiblyInvalidArrayOffset'],
             ],
+            'nestedWriteOfAStringOffsetUnderAnUnknownKeyChangesTheStringItem' => [
+                'code' => '<?php
+                    /** @param array{name: \'abc\', options: array<int, string>} $a */
+                    function literal(array $a, string $k): bool {
+                        $a[$k][0] = "x";
+
+                        return $a["name"] === "xbc";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
+            'twoNestedWritesUnderTheSameUnknownKeyLeaveTheItemsThatCannotHoldThemAsTheyWere' => [
+                'code' => '<?php
+                    /** @var array{name: string, options: array<string, int>} $user */
+                    $user = unserialize("");
+                    $key = uniqid();
+                    $user[$key]["done"] = 1;
+                    $user[$key]["other"] = 2;
+                    $name = $user["name"];
+                ',
+                'assertions' => [
+                    '$name===' => 'string',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
             'nestedWriteUnderAnUnknownKeyOfAShapeKeepsTheItemsPhpMakesAnArrayOf' => [
                 'code' => '<?php
                     /** @var array{k: false, name: string} $false */
