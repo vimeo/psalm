@@ -27,6 +27,7 @@ use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Type;
 use Psalm\Type\Union;
 
+use function array_filter;
 use function array_shift;
 use function count;
 use function implode;
@@ -231,8 +232,24 @@ final class PseudoMethodParser
                     );
                 }
 
+                // an import named like a template of the class stays the imported class here, and a class that would be
+                // written as the name of a template is written in full
+                $aliased_classes = array_filter(
+                    $aliases->uses_flipped,
+                    static fn(string $alias): bool => !isset($param_template_map[$alias]),
+                );
+
+                foreach ($param_template_map as $template_name => $_) {
+                    $aliased_classes[strtolower($template_name)] = '\\' . $template_name;
+
+                    $class_name = $aliases->namespace !== null && $aliases->namespace !== ''
+                        ? $aliases->namespace . '\\' . $template_name
+                        : $template_name;
+                    $aliased_classes[strtolower($class_name)] = '\\' . $class_name;
+                }
+
                 $docblock_lines[] = '@return '
-                    . $return_type->toNamespacedString($aliases->namespace, $aliases->uses, null, false);
+                    . $return_type->toNamespacedString($aliases->namespace, $aliased_classes, null, false);
             }
 
             $method_tree = $method_tree->children[0];
@@ -252,7 +269,7 @@ final class PseudoMethodParser
             $args[] = ($method_tree_child->byref ? '&' : '')
                 . ($method_tree_child->variadic ? '...' : '')
                 . $method_tree_child->name
-                . ($method_tree_child->default != '' ? ' = ' . $method_tree_child->default : '');
+                . ($method_tree_child->default !== '' ? ' = ' . $method_tree_child->default : '');
 
 
             if ($method_tree_child->children) {
@@ -269,7 +286,7 @@ final class PseudoMethodParser
                     );
                 } catch (Exception $e) {
                     throw new DocblockParseException(
-                        'Badly-formatted @method string ' . $method_entry . ' - ' . $e,
+                        'Badly-formatted @method string ' . $method_entry . ' - ' . $e->getMessage(),
                     );
                 }
 

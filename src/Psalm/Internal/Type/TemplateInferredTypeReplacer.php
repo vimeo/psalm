@@ -19,6 +19,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
@@ -59,13 +60,20 @@ use UnexpectedValueException;
 use function array_all;
 use function array_any;
 use function array_filter;
+use function array_intersect;
+use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_shift;
 use function array_values;
 use function count;
+use function implode;
 use function is_int;
+use function sort;
 use function str_starts_with;
 use function strtolower;
+
+use const ARRAY_FILTER_USE_BOTH;
 
 /**
  * @internal
@@ -86,7 +94,11 @@ final class TemplateInferredTypeReplacer
             return $union;
         }
 
-        $union = self::replaceTypes($union, $template_result, $codebase);
+        $union = self::replaceTypes(
+            self::distributeIntersectedTemplates($union, $template_result, $codebase),
+            $template_result,
+            $codebase,
+        );
 
         if (!$codebase
             || !array_any($union->getAtomicTypes(), static fn(Atomic $type): bool => $type instanceof TIntersection)
@@ -115,6 +127,132 @@ final class TemplateInferredTypeReplacer
     }
 
     /**
+     * Splits a type intersected with a template inferred as a union into one type per member of the union: `Foo&T`
+     * with `T` inferred as `A|B` is `(Foo&A)|(Foo&B)`, not `Foo&A&B`
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function distributeIntersectedTemplates(
+        Union $union,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): Union {
+        $types = [];
+        $distributed = false;
+
+        foreach ($union->getAtomicTypes() as $type) {
+            // the key of an iterable or an object shape leaves out what it is intersected with, so a union can't hold
+            // two of them
+            if (($type instanceof TNamedObject
+                    || $type instanceof TTemplateParam
+                    || $type instanceof TCallableObject)
+                && $type->extra_types
+            ) {
+                $parts = self::getIntersectionsOfInferredTemplates($type, $template_result, $codebase);
+                $distributed = $distributed || $parts[0] !== $type;
+            } elseif ($type instanceof TClassString && $type->as_type && $type->as_type->extra_types) {
+                $parts = array_map(
+                    static fn(TNamedObject $as_type): TClassString => $type->setAs($type->as, $as_type),
+                    self::getIntersectionsOfInferredTemplates($type->as_type, $template_result, $codebase),
+                );
+            } else {
+                $parts = [$type];
+            }
+
+            $distributed = $distributed || count($parts) > 1;
+            $types = [...$types, ...$parts];
+        }
+
+        return $distributed ? $union->getBuilder()->setTypes($types)->freeze() : $union;
+    }
+
+    /**
+     * The intersections $type stands for, or $type alone where they can't be told apart in a union
+     *
+     * @template TType of TNamedObject|TTemplateParam|TCallableObject
+     * @param TType $type
+     * @return non-empty-list<TType>
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function getIntersectionsOfInferredTemplates(
+        Atomic $type,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): array {
+        $parts = [$type];
+
+        foreach ($type->extra_types as $key => $extra_type) {
+            $lower_bounds = $extra_type instanceof TTemplateParam
+                ? $template_result->lower_bounds[$extra_type->param_name][$extra_type->defining_class] ?? null
+                : null;
+
+            if ($lower_bounds === null) {
+                continue;
+            }
+
+            // an intersection with anything else than an object is empty
+            $members = array_filter(
+                TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($lower_bounds, $codebase)->getAtomicTypes(),
+                static fn(Atomic $member): bool => $member instanceof TNamedObject
+                    || $member instanceof TTemplateParam
+                    || $member instanceof TIterable
+                    || $member instanceof TObjectWithProperties
+                    || $member instanceof TCallableObject,
+            );
+
+            if (count($members) < 2) {
+                continue;
+            }
+
+            $next_parts = [];
+
+            foreach ($parts as $part) {
+                foreach ($members as $member) {
+                    $extra_types = $part->extra_types;
+                    unset($extra_types[$key]);
+
+                    $member_key = $member->getKey();
+
+                    // another type with the key of this member (all object shapes have one) can't be told apart
+                    if (isset($extra_types[$member_key]) && $extra_types[$member_key]->getId() !== $member->getId()) {
+                        return [$type];
+                    }
+
+                    $extra_types[$member_key] = $member;
+                    $next_parts[] = $part->setIntersectionTypes($extra_types);
+                }
+            }
+
+            $parts = $next_parts;
+        }
+
+        // the same members in another order are the same intersection
+        $unique_parts = [];
+        $member_keys = [];
+
+        foreach ($parts as $part) {
+            $keys = [$part->getKey(false), ...array_keys($part->extra_types)];
+            sort($keys);
+            $id = implode('&', $keys);
+            $unique_parts[$id] = $part;
+            $member_keys[$id] = $keys;
+        }
+
+        // an intersection that has every member of another one is within it
+        $outermost_parts = array_filter(
+            $unique_parts,
+            static fn(Atomic $part, string $id): bool => !array_any(
+                $member_keys,
+                static fn(array $other_keys, string $other_id): bool => $other_id !== $id
+                    && $other_keys === array_intersect($other_keys, $member_keys[$id]),
+            ),
+            ARRAY_FILTER_USE_BOTH,
+        );
+
+        return array_values($outermost_parts) ?: [$type];
+    }
+
+    /**
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function replaceTypes(
@@ -125,6 +263,7 @@ final class TemplateInferredTypeReplacer
         $new_types = [];
 
         $is_mixed = false;
+        $from_array_key = false;
 
         $inferred_lower_bounds = $template_result->getLowerBounds();
 
@@ -150,6 +289,7 @@ final class TemplateInferredTypeReplacer
 
                 if ($template_type) {
                     $should_set = false;
+                    $from_array_key = $from_array_key || $template_type->from_array_key;
 
                     foreach ($template_type->getAtomicTypes() as $template_type_part) {
                         if ($template_type_part instanceof TMixed) {
@@ -158,6 +298,8 @@ final class TemplateInferredTypeReplacer
 
                         $new_types[] = $template_type_part;
                     }
+                } else {
+                    $atomic_type = self::readBoundInPosition($atomic_type, $template_result, $codebase);
                 }
             } elseif ($atomic_type instanceof TTemplateParamClass) {
                 $class_template_types = self::replaceTemplateParamClass(
@@ -213,13 +355,7 @@ final class TemplateInferredTypeReplacer
                     $new_types = [...$new_types, ...$properties_of_types];
                 }
             } elseif ($atomic_type instanceof TIntersection) {
-                $intersected_types = [];
-
-                foreach ($atomic_type->types as $intersected_type) {
-                    $intersected_types[] = self::replace($intersected_type, $template_result, $codebase);
-                }
-
-                $atomic_type = $atomic_type->setTypes($intersected_types);
+                $atomic_type = self::replaceInIntersection($atomic_type, $template_result, $codebase);
             } elseif ($atomic_type instanceof TConditional
                 && $codebase
             ) {
@@ -242,15 +378,41 @@ final class TemplateInferredTypeReplacer
             }
         }
 
-        return self::combineReplacedTypes($union, $is_mixed ? $new_types : [...$types, ...$new_types], $codebase);
+        return self::combineReplacedTypes(
+            $union,
+            $is_mixed ? $new_types : [...$types, ...$new_types],
+            $from_array_key,
+            $codebase,
+        );
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function replaceInIntersection(
+        TIntersection $intersection,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): TIntersection {
+        $intersected_types = [];
+
+        foreach ($intersection->types as $intersected_type) {
+            $intersected_types[] = self::replace($intersected_type, $template_result, $codebase);
+        }
+
+        return $intersection->setTypes($intersected_types);
     }
 
     /**
      * @param list<Atomic> $atomic_types
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function combineReplacedTypes(Union $union, array $atomic_types, ?Codebase $codebase): Union
-    {
+    private static function combineReplacedTypes(
+        Union $union,
+        array $atomic_types,
+        bool $from_array_key,
+        ?Codebase $codebase,
+    ): Union {
         // a union with no template is kept, so that the types it shares with others are not rebuilt for each of them
         if ($atomic_types === array_values($union->getAtomicTypes())) {
             return $union;
@@ -265,7 +427,9 @@ final class TemplateInferredTypeReplacer
                 $atomic_types,
                 $codebase,
             )->getAtomicTypes(),
-        )->freeze();
+        )->freeze()->setProperties([
+            'from_array_key' => $from_array_key || $union->from_array_key,
+        ]);
     }
 
     /**
@@ -614,26 +778,6 @@ final class TemplateInferredTypeReplacer
     }
 
     /**
-     * Whether the bound of a template of the method (`@template U of T`) names a template bound to a `*`: no value
-     * is known to be of it
-     *
-     * @psalm-pure
-     */
-    private static function isBoundedByAStarTemplate(Union $as, TemplateResult $template_result): bool
-    {
-        $collector = new TemplateTypeCollector(true);
-        $collector->traverseArray($as->getAtomicTypes());
-
-        return array_any(
-            $collector->getTemplateTypes(),
-            static fn(TTemplateParam $template): bool => $template_result->isStarInput(
-                $template->param_name,
-                $template->defining_class,
-            ),
-        );
-    }
-
-    /**
      * Whether no value is of a type as an input, as it is of a template bound to a `*` where it is only known to be
      * that: `Box<T>` for the `*` of a `Box<*>` too, as the argument may be any of its `Box`es. An array that requires
      * an element of such a type (`array{v: T}`, `list{T}`, `non-empty-list<T>`) is of no value either, not the empty
@@ -669,14 +813,11 @@ final class TemplateInferredTypeReplacer
             $atomic_type instanceof TTemplateKeyOf,
             $atomic_type instanceof TTemplateValueOf,
             $atomic_type instanceof TTemplateParam
-                => $template_result->isStarInput($atomic_type->param_name, $atomic_type->defining_class)
-                    ? self::isNeverTemplateAsInput(
-                        $atomic_type->param_name,
-                        $atomic_type->defining_class,
-                        $template_result,
-                    )
-                    : $atomic_type instanceof TTemplateParam
-                        && self::isBoundedByAStarTemplate($atomic_type->as, $template_result),
+                => self::isNeverTemplateAsInput(
+                    $atomic_type->param_name,
+                    $atomic_type->defining_class,
+                    $template_result,
+                ),
             $atomic_type instanceof TTemplateIndexedAccess
                 => self::isNeverTemplateAsInput(
                     $atomic_type->array_param_name,
@@ -737,6 +878,19 @@ final class TemplateInferredTypeReplacer
             $union->getAtomicTypes(),
             static fn(Atomic $atomic_type): bool => self::isNeverAsInput($atomic_type, $template_result, $codebase),
         );
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function readBoundInPosition(
+        TTemplateParam $template,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): TTemplateParam {
+        return $template_result->star_marks_only && $template_result->star_input
+            ? $template->replaceAs(self::replace($template->as, $template_result, $codebase))
+            : $template;
     }
 
     /**
@@ -974,6 +1128,11 @@ final class TemplateInferredTypeReplacer
             )
             : null;
 
+        if ($template_type) {
+            // the condition is on what the result of a call holds
+            $template_type = TypeVariableResolver::resolveTopLevel($template_type, $codebase, from_call: true);
+        }
+
         $subject_type = $atomic_type->subject_type;
         $from_type_variable = $template_type?->containsFromTypeVariable() === true;
 
@@ -1047,6 +1206,10 @@ final class TemplateInferredTypeReplacer
                     $comparison_result,
                 )) {
                     $matching_if_types[] = $candidate_atomic_type;
+
+                    if ($atomic_type->is_condition_widened) {
+                        $matching_else_types[] = $candidate_atomic_type;
+                    }
 
                     continue;
                 }

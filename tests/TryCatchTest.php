@@ -20,6 +20,58 @@ final class TryCatchTest extends TestCase
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
+    public function testThrowOfAClassThatDoesNotExistIsOnlyReportedAsUndefined(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function rethrow(): void {
+                    try {
+                        echo 1;
+                    } catch (Vendor\MissingException $e) {
+                        throw $e;
+                    }
+                }
+
+                function rethrowOneOfSeveral(): void {
+                    try {
+                        echo 1;
+                    } catch (Vendor\MissingException | Exception $e) {
+                        throw $e;
+                    }
+                }
+
+                function throwNew(): void {
+                    throw new Vendor\MissingException();
+                }
+
+                final class NotThrowable {}
+
+                function notThrowable(NotThrowable $e): void {
+                    throw $e;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'UndefinedClass 5:30',
+                'UndefinedClass 13:30',
+                'UndefinedClass 19:31',
+                'InvalidThrow 25:21',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testANullCheckKeepsAVariableOfATryPossiblyUndefinedFromTheTry(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -272,6 +324,82 @@ final class TryCatchTest extends TestCase
                         /** @psalm-check-type-exact $entity->id = string */
 
                         return "x" . $entity->id;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'memoizedCallNarrowedInTryIsNotKnownInCatch' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mt(): void { if (rand(0, 1)) { throw new Exception(); } }
+
+                    /** @psalm-immutable */
+                    final class O {
+                        public function __construct(private string $v) {}
+                        public function get(): string { return $this->v; }
+                    }
+
+                    function m(O $o): void {
+                        try {
+                            mt();
+                            if ($o->get() !== "a") { return; }
+                            echo 1;
+                        } catch (Exception $_) {
+                            $t = $o->get();
+                            /** @psalm-check-type-exact $t = string */
+                            echo $t;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyNarrowedInTryIsNotKnownInCatch' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mt(): void { if (rand(0, 1)) { throw new Exception(); } }
+
+                    final class Q {
+                        public function __construct(public readonly string $v) {}
+                    }
+
+                    function m(Q $o): void {
+                        try {
+                            mt();
+                            if ($o->v !== "a") { return; }
+                            echo 1;
+                        } catch (Exception $_) {
+                            $t = $o->v;
+                            /** @psalm-check-type-exact $t = string */
+                            echo $t;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyAssignedInTryKeepsItsTypeInCatch' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mt(): void { if (rand(0, 1)) { throw new Exception(); } }
+
+                    final class P {
+                        public string $v = "";
+                    }
+
+                    function m(P $o): void {
+                        try {
+                            $o->v = "a";
+                            mt();
+                        } catch (Exception $_) {
+                            $t = $o->v;
+                            /** @psalm-check-type-exact $t = "a" */
+                            echo $t;
+                        }
                     }
                     PHP,
                 'assertions' => [],
@@ -1217,6 +1345,164 @@ final class TryCatchTest extends TestCase
                     }
                     PHP,
             ],
+            'finallySeesAnArrayItemUnknownBeforeTheTryThatTheTryOverwritesLater' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function g(): void {}
+
+                    function f(): void {
+                        $a = [];
+                        try {
+                            $a["s"] = "download";
+                            g();
+                            $a["s"] = "done";
+                        } finally {
+                            if (isset($a["s"]) && $a["s"] === "download") {
+                                echo "failed";
+                            }
+                        }
+                    }
+
+                    /** @param array<string, int> $b */
+                    function known(array $b): void {
+                        try {
+                            $b["s"] = 1;
+                            g();
+                            $b["s"] = 2;
+                        } finally {
+                            if (isset($b["s"]) && $b["s"] === 1) {
+                                echo "failed";
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'finallySeesAnArrayItemUnknownBeforeTheTryThatTheTryOverwritesLaterWithACatch' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function g(): void {}
+
+                    function f(): void {
+                        $a = [];
+                        try {
+                            $a["s"] = "download";
+                            g();
+                            $a["s"] = "done";
+                        } catch (\Exception $e) {
+                        } finally {
+                            if (isset($a["s"]) && $a["s"] === "download") {
+                                echo "failed";
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'finallySeesAnArrayItemUnknownBeforeTheTryThatTheTryOverwritesLaterWithAReturn' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function g(): void {}
+
+                    function f(): int {
+                        $a = [];
+                        try {
+                            $a["s"] = "download";
+                            g();
+                            $a["s"] = "done";
+                            return 1;
+                        } finally {
+                            if (isset($a["s"]) && $a["s"] === "download") {
+                                echo "failed";
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'finallySeesAnArrayItemUnknownBeforeTheTryThatTheTryOverwritesLaterWithAThrow' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function g(): void {}
+
+                    function f(): void {
+                        $a = [];
+                        try {
+                            $a["s"] = "download";
+                            g();
+                            $a["s"] = "done";
+                            throw new \Exception();
+                        } finally {
+                            if (isset($a["s"]) && $a["s"] === "download") {
+                                echo "failed";
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'finallySeesAnArrayItemUnknownBeforeTheTryThatTheTryOverwritesLaterWithABreakAndAContinue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function g(): void {}
+
+                    function f(bool $c): void {
+                        foreach ([1, 2] as $_) {
+                            $a = [];
+                            try {
+                                $a["s"] = "download";
+                                g();
+                                $a["s"] = "done";
+                                if ($c) {
+                                    continue;
+                                }
+                                break;
+                            } finally {
+                                if (isset($a["s"]) && $a["s"] === "download") {
+                                    echo "failed";
+                                }
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'finallySeesAPropertyUnknownBeforeTheTryThatTheTryOverwritesLaterWithAReturn' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function g(): void {}
+
+                    final class P {
+                        public string $s = "";
+                    }
+
+                    function f(P $p): int {
+                        try {
+                            $p->s = "download";
+                            g();
+                            $p->s = "done";
+                            return 1;
+                        } finally {
+                            if ($p->s === "download") {
+                                echo "failed";
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'finallySeesAValueAReferenceArgumentOverwritesLater' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1768,6 +2054,53 @@ final class TryCatchTest extends TestCase
                     } catch (CustomThrowable $e) {
                         echo $e->getMessage();
                     }',
+            ],
+            'variableAssignedAtEveryWayOutOfALoopWhoseTryBodyNeverCompletes' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function send(): string {
+                        return 'ok';
+                    }
+
+                    function retry(): string {
+                        for ($i = 0; $i < 3; $i++) {
+                            try {
+                                if (rand(0, 1)) {
+                                    $e = 'n';
+                                    continue;
+                                }
+
+                                return send();
+                            } catch (RuntimeException $_) {
+                                $e = 'caught';
+                            }
+                        }
+
+                        return $e;
+                    }
+
+                    function retryWithAnotherCatch(): string {
+                        foreach ([1, 2] as $_) {
+                            try {
+                                if (rand(0, 1)) {
+                                    $e = 'n';
+                                    continue;
+                                }
+
+                                return send();
+                            } catch (RuntimeException $_) {
+                                $e = 'runtime';
+                            } catch (LogicException $_) {
+                                $e = 'logic';
+                            }
+                        }
+
+                        return $e;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
             ],
             'rethrowInterfaceExceptionWithoutInvalidThrow' => [
                 'code' => '<?php
@@ -2953,6 +3286,60 @@ final class TryCatchTest extends TestCase
                     }
                     catch (A $e) {}',
                 'error_message' => 'InvalidCatch',
+            ],
+            'variableAssignedByOnlyOneCatchOfALoopWhoseTryBodyNeverCompletes' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function send(): string {
+                        return 'ok';
+                    }
+
+                    function retry(): string {
+                        foreach ([1, 2] as $_) {
+                            try {
+                                if (rand(0, 1)) {
+                                    $e = 'n';
+                                    continue;
+                                }
+
+                                return send();
+                            } catch (RuntimeException $_) {
+                                $e = 'runtime';
+                            } catch (LogicException $_) {
+                                echo 'logic';
+                            }
+                        }
+
+                        return $e;
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'variableAssignedByTheCatchOfALoopWhoseTryBodyCompletes' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function retry(): string {
+                        foreach ([1, 2] as $_) {
+                            try {
+                                if (rand(0, 1)) {
+                                    $e = 'n';
+                                    continue;
+                                }
+
+                                echo 'completes';
+                            } catch (RuntimeException $_) {
+                                $e = 'caught';
+                            }
+                        }
+
+                        return $e;
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'invalidThrowClass' => [
                 'code' => '<?php

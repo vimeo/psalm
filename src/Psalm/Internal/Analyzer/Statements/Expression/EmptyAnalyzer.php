@@ -57,7 +57,7 @@ final class EmptyAnalyzer
                 );
             }
 
-            ExpressionAnalyzer::checkRiskyTruthyFalsyComparison($expr_type, $statements_analyzer, $stmt);
+            ExpressionAnalyzer::checkRiskyTruthyFalsyComparison($expr_type, $statements_analyzer, $stmt, $context);
         }
 
         $statements_analyzer->node_data->setType(

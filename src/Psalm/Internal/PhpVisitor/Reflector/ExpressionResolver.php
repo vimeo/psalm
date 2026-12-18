@@ -24,6 +24,7 @@ use Psalm\Internal\Scanner\UnresolvedConstant\EnumNameFetch;
 use Psalm\Internal\Scanner\UnresolvedConstant\EnumValueFetch;
 use Psalm\Internal\Scanner\UnresolvedConstant\KeyValuePair;
 use Psalm\Internal\Scanner\UnresolvedConstant\ScalarValue;
+use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedAdditionOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseAnd;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseOr;
@@ -86,11 +87,42 @@ final class ExpressionResolver
         'interface_exists' => 'interface',
         'enum_exists' => 'enum',
     ];
+
+    /**
+     * The storages hold the resolved expressions, and serializing deeper ones can exhaust the stack (#11967)
+     */
+    public const MAX_NESTING = 256;
+
+    /** How many calls of getUnresolvedClassConstExpr() are running, one in another */
+    private static int $nesting = 0;
+
+    /**
+     * @return UnresolvedConstantComponent|null null if the expression can't be expressed
+     */
     public static function getUnresolvedClassConstExpr(
         PhpParser\Node\Expr $stmt,
         Aliases $aliases,
         ?string $fq_classlike_name,
         ?string $parent_fq_class_name = null,
+    ): ?UnresolvedConstantComponent {
+        if (self::$nesting === self::MAX_NESTING) {
+            return new TooDeepExpression();
+        }
+
+        self::$nesting++;
+
+        try {
+            return self::resolveConstExpr($stmt, $aliases, $fq_classlike_name, $parent_fq_class_name);
+        } finally {
+            self::$nesting--;
+        }
+    }
+
+    private static function resolveConstExpr(
+        PhpParser\Node\Expr $stmt,
+        Aliases $aliases,
+        ?string $fq_classlike_name,
+        ?string $parent_fq_class_name,
     ): ?UnresolvedConstantComponent {
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp) {
             $left = self::getUnresolvedClassConstExpr(
@@ -188,20 +220,20 @@ final class ExpressionResolver
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ConstFetch) {
-            $part0_lc = strtolower($stmt->name->getFirst());
-            if ($part0_lc === 'false') {
+            $name_lc = $stmt->name->toLowerString();
+            if ($name_lc === 'false') {
                 return new ScalarValue(false);
             }
 
-            if ($part0_lc === 'true') {
+            if ($name_lc === 'true') {
                 return new ScalarValue(true);
             }
 
-            if ($part0_lc === 'null') {
+            if ($name_lc === 'null') {
                 return new ScalarValue(null);
             }
 
-            if ($part0_lc === '__namespace__') {
+            if ($name_lc === '__namespace__') {
                 return new ScalarValue($aliases->namespace);
             }
 
@@ -792,7 +824,6 @@ final class ExpressionResolver
             ? interface_exists($name, false)
             : ($kind === 'enum' ? enum_exists($name, false) : class_exists($name, false))
         ) {
-            /** @var class-string $name */
             $defining_file = (new ReflectionClass($name))->getFileName();
         } else {
             $defining_file = self::getComposerFilePath($codebase, $name);

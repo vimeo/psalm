@@ -38,6 +38,7 @@ use function array_values;
 use function assert;
 use function count;
 use function in_array;
+use function str_starts_with;
 use function strcspn;
 use function substr;
 
@@ -149,7 +150,7 @@ final class Algebra
             foreach ($clauses as $clause) {
                 $clause_has_unknown = false;
                 foreach ($clause->possibilities as $key => $_) {
-                    if ($key[0] === '*') {
+                    if (str_starts_with($key, '*')) {
                         $clause_has_unknown = true;
                         break;
                     }
@@ -474,13 +475,43 @@ final class Algebra
                             [],
                         ));
 
-                        unset($simplified_clauses[$conflict_clause->hash]);
+                        // a resolvent on one variable (`$c is A || $c is B`) says more than its parents, which each
+                        // name another variable: only the reconciler can use it
+                        if (count($new_possibilities) > 1) {
+                            unset($simplified_clauses[$conflict_clause->hash]);
+                        }
                     }
                 }
             }
         }
 
         return array_values($simplified_clauses);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getCommonInArrayHaystack(Clause $clause): ?string
+    {
+        $haystack = null;
+        foreach ($clause->possibilities as $var => $assertions) {
+            if (str_starts_with($var, '*')) {
+                return null;
+            }
+
+            foreach ($assertions as $assertion) {
+                if (!$assertion instanceof InArray
+                    || $assertion->haystack === null
+                    || str_starts_with($assertion->haystack, '*')
+                    || ($haystack !== null && $haystack !== $assertion->haystack)
+                ) {
+                    return null;
+                }
+                $haystack = $assertion->haystack;
+            }
+        }
+
+        return $haystack;
     }
 
     /**
@@ -509,12 +540,22 @@ final class Algebra
         }
 
         foreach ($clauses as $clause) {
-            if (!$clause->reconcilable || count($clause->possibilities) !== 1) {
+            if (!$clause->reconcilable) {
+                continue;
+            }
+
+            // If every alternative looks for a value in the same array, a match implies that array is not empty.
+            $haystack = self::getCommonInArrayHaystack($clause);
+            if ($haystack !== null) {
+                $truths[$haystack][] = [new NonEmptyCountable(false)];
+            }
+
+            if (count($clause->possibilities) !== 1) {
                 continue;
             }
 
             foreach ($clause->possibilities as $var => $possible_types) {
-                if ($var[0] === '*') {
+                if (str_starts_with($var, '*')) {
                     continue;
                 }
 
@@ -534,15 +575,6 @@ final class Algebra
                         }
 
                         $active_truths[$var][count($truths[$var]) - 1] = [$possible_type];
-                    }
-
-                    // an array that holds a value isn't empty, while one that doesn't may be: only said here, so that
-                    // the negation of the clause says nothing about the array
-                    if ($possible_type instanceof InArray
-                        && $possible_type->haystack !== null
-                        && $possible_type->haystack[0] !== '*'
-                    ) {
-                        $truths[$possible_type->haystack][] = [new NonEmptyCountable(false)];
                     }
                 } else {
                     // if there's only one active clause, return all the non-negation clause members ORed together
@@ -764,11 +796,14 @@ final class Algebra
 
                             foreach ($new_clause_possibilities[$var] as $ak => $av) {
                                 foreach ($new_clause_possibilities[$var] as $bk => $bv) {
-                                    if ($ak == $bk) {
+                                    if ($ak === $bk) {
                                         break;
                                     }
 
-                                    // loose: PHP turns the numeric key of a literal int into an int
+                                    /**
+                                     * @psalm-suppress LooseEqualityComparison PHP turns the numeric key of a literal
+                                     * int into an int
+                                     */
                                     if ($ak != $impossible_type_string && $bk != $impossible_type_string) {
                                         continue;
                                     }

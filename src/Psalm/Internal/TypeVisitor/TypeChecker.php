@@ -82,8 +82,8 @@ final class TypeChecker extends TypeVisitor
     private bool $has_errors = false;
 
     /**
-     * Whether the result of the check holds wherever the type is: not when a phantom class (a class_exists() check
-     * around the code) let a class pass, or the type holds a template with a variance
+     * Whether the result of the check holds wherever the type is: not when the type names a class (the check records
+     * where it is used, and a deprecated class isn't reported in itself) or holds a template with a variance
      */
     private bool $context_free = true;
 
@@ -116,6 +116,14 @@ final class TypeChecker extends TypeVisitor
      * A covariant template is still checked where the method's template is used, as it always was
      */
     private ?TemplateVariance $bound_position = null;
+
+    /**
+     * The templates of functions whose bound is being checked: a template named inside its own bound
+     * (`Q of Model<Q>`) is declared there without the bound it is declared with
+     *
+     * @var array<string, TTemplateParam>
+     */
+    private array $templates_in_their_bound = [];
 
     /**
      * @param array<string>    $suppressed_issues
@@ -250,7 +258,17 @@ final class TypeChecker extends TypeVisitor
 
                 $outer_bound_position = $this->bound_position;
                 $this->bound_position = TemplateVariance::Contravariant;
+                $template_key = $type->param_name . ':' . $type->defining_class;
+                $outer_template = $this->templates_in_their_bound[$template_key] ?? null;
+                $this->templates_in_their_bound[$template_key] = $type;
                 $this->traverse($type->as);
+
+                if ($outer_template === null) {
+                    unset($this->templates_in_their_bound[$template_key]);
+                } else {
+                    $this->templates_in_their_bound[$template_key] = $outer_template;
+                }
+
                 $this->bound_position = $outer_bound_position;
 
                 return self::DONT_TRAVERSE_CHILDREN;
@@ -374,6 +392,8 @@ final class TypeChecker extends TypeVisitor
      */
     private function checkNamedObject(TNamedObject $atomic): ?array
     {
+        $this->context_free = false;
+
         $codebase = $this->source->getCodebase();
 
         if ($this->code_location instanceof DocblockTypeLocation
@@ -421,8 +441,6 @@ final class TypeChecker extends TypeVisitor
                 $this->has_errors = true;
                 return null;
             }
-        } else {
-            $this->context_free = false;
         }
 
         $fq_class_name = $atomic->value;
@@ -626,6 +644,17 @@ final class TypeChecker extends TypeVisitor
                         null,
                         null,
                     );
+
+                    // a template inside its own bound is the template with that bound
+                    $self_template = $type_param->isSingleAtomic() ? $type_param->getSingleAtomic() : null;
+
+                    if ($self_template instanceof TTemplateParam) {
+                        $self_template_key = $self_template->param_name . ':' . $self_template->defining_class;
+
+                        if (isset($this->templates_in_their_bound[$self_template_key])) {
+                            $type_param = new Union([$this->templates_in_their_bound[$self_template_key]]);
+                        }
+                    }
 
                     $lower_bound = $class_storage->template_lower_bounds[$expected_template_name] ?? null;
 

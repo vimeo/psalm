@@ -116,6 +116,7 @@ use function end;
 use function explode;
 use function hexdec;
 use function in_array;
+use function is_array;
 use function is_int;
 use function ltrim;
 use function octdec;
@@ -624,7 +625,7 @@ final class TypeParser
             throw new InvalidArgumentException('Unrecognised parse tree type ' . $parse_tree::class);
         }
 
-        if ($parse_tree->value[0] === '"' || $parse_tree->value[0] === '\'') {
+        if (str_starts_with($parse_tree->value, '"') || str_starts_with($parse_tree->value, '\'')) {
             return Type::getAtomicStringFromLiteral(self::getStringLiteralValue($parse_tree->value), $from_docblock);
         }
 
@@ -705,12 +706,13 @@ final class TypeParser
      */
     private static function getNumberLiteralValue(string $text): int|float|null
     {
-        $unsigned = $text[0] === '-' || $text[0] === '+' ? substr($text, 1) : $text;
+        $unsigned = str_starts_with($text, '-') || str_starts_with($text, '+') ? substr($text, 1) : $text;
         $tokens = token_get_all('<?php ' . $unsigned);
         $digits = strtolower(strtr($unsigned, ['_' => '']));
 
         // PHP's lexer accepts `08`, but its compiler doesn't
         if (count($tokens) !== 2
+            || !is_array($tokens[1])
             || !in_array($tokens[1][0], [T_LNUMBER, T_DNUMBER], true)
             || preg_match('/^0[0-9]*[89][0-9]*$/D', $digits)
         ) {
@@ -733,7 +735,7 @@ final class TypeParser
             return null;
         }
 
-        if ($text[0] !== '-') {
+        if (!str_starts_with($text, '-')) {
             return $value;
         }
 
@@ -1344,7 +1346,7 @@ final class TypeParser
             );
         }
 
-        if (in_array($generic_type_value, TPropertiesOf::tokenNames())) {
+        if (in_array($generic_type_value, TPropertiesOf::tokenNames(), true)) {
             if (count($generic_params) !== 1) {
                 throw new TypeParseTreeException($generic_type_value . ' requires exactly one parameter.');
             }
@@ -1497,7 +1499,7 @@ final class TypeParser
                         ? self::getIntMaskMember($member_type, $member_tree, $from_docblock)
                         : null;
 
-                    if ($int_mask_member === null || !self::isIntMaskMember($int_mask_member)) {
+                    if ($int_mask_member === null || !self::isIntMaskMember($int_mask_member, true)) {
                         throw new TypeParseTreeException('Union types are not allowed in value-of type');
                     }
 
@@ -1633,11 +1635,11 @@ final class TypeParser
      * @psalm-assert-if-true TLiteralInt|TGlobalConstant|TClassConstant $atomic_type
      * @psalm-pure
      */
-    private static function isIntMaskMember(Atomic $atomic_type): bool
+    private static function isIntMaskMember(Atomic $atomic_type, bool $allow_wildcard = false): bool
     {
         return $atomic_type instanceof TLiteralInt
             || (($atomic_type instanceof TGlobalConstant || $atomic_type instanceof TClassConstant)
-                && !str_contains($atomic_type->const_name, '*'));
+                && ($allow_wildcard || !str_contains($atomic_type->const_name, '*')));
     }
 
     /**
@@ -3265,6 +3267,13 @@ final class TypeParser
             $offset,
             $array_defining_class,
             $from_docblock,
+            new Union([new TTemplateParam(
+                $array_param_name,
+                $template_type_map[$array_param_name][$array_defining_class],
+                $array_defining_class,
+                [],
+                $from_docblock,
+            )]),
         );
     }
 
@@ -3293,8 +3302,6 @@ final class TypeParser
         $had_optional = false;
         $had_explicit = false;
         $had_implicit = false;
-
-        $previous_property_key = -1;
 
         $is_list = true;
 
@@ -3379,16 +3386,15 @@ final class TypeParser
                         || ($had_optional && !$property_maybe_undefined)
                         || $type === 'array'
                         || $type === 'callable-array'
-                        || $previous_property_key != ($int_property_key - 1)
+                        || $int_property_key !== $i
                     )
                 ) {
                     $is_list = false;
                 }
                 $had_explicit = true;
-                $previous_property_key = $property_key;
 
                 // a quoted key is the string PHP reads from the literal (`"a\nb"` holds a line break)
-                if ($property_key[0] === '\'' || $property_key[0] === '"') {
+                if (str_starts_with($property_key, '\'') || str_starts_with($property_key, '"')) {
                     $property_key = self::getStringLiteralValue($property_key);
                 }
             } else {
@@ -3837,6 +3843,7 @@ final class TypeParser
     /**
      * The value of a quoted string literal token, as PHP reads it
      *
+     * @param non-empty-string $token
      * @psalm-pure
      */
     private static function getStringLiteralValue(string $token): string

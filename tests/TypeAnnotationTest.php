@@ -1723,6 +1723,26 @@ final class TypeAnnotationTest extends TestCase
                 ',
                 'error_message' => 'InvalidTypeImport',
             ],
+            'malformedImportSourceClassIsALoneBackslash' => [
+                'code' => '<?php
+                    namespace Barrr;
+
+                    /** @psalm-import-type Thing from \ */
+                    class C {}
+                ',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:44 - Invalid import in docblock for Barrr\C, expecting "<TypeName> from <ClassName>", got "Thing from \" instead',
+            ],
+            'malformedImportSourceClassIsTwoBackslashes' => [
+                'code' => '<?php
+                    namespace Barrr;
+
+                    /** @psalm-import-type Thing from \\\\ */
+                    class C {}
+                ',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:44 - Invalid import in docblock for Barrr\C, expecting "<TypeName> from <ClassName>", got "Thing from \\\\" instead',
+            ],
             'malformedImportMisspelledFrom' => [
                 'code' => '<?php
                     namespace Barrr;
@@ -1835,6 +1855,42 @@ final class TypeAnnotationTest extends TestCase
                      */
                     class C implements B {}',
                 'error_message' => 'UndefinedDocblockClass',
+            ],
+            'importOfAClassThatDoesNotExistIsReportedWhenAnotherClassImportsTheSameAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    namespace Shop;
+
+                    /** @psalm-import-type Price from Prices */
+                    final class Product {}
+
+                    /** @psalm-type Price = int */
+                    final class Amounts {}
+
+                    /** @psalm-import-type Price from Amounts */
+                    final class Order {}
+                    PHP,
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:24 - Docblock-defined class, interface or enum named Shop\Prices does not exist',
+            ],
+            'importOfAnAliasTheSourceDoesNotDefineIsReportedWhenAnotherClassImportsTheSameAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    namespace Shop;
+
+                    final class Prices {}
+
+                    /** @psalm-import-type Price from Prices */
+                    final class Product {}
+
+                    /** @psalm-type Price = int */
+                    final class Amounts {}
+
+                    /** @psalm-import-type Price from Amounts */
+                    final class Order {}
+                    PHP,
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:6:24 - Type alias Price imported from Shop\Prices is not defined on the source class',
             ],
             'duplicateKeyInArrayShapeOnInterfaceIsReported' => [
                 'code' => <<<'PHP'
