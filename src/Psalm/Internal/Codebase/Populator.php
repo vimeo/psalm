@@ -68,6 +68,7 @@ use function serialize;
 use function str_starts_with;
 use function strpos;
 use function strtolower;
+use function substr;
 
 /**
  * @internal
@@ -153,6 +154,7 @@ final class Populator
         Perf\Collector::step('populate.methods');
 
         $this->addPropertyMutationsOfCalledMethods();
+        $this->addStaticPropertyMutationsOfCalledMethods();
 
         // every method's capabilities are known now: bind what consuming the generators they
         // return, and iterating the iterators their classes are, may do
@@ -672,6 +674,95 @@ final class Populator
                     ) {
                         $method_storage->param_calls[] = $param_call;
                         $changed = true;
+                    }
+                }
+            }
+        } while ($changed);
+    }
+
+    /**
+     * The static properties a method writes include those the methods it calls write, as the name each of them has in
+     * the callee's class (`self` there is the class of the callee), so a call of the method forgets what is known of
+     * them like a call of the callee does
+     */
+    private function addStaticPropertyMutationsOfCalledMethods(): void
+    {
+        $calls = [];
+
+        foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
+            foreach ($class_storage->methods as $method_storage) {
+                foreach ($method_storage->called_function_like_ids as $function_like_id => $_) {
+                    $parts = explode('::', $function_like_id, 2);
+
+                    if (!isset($parts[1]) || !$this->classlike_storage_provider->has($parts[0])) {
+                        continue;
+                    }
+
+                    $callee_class_storage = $this->classlike_storage_provider->get($parts[0]);
+                    $callee_storage = $this->getDeclaringMethodStorage($callee_class_storage, $parts[1]);
+
+                    if ($callee_storage !== null && $callee_storage !== $method_storage) {
+                        $calls[] = [$method_storage, $callee_storage, $callee_class_storage, $class_storage, $parts[1]];
+                    }
+                }
+            }
+        }
+
+        do {
+            $changed = false;
+
+            foreach ($calls as [
+                $method_storage,
+                $callee_storage,
+                $callee_class_storage,
+                $caller_class_storage,
+                $callee_method_name,
+            ]) {
+                // `self` and `parent` of the callee are those of the class its method appears in
+                $appearing_class_name = $callee_class_storage->appearing_method_ids[$callee_method_name]->fq_class_name
+                    ?? $callee_class_storage->name;
+                $appearing_class_storage = $this->classlike_storage_provider->has($appearing_class_name)
+                    ? $this->classlike_storage_provider->get($appearing_class_name)
+                    : $callee_class_storage;
+
+                foreach ($callee_storage->static_property_mutations ?? [] as $mutation => $writes_property) {
+                    $separator = strpos($mutation, '::$');
+
+                    if ($separator === false) {
+                        continue;
+                    }
+
+                    $mutation_class = substr($mutation, 0, $separator);
+                    $property_part = substr($mutation, $separator);
+                    $callee_class = strtolower($callee_class_storage->name);
+
+                    // `self` of a trait is the class using it, which the callee does not tell
+                    if ($callee_class_storage->is_trait && in_array($mutation_class, ['self', 'static'], true)) {
+                        continue;
+                    }
+
+                    $mutation_classes = match ($mutation_class) {
+                        'self' => [strtolower($appearing_class_storage->name)],
+                        'parent' => $appearing_class_storage->parent_class !== null
+                            ? [strtolower($appearing_class_storage->parent_class)]
+                            : [],
+                        // the class the method is called on: the callee's, or the caller's own when it forwards it
+                        'static' => $callee_class === strtolower($caller_class_storage->name)
+                            || isset($caller_class_storage->parent_classes[$callee_class])
+                                ? [$callee_class, 'static']
+                                : [$callee_class],
+                        default => [$mutation_class],
+                    };
+
+                    foreach ($mutation_classes as $name) {
+                        $translated = $name . $property_part;
+                        $existing = $method_storage->static_property_mutations[$translated] ?? null;
+                        $merged = $writes_property || $existing === true;
+
+                        if ($existing !== $merged) {
+                            $method_storage->static_property_mutations[$translated] = $merged;
+                            $changed = true;
+                        }
                     }
                 }
             }
