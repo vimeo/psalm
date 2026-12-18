@@ -1990,6 +1990,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $constructor_analyzer->getFunctionLikeStorage(),
             );
 
+            $constructor_analyzer->forgetReturnVars();
+
             $constructor_source = $constructor_analyzer->getSource();
             if ($constructor_source instanceof TraitAnalyzer) {
                 $constructor_node = $constructor_analyzer->getFunctionNode();

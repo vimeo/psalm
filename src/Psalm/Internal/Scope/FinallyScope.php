@@ -16,6 +16,14 @@ use function strpbrk;
 final class FinallyScope
 {
     /**
+     * The variables at the `return` statements that run this finally before they leave the function-like, to be
+     * recorded once the finally has run
+     *
+     * @var list<PendingReturn>
+     */
+    public array $returns = [];
+
+    /**
      * @param array<string, Union> $vars_in_scope
      * @param ?TryScope $outer_try_scope the try the one of this finally is in
      * @psalm-mutation-free
