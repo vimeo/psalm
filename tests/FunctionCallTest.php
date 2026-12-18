@@ -6320,6 +6320,20 @@ final class FunctionCallTest extends TestCase
                         $stopped = true;
                     });',
             ],
+            'callUserFuncArrayForgetsAKeyedVariableACallableMayTakeByReferenceBeforePhp8' => [
+                'code' => '<?php
+                    function emit(callable $listener): string
+                    {
+                        $stopped = false;
+                        call_user_func_array($listener, ["event" => \'event\', "stopped" => &$stopped]);
+
+                        return $stopped ? \'stopped\' : \'done\';
+                    }
+
+                    emit(static function (string $_event, bool &$stopped): void {
+                        $stopped = true;
+                    });',
+            ],
             'callUserFuncArrayForgetsAVariableItPassesByReferenceToAByValueCallableParam' => [
                 'code' => '<?php
                     /** @return callable(string, int): void */

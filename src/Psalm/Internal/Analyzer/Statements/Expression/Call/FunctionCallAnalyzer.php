@@ -294,7 +294,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 // variable would be turned into mixed and its by-reference parameter would get no variable. Before
                 // PHP 8 the keys of the array are ignored, so `['a' => $a, 'b' => $b]` is the call `f($a, $b)` too
                 $keys_ignored = $codebase->analysis_php_version_id < 8_00_00;
-                $passes_items = $list instanceof PhpParser\Node\Expr\Array_
+                $passes_list_references = $list instanceof PhpParser\Node\Expr\Array_
                     && array_all(
                         $list->items,
                         static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack
@@ -311,7 +311,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
                 $stmt = new VirtualFuncCall(
                     $function_name,
-                    $passes_items
+                    $passes_list_references
                         ? array_map(
                             static fn(PhpParser\Node\ArrayItem $item): VirtualArg => new VirtualArg(
                                 $item->value,
