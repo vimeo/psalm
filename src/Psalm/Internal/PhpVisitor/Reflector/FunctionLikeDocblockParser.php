@@ -521,7 +521,7 @@ final class FunctionLikeDocblockParser
                 if (self::isPhpSapiAssertionTarget($line_parts[1])) {
                     $param_name = self::PHP_SAPI_ASSERTION_TARGET;
                 } else {
-                    $param_name = $line_parts[1][0] === '$' ? substr($line_parts[1], 1) : $line_parts[1];
+                    $param_name = str_starts_with($line_parts[1], '$') ? substr($line_parts[1], 1) : $line_parts[1];
                 }
 
                 $assertions[] = [
@@ -835,7 +835,7 @@ final class FunctionLikeDocblockParser
 
         $line_parts[0] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
 
-        if ($line_parts[1][0] === '$') {
+        if (str_starts_with($line_parts[1], '$')) {
             $param_name_parts = explode('->', $line_parts[1]);
 
             foreach ($param_name_parts as $i => $param_name_part) {
@@ -888,8 +888,8 @@ final class FunctionLikeDocblockParser
 
             $line_parts = CommentAnalyzer::splitDocLine($return_block);
 
-            if ($line_parts[0][0] !== '{') {
-                if ($line_parts[0][0] === '$'
+            if (!str_starts_with($line_parts[0], '{')) {
+                if (str_starts_with($line_parts[0], '$')
                     && !preg_match('/^\$this *(\||$)/', CommentAnalyzer::sanitizeDocblockType($line_parts[0]))
                 ) {
                     throw new IncorrectDocblockException('Misplaced variable');

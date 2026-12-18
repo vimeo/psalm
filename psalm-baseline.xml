@@ -1335,13 +1335,6 @@
       <code><![CDATA[self::$code_migrations]]></code>
       <code><![CDATA[self::$code_migrations]]></code>
       <code><![CDATA[self::$code_migrations]]></code>
-      <code><![CDATA[self::$code_migrations]]></code>
-      <code><![CDATA[self::$file_manipulations]]></code>
-      <code><![CDATA[self::$file_manipulations]]></code>
-      <code><![CDATA[self::$file_manipulations]]></code>
-      <code><![CDATA[self::$file_manipulations]]></code>
-      <code><![CDATA[self::$file_manipulations]]></code>
-      <code><![CDATA[self::$file_manipulations]]></code>
       <code><![CDATA[self::$file_manipulations]]></code>
       <code><![CDATA[self::$file_manipulations]]></code>
       <code><![CDATA[self::$file_manipulations]]></code>
@@ -1651,9 +1644,6 @@
       <code><![CDATA[self::$analyzed_methods]]></code>
       <code><![CDATA[self::$analyzed_methods]]></code>
       <code><![CDATA[self::$analyzed_methods]]></code>
-      <code><![CDATA[self::$classlike_files]]></code>
-      <code><![CDATA[self::$classlike_files]]></code>
-      <code><![CDATA[self::$classlike_files]]></code>
       <code><![CDATA[self::$classlike_files]]></code>
       <code><![CDATA[self::$deleted_files]]></code>
       <code><![CDATA[self::$file_maps]]></code>
@@ -3015,10 +3005,13 @@
       <code><![CDATA[$this->type]]></code>
     </ImplicitToStringCast>
   </file>
+  <file src="src/Psalm/Type/MutableUnion.php">
+    <PropertyTypeCoercion>
+      <code><![CDATA[$this->types[$literal_key]]]></code>
+      <code><![CDATA[$this->types[$type_string]]]></code>
+    </PropertyTypeCoercion>
+  </file>
   <file src="src/Psalm/Type/Reconciler.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$assertion]]></code>
-    </ImplicitToStringCast>
     <ImpureStaticProperty>
       <code><![CDATA[self::$broken_paths]]></code>
       <code><![CDATA[self::$broken_paths]]></code>

@@ -917,7 +917,7 @@ final class FunctionLikeDocblockScanner
 
             // the name of a parameter of a callable type and the key of a shape are no references to a parameter of
             // the function
-            if ($token_body[0] === '$'
+            if (str_starts_with($token_body, '$')
                 && !ParseTreeCreator::isCallableParamName($fixed_type_tokens, $i)
                 && !ParseTreeCreator::isShapeKeyAt($fixed_type_tokens, $i)
             ) {
@@ -964,7 +964,7 @@ final class FunctionLikeDocblockScanner
                         // definitions, but we want to remove them in this instance
                         if ($i > 0
                             && isset($fixed_type_tokens[$i - 1])
-                            && $fixed_type_tokens[$i - 1][0][0] === ' '
+                            && str_starts_with($fixed_type_tokens[$i - 1][0], ' ')
                         ) {
                             unset($fixed_type_tokens[$i - 1]);
                         }
@@ -1623,14 +1623,14 @@ final class FunctionLikeDocblockScanner
         // we make sure we only add ignore flag for internal stubs if the config is set to true
         if ($docblock_info->ignore_nullable_return
             && ($codebase->config->ignore_internal_nullable_issues
-                || !in_array($file_storage->file_path, $codebase->config->internal_stubs))
+                || !in_array($file_storage->file_path, $codebase->config->internal_stubs, true))
         ) {
             $ignored_issues['ignore_nullable_issues'] = true;
         }
 
         if ($docblock_info->ignore_falsable_return
             && ($codebase->config->ignore_internal_falsable_issues
-                || !in_array($file_storage->file_path, $codebase->config->internal_stubs))
+                || !in_array($file_storage->file_path, $codebase->config->internal_stubs, true))
         ) {
             $ignored_issues['ignore_falsable_issues'] = true;
         }

@@ -58,6 +58,22 @@ final class StaticPropertyFetchAnalyzer
         PhpParser\Node\Expr\StaticPropertyFetch $stmt,
         Context $context,
     ): bool {
+        if (!self::analyzeFetch($statements_analyzer, $stmt, $context)) {
+            return false;
+        }
+
+        if ($stmt->getAttribute(self::ASSIGNMENT_TARGET_ATTRIBUTE) !== true) {
+            AtomicPropertyFetchAnalyzer::addPluginTaints($statements_analyzer, $stmt, $context);
+        }
+
+        return true;
+    }
+
+    private static function analyzeFetch(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticPropertyFetch $stmt,
+        Context $context,
+    ): bool {
         if (!$stmt->class instanceof PhpParser\Node\Name) {
             self::analyzeVariableStaticPropertyFetch($statements_analyzer, $stmt->class, $stmt, $context);
             return true;
@@ -231,8 +247,6 @@ final class StaticPropertyFetchAnalyzer
                 $stmt_type,
                 $property_id,
                 false,
-                0,
-                0,
             );
 
             // the type in scope keeps where the value came from, the read itself is still a source
@@ -243,7 +257,6 @@ final class StaticPropertyFetchAnalyzer
                 $referenced_class_storage,
                 $prop_name,
                 $context,
-                0,
             );
 
             $context->vars_in_scope[$var_id] = $stmt_type;
@@ -458,8 +471,6 @@ final class StaticPropertyFetchAnalyzer
                 $stmt_type,
                 $property_id,
                 false,
-                0,
-                0,
             );
         } else {
             $stmt_type = Type::getMixed();
@@ -472,7 +483,6 @@ final class StaticPropertyFetchAnalyzer
             $referenced_class_storage,
             $prop_name,
             $context,
-            0,
         );
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
@@ -618,7 +628,7 @@ final class StaticPropertyFetchAnalyzer
                         $stmt->getAttributes(),
                     );
 
-                    self::analyze($statements_analyzer, $fake_static_property, $context);
+                    self::analyzeFetch($statements_analyzer, $fake_static_property, $context);
 
                     $fake_stmt_type = Type::combineUnionTypes(
                         $fake_stmt_type,

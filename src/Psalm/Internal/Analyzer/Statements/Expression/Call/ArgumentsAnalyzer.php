@@ -80,6 +80,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -1647,6 +1648,11 @@ final class ArgumentsAnalyzer
             $replaced_type = $param->type;
         }
 
+        // the callable of an imported type alias is what types the closure's params
+        if (array_any($replaced_type->getAtomicTypes(), static fn(Atomic $part): bool => $part instanceof TTypeAlias)) {
+            $replaced_type = TypeExpander::expandUnion($codebase, $replaced_type, null, null, null);
+        }
+
         $new_bounds = $template_result->template_types;
         foreach ($template_result->lower_bounds as $k => $template_map) {
             $new_bounds[$k] = [];
@@ -2046,7 +2052,10 @@ final class ArgumentsAnalyzer
                     );
                 }
 
-                $param_storage->type = $newly_inferred_type;
+                // PHP checks or coerces what a declared type takes: a string is no longer an int there
+                $param_storage->type = $param_storage->signature_type !== null && $newly_inferred_type->from_array_key
+                    ? $newly_inferred_type->setProperties(['from_array_key' => false])
+                    : $newly_inferred_type;
                 $param_storage->type_inferred = true;
             }
 

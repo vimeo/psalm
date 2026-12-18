@@ -15,6 +15,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
 use function array_filter;
+use function array_map;
 use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
@@ -127,6 +128,56 @@ final class ClosureTest extends TestCase
         );
     }
 
+    public function testAFirstClassCallableOfAnUndefinedStaticMethodIsMixedAlsoInALoopOrAFinallyBlock(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {}
+
+                function outside(): void {
+                    $c = A::undefined(...);
+                }
+
+                function inALoop(): void {
+                    foreach ([1, 2] as $_) {
+                        $c = A::undefined(...);
+                    }
+                }
+
+                function afterAFinallyBlock(): void {
+                    try {
+                        echo 1;
+                    } finally {
+                        $c = A::undefined(...);
+                    }
+                    $d = $c;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'UndefinedMethod 5',
+                'MixedAssignment 5',
+                'UndefinedMethod 10',
+                'MixedAssignment 10',
+                'UndefinedMethod 18',
+                'MixedAssignment 18',
+                'MixedAssignment 20',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @param list<string> $expected_issue_types
      */
@@ -195,6 +246,99 @@ final class ClosureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'closureParamIsTypedByAnImportedTypeAliasOfACallable' => [
+                'code' => '<?php
+                    /** @psalm-type CB = callable(int): void */
+                    final class A {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    /** @psalm-import-type CB from A */
+                    final class B {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+
+                        /** @param CB $c */
+                        public static function g(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    (new B)->f(function ($id): void {
+                        $result = $id;
+                    });
+                    (new B)->f(function ($id): void {
+                        echo $id + 1;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureParamIsTypedByAnImportedTypeAliasOfACallableInAStaticCall' => [
+                'code' => '<?php
+                    /** @psalm-type CB = callable(int): void */
+                    final class A {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    /** @psalm-import-type CB from A */
+                    final class B {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+
+                        /** @param CB $c */
+                        public static function g(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    B::g(function ($id): void {
+                        echo $id + 1;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureWithADeclaredParamTypeIsGivenToAnImportedTypeAliasOfACallable' => [
+                'code' => '<?php
+                    /** @psalm-type CB = callable(int): void */
+                    final class A {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    /** @psalm-import-type CB from A */
+                    final class B {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+
+                        /** @param CB $c */
+                        public static function g(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    (new B)->f(function (int $id): void {
+                        echo $id + 1;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'nullableClosureParamDefaultWhereTheExpectedCallablePassesNonNull' => [
                 'code' => '<?php
                     set_error_handler(static fn(int $t, string $m, ?string $f = null, int $l = 0): bool => false);
@@ -5170,6 +5314,26 @@ final class ClosureTest extends TestCase
 
                     /** @var list<int> $ints */;
                     $mapped = array_map(Util::listOf(...), $ints);',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'closureWithAnotherParamTypeIsGivenToAnImportedTypeAliasOfACallable' => [
+                'code' => '<?php
+                    /** @psalm-type CB = callable(int): void */
+                    final class A {}
+
+                    /** @psalm-import-type CB from A */
+                    final class B {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    (new B)->f(function (array $id): void {
+                        echo count($id);
+                    });',
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
