@@ -13,6 +13,7 @@ use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\TypeParseTreeException;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Type\ParseTree;
@@ -176,17 +177,27 @@ final class PseudoMethodParser
             $tokenized_entry = 'psalm_method_name' . substr($method_entry, strlen($method_name));
         }
 
+        $parent_fqcln = $node instanceof Class_ && $node->extends !== null
+            ? ClassLikeAnalyzer::getFQCLNFromNameObject($node->extends, $aliases)
+            : null;
+
         try {
             $method_tokens = TypeTokenizer::getFullyQualifiedTokens(
                 $tokenized_entry,
                 $aliases,
                 $purity_template_map,
+                parent_fqcln: $parent_fqcln,
             );
 
             if ($param_template_map !== $purity_template_map) {
                 $method_tokens = self::keepTemplatesInParamTypes(
                     $method_tokens,
-                    TypeTokenizer::getFullyQualifiedTokens($tokenized_entry, $aliases, $param_template_map),
+                    TypeTokenizer::getFullyQualifiedTokens(
+                        $tokenized_entry,
+                        $aliases,
+                        $param_template_map,
+                        parent_fqcln: $parent_fqcln,
+                    ),
                     $param_template_map,
                     $aliases->uses,
                 );

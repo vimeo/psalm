@@ -175,14 +175,14 @@ final class TypeExpander
 
         // combining can still simplify the parts, e.g. drop a subclass of another class of the union
         if (!$changed && count($new_return_type_parts) > 1) {
-            self::$combined ??= new WeakMap();
+            $combined = self::$combined ??= new WeakMap();
 
-            if (!isset(self::$combined[$return_type])) {
+            if (!isset($combined[$return_type])) {
                 $fleshed_out_type = TypeCombiner::combineKeepingNeverBoundVariables($new_return_type_parts, $codebase);
                 $changed = $fleshed_out_type->getAtomicTypes() !== $return_type->getAtomicTypes();
 
                 if (!$changed) {
-                    self::$combined[$return_type] = true;
+                    $combined[$return_type] = true;
                 }
             }
         }

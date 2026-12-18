@@ -1300,6 +1300,71 @@ final class ArgTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'unpackedArrayThatMayBeEmptyIsNotTooManyArguments' => [
+                'code' => '<?php
+                    /** @param array<int> $extra */
+                    function length(string $s, array $extra = []): int {
+                        return strlen($s, ...$extra);
+                    }
+
+                    function lengthOfNone(string $s): int {
+                        $extra = [];
+
+                        return strlen($s, ...$extra);
+                    }
+
+                    function userFunction(int $a): void {}
+
+                    /** @param list<int> $items */
+                    function afterAnArgument(array $items): void {
+                        userFunction(1, ...$items);
+                    }',
+            ],
+            'unpackedUnionWithAnEmptyableArrayIsNotTooManyArguments' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int>|array<int, int> $items */
+                    function fine(string $s, array $items): int {
+                        return strlen($s, ...$items);
+                    }',
+            ],
+            'unpackedArrayThatMayBeEmptyIsNotAnArgumentOfANewWithoutAConstructor' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param array<int, int> $extra */
+                    function make(array $extra): void {
+                        new Foo(...$extra);
+                        new stdClass(...$extra);
+                    }',
+            ],
+            'unpackedListOfTwoItemsSelectsTheOverloadThatTakesTwo' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-overload (string $a): string
+                     * @psalm-overload (string $a, string $b): string
+                     */
+                    function over(string $a, string $b = ""): string {
+                        return $a . $b;
+                    }
+
+                    /** @param list{string, string} $pair */
+                    function f(array $pair): string {
+                        return over(...$pair);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackedListOfTwoItemsSelectsTheCallMapVariantThatTakesTwo' => [
+                'code' => '<?php
+                    /** @param list{class-string, non-empty-string} $pair */
+                    function f(array $pair): ReflectionMethod {
+                        return new ReflectionMethod(...$pair);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'unpackedListBeyondTheDeclaredParametersFitsTheVariadic' => [
                 'code' => '<?php
                     function test(int $a, int $b, int ...$rest): void {
@@ -1529,6 +1594,54 @@ final class ArgTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'unpackedNonEmptyListAfterTheLastParameterIsTooManyArguments' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int> $extra */
+                    function lengthOfSome(string $s, array $extra): int {
+                        return strlen($s, ...$extra);
+                    }',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Too many arguments for strlen - expecting 1 but saw 2',
+            ],
+            'unpackedUnionOfNonEmptyArraysAfterTheLastParameterIsTooManyArguments' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int>|non-empty-array<int, int> $items */
+                    function tooMany(string $s, array $items): int {
+                        return strlen($s, ...$items);
+                    }',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Too many arguments for strlen - expecting 1 but saw 2',
+            ],
+            'argumentsAfterTheParametersWithAnUnpackedArrayAreTooManyArguments' => [
+                'code' => '<?php
+                    function userFunction(int $a): void {}
+
+                    /** @param list<int> $items */
+                    function tooMany(array $items): void {
+                        userFunction(1, 2, ...$items);
+                    }',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Too many arguments for userFunction - expecting 1 but saw 2',
+            ],
+            'unpackedListOfSeveralItemsIsSeveralArgumentsOfAUserFunction' => [
+                'code' => '<?php
+                    function userFunction(int $a): void {}
+
+                    userFunction(...[1, 2]);',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:21 - Too many arguments for userFunction - expecting 1 but saw 2',
+            ],
+            'unpackedListOfAnItemIsAnArgumentOfANewWithoutAConstructor' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    new Foo(...[1]);',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:21 - Class Foo has no __construct, but arguments were passed',
+            ],
+            'argumentsOfANewWithoutAConstructorAreAnalyzed' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    new Foo($undefined);',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['TooManyArguments'],
+            ],
             'unsealedShapeForAnUnsealedShapeWithAnOptionalKeyOfAnotherType' => [
                 'code' => '<?php
                     /** @param array{a: int, b?: int, ...<string, mixed>} $x */

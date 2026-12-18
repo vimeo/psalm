@@ -579,6 +579,22 @@ final class ProjectAnalyzer
 
                 $file_list = $this->getReferencedFilesFromDiff($diff_files);
 
+                // the code using a class_alias() name a deleted file gave is in no file that references a changed file
+                $deleted_file_referencing_nodes = $this->file_reference_provider
+                    ->getNodesReferencingRedeclaredClassLikes(
+                        $this->codebase,
+                        $this->file_reference_provider->getClassLikesOfFiles($deleted_files),
+                    );
+
+                if ($deleted_file_referencing_nodes) {
+                    $this->codebase->analyzer->invalidateNodes($deleted_file_referencing_nodes);
+
+                    $file_list += $this->file_reference_provider->getFilesOfNodes(
+                        $this->codebase,
+                        $deleted_file_referencing_nodes,
+                    );
+                }
+
                 // strip out deleted files
                 $file_list = array_diff($file_list, $deleted_files);
 
