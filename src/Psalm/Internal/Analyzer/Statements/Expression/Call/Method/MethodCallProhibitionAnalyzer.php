@@ -10,10 +10,9 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\MethodIdentifier;
-use Psalm\Internal\Codebase\Methods;
-use Psalm\Storage\MethodStorage;
 use Psalm\Issue\DeprecatedMethod;
 use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\InternalClass;
@@ -60,7 +59,6 @@ final class MethodCallProhibitionAnalyzer
 
         self::checkStoredDeprecation(
             $codebase_methods,
-            $storage,
             $method_id,
             $code_location,
             $suppressed_issues,
@@ -90,19 +88,20 @@ final class MethodCallProhibitionAnalyzer
 
     /**
      * A method the call map has shadows the storage check of `analyze()`: the instance calls of it run
-     * `checkBuiltinDeprecation()` alone. The `@deprecated` of its stub or of the user's code is read here.
-     */
-    /**
+     * `checkBuiltinDeprecation()` alone. The `@deprecated` of its stub or of the user's code is read here, of the
+     * method that declares it, as `analyze()` reports the declaring one.
+     *
      * @param string[] $suppressed_issues
      */
     public static function checkStoredDeprecation(
         Methods $codebase_methods,
-        ?MethodStorage $storage,
         MethodIdentifier $method_id,
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        if ($storage?->deprecated) {
+        $method_id = $codebase_methods->getDeclaringMethodId($method_id) ?? $method_id;
+
+        if ($codebase_methods->getStorage($method_id)->deprecated) {
             IssueBuffer::maybeAdd(
                 new DeprecatedMethod(
                     'The method ' . $codebase_methods->getCasedMethodId($method_id) .

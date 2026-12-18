@@ -392,7 +392,6 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             );
             MethodCallProhibitionAnalyzer::checkStoredDeprecation(
                 $codebase->methods,
-                $method_storage,
                 $method_id,
                 $name_location,
                 $statements_analyzer->getSuppressedIssues(),
