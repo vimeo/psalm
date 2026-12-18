@@ -1950,6 +1950,32 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'mixedArrayItemCheckedInIfDoesNotNarrowAfterIf' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $config */
+                    function item(array $config): array {
+                        if (is_string($config["items"])) {
+                            echo $config["items"];
+                        }
+
+                        return $config["items"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedArrayItemIssetInIfDoesNotNarrowAfterIf' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $timers */
+                    function running(array $timers, string $name): int {
+                        if (isset($timers[$name]["start"])) {
+                            echo "running";
+                        }
+
+                        return count($timers[$name]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+            ],
             'mixedArgumentTakesTheExpandedNativeParamType' => [
                 'code' => '<?php
                     class A {
@@ -10909,6 +10935,19 @@ final class ConditionalTest extends TestCase
                 'error_message' => 'PossiblyFalseArgument',
                 'error_levels' => ['MixedArgument'],
                 'php_version' => '8.0',
+            ],
+            'partlyMixedArrayItemCheckedInIfKeepsItsOtherPart' => [
+                'code' => '<?php
+                    /** @param array<string, int|mixed> $c */
+                    function f(array $c): void {
+                        if (isset($c["i"]["start"])) {
+                            echo "set";
+                        }
+
+                        count($c["i"]);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => ['MixedArgument'],
             ],
             'mixedOffsetAssignedAsAWholeInIfStaysUnioned' => [
                 'code' => '<?php
