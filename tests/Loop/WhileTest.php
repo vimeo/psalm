@@ -372,6 +372,17 @@ final class WhileTest extends TestCase
                         }
                     }',
             ],
+            'whileStringConcatenatedOnEveryIteration' => [
+                'code' => '<?php
+                    $s = "";
+                    while (rand(0, 1)) {
+                        $s .= "a";
+                    }
+                    $is_three = $s === "aaa";',
+                'assertions' => [
+                    '$s===' => 'literal-string',
+                ],
+            ],
             'compoundAssignmentInTheConditionIsNarrowedByIt' => [
                 'code' => '<?php
                     $try = 8;

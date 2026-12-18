@@ -850,6 +850,123 @@ final class ForTest extends TestCase
                     '$i===' => 'int<0, max>',
                 ],
             ],
+            'forStringConcatenatedOnEveryIteration' => [
+                'code' => '<?php
+                    $s = "";
+                    for ($i = 0; $i < 3; $i++) {
+                        $s .= "a";
+                    }
+                    $is_three = $s === "aaa";',
+                'assertions' => [
+                    '$s===' => 'non-empty-literal-string',
+                ],
+            ],
+            'forStringWithAStartConcatenatedWithItself' => [
+                'code' => '<?php
+                    $v = "x";
+                    for ($i = 0; $i < 5; $i++) {
+                        $v = $v . "a";
+                    }',
+                'assertions' => [
+                    '$v===' => 'non-empty-literal-string',
+                ],
+            ],
+            'forStringPrefixedOnEveryIteration' => [
+                'code' => '<?php
+                    $p = "";
+                    foreach (["x", "y"] as $w) {
+                        $p = $w . $p;
+                    }',
+                'assertions' => [
+                    '$p===' => 'non-empty-literal-string',
+                ],
+            ],
+            'forLiteralStringOfSqlPlaceholdersIsAcceptedWhereALiteralStringIsRequired' => [
+                'code' => '<?php
+                    /** @param literal-string $sql */
+                    function query(string $sql): void {}
+
+                    /** @param list<int> $ids */
+                    function f(array $ids): void {
+                        $sql = "SELECT * FROM t WHERE id IN (?";
+                        for ($i = 1; $i < count($ids); $i++) {
+                            $sql .= ", ?";
+                        }
+                        $sql .= ")";
+                        query($sql);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'doWhileLiteralStringOfSqlPlaceholdersIsAcceptedWhereALiteralStringIsRequired' => [
+                'code' => '<?php
+                    /** @param literal-string $sql */
+                    function query(string $sql): void {}
+
+                    function f(int $n): void {
+                        $sql = "SELECT * FROM t WHERE id IN (?";
+                        $i = 1;
+                        do {
+                            $sql .= ", ?";
+                            $i++;
+                        } while ($i < $n);
+                        query($sql . ")");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'nestedLoopsLiteralStringOfPlaceholdersIsAcceptedWhereALiteralStringIsRequired' => [
+                'code' => '<?php
+                    /** @param literal-string $sql */
+                    function query(string $sql): void {}
+
+                    function f(int $rows, int $cols): void {
+                        $sql = "INSERT INTO t VALUES ";
+                        for ($r = 0; $r < $rows; $r++) {
+                            $sql .= "(";
+                            for ($c = 0; $c < $cols; $c++) {
+                                $sql .= "?, ";
+                            }
+                            $sql .= "), ";
+                        }
+                        query($sql);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'forStringTransformedAndExtendedOnEveryIteration' => [
+                'code' => '<?php
+                    $d = "a";
+                    for ($i = 0; $i < 3; $i++) {
+                        $d = strtoupper($d) . "x";
+                    }
+                    $is_it = $d === "AXXx";',
+                'assertions' => [
+                    '$d===' => 'non-falsy-string',
+                ],
+            ],
+            'forStringReassignedToALongerLiteralKeepsBoth' => [
+                'code' => '<?php
+                    $m = "a";
+                    for ($i = 0; $i < 2; $i++) {
+                        $m = "ab";
+                    }',
+                'assertions' => [
+                    '$m===' => '\'ab\'',
+                ],
+            ],
+            'forStringStateExtendedByAnotherLiteralKeepsBoth' => [
+                'code' => '<?php
+                    $state = "init";
+                    while (rand(0, 1)) {
+                        if (rand(0, 1)) {
+                            $state = "initialized";
+                        }
+                    }',
+                'assertions' => [
+                    '$state===' => '\'init\'|\'initialized\'',
+                ],
+            ],
             'forVarAssignedBeforeContinueAndAtTheEndOfTheBody' => [
                 'code' => '<?php
                     for ($i = 0; $i < 10; $i++) {
