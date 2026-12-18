@@ -199,10 +199,7 @@ final class CommentAnalyzer
 
                     $line_parts[0] = self::sanitizeDocblockType($line_parts[0]);
 
-                    if ($line_parts[0] === ''
-                        || ($line_parts[0][0] === '$'
-                            && !preg_match('/^\$this *(\||$)/', $line_parts[0]))
-                    ) {
+                    if ($line_parts[0] === '' || self::startsWithMisplacedVariable($line_parts[0])) {
                         throw new IncorrectDocblockException('Misplaced variable');
                     }
 
@@ -371,6 +368,17 @@ final class CommentAnalyzer
     }
 
     /**
+     * Whether a docblock type starts with a variable, as in `@return $x`, rather than with `$this`, which is a
+     * type of its own: `$this`, `$this[]`, `$this|null` (and `$this::FOO`, which the type parser rejects)
+     *
+     * @psalm-pure
+     */
+    public static function startsWithMisplacedVariable(string $type): bool
+    {
+        return str_starts_with($type, '$') && preg_match('/^\$this *(?:\[ *\] *)*(?:\||::|$)/', $type) !== 1;
+    }
+
+    /**
      * Parses a `<type> $name` docblock line (`@param`, `@property`, `@global`…).
      *
      * `name` loses its `&` markers and trailing `,`/`;` but keeps a leading `...`, which is only
@@ -403,9 +411,7 @@ final class CommentAnalyzer
 
         $type = self::sanitizeDocblockType($line_parts[0]);
 
-        if ($type === ''
-            || ($type[0] === '$' && !preg_match('/^\$this *(\||$)/', $type))
-        ) {
+        if ($type === '' || self::startsWithMisplacedVariable($type)) {
             throw new IncorrectDocblockException('Misplaced variable');
         }
 

@@ -3424,6 +3424,53 @@ final class AnnotationTest extends TestCase
                     '$_c' => 'T|null',
                 ],
             ],
+            'thisArrayIsAnArrayOfStatic' => [
+                'code' => '<?php
+                    /**
+                     * @property $this[] $magic_items
+                     * @method $this[] magicCopies()
+                     */
+                    class A {
+                        /** @var $this[] */
+                        public array $items = [];
+
+                        public function __get(string $name): mixed { return null; }
+
+                        public function __call(string $name, array $args): mixed { return null; }
+
+                        /** @return $this[] */
+                        public function copies(): array { return [clone $this]; }
+
+                        /** @return $this [] | null */
+                        public function maybeCopies(): ?array { return null; }
+
+                        /** @return $this[][] */
+                        public function nestedCopies(): array { return [[clone $this]]; }
+
+                        /** @param $this[] $others */
+                        public function first(array $others): ?A { return $others[0] ?? null; }
+                    }
+
+                    final class B extends A {}
+
+                    $b = new B();
+                    $_copies = $b->copies();
+                    $_maybe_copies = $b->maybeCopies();
+                    $_nested_copies = $b->nestedCopies();
+                    $_items = $b->items;
+                    $_magic_items = $b->magic_items;
+                    $_magic_copies = $b->magicCopies();',
+                'assertions' => [
+                    '$_copies===' => 'array<array-key, B>',
+                    '$_maybe_copies===' => 'array<array-key, B>|null',
+                    '$_nested_copies===' => 'array<array-key, array<array-key, B>>',
+                    '$_items===' => 'array<array-key, B>',
+                    '$_magic_items===' => 'array<array-key, B&static>',
+                    '$_magic_copies===' => 'array<array-key, B>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'typesContinuedOnTheNextLine' => [
                 'code' => '<?php
                     final class A {}
@@ -4402,6 +4449,48 @@ final class AnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'MissingDocblockType',
+            ],
+            'variableArrayReturnIsAMisplacedVariable' => [
+                'code' => '<?php
+                    class C {
+                        /** @return $thisItems[] */
+                        public function items(): array {
+                            return [];
+                        }
+                    }',
+                'error_message' => 'MissingDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - Misplaced variable',
+            ],
+            'thisConstantReturnIsInvalid' => [
+                'code' => '<?php
+                    class C {
+                        public const BAR = 1;
+
+                        /** @return $this::BAR */
+                        public function bar(): int {
+                            return static::BAR;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Use static::BAR instead of $this::BAR',
+            ],
+            'thisConstantInAListIsInvalid' => [
+                'code' => '<?php
+                    class C {
+                        public const BAR = 1;
+
+                        /** @return list<$this::BAR> */
+                        public function bars(): array {
+                            return [static::BAR];
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Use static::BAR instead of $this::BAR',
+            ],
+            'thisClassInAListIsInvalid' => [
+                'code' => '<?php
+                    class C {
+                        /** @var list<$this::class> */
+                        public array $classes = [];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - list<$this::class> is not a valid type (Use static::class instead of $this::class',
             ],
             'invalidArrayKeyType' => [
                 'code' => '<?php
