@@ -107,6 +107,7 @@ use function ltrim;
 use function pathinfo;
 use function preg_match;
 use function preg_quote;
+use function preg_replace;
 use function preg_split;
 use function sprintf;
 use function str_contains;
@@ -3018,8 +3019,8 @@ final class ClassLikeNodeScanner
             array_shift($var_line_parts);
         }
 
-        $type_string = implode('', $var_line_parts);
-        $type_string = ltrim($type_string, "* \n\r");
+        // the type may start on the next line, after its `*` margin, or with a wildcard: `*_SUFFIX`
+        $type_string = ltrim((string) preg_replace('/^\s*\n[ \t]*\*/', '', implode('', $var_line_parts)));
         try {
             $type_string = CommentAnalyzer::splitDocLine($type_string)[0];
         } catch (DocblockParseException $e) {

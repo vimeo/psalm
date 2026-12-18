@@ -661,9 +661,9 @@ final class TypeParser
                 : new TLiteralFloat($number, $from_docblock);
         }
 
-        // global constants matching a wildcard, e.g. `PHP_URL_*`
+        // global constants matching a wildcard, e.g. `PHP_URL_*` or `*_SUFFIX`
         if (str_contains($parse_tree->value, '*')
-            && preg_match('@^\\\\?(?:[\w\x7f-\xff]+\\\\)*[a-zA-Z_\x7f-\xff][\w*\x7f-\xff]*$@', $parse_tree->value)
+            && preg_match('@^\\\\?(?:[\w\x7f-\xff]+\\\\)*\*?[a-zA-Z_\x7f-\xff][\w*\x7f-\xff]*$@', $parse_tree->value)
         ) {
             return new TGlobalConstant(
                 ltrim($parse_tree->value, '\\'),
