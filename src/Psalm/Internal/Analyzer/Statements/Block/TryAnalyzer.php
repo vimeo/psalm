@@ -168,7 +168,7 @@ final class TryAnalyzer
         foreach ($context->vars_in_scope as $var_id => $type) {
             if (!isset($try_context->vars_in_scope[$var_id])) {
                 $try_context->vars_in_scope[$var_id] = $type;
-                $is_check = $var_id[0] === '#';
+                $is_check = ($var_id[0] ?? '') === '#';
 
                 if ($is_check && !$type->possibly_undefined) {
                     $checks_of_try[$var_id] = true;
@@ -188,8 +188,24 @@ final class TryAnalyzer
             }
         }
 
+        // what the try forgot by assigning its object or array isn't known where an exception leaves it either
+        foreach ($old_context->getItemsForgottenIn($context, $old_context->parent_remove_vars) as $forgotten_var_id) {
+            $try_context->remove($forgotten_var_id, false);
+
+            if ($try_context->finally_scope) {
+                unset($try_context->finally_scope->vars_in_scope[$forgotten_var_id]);
+            }
+        }
+
         if ($try_context->finally_scope) {
             foreach ($context->vars_in_scope as $var_id => $type) {
+                // what an item or a property held before the try is not known, so what the end of the body gives it
+                // is not all it may hold: the type of what it belongs to tells
+                if (!isset($try_context->finally_scope->vars_in_scope[$var_id])
+                    && FinallyScope::isUnknownBeforeTry($var_id)) {
+                    continue;
+                }
+
                 $try_context->finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
                     $try_context->finally_scope->vars_in_scope[$var_id] ?? null,
                     $type,
@@ -332,7 +348,7 @@ final class TryAnalyzer
 
             foreach ($catch_context->vars_in_scope as $var_id => $type) {
                 if (!isset($old_context->vars_in_scope[$var_id])
-                    && $var_id[0] !== '#'
+                    && ($var_id[0] ?? '') !== '#'
                     && (strpos($var_id, '->') !== false || strpos($var_id, '::$') !== false)
                     && strpos($var_id, '[') === false
                 ) {
@@ -617,6 +633,14 @@ final class TryAnalyzer
                     }
                 }
 
+                // what a catch that goes on forgot by assigning its object or array isn't known after the try
+                foreach ($context->getItemsForgottenIn(
+                    $catch_context,
+                    $original_context->parent_remove_vars,
+                ) as $forgotten_var_id) {
+                    $context->remove($forgotten_var_id, false);
+                }
+
                 $context->vars_possibly_in_scope = array_merge(
                     $catch_context->vars_possibly_in_scope,
                     $context->vars_possibly_in_scope,
@@ -641,23 +665,9 @@ final class TryAnalyzer
             }
 
             if ($try_context->finally_scope) {
-                foreach ($catch_context->vars_in_scope as $var_id => &$type) {
-                    if (isset($try_context->finally_scope->vars_in_scope[$var_id])) {
-                        if ($try_context->finally_scope->vars_in_scope[$var_id] !== $type) {
-                            $try_context->finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
-                                $try_context->finally_scope->vars_in_scope[$var_id],
-                                $type,
-                                $statements_analyzer->getCodebase(),
-                            );
-                        }
-                    } else {
-                        $try_context->finally_scope->vars_in_scope[$var_id] = $type->setPossiblyUndefined(
-                            true,
-                            true,
-                        );
-                    }
+                foreach ($catch_context->vars_in_scope as $var_id => $type) {
+                    $try_context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->getCodebase());
                 }
-                unset($type);
             }
         }
 

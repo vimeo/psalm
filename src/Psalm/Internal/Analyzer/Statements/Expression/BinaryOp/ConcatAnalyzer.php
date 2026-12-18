@@ -620,8 +620,8 @@ final class ConcatAnalyzer
     public static function getTypeFromRefinements(int $refinements): Union
     {
         if (($refinements & StringRefinement::LITERAL) !== 0) {
-            // Psalm has no type for a literal string that is also non-falsy, lowercase or numeric
-            $refinements &= StringRefinement::LITERAL | StringRefinement::NON_EMPTY;
+            // Psalm has no type for a literal string that is also lowercase or numeric
+            $refinements &= StringRefinement::LITERAL | StringRefinement::NON_EMPTY | StringRefinement::NON_FALSY;
         }
 
         return new Union([StringRefinement::getType($refinements) ?? new TString()]);

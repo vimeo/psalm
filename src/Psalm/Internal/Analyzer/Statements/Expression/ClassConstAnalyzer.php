@@ -258,13 +258,13 @@ final class ClassConstAnalyzer
         }
 
         if ($stmt->class instanceof PhpParser\Node\Name) {
-            $first_part_lc = strtolower($stmt->class->getFirst());
+            $class_name_lc = strtolower($stmt->class->toString());
 
-            if ($first_part_lc === 'self' || $first_part_lc === 'static') {
+            if ($class_name_lc === 'self' || $class_name_lc === 'static') {
                 if (!$context->self) {
-                    return !IssueBuffer::accepts(
+                    return !IssueBuffer::acceptsOrRecords(
                         new NonStaticSelfCall(
-                            'Cannot use ' . $first_part_lc . ' outside class context',
+                            'Cannot use ' . $class_name_lc . ' outside class context',
                             new CodeLocation($statements_analyzer->getSource(), $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -272,11 +272,11 @@ final class ClassConstAnalyzer
                 }
 
                 $fq_class_name = $context->self;
-            } elseif ($first_part_lc === 'parent') {
+            } elseif ($class_name_lc === 'parent') {
                 $fq_class_name = $statements_analyzer->getParentFQCLN();
 
                 if ($fq_class_name === null) {
-                    return !IssueBuffer::accepts(
+                    return !IssueBuffer::acceptsOrRecords(
                         new ParentNotFound(
                             'Cannot fetch a class constant on parent as this class does not extend another',
                             new CodeLocation($statements_analyzer->getSource(), $stmt),
@@ -319,7 +319,7 @@ final class ClassConstAnalyzer
             $moved_class = false;
 
             if ($codebase->alter_code
-                && !in_array($stmt->class->getFirst(), ['parent', 'static'])
+                && !in_array($stmt->class->toString(), ['parent', 'static'], true)
             ) {
                 $moved_class = $codebase->classlikes->handleClassLikeReferenceInMigration(
                     $codebase,
@@ -328,7 +328,7 @@ final class ClassConstAnalyzer
                     $fq_class_name,
                     $context,
                     false,
-                    $stmt->class->getFirst() === 'self',
+                    $stmt->class->toString() === 'self',
                 );
             }
 
@@ -353,7 +353,7 @@ final class ClassConstAnalyzer
                     }
                 }
 
-                if ($first_part_lc === 'static') {
+                if ($class_name_lc === 'static') {
                     $static_named_object = new TNamedObject($fq_class_name, true);
 
                     $statements_analyzer->node_data->setType(
@@ -417,8 +417,8 @@ final class ClassConstAnalyzer
                     $context,
                     $fq_class_name,
                     $moved_class,
-                    $first_part_lc === 'static',
-                    $first_part_lc === 'static',
+                    $class_name_lc === 'static',
+                    $class_name_lc === 'static',
                 );
             }
 
@@ -429,7 +429,7 @@ final class ClassConstAnalyzer
                 $context,
                 $fq_class_name,
                 $moved_class,
-                $first_part_lc === 'static',
+                $class_name_lc === 'static',
             );
         }
 
@@ -937,7 +937,7 @@ final class ClassConstAnalyzer
         }
 
         $class_keyword = $stmt->class instanceof PhpParser\Node\Name
-            ? strtolower($stmt->class->getFirst())
+            ? strtolower($stmt->class->toString())
             : null;
 
         $is_declared = $class_constant_type->from_docblock || self::hasDeclaredType($const_storage);

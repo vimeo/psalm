@@ -269,7 +269,7 @@ final class PseudoMethodParser
             $args[] = ($method_tree_child->byref ? '&' : '')
                 . ($method_tree_child->variadic ? '...' : '')
                 . $method_tree_child->name
-                . ($method_tree_child->default != '' ? ' = ' . $method_tree_child->default : '');
+                . ($method_tree_child->default !== '' ? ' = ' . $method_tree_child->default : '');
 
 
             if ($method_tree_child->children) {
@@ -286,7 +286,7 @@ final class PseudoMethodParser
                     );
                 } catch (Exception $e) {
                     throw new DocblockParseException(
-                        'Badly-formatted @method string ' . $method_entry . ' - ' . $e,
+                        'Badly-formatted @method string ' . $method_entry . ' - ' . $e->getMessage(),
                     );
                 }
 
