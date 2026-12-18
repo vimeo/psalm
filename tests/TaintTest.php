@@ -13438,6 +13438,22 @@ final class TaintTest extends TestCase
                     $m = [$o, "name"];
                     echo $m();',
             ],
+            'callableArrayAndStringNamingAnEmptyMethod' => [
+                'code' => '<?php // --taint-analysis
+                    final class Loader {
+                        public function name(): string { return "safe"; }
+                    }
+
+                    $m = [new Loader(), ""];
+                    $m((string) $_GET["x"]);
+                    $s = "Loader::";
+                    $s((string) $_GET["x"]);',
+            ],
+            'callableStringNamingAnEmptyClass' => [
+                'code' => '<?php // --taint-analysis
+                    $s = "\\\\::foo";
+                    $s((string) $_GET["x"]);',
+            ],
             'dontTaintAFirstClassCallableOfATaintSpecializedObjectGivenToACallableSink' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */
@@ -19754,6 +19770,17 @@ final class TaintTest extends TestCase
                     [$printer, "show"]((string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedArgumentOfACallableArrayNamingAnEmptyMethod' => [
+                'code' => '<?php
+                    final class Printer {
+                        public function __call(string $name, array $args): void {
+                            echo (string) $args[0];
+                        }
+                    }
+
+                    [new Printer(), ""]((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedArgumentOfAVariableCallableArray' => [
                 'code' => '<?php
                     final class Printer {
@@ -19850,6 +19877,18 @@ final class TaintTest extends TestCase
                     $printer = new Printer();
                     $callable = "Printer::print";
                     $callable((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedArgumentOfAStaticMethodStringNamingAnEmptyMethod' => [
+                'code' => '<?php
+                    final class Printer {
+                        public static function __callStatic(string $name, array $args): void {
+                            echo (string) $args[0];
+                        }
+                    }
+
+                    $print = "Printer::";
+                    $print((string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
             ],
             'taintedPropertyOfAnObjectThatMayBeOfAClassWithoutIt' => [
