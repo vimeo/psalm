@@ -114,6 +114,7 @@ final class CoalesceAnalyzer
         $is_offset_assignment = $left_expr instanceof PhpParser\Node\Expr\ArrayDimFetch
             && $left_expr->getAttribute('coalesceAssignmentTarget') === true;
 
+        $known_null_fetch = false;
         if ($has_call_root || $has_untracked_offset || $is_offset_assignment) {
             // the offset makes it unique; issue messages show the code of the operand ({@see self::getDisplayName()})
             $left_offset = (int) $left_expr->getAttribute('startFilePos');
@@ -152,7 +153,11 @@ final class CoalesceAnalyzer
 
             if ($has_fetch_chain) {
                 $condition_type = $statements_analyzer->node_data->getType($left_expr);
-                if ($condition_type) {
+                if ($condition_type?->isNull()) {
+                    // A synthetic isset on a known-null temporary would report a redundant condition.
+                    $known_null_fetch = true;
+                    $condition_type = Type::getMixed()->setPossiblyUndefined(true);
+                } elseif ($condition_type) {
                     $condition_type = $condition_type->setPossiblyUndefined(true);
                 } else {
                     $condition_type = new Union([new TMixed()], ['possibly_undefined' => true]);
@@ -179,12 +184,14 @@ final class CoalesceAnalyzer
             ? $context->vars_in_scope[$left_operand_var_id] ?? null
             : null;
 
+        // Keep the isset fetch type separate from the narrowed true-branch expression.
+        $if_expr = clone $left_expr;
         $ternary = new VirtualTernary(
             new VirtualIsset(
                 [$left_expr],
                 $stmt->left->getAttributes(),
             ),
-            $left_expr,
+            $if_expr,
             $stmt->right,
             $stmt->getAttributes(),
         );
@@ -202,10 +209,19 @@ final class CoalesceAnalyzer
         // the left side is only the result when it isn't null, even when isset() can't narrow it (ArrayAccess)
         $left_type = $statements_analyzer->node_data->getType($left_expr);
         $right_type = $statements_analyzer->node_data->getType($stmt->right);
+        if ($known_null_fetch) {
+            $left_type = Type::getNull();
+        } elseif (!$left_type?->isNull()) {
+            $left_type = $statements_analyzer->node_data->getType($if_expr);
+        }
+
         if ($left_type && $right_type && $left_type->isNullable() && !$left_type->isNull()) {
             $left_not_null = $left_type->getBuilder();
             $left_not_null->removeType('null');
             $ternary_type = Type::combineUnionTypes($left_not_null->freeze(), $right_type);
+        } elseif ($left_type && $right_type && $left_type->isNull()) {
+            // a left side that is only null is never set: the right side is the result
+            $ternary_type = $right_type;
         }
 
         // a left side known to be set and not null is the result: the right side is never evaluated
