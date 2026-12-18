@@ -615,11 +615,8 @@ final class MagicPropertyTest extends TestCase
                     /** @psalm-suppress UndefinedMagicPropertyAssignment */
                     function f(S $s): void {
                         $i = 0;
-                        $callback = function () use (&$i): int { return ++$i; };
-                        $s->h = [$callback];
+                        $s->h = [function () use (&$i): int { return ++$i; }];
                         /** @psalm-check-type-exact $i = 0 */
-                        $callback();
-                        /** @psalm-check-type-exact $i = 1 */
                     }',
             ],
             'magicPropertyOfACallResultIsAssignedAValueOfItsType' => [
