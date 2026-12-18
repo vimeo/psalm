@@ -24,6 +24,7 @@ use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\VirtualArg;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
+use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -231,33 +232,19 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
 
                     $assertion_id = $extended_var_id . "[\$__fake_{$fake_var_discriminator}_offset_var__]";
 
-                    if (isset($assertions[$assertion_id])) {
-                        $changed_var_ids = [];
-
-                        $assertions = [
-                            '$inner_type' => $assertions[$assertion_id],
-                        ];
-
-                        [$reconciled_types, $_] = Reconciler::reconcileKeyedTypes(
-                            $assertions,
-                            $assertions,
-                            ['$inner_type' => $inner_type],
-                            [],
-                            $changed_var_ids,
-                            ['$inner_type' => true],
+                    $inner_type = self::narrowByAssertions(
+                        $statements_source,
+                        self::getPredicateAssertions(
                             $statements_source,
-                            $statements_source->getTemplateTypeMap() ?: [],
-                            false,
-                            // always true for one of the functions doesn't make the callback redundant
-                            count($mapping_function_ids) === 1
-                                ? new CodeLocation($statements_source, $function_call_arg->value)
-                                : null,
-                        );
-
-                        if (isset($reconciled_types['$inner_type'])) {
-                            $inner_type = $reconciled_types['$inner_type'];
-                        }
-                    }
+                            $function_call_arg,
+                            $mapping_function_ids,
+                            $assertions,
+                            $assertion_id,
+                        ),
+                        '$inner_type',
+                        $inner_type,
+                        new CodeLocation($statements_source, $function_call_arg->value),
+                    );
 
                     ArrayMapReturnTypeProvider::cleanContext($context, $fake_var_discriminator);
                 }
@@ -404,6 +391,29 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
             );
         }
 
+        return $mapping_function_ids;
+    }
+
+    /**
+     * What each function the callback may be asserts on its argument, null for one that asserts nothing
+     *
+     * @param list<string> $mapping_function_ids
+     * @param list<array<string, array<array<int, Assertion>>>> $assertions
+     * @return list<array<array<int, Assertion>>|null>
+     */
+    private static function getPredicateAssertions(
+        StatementsAnalyzer $statements_source,
+        PhpParser\Node\Arg $function_call_arg,
+        array $mapping_function_ids,
+        array $assertions,
+        string $assertion_id,
+    ): array {
+        $predicate_assertions = [];
+
+        foreach ($assertions as $function_assertions) {
+            $predicate_assertions[] = $function_assertions[$assertion_id] ?? null;
+        }
+
         $receiver = null;
 
         if ($function_call_arg->value instanceof PhpParser\Node\Expr\MethodCall) {
@@ -420,10 +430,85 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
 
         // the method of a template or of an `object` has no id, so what it asserts is not known
         if (count($mapping_function_ids) < count($receiver_types)) {
-            return [];
+            $predicate_assertions[] = null;
         }
 
-        return $mapping_function_ids;
+        return $predicate_assertions;
+    }
+
+    /**
+     * The type of the values at least one of the predicates can accept
+     *
+     * @param list<array<array<int, Assertion>>|null> $predicate_assertions
+     * @param CodeLocation|null $location where to report predicates that accept no value, or a single one that
+     *                                    accepts them all
+     */
+    private static function narrowByAssertions(
+        StatementsAnalyzer $statements_source,
+        array $predicate_assertions,
+        string $var_id,
+        Union $type,
+        ?CodeLocation $location,
+    ): Union {
+        $codebase = $statements_source->getCodebase();
+        $narrowed_type = null;
+        $last_assertions = [];
+
+        foreach ($predicate_assertions as $assertions) {
+            if ($assertions === null) {
+                return $type;
+            }
+
+            $last_assertions = $assertions;
+        }
+
+        if (count($predicate_assertions) > 1) {
+            foreach ($predicate_assertions as $assertions) {
+                $predicate_type = self::reconcile($statements_source, $assertions ?? [], $var_id, $type, null);
+
+                // a predicate that can't hold gives the type it asserts, which is none of the values
+                if (!$predicate_type->isNever()
+                    && UnionTypeComparator::canExpressionTypesBeIdentical(
+                        $codebase,
+                        $predicate_type,
+                        ArrayAnalyzer::addHiddenIntKey($type),
+                    )
+                ) {
+                    $narrowed_type = Type::combineUnionTypes($narrowed_type, $predicate_type, $codebase);
+                }
+            }
+        }
+
+        return $narrowed_type ?? self::reconcile($statements_source, $last_assertions, $var_id, $type, $location);
+    }
+
+    /**
+     * @param array<array<int, Assertion>> $assertions
+     */
+    private static function reconcile(
+        StatementsAnalyzer $statements_source,
+        array $assertions,
+        string $var_id,
+        Union $type,
+        ?CodeLocation $location,
+    ): Union {
+        $changed_var_ids = [];
+        $keyed_assertions = [$var_id => $assertions];
+
+        [$reconciled_types, $_] = Reconciler::reconcileKeyedTypes(
+            $keyed_assertions,
+            $keyed_assertions,
+            [$var_id => $type],
+            [],
+            $changed_var_ids,
+            [$var_id => true],
+            $statements_source,
+            $statements_source->getTemplateTypeMap() ?: [],
+            false,
+            $location,
+        );
+
+        return $reconciled_types[$var_id] ?? $type;
     }
 
     /**
@@ -465,7 +550,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
         bool $allow_function_ids,
         bool $report_issues,
     ): Union {
-        $assertions = null;
+        $predicate_assertions = [null];
         $location = new CodeLocation($statements_source, $function_call_arg->value);
 
         $mapping_function_ids = $allow_function_ids
@@ -501,9 +586,13 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
             IssueBuffer::clearRecordingLevel();
             IssueBuffer::stopRecording();
 
-            $assertions = $mapping_assertions[
-                '$' . $fake_array_var_name . "[\$__fake_{$fake_var_discriminator}_offset_var__]"
-            ] ?? null;
+            $predicate_assertions = self::getPredicateAssertions(
+                $statements_source,
+                $function_call_arg,
+                $mapping_function_ids,
+                $mapping_assertions,
+                '$' . $fake_array_var_name . "[\$__fake_{$fake_var_discriminator}_offset_var__]",
+            );
 
             ArrayMapReturnTypeProvider::cleanContext($context, $fake_var_discriminator);
         } elseif ($function_call_arg->value instanceof PhpParser\Node\Expr\Closure
@@ -538,33 +627,21 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                     $filter_clauses = [];
                 }
 
-                $assertions = Algebra::getTruthsFromFormula($filter_clauses, $cond_object_id)
-                    ['$' . $param->var->name] ?? null;
+                $predicate_assertions = [
+                    Algebra::getTruthsFromFormula($filter_clauses, $cond_object_id)
+                        ['$' . $param->var->name] ?? null,
+                ];
                 $location = new CodeLocation($statements_source, $stmt);
             }
         }
 
-        if ($assertions === null) {
-            return $type;
-        }
-
-        $changed_var_ids = [];
-        $assertions = ['$filtered' => $assertions];
-
-        [$reconciled_types, $_] = Reconciler::reconcileKeyedTypes(
-            $assertions,
-            $assertions,
-            ['$filtered' => $type],
-            [],
-            $changed_var_ids,
-            ['$filtered' => true],
+        return self::narrowByAssertions(
             $statements_source,
-            $statements_source->getTemplateTypeMap() ?: [],
-            false,
+            $predicate_assertions,
+            '$filtered',
+            $type,
             $report_issues ? $location : null,
         );
-
-        return $reconciled_types['$filtered'] ?? $type;
     }
 
     /**
