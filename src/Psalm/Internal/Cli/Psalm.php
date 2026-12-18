@@ -396,7 +396,7 @@ final class Psalm
             ? $options['find-references-to']
             : null;
 
-        self::configureShepherd($config, $options, $plugins);
+        self::configureShepherd($config, $options);
 
         if (isset($options['clear-cache'])) {
             self::clearCache($config);
@@ -1359,14 +1359,17 @@ final class Psalm
         }
     }
 
-    private static function configureShepherd(Config $config, array $options, array &$plugins): void
+    /**
+     * Turns on the Shepherd report and sets its endpoint from --shepherd or PSALM_SHEPHERD
+     */
+    public static function configureShepherd(Config $config, array $options): void
     {
         $is_shepherd_enabled = isset($options['shepherd']) || getenv('PSALM_SHEPHERD');
         if (! $is_shepherd_enabled) {
             return;
         }
 
-        $plugins[] = Path::canonicalize(__DIR__ . '/../../Plugin/Shepherd.php');
+        $config->report_to_shepherd = true;
 
         /** @psalm-suppress MixedAssignment */
         $custom_shepherd_endpoint = ($options['shepherd'] ?? CliUtils::chosenByOperator(getenv('PSALM_SHEPHERD')));

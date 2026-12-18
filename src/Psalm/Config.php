@@ -66,6 +66,7 @@ use Psalm\Plugin\PluginEntryPointInterface;
 use Psalm\Plugin\PluginFileExtensionsInterface;
 use Psalm\Plugin\PluginFixableIssuesInterface;
 use Psalm\Plugin\PluginInterface;
+use Psalm\Plugin\Shepherd;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
 use Psalm\Type\TaintKind;
@@ -670,6 +671,13 @@ final class Config
     public ?string $error_baseline = null;
 
     public bool $include_php_versions_in_error_baseline = false;
+
+    /**
+     * Whether Plugin\Shepherd sends the results of the analysis to the endpoint
+     *
+     * @internal
+     */
+    public bool $report_to_shepherd = false;
 
     /**
      * @internal
@@ -2635,6 +2643,12 @@ final class Config
 
         $socket->registerHooksFromClass(HtmlFunctionTainter::class);
         $socket->registerHooksFromClass(JsonFunctionTainter::class);
+
+        if ($this->report_to_shepherd) {
+            // the analysed project's autoloader may map Psalm\ to another installation of Psalm
+            self::requirePath(__DIR__ . '/Plugin/Shepherd.php');
+            $socket->registerHooksFromClass(Shepherd::class);
+        }
     }
 
     private function loadPlugin(ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
