@@ -2375,6 +2375,23 @@ final class MagicMethodAnnotationTest extends TestCase
                 'ignored_issues' => ['InvalidClassConstantType'],
                 'php_version' => '8.1',
             ],
+            'parentParamOfAnInheritedStaticMethodTagOfATemplatedClass' => [
+                'code' => '<?php
+                    class Base {}
+
+                    /**
+                     * @template V
+                     * @method static void take(parent $base)
+                     */
+                    class Mid extends Base {
+                        public static function __callStatic(string $name, array $arguments): void {}
+                    }
+
+                    /** @extends Mid<int> */
+                    class Child extends Mid {}
+
+                    Child::take(new Base());',
+            ],
             'magicStaticMethodInheritanceWithoutCallStatic' => [
                 'code' => '<?php
                     /**
