@@ -1053,6 +1053,131 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     /**
+     * @param bool $redeclared whether the class or a trait it uses declares the property
+     */
+    private static function checkImplementedInterfaceProperties(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        PropertyStorage $property_storage,
+        string $property_name,
+        bool $redeclared,
+    ): void {
+        $parent_storage = $storage->parent_class !== null
+            ? $codebase->classlikes->getStorageFor($storage->parent_class)
+            : null;
+
+        foreach ($storage->class_implements as $interface_lc => $interface) {
+            // a property the class only inherits was checked in the parent class implementing the interface
+            if (!$redeclared && isset($parent_storage->class_implements[$interface_lc])) {
+                continue;
+            }
+
+            $interface_storage = $codebase->classlikes->getStorageFor($interface);
+
+            if (isset($interface_storage->properties[$property_name])) {
+                self::checkImplementedProperty(
+                    $codebase,
+                    $storage,
+                    $property_storage,
+                    $interface_storage,
+                    $property_name,
+                    $redeclared ? $property_storage->location : $storage->location,
+                );
+            }
+        }
+    }
+
+    /**
+     * Checks a property against the abstract property of a parent class or of an interface it implements, which only
+     * restricts the write access when it has a set hook
+     */
+    private static function checkImplementedProperty(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        PropertyStorage $property_storage,
+        ClassLikeStorage $guide_class_storage,
+        string $property_name,
+        ?CodeLocation $location,
+    ): void {
+        if ($location === null) {
+            return;
+        }
+
+        $guide_property_storage = $guide_class_storage->properties[$property_name];
+        $property_id = $storage->name . '::$' . $property_name;
+        $guide_property_id = $guide_class_storage->name . '::$' . $property_name;
+        $needs_set = $guide_property_storage->hook_set !== null;
+
+        if ($property_storage->visibility > $guide_property_storage->visibility) {
+            $message = 'Property ' . $property_id . ' has different access level than ' . $guide_property_id;
+        } elseif ($needs_set && $property_storage->set_visibility > $guide_property_storage->set_visibility) {
+            $message = 'Property ' . $property_id . ' has a more restrictive set visibility ('
+                . PropertyStorage::getVisibilityText($property_storage->set_visibility) . '(set)) than '
+                . $guide_property_id . ' ('
+                . PropertyStorage::getVisibilityText($guide_property_storage->set_visibility) . '(set))';
+        } elseif ($needs_set
+            && $property_storage->native_readonly
+            && !$property_storage->readonly_public_set
+            && $guide_property_storage->set_visibility === self::VISIBILITY_PUBLIC
+        ) {
+            $message = 'Property ' . $property_id . ' is readonly, so implicitly protected(set), a more restrictive'
+                . ' set visibility than ' . $guide_property_id . ' (public(set))';
+        } elseif ($storage->abstract) {
+            return;
+        } elseif ($needs_set && !self::implementsPropertyHook($codebase, $storage, $property_name, false)) {
+            $message = 'Property ' . $property_id . ' does not implement the set hook of ' . $guide_property_id;
+        } elseif ($guide_property_storage->hook_get !== null
+            && !self::implementsPropertyHook($codebase, $storage, $property_name, true)
+        ) {
+            $message = 'Property ' . $property_id . ' does not implement the get hook of ' . $guide_property_id;
+        } else {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new OverriddenPropertyAccess($message, $location),
+            $property_storage->suppressed_issues + $storage->suppressed_issues,
+        );
+    }
+
+    /**
+     * Whether the property can be read or written, through a hook or the value it stores, in the class or in a parent
+     * class, whose hooks and value it inherits
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function implementsPropertyHook(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        string $property_name,
+        bool $is_get,
+    ): bool {
+        foreach ([$storage->name, ...$storage->parent_classes] as $class_name) {
+            $declaring_class = $codebase->classlikes->getStorageFor($class_name)
+                ->declaring_property_ids[$property_name] ?? null;
+            $property_storage = $declaring_class !== null
+                ? $codebase->classlikes->getStorageFor($declaring_class)->properties[$property_name] ?? null
+                : null;
+
+            if ($property_storage === null) {
+                continue;
+            }
+
+            $hook = $is_get ? $property_storage->hook_get : $property_storage->hook_set;
+
+            $is_implemented = $hook !== null
+                ? !$hook->is_abstract
+                : !$property_storage->is_virtual && ($is_get || !$property_storage->native_readonly);
+
+            if ($is_implemented) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param bool $check_declarations whether to report the issues of the declarations of the properties too: the
      *                                 analysis of the class does it once, a closure in it only takes their types
      * @param bool $with_instance_properties false for a static closure, which has no `$this`
@@ -1149,13 +1274,32 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     }
                 }
 
+                self::checkImplementedInterfaceProperties(
+                    $codebase,
+                    $storage,
+                    $property_storage,
+                    $property_name,
+                    explode('::$', $appearing_property_id)[0] === $fq_class_name,
+                );
+
                 if (isset($storage->overridden_property_ids[$property_name])) {
                     foreach ($storage->overridden_property_ids[$property_name] as $overridden_property_id) {
                         [$guide_class_name] = explode('::$', $overridden_property_id);
                         $guide_class_storage = $codebase->classlike_storage_provider->get($guide_class_name);
                         $guide_property_storage = $guide_class_storage->properties[$property_name];
 
-                        if ($property_storage->visibility > $guide_property_storage->visibility
+                        if ($guide_property_storage->is_abstract) {
+                            if (explode('::$', $appearing_property_id)[0] === $fq_class_name) {
+                                self::checkImplementedProperty(
+                                    $codebase,
+                                    $storage,
+                                    $property_storage,
+                                    $guide_class_storage,
+                                    $property_name,
+                                    $property_storage->location,
+                                );
+                            }
+                        } elseif ($property_storage->visibility > $guide_property_storage->visibility
                             && $property_storage->location
                         ) {
                             IssueBuffer::maybeAdd(
