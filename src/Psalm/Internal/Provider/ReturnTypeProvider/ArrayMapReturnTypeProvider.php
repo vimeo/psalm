@@ -10,7 +10,6 @@ use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
-use Psalm\Internal\Algebra;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
@@ -21,7 +20,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\RekeyedArrayTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -984,8 +982,8 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
      * @param list<PhpParser\Node\Arg> $array_args
      * @param int|null $fake_var_discriminator Set the fake variable id to a known value with the discriminator
      *                                         as a substring, and don't clear it from the context.
-     * @param array<string, array<array<int, Assertion>>>|null $assertions Set to what holds when any of the functions
-     *                                                                     returns true.
+     * @param list<array<string, array<array<int, Assertion>>>>|null $assertions Filled with what holds when each
+     *                                                                           function returns true.
      */
     public static function getReturnTypeFromMappingIds(
         StatementsAnalyzer $statements_source,
@@ -1001,7 +999,6 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         $codebase = $statements_source->getCodebase();
 
         $clean_context = false;
-        $previous_assertions = null;
 
         foreach ($mapping_function_ids as $mapping_function_id) {
             $mapping_function_id_parts = explode('&', $mapping_function_id);
@@ -1026,6 +1023,8 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
             // what a function asserts on its argument doesn't hold when another one is called instead
             self::cleanContext($context, $fake_var_discriminator, 'offset_var__');
+
+            $function_assertions = $assertions === null ? null : [];
 
             foreach ($mapping_function_id_parts as $mapping_function_id_part) {
                 $fake_args = [];
@@ -1080,8 +1079,12 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 }
 
                 $context->vars_in_scope["\$__fake_{$fake_var_discriminator}_offset_var__"] = Type::getMixed();
-                $function_id_return_type = self::executeFakeCall($statements_source, $call, $context, $assertions)
-                    ?? Type::getMixed();
+                $function_id_return_type = self::executeFakeCall(
+                    $statements_source,
+                    $call,
+                    $context,
+                    $function_assertions,
+                ) ?? Type::getMixed();
             }
 
             if ($clean_context) {
@@ -1089,11 +1092,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             }
 
             if ($assertions !== null) {
-                if ($previous_assertions !== null) {
-                    $assertions = self::combineOredAssertions($previous_assertions, $assertions);
-                }
-
-                $previous_assertions = $assertions;
+                $assertions[] = $function_assertions ?? [];
             }
 
             $mapping_return_type = Type::combineUnionTypes(
@@ -1104,57 +1103,6 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         }
 
         return $mapping_return_type;
-    }
-
-    /**
-     * @param array<string, array<array<int, Assertion>>> $left
-     * @param array<string, array<array<int, Assertion>>> $right
-     * @return array<string, list<list<Assertion>>>
-     * @psalm-pure
-     */
-    private static function combineOredAssertions(array $left, array $right): array
-    {
-        $combined = [];
-
-        foreach ($left as $var_id => $left_clauses) {
-            $clauses = Algebra::combineOredClauses(
-                self::getClauses($var_id, $left_clauses),
-                self::getClauses($var_id, $right[$var_id] ?? []),
-                0,
-            );
-
-            foreach ($clauses as $clause) {
-                if (isset($clause->possibilities[$var_id])) {
-                    $combined[$var_id][] = array_values($clause->possibilities[$var_id]);
-                }
-            }
-        }
-
-        return $combined;
-    }
-
-    /**
-     * @param array<array<int, Assertion>> $assertions
-     * @return list<Clause>
-     * @psalm-pure
-     */
-    private static function getClauses(string $var_id, array $assertions): array
-    {
-        $clauses = [];
-
-        foreach ($assertions as $ored_assertions) {
-            $possibilities = [];
-
-            foreach ($ored_assertions as $assertion) {
-                $possibilities[(string) $assertion] = $assertion;
-            }
-
-            if ($possibilities !== []) {
-                $clauses[] = new Clause([$var_id => $possibilities], 0, 0);
-            }
-        }
-
-        return $clauses;
     }
 
     /**

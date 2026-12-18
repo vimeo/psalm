@@ -2140,51 +2140,55 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'arrayFilterWithManyPossiblePredicatesAssertingSeveralTypes' => [
+            'arrayFilterIgnoresAPossiblePredicateThatAcceptsNoValue' => [
                 'code' => '<?php
-                    class Checker {
-                        /** @psalm-assert-if-false int|string $v */
-                        public static function isOther(int|string|float|null $v): bool
-                        {
-                            return !is_int($v) && !is_string($v);
-                        }
-                    }
-                    class C1 extends Checker {}
-                    class C2 extends Checker {}
-                    class C3 extends Checker {}
-                    class C4 extends Checker {}
-                    class C5 extends Checker {}
-                    class C6 extends Checker {}
-                    class C7 extends Checker {}
-                    class C8 extends Checker {}
-                    class C9 extends Checker {}
-                    class C10 extends Checker {}
-                    class C11 extends Checker {}
-                    class C12 extends Checker {}
-                    class C13 extends Checker {}
-                    class C14 extends Checker {}
-                    class C15 extends Checker {}
-                    class C16 extends Checker {}
-                    class C17 extends Checker {}
-                    class C18 extends Checker {}
-                    class C19 extends Checker {}
-                    class C20 extends Checker {}
-                    class C21 extends Checker {}
-                    class C22 extends Checker {}
-                    class C23 extends Checker {}
-                    class C24 extends Checker {}
+                    final class A {}
+                    final class C {}
+
+                    /** @psalm-assert-if-true A $v */
+                    function isA(object $v): bool { return $v instanceof A; }
+
+                    /** @psalm-assert-if-true C $v */
+                    function isC(object $v): bool { return $v instanceof C; }
 
                     /**
-                     * @param array<string, int|string|float|null> $values
-                     * @param "C1::isOther"|"C2::isOther"|"C3::isOther"|"C4::isOther"|"C5::isOther"|"C6::isOther"|"C7::isOther"|"C8::isOther"|"C9::isOther"|"C10::isOther"|"C11::isOther"|"C12::isOther"|"C13::isOther"|"C14::isOther"|"C15::isOther"|"C16::isOther"|"C17::isOther"|"C18::isOther"|"C19::isOther"|"C20::isOther"|"C21::isOther"|"C22::isOther"|"C23::isOther"|"C24::isOther" $predicate
+                     * @param array<string, C> $items
+                     * @return array<string, C>
                      */
-                    function filter(array $values, string $predicate): void {
-                        $filtered = array_filter($values, $predicate);
-                        /** @psalm-check-type-exact $filtered = array<string, float|null> */;
+                    function objects(bool $b, array $items): array {
+                        $predicate = $b ? "isA" : "isC";
+                        return array_filter($items, $predicate);
+                    }
+
+                    /**
+                     * @param array<string, C> $items
+                     * @return array<string, C>
+                     */
+                    function reversed(bool $b, array $items): array {
+                        $predicate = $b ? "isC" : "isA";
+                        return array_filter($items, $predicate);
+                    }
+
+                    /**
+                     * @param mixed $v
+                     * @psalm-assert-if-true int $v
+                     */
+                    function isInt($v): bool { return is_int($v); }
+
+                    /**
+                     * @param mixed $v
+                     * @psalm-assert-if-true float $v
+                     */
+                    function isFloat($v): bool { return is_float($v); }
+
+                    /**
+                     * @param array<string, int|string> $items
+                     * @return array<string, int|string>
+                     */
+                    function scalars(bool $b, array $items): array {
+                        $predicate = $b ? "isInt" : "isFloat";
+                        return array_filter($items, $predicate);
                     }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
             ],
             'arrayFilterOfACallWithThreePossiblePredicates' => [
                 'code' => '<?php
@@ -9094,6 +9098,46 @@ final class ArrayFunctionCallTest extends TestCase
                 'code' => '<?php
                     $a = array_filter([1, 2, 3, 4], function ($i) { return $i->foo(); });',
                 'error_message' => 'InvalidMethodCall',
+            ],
+            'arrayFilterWithOnlyImpossiblePredicatesIsReported' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+                    final class C {}
+
+                    /** @psalm-assert-if-true A $v */
+                    function isA(object $v): bool { return $v instanceof A; }
+
+                    /** @psalm-assert-if-true B $v */
+                    function isB(object $v): bool { return $v instanceof B; }
+
+                    function filter(bool $b): array {
+                        $predicate = $b ? "isA" : "isB";
+                        return array_filter(["a" => new C()], $predicate);
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'arrayFilterWithAPossiblePredicateOfATemplateChecksTheOtherOnes' => [
+                'code' => '<?php
+                    class CheckA {
+                        public int $calls = 0;
+                        public function check(int $v): bool { $this->calls++; return $v > 1; }
+                    }
+                    class CheckB {
+                        /** @psalm-pure */
+                        public function check(int $v): bool { return $v > 2; }
+                    }
+
+                    /**
+                     * @template T of CheckB
+                     * @param array<string, int> $items
+                     * @param CheckA|T $checker
+                     * @psalm-pure
+                     */
+                    function filter(array $items, object $checker): array {
+                        return array_filter($items, [$checker, "check"]);
+                    }',
+                'error_message' => 'ImpureMethodCall',
             ],
             'arrayFindOfAnImpossibleDocblockTypeIsADocblockContradiction' => [
                 'code' => '<?php
