@@ -3191,21 +3191,31 @@ final class AssignmentAnalyzer
             }
 
             if ($offset_value !== null) {
-                $config = $statements_analyzer->getCodebase()->config;
+                $codebase = $statements_analyzer->getCodebase();
+                $expected_offset_type = $array->type_params[0]->hasMixed()
+                    ? Type::getArrayKey()
+                    : $array->type_params[0];
+                $offset_type = is_int($offset_value)
+                    ? Type::getInt(false, $offset_value)
+                    : Type::getString($offset_value);
 
-                if (is_string($offset_value)
-                    && $config->ensure_array_string_offsets_exist
-                    && (!$array instanceof TNonEmptyArray || !$array->type_params[0]->isSingleStringLiteral())
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new PossiblyUndefinedStringArrayOffset('Possibly undefined array key', $location),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                } elseif (is_int($offset_value) && $config->ensure_array_int_offsets_exist) {
-                    IssueBuffer::maybeAdd(
-                        new PossiblyUndefinedIntArrayOffset('Possibly undefined array key', $location),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
+                if (UnionTypeComparator::isContainedBy($codebase, $offset_type, $expected_offset_type, true)) {
+                    $config = $codebase->config;
+
+                    if (is_string($offset_value)
+                        && $config->ensure_array_string_offsets_exist
+                        && (!$array instanceof TNonEmptyArray || !$array->type_params[0]->isSingleStringLiteral())
+                    ) {
+                        IssueBuffer::maybeAdd(
+                            new PossiblyUndefinedStringArrayOffset('Possibly undefined array key', $location),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
+                    } elseif (is_int($offset_value) && $config->ensure_array_int_offsets_exist) {
+                        IssueBuffer::maybeAdd(
+                            new PossiblyUndefinedIntArrayOffset('Possibly undefined array key', $location),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
+                    }
                 }
             }
 
