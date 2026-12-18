@@ -2001,6 +2001,60 @@ final class FileDiffTest extends TestCase
                 [[0, 0]],
                 [],
             ],
+            'changeNamespacedConstValue' => [
+                '<?php
+                    namespace Foo;
+
+                    const X = 1;',
+                '<?php
+                    namespace Foo;
+
+                    const X = 2;',
+                [],
+                [],
+                ['constant:Foo\\X', 'constant:Foo\\X'],
+                [],
+                [[62, 73]],
+            ],
+            'changeGuardedDefineValue' => [
+                '<?php
+                    defined("X") || define("X", 1);',
+                '<?php
+                    defined("X") || define("X", "a");',
+                [],
+                [],
+                ['constant:X', 'constant:X'],
+                [],
+                [[26, 56]],
+            ],
+            'unchangedConstantWhenAnotherStatementChanges' => [
+                '<?php
+                    const X = 1;
+
+                    echo 1;',
+                '<?php
+                    const X = 1;
+
+                    echo 2;',
+                [],
+                [],
+                [],
+                [],
+                [[60, 66]],
+            ],
+            'addNamespacedConst' => [
+                '<?php
+                    namespace Foo;',
+                '<?php
+                    namespace Foo;
+
+                    const X = 1;',
+                [],
+                [],
+                ['constant:Foo\\X'],
+                [],
+                [],
+            ],
             'removeNamespacedFunction' => [
                 '<?php
                     namespace Foo;

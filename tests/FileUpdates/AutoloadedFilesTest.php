@@ -322,7 +322,7 @@ final class AutoloadedFilesTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{string, string, string}>
+     * @return iterable<string, array{string, string, string, string}>
      * @psalm-pure
      */
     public static function providerChangedConstants(): iterable
@@ -331,16 +331,32 @@ final class AutoloadedFilesTest extends TestCase
             'define("AUTOLOADED_METHOD_DEFINE", 1);',
             'define("AUTOLOADED_METHOD_DEFINE", "a");',
             'AUTOLOADED_METHOD_DEFINE',
+            '',
+        ];
+        yield 'guarded define' => [
+            'defined("AUTOLOADED_METHOD_GUARDED") || define("AUTOLOADED_METHOD_GUARDED", 1);',
+            'defined("AUTOLOADED_METHOD_GUARDED") || define("AUTOLOADED_METHOD_GUARDED", "a");',
+            'AUTOLOADED_METHOD_GUARDED',
+            '',
         ];
         yield 'global const' => [
             'const AUTOLOADED_METHOD_CONST = 1;',
             'const AUTOLOADED_METHOD_CONST = "a";',
             'AUTOLOADED_METHOD_CONST',
+            '',
         ];
         yield 'namespaced const' => [
             'namespace AutoloadedMethodNs; const VALUE = 1;',
             'namespace AutoloadedMethodNs; const VALUE = "a";',
-            '\AutoloadedMethodNs\VALUE',
+            'VALUE',
+            'AutoloadedMethodNs',
+        ];
+        yield 'namespaced const added above a global fallback' => [
+            'namespace { define("AUTOLOADED_METHOD_FALLBACK", 1); }',
+            'namespace { define("AUTOLOADED_METHOD_FALLBACK", 1); }'
+                . ' namespace AutoloadedFallbackNs { const AUTOLOADED_METHOD_FALLBACK = "a"; }',
+            'AUTOLOADED_METHOD_FALLBACK',
+            'AutoloadedFallbackNs',
         ];
     }
 
@@ -352,9 +368,13 @@ final class AutoloadedFilesTest extends TestCase
         string $initial_declaration,
         string $changed_declaration,
         string $expression,
+        string $caller_namespace,
     ): void {
+        $caller_code = ($caller_namespace !== '' ? "namespace $caller_namespace; " : '')
+            . "final class Caller { public function go(): int { return $expression; } }";
+
         $this->write(['helpers.php' => $initial_declaration]);
-        $this->write(['Caller.php' => "final class Caller { public function go(): int { return $expression; } }"]);
+        $this->write(['Caller.php' => $caller_code]);
         $this->write(['autoloader.php' => "require_once __DIR__ . '/helpers.php';"]);
 
         $this->project_analyzer = $this->createProjectAnalyzer(false);

@@ -149,6 +149,27 @@ final class ConstFetchAnalyzer
                     && ($fq_const_name === $const_name
                         || self::getConstType($statements_analyzer, $fq_const_name, true, $context) === null);
                 $global_const_name = $falls_back ? $const_name : $fq_const_name;
+
+                $reference_location = $codebase->collect_locations
+                    ? new CodeLocation($statements_analyzer->getSource(), $stmt)
+                    : null;
+                $codebase->addReferenceToConstant(
+                    $global_const_name,
+                    $reference_location,
+                    $context,
+                    $statements_analyzer->getFilePath(),
+                );
+
+                // a namespaced constant added later shadows the global one an unqualified fetch uses now
+                if ($is_unqualified && $fq_const_name !== $global_const_name) {
+                    $codebase->addReferenceToConstant(
+                        $fq_const_name,
+                        $reference_location,
+                        $context,
+                        $statements_analyzer->getFilePath(),
+                    );
+                }
+
                 $deprecation_message = $const_type && !str_contains($global_const_name, '\\')
                     ? PhpDeprecations::getConstantMessage($global_const_name)
                     : null;

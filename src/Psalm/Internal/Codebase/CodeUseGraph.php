@@ -296,6 +296,16 @@ final class CodeUseGraph
     }
 
     /**
+     * A global or namespaced constant declared with `const` or define().
+     *
+     * @psalm-pure
+     */
+    public static function constantNode(string $const_name): string
+    {
+        return self::KIND_CONSTANT . ' constant:' . $const_name;
+    }
+
+    /**
      * @param lowercase-string $method_id_lc
      * @psalm-pure
      */
