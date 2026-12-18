@@ -2191,7 +2191,7 @@ final class FormulaGenerator
      * @param array<string, true> $assigned_ids
      * @psalm-pure
      */
-    private static function isChangedByAnyAssigned(string $var, array $assigned_ids): bool
+    public static function isChangedByAnyAssigned(string $var, array $assigned_ids): bool
     {
         foreach ($assigned_ids as $assigned_id => $_) {
             if ($var === $assigned_id
