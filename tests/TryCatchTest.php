@@ -20,6 +20,102 @@ final class TryCatchTest extends TestCase
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
+    public function testAConditionOnAPureCallInTheTryBodyDoesNotNarrowTheCallInTheCatch(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function mt(): void {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+                }
+
+                function f(string $s): void {
+                    try {
+                        mt();
+                        if (trim($s) !== "a") {
+                            return;
+                        }
+                        echo 1;
+                    } catch (Exception $_) {
+                        $t = trim($s);
+                        /** @psalm-trace $t */
+                        echo $t;
+                    }
+                }
+
+                function g(string $s): void {
+                    try {
+                        mt();
+                        if (trim($s) !== "a") {
+                            return;
+                        }
+                        echo 1;
+                    } catch (Exception $_) {
+                    }
+                    $t = trim($s);
+                    /** @psalm-trace $t */
+                    echo $t;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'Trace 18:25 $t: string',
+                'Trace 33:21 $t: string',
+            ],
+            array_map(
+                static fn(IssueData $issue): string
+                    => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testAConditionOnAPureCallInAnIfBranchStillNarrowsTheCallAfterIt(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function h(string $s): void {
+                    if (rand(0, 1)) {
+                        echo trim($s);
+                        if (trim($s) !== "a") {
+                            return;
+                        }
+                    }
+                    $t = trim($s);
+                    /** @psalm-trace $t */
+                    echo $t;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'Trace 11:21 $t: string',
+            ],
+            array_map(
+                static fn(IssueData $issue): string
+                    => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+
     public function testThrowOfAClassThatDoesNotExistIsOnlyReportedAsUndefined(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
