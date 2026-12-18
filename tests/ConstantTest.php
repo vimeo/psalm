@@ -1462,6 +1462,27 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'staticConstantAssertedByATraitIsThatOfTheClassUsingIt' => [
+                'code' => '<?php
+                    trait Accepts {
+                        /** @psalm-assert static::NAME $name */
+                        public function accept(mixed $name): void {}
+                    }
+
+                    final class Plugin {
+                        use Accepts;
+
+                        const string NAME = "default";
+                    }
+
+                    function accept(Plugin $plugin, string|int $name): void {
+                        $plugin->accept($name);
+                        /** @psalm-check-type-exact $name = "default" */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'floatClassConstantOfAnIntValueIsAFloat' => [
                 'code' => '<?php
                     final class A {
@@ -6456,6 +6477,20 @@ final class ConstantTest extends TestCase
                         $plugin->accept($number);
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticConstantAssertedByATraitMissingFromTheClassUsingIt' => [
+                'code' => '<?php
+                    trait Accepts {
+                        /** @psalm-assert static::NAME $name */
+                        public function accept(mixed $name): void {}
+                    }
+
+                    final class Plugin {
+                        use Accepts;
+                    }',
+                'error_message' => 'Constant Plugin::NAME is not defined',
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
