@@ -2478,7 +2478,7 @@ final class InstancePropertyAssignmentAnalyzer
      * Whether analysing the expression again cannot change anything: a string, a number, a constant, or an array
      * or a concatenation made of those only
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function isSideEffectFreeLiteral(Expr $expr): bool
     {
