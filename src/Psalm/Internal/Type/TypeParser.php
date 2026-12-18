@@ -1296,7 +1296,7 @@ final class TypeParser
                         $type->value,
                         $type,
                         false,
-                        false,
+                        $generic_type_value === 'interface-string',
                         $generic_type_value === 'enum-string',
                         $from_docblock,
                     );
