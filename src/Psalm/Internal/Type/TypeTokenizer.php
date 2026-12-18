@@ -202,7 +202,9 @@ final class TypeTokenizer
                     $type_tokens[++$rtc] = ['', $i];
                 }
             } elseif ($was_space
-                && (in_array(implode('', array_slice($chars, $i, 3)), ['as ', 'is ', 'of '])
+                // a keyword follows a type: right after a keyword the word is a name, `T is super ? A : B`
+                && $type_tokens[$rtc][0] !== ''
+                && (in_array(implode('', array_slice($chars, $i, 3)), ['as ', 'is ', 'of '], true)
                     || ($char === 's' && substr($string_type, $i, 6) === 'super '))
             ) {
                 [$keyword, $keyword_end] = self::readKeyword($string_type, $i);
@@ -537,6 +539,9 @@ final class TypeTokenizer
 
         // for each open `<`, whether it starts the arguments of an `int-mask` or `int-mask-of`
         $opens_int_mask = [];
+        // `parent` is not a class name. Leave it unqualified when the parent
+        // is unknown so TypeExpander can resolve it; qualifying it yields `App\parent`.
+        $parent_token = $parent_fqcln ?: 'parent';
 
         for ($i = 0, $l = count($type_tokens); $i < $l; ++$i) {
             $string_type_token = $type_tokens[$i];
@@ -613,8 +618,8 @@ final class TypeTokenizer
                 continue;
             }
 
-            if ($string_type_token[0] === 'parent' && $parent_fqcln) {
-                $type_tokens[$i][0] = $parent_fqcln;
+            if ($string_type_token[0] === 'parent') {
+                $type_tokens[$i][0] = $parent_token;
                 continue;
             }
 
@@ -647,7 +652,7 @@ final class TypeTokenizer
                 continue;
             }
 
-            if ($string_type_token[0][0] === '$' || $string_type_token[0][0] === ' ') {
+            if (str_starts_with($string_type_token[0], '$') || str_starts_with($string_type_token[0], ' ')) {
                 continue;
             }
 
@@ -756,8 +761,8 @@ final class TypeTokenizer
 
     /**
      * Whether the token at `$i` is the `of` of a template bound (`<T of Foo`, `, T of Foo`), or the `super` of the
-     * bound of a template of a callable type (`callable<T super Foo>`, which follows a name or a closing bracket,
-     * where no type can start), where ParseTreeCreator reads it as a keyword; elsewhere it is a class name
+     * bound of a template of a callable type (`callable<T super Foo>`, which follows a type, where no type can
+     * start), where ParseTreeCreator reads it as a keyword; elsewhere it is a class name
      *
      * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @psalm-pure
@@ -765,9 +770,7 @@ final class TypeTokenizer
     private static function isTemplateBoundOf(array $type_tokens, int $i): bool
     {
         if ($type_tokens[$i][0] === 'super') {
-            return $i > 0
-                && isset($type_tokens[$i + 1])
-                && preg_match('/^[a-zA-Z0-9_\\\\>)}\]]/', $type_tokens[$i - 1][0]) === 1;
+            return isset($type_tokens[$i + 1]) && self::followsType($type_tokens, $i);
         }
 
         return $type_tokens[$i][0] === 'of'
@@ -794,6 +797,23 @@ final class TypeTokenizer
     {
         return ($type_tokens[$i + 1][0] ?? null) !== '::'
             && ($i === 0 || $type_tokens[$i - 1][0] !== '::');
+    }
+
+    /**
+     * Whether the token at `$i` follows a type, a name or a closing bracket, where a keyword like `super` can stand.
+     * A keyword is no type, while a class named like one has the name as written: `T of super` bounds `T` by the
+     * class `super`.
+     *
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @psalm-pure
+     */
+    public static function followsType(array $type_tokens, int $i): bool
+    {
+        $previous = $type_tokens[$i - 1] ?? null;
+
+        return $previous !== null
+            && preg_match('/^[a-zA-Z0-9_\\\\>)}\]]/', $previous[0]) === 1
+            && (isset($previous[2]) || !in_array($previous[0], ['as', 'is', 'is not', 'of', 'super'], true));
     }
 
     /**

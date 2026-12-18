@@ -96,11 +96,15 @@ use UnexpectedValueException;
 
 use function array_combine;
 use function array_diff_key;
+use function array_filter;
+use function array_intersect_key;
 use function array_key_exists;
+use function array_keys;
 use function array_pop;
 use function array_reverse;
 use function array_values;
 use function count;
+use function defined;
 use function error_log;
 use function explode;
 use function implode;
@@ -129,6 +133,7 @@ use function uasort;
 
 use const PHP_INT_SIZE;
 use const PHP_VERSION_ID;
+use const SORT_STRING;
 
 /**
  * @api
@@ -188,6 +193,27 @@ final class Codebase
      * Whether to register autoloaded information
      */
     public bool $register_autoload_files = false;
+
+    /**
+     * The files the project's autoloader includes, in the order of the scan
+     *
+     * @var array<string, string>
+     */
+    private array $autoloaded_files = [];
+
+    /**
+     * The constants of the autoloaded files invalidated since the last reload, null if none was invalidated
+     *
+     * @var ?array<string, Union>
+     */
+    private ?array $invalidated_autoloaded_constants = null;
+
+    /**
+     * The constants the autoloader defined in this process, but no file declares any more
+     *
+     * @var array<string, Union>
+     */
+    private array $removed_autoloaded_constants = [];
 
     /**
      * Whether to log functions just at the file level or globally (for stubs)
@@ -661,7 +687,7 @@ final class Codebase
      * Used to register a taint, or to fetch the ID of an already registered taint by its alias.
      *
      * A complement, `~(kind|kind)` or `~kind`, is every taint but the kinds listed, including the custom taints and
-     * those not registered yet.
+     * those not registered yet, but for personal data (TaintKind::PII), which only a taint naming it has.
      *
      * Returns null and emits an issue if a code location is passed and there are no more taint slots.
      *
@@ -692,7 +718,7 @@ final class Codebase
             return $this->registerTaintViaParent($this->taint_registration_channel, $taint_type, $location);
         }
 
-        if ($taint_type[0] === '(') {
+        if (str_starts_with($taint_type, '(')) {
             return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
         }
 
@@ -810,7 +836,7 @@ final class Codebase
      */
     private function registerTaintViaParent(Channel $channel, string $taint_type, ?CodeLocation $location): ?int
     {
-        if ($taint_type[0] === '(') {
+        if (str_starts_with($taint_type, '(')) {
             return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
         }
 
@@ -843,9 +869,24 @@ final class Codebase
     }
 
     /**
-     * Every taint but the kinds listed by the complement $taint_type (see getOrRegisterTaint())
+     * The taints an escape of $taint_type removes: those of getOrRegisterTaint(), but a complement has personal data
+     * too unless it lists it, so that an escape of every taint but a few (a hash: `~secret_key`) removes it
+     *
+     * @internal
+     * @return ($location is null ? int : int|null)
      */
-    private function getTaintComplement(string $taint_type, ?CodeLocation $location): ?int
+    public function getOrRegisterEscapedTaint(string $taint_type, ?CodeLocation $location = null): ?int
+    {
+        return str_starts_with($taint_type, '~')
+            ? $this->getTaintComplement($taint_type, $location, true)
+            : $this->getOrRegisterTaint($taint_type, $location);
+    }
+
+    /**
+     * Every taint but the kinds listed by the complement $taint_type, and but personal data unless $escaped (see
+     * getOrRegisterTaint() and getOrRegisterEscapedTaint())
+     */
+    private function getTaintComplement(string $taint_type, ?CodeLocation $location, bool $escaped = false): ?int
     {
         $kinds = substr($taint_type, 1);
 
@@ -876,7 +917,11 @@ final class Codebase
         }
 
         // a kind left out isn't given back by its shadow either, and the shadow of one that isn't stays with it
-        return TaintKind::ALL & ~($excluded_taints | TaintShadows::of($excluded_taints));
+        return TaintKind::ALL & ~(
+            $excluded_taints
+            | TaintShadows::of($excluded_taints)
+            | ($escaped ? 0 : TaintKind::PII)
+        );
     }
 
     private function reportTaintRegistrationError(string $err, ?CodeLocation $location): ?int
@@ -1085,6 +1130,20 @@ final class Codebase
 
         $referenced_files = array_combine($referenced_files, $referenced_files);
 
+        // also those that were deleted and are back, which may not be among the candidates, or have the same contents
+        $autoloaded_files_to_scan = array_filter(
+            $this->autoloaded_files,
+            fn(string $file_path): bool => !$this->file_storage_provider->has($file_path)
+                && $this->file_provider->fileExists($file_path),
+        );
+
+        if ($autoloaded_files_to_scan !== [] || $this->invalidated_autoloaded_constants !== null) {
+            // the scan reads the constants the autoloader defined, like the first one
+            $this->config->restorePredefinedConstants();
+            $this->scanAutoloadedFiles($autoloaded_files_to_scan);
+            $this->restoreAutoloadedSymbols($autoloaded_files_to_scan);
+        }
+
         $this->scanner->addFilesToDeepScan($referenced_files);
         $this->addFilesToAnalyze(array_combine($candidate_files, $candidate_files));
 
@@ -1098,6 +1157,95 @@ final class Codebase
         // the files scanned again may declare other constants
         $this->global_constant_types_by_wildcard = [];
         $this->global_constant_names = null;
+    }
+
+    /**
+     * Scans files the project's autoloader includes: every file knows their functions and constants
+     *
+     * @internal
+     * @param array<string, string> $file_paths
+     */
+    public function scanAutoloadedFiles(array $file_paths): void
+    {
+        $this->autoloaded_files += $file_paths;
+        ksort($this->autoloaded_files, SORT_STRING);
+        $this->register_autoload_files = true;
+
+        // what the plugins queued is scanned with the project's files, in parallel, not here
+        $queued = $this->scanner->takeQueue();
+
+        $this->scanner->addFilesToDeepScan($file_paths);
+        $this->scanner->scanFiles($this->classlikes);
+        $this->scanner->restoreQueue($queued);
+
+        $this->register_autoload_files = false;
+    }
+
+    /**
+     * After a change of some autoloaded files: another autoloaded file or a stub may declare what they declared before,
+     * and the last declaration of a constant is the global one, as after a scan of all of them
+     *
+     * @param array<string, string> $scanned_files
+     */
+    private function restoreAutoloadedSymbols(array $scanned_files): void
+    {
+        $changed_constants = $this->invalidated_autoloaded_constants ?? [];
+        $this->invalidated_autoloaded_constants = null;
+        $this->removed_autoloaded_constants += $changed_constants;
+        $file_storages = [];
+
+        foreach ($this->autoloaded_files as $file_path) {
+            if (!$this->file_storage_provider->has($file_path)) {
+                continue;
+            }
+
+            $file_storage = $this->file_storage_provider->get($file_path);
+            $file_storages[] = $file_storage;
+
+            if (isset($scanned_files[$file_path])) {
+                $changed_constants += $file_storage->constants;
+            }
+
+            foreach ($file_storage->functions as $function_id => $storage) {
+                if (!$this->functions->hasStubbedFunction($function_id)
+                    && !InternalCallMapHandler::isNativeFunction($function_id)
+                ) {
+                    $this->functions->addGlobalFunction($function_id, $storage);
+                }
+            }
+        }
+
+        foreach (FileStorageProvider::getAll() as $file_storage) {
+            if ($this->scanner->isStubFile($file_storage->file_path)) {
+                $file_storages[] = $file_storage;
+            }
+        }
+
+        foreach ($file_storages as $file_storage) {
+            $this->removed_autoloaded_constants = array_diff_key(
+                $this->removed_autoloaded_constants,
+                $file_storage->constants,
+            );
+
+            foreach (array_intersect_key($file_storage->constants, $changed_constants) as $const_id => $type) {
+                // the autoloader has the value of a constant whose type the scan can't tell
+                if ($type->isMixed() && defined($const_id)) {
+                    continue;
+                }
+
+                $this->addGlobalConstantType($const_id, $type);
+
+                if (isset($file_storage->deprecated_constants[$const_id])) {
+                    $this->addDeprecatedGlobalConstant($const_id);
+                }
+
+                if (isset($file_storage->unresolved_constants[$const_id])) {
+                    $this->addUnresolvedGlobalConstant($const_id, $file_storage->unresolved_constants[$const_id]);
+                }
+            }
+        }
+
+        $this->config->forgetPredefinedConstants(array_keys($this->removed_autoloaded_constants));
     }
 
     /**
@@ -1894,11 +2042,20 @@ final class Codebase
             $this->classlikes->removeClassLike($fq_classlike_name);
         }
 
+        $is_autoloaded = isset($this->autoloaded_files[$file_path]);
+
+        if ($is_autoloaded) {
+            $this->invalidated_autoloaded_constants ??= [];
+            $this->invalidated_autoloaded_constants += $file_storage->constants;
+            $this->functions->removeGlobalFunctionsOfFile($file_storage);
+            $this->config->forgetPredefinedFunctions(array_keys($file_storage->functions));
+        }
+
         // the scan of the new contents declares again the global constants the file still has, among those it makes
         // known everywhere (see ReflectorVisitor): a stub may declare one of its other constants
         foreach ($file_storage->declaring_constants as $const_id => $declaring_file_path) {
             if ($declaring_file_path === $file_path
-                && ($this->all_constants_global || str_contains($const_id, '\\'))
+                && ($is_autoloaded || $this->all_constants_global || str_contains($const_id, '\\'))
             ) {
                 unset(
                     self::$stubbed_constants[$const_id],
@@ -1950,7 +2107,7 @@ final class Codebase
         Reference $reference,
     ): ?PHPMarkdownContent {
         //Direct Assignment
-        if (is_numeric($reference->symbol[0])) {
+        if (is_numeric($reference->symbol[0] ?? '')) {
             return new PHPMarkdownContent(
                 (string) preg_replace(
                     '/^[^:]*:/',
@@ -2154,7 +2311,7 @@ final class Codebase
 
     public function getSymbolLocationByReference(Reference $reference): ?CodeLocation
     {
-        if (is_numeric($reference->symbol[0])) {
+        if (is_numeric($reference->symbol[0] ?? '')) {
             $symbol = (string) preg_replace('/:.*/', '', $reference->symbol);
             $symbol_parts = explode('-', $symbol);
 
@@ -2637,7 +2794,7 @@ final class Codebase
 
                     $had = [];
                     foreach ($method_storages as $method_storage) {
-                        if (!in_array($method_storage->visibility, $allow_visibilities)) {
+                        if (!in_array($method_storage->visibility, $allow_visibilities, true)) {
                             continue;
                         }
                         if ($method_storage->cased_name !== null) {
@@ -2713,7 +2870,7 @@ final class Codebase
                             continue;
                         }
 
-                        if (!in_array($property_storage->visibility, $allow_visibilities)) {
+                        if (!in_array($property_storage->visibility, $allow_visibilities, true)) {
                             continue;
                         }
                         if ($property_storage->is_static === ($gap === '::')) {
@@ -2758,7 +2915,7 @@ final class Codebase
                         ) as $scope) {
                             foreach ($scope->getMixins() as $mixin) {
                                 if (!$mixin instanceof TNamedObject
-                                    || in_array($mixin->value, $ignore_fq_class_names)
+                                    || in_array($mixin->value, $ignore_fq_class_names, true)
                                 ) {
                                     continue;
                                 }
@@ -3202,6 +3359,11 @@ final class Codebase
     }
 
     /**
+     * A source with the id of another source for the same expression adds its taints to that source's, whichever is
+     * added first. Give a plugin's sources ids of its own (e.g. `my-plugin:User::$email`) rather than ids Psalm
+     * generates, which may change, and use the returned type as the expression's type (it keeps its other sources).
+     * To add taints to an expression such as a property read, a plugin can implement `AddTaintsInterface` instead.
+     *
      * @param ?int $taints the taints of the source, those of user input (see getInputTaints()) if null
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
@@ -3227,7 +3389,11 @@ final class Codebase
     }
 
     /**
-     * Adds a sink and returns it, so addTaintPath() can lead to it (null without taint analysis)
+     * Adds a sink and returns it, so addTaintPath() can lead to it (null without taint analysis). A sink with the id of
+     * another sink for the same expression adds its taints to that sink's, whichever is added first. Give a plugin's
+     * sinks ids of its own (e.g. `my-plugin:render`) rather than ids Psalm generates, which may change. The returned
+     * node identifies the sink for addTaintPath() and has the taints of this call, not the combined taints. A
+     * complement (`~kind`) doesn't ask for the search of hardcoded secrets; a separate sink with that id can.
      *
      * @param ?int $taints the taints the sink must not be given, those of user input (see getInputTaints()) if null
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs

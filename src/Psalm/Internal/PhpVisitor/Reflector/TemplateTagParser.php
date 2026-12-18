@@ -125,7 +125,8 @@ final class TemplateTagParser
      */
     private static function parse(string $line, string $tag): array
     {
-        $parts = preg_split('/[\s]+/', CommentAnalyzer::sanitizeDocblockType($line)) ?: [];
+        // the bound and the default are kept as written: `'a  b'`
+        $parts = preg_split('/\s+/', CommentAnalyzer::sanitizeDocblockType($line), 3) ?: [];
         $name = array_shift($parts);
 
         if ($name === null || $name === '') {
