@@ -1082,6 +1082,23 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testNoEnsureIntOffsetExistsOnStringKeyedArrayDestructuring(): void
+    {
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array<string, int> $counts */
+                function test(array $counts): void {
+                    [0 => $b] = $counts;
+                    echo $b;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testEnsureListOffsetExistsAfterCountValueInRange(): void
     {
         Config::getInstance()->ensure_array_int_offsets_exist = true;
