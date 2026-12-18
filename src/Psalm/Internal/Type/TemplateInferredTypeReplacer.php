@@ -730,11 +730,16 @@ final class TemplateInferredTypeReplacer
                 if ($template_type_part instanceof TMixed
                     || $template_type_part instanceof TObject
                 ) {
-                    $class_template_types[] = new TClassString();
+                    $class_template_types[] = new TClassString(
+                        is_interface: $atomic_type->is_interface,
+                        is_enum: $atomic_type->is_enum,
+                    );
                 } elseif ($template_type_part instanceof TNamedObject) {
                     $class_template_types[] = new TClassString(
                         $template_type_part->value,
                         $template_type_part,
+                        is_interface: $atomic_type->is_interface,
+                        is_enum: $atomic_type->is_enum,
                     );
                 } elseif ($template_type_part instanceof TTemplateParam) {
                     $first_atomic_type = $template_type_part->as->getSingleAtomic();
@@ -744,6 +749,8 @@ final class TemplateInferredTypeReplacer
                         $template_type_part->as->hasMixed() ? 'object' : $template_type_part->as->getId(),
                         $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
                         $template_type_part->defining_class,
+                        is_interface: $atomic_type->is_interface,
+                        is_enum: $atomic_type->is_enum,
                     );
                 }
             }

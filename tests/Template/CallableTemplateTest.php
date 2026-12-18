@@ -70,6 +70,10 @@ final class CallableTemplateTest extends TestCase
                 'Closure<A of object>(class-string<A>): A',
                 'Closure[impure]<A of object>(class-string<A>):A',
             ],
+            'interfaceStringOfATemplate' => [
+                'Closure<A of object>(interface-string<A>): A',
+                'Closure[impure]<A of object>(interface-string<A>):A',
+            ],
             'keyOfATemplate' => [
                 'Closure<A of array>(A): key-of<A>',
                 'Closure[impure]<A of array<array-key, mixed>>(A):key-of<A>',

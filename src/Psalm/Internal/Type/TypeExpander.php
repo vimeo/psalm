@@ -535,6 +535,8 @@ final class TypeExpander
                         $bound,
                         $new_as_type->defining_class,
                         $return_type->from_docblock,
+                        $return_type->is_interface,
+                        $return_type->is_enum,
                     );
                 }
             }
@@ -562,6 +564,8 @@ final class TypeExpander
                     $new_as_type,
                     $return_type->is_loaded,
                     $return_type->from_docblock,
+                    $return_type->is_interface,
+                    $return_type->is_enum,
                 );
             }
         } elseif ($return_type instanceof TTemplateParam

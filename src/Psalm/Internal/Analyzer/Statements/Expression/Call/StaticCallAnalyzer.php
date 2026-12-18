@@ -437,6 +437,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
                         $bound_object,
                         $lhs_type_part->defining_class,
                         $lhs_type_part->from_docblock,
+                        $lhs_type_part->is_interface,
+                        $lhs_type_part->is_enum,
                     );
                 } elseif ($lhs_type_part instanceof TTemplateParam) {
                     $expanded[] = $bound_object->addIntersectionType($lhs_type_part);
