@@ -10362,6 +10362,32 @@ final class PropertyTypeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'staticPropertyItemWrittenThenAssignedThroughAReferenceByAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<int>|null */
+                        private static ?array $s = null;
+
+                        /** @param list<int>|null $x */
+                        private static function clear(?array &$x): void {
+                            $x = null;
+                        }
+
+                        private static function addThenClear(): void {
+                            self::$s[] = 1;
+                            self::clear(self::$s);
+                        }
+
+                        /** @return list<int> */
+                        public static function get(): array {
+                            self::$s = [2];
+                            self::addThenClear();
+
+                            return self::$s;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
             'staticPropertyAssignedAndItemWrittenByAMethodIsForgottenAfterTheCall' => [
                 'code' => <<<'PHP'
                     <?php
