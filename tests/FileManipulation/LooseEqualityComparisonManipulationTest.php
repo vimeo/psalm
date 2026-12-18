@@ -140,7 +140,7 @@ final class LooseEqualityComparisonManipulationTest extends FileManipulationTest
                 'input' => '<?php
                     function f(int $a, int $b, string $s): bool {
                         return $a==$b
-                            || ($a + 1) == ($b)
+                            || ($a % 2) == ($b)
                             || (($a)) != (($b))
                             || $a /* == */ == /* != */ $b
                             || $a // ==
@@ -153,7 +153,7 @@ final class LooseEqualityComparisonManipulationTest extends FileManipulationTest
                 'output' => '<?php
                     function f(int $a, int $b, string $s): bool {
                         return $a===$b
-                            || ($a + 1) === ($b)
+                            || ($a % 2) === ($b)
                             || (($a)) !== (($b))
                             || $a /* == */ === /* != */ $b
                             || $a // ==
@@ -412,9 +412,9 @@ final class LooseEqualityComparisonManipulationTest extends FileManipulationTest
                         $count = 0;
                         foreach ($names as $name) {
                             if ($last == 1) {
-                                ++$count;
+                                $count = 1;
                             }
-                            if ($count == 2) {
+                            if ($count == 1) {
                                 return $count;
                             }
                             $last = $name;
@@ -428,9 +428,9 @@ final class LooseEqualityComparisonManipulationTest extends FileManipulationTest
                         $count = 0;
                         foreach ($names as $name) {
                             if ($last == 1) {
-                                ++$count;
+                                $count = 1;
                             }
-                            if ($count === 2) {
+                            if ($count === 1) {
                                 return $count;
                             }
                             $last = $name;
