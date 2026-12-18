@@ -322,6 +322,70 @@ final class AutoloadedFilesTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function providerChangedConstants(): iterable
+    {
+        yield 'define' => [
+            'define("AUTOLOADED_METHOD_DEFINE", 1);',
+            'define("AUTOLOADED_METHOD_DEFINE", "a");',
+            'AUTOLOADED_METHOD_DEFINE',
+        ];
+        yield 'global const' => [
+            'const AUTOLOADED_METHOD_CONST = 1;',
+            'const AUTOLOADED_METHOD_CONST = "a";',
+            'AUTOLOADED_METHOD_CONST',
+        ];
+        yield 'namespaced const' => [
+            'namespace AutoloadedMethodNs; const VALUE = 1;',
+            'namespace AutoloadedMethodNs; const VALUE = "a";',
+            '\AutoloadedMethodNs\VALUE',
+        ];
+    }
+
+    /**
+     * A method whose result the first analysis cached is analysed again after a constant it reads changes.
+     */
+    #[DataProvider('providerChangedConstants')]
+    public function testMethodIsAnalyzedAgainAfterConstantChange(
+        string $initial_declaration,
+        string $changed_declaration,
+        string $expression,
+    ): void {
+        $this->write(['helpers.php' => $initial_declaration]);
+        $this->write(['Caller.php' => "final class Caller { public function go(): int { return $expression; } }"]);
+        $this->write(['autoloader.php' => "require_once __DIR__ . '/helpers.php';"]);
+
+        $this->project_analyzer = $this->createProjectAnalyzer(false);
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $this->project_analyzer->serverMode();
+        $codebase->scanFiles();
+
+        $caller = $this->dir . DIRECTORY_SEPARATOR . 'Caller.php';
+        $codebase->reloadFiles($this->project_analyzer, [$caller]);
+        $codebase->analyzer->addFilesToAnalyze([$caller => $caller]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame([], IssueBuffer::getIssuesDataForFile($caller));
+
+        $helpers = $this->dir . DIRECTORY_SEPARATOR . 'helpers.php';
+        $codebase->file_provider->closeFile($helpers);
+        $this->write(['helpers.php' => $changed_declaration]);
+        $codebase->reloadFiles($this->project_analyzer, [$helpers]);
+
+        $codebase->reloadFiles($this->project_analyzer, [$caller]);
+        $codebase->analyzer->addFilesToAnalyze([$caller => $caller]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertEqualsCanonicalizing(
+            ['InvalidReturnStatement', 'InvalidReturnType'],
+            array_column(IssueBuffer::getIssuesDataForFile($caller), 'type'),
+        );
+    }
+
+    /**
      * @param array<string, string> $files
      * @param list<array<string, ?string>> $changes null deletes the file
      * @param ?callable():mixed $after_start
