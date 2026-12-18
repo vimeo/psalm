@@ -220,6 +220,8 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
                 $type->as_type,
                 $defining_class,
                 $type->from_docblock,
+                $type->is_interface,
+                $type->is_enum,
             );
 
             if (isset($this->own_signature->template_types[$name])) {
@@ -229,6 +231,8 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
                         $bound,
                         $defining_class,
                         $type->from_docblock,
+                        $type->is_interface,
+                        $type->is_enum,
                     );
                 } catch (TypeParseTreeException) {
                     // the override declares it with a bound that no class has

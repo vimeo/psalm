@@ -232,6 +232,19 @@ final class TernaryAnalyzer
             $context->removeClausesOfVarsChangedIn($t_else_context);
         }
 
+        // what a branch forgot by assigning its object or array isn't known after the ternary
+        if (!$if_exits) {
+            foreach ($context->getItemsForgottenIn($if_context, $pre_cond_remove_vars) as $forgotten_var_id) {
+                $context->remove($forgotten_var_id, false);
+            }
+        }
+
+        if (!$else_exits) {
+            foreach ($context->getItemsForgottenIn($t_else_context, $pre_cond_remove_vars) as $forgotten_var_id) {
+                $context->remove($forgotten_var_id, false);
+            }
+        }
+
         if ($if_exits !== $else_exits) {
             $completing_context = $if_exits ? $t_else_context : $if_context;
 
@@ -426,7 +439,11 @@ final class TernaryAnalyzer
 
         //these vars were changed in both branches
         foreach ($redef_all as $redef_var_id) {
-            if (self::keepsOuterMixedType(
+            // when no branch leaves it mixed, the union of their types is all it can be
+            $is_mixed_in_a_branch = $if_context->vars_in_scope[$redef_var_id]->hasMixed()
+                || $t_else_context->vars_in_scope[$redef_var_id]->hasMixed();
+
+            if ($is_mixed_in_a_branch && self::keepsOuterMixedType(
                 $statements_analyzer,
                 $context,
                 $if_context,

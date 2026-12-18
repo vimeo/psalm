@@ -565,6 +565,26 @@ final class TypeComparatorTest extends TestCase
                 'lowercase-string&non-falsy-string',
                 "'abc'",
             ],
+            'literalStringAcceptsNonFalsyLiteralString' => [
+                'literal-string',
+                'literal-string&non-falsy-string',
+            ],
+            'nonEmptyLiteralStringAcceptsNonFalsyLiteralString' => [
+                'non-empty-literal-string',
+                'literal-string&non-falsy-string',
+            ],
+            'nonFalsyStringAcceptsNonFalsyLiteralString' => [
+                'non-falsy-string',
+                'literal-string&non-falsy-string',
+            ],
+            'nonEmptyStringAcceptsNonFalsyLiteralString' => [
+                'non-empty-string',
+                'literal-string&non-falsy-string',
+            ],
+            'nonFalsyLiteralStringAcceptsNonFalsyLiteral' => [
+                'literal-string&non-falsy-string',
+                "'abc'",
+            ],
             'numericStringAcceptsNonFalsyNumericString' => [
                 'numeric-string',
                 'non-falsy-string&numeric-string',
@@ -721,6 +741,30 @@ final class TypeComparatorTest extends TestCase
         yield 'lowercaseNumericStringDoesNotAcceptUppercaseNumericLiteral' => [
             'lowercase-string&numeric-string',
             "'1E3'",
+        ];
+        yield 'nonFalsyLiteralStringDoesNotAcceptFalsyLiteral' => [
+            'literal-string&non-falsy-string',
+            "'0'",
+        ];
+        yield 'nonFalsyLiteralStringDoesNotAcceptEmptyLiteral' => [
+            'literal-string&non-falsy-string',
+            "''",
+        ];
+        yield 'nonFalsyLiteralStringDoesNotAcceptNonEmptyLiteralString' => [
+            'literal-string&non-falsy-string',
+            'non-empty-literal-string',
+        ];
+        yield 'nonFalsyLiteralStringDoesNotAcceptNonFalsyString' => [
+            'literal-string&non-falsy-string',
+            'non-falsy-string',
+        ];
+        yield 'nonFalsyLowercaseStringDoesNotAcceptNonFalsyLiteralString' => [
+            'lowercase-string&non-falsy-string',
+            'literal-string&non-falsy-string',
+        ];
+        yield 'classStringDoesNotAcceptNonFalsyLiteralString' => [
+            'class-string',
+            'literal-string&non-falsy-string',
         ];
         yield 'lowercaseNumericStringDoesNotAcceptNonFalsyLowercaseString' => [
             'lowercase-string&numeric-string',

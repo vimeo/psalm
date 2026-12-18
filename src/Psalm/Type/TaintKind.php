@@ -79,13 +79,27 @@ final class TaintKind
     public const SHADOW_URL_COMPONENT = (1 << 35);
     /** @internal */
     public const SHADOW_ENCODED_FILE = (1 << 36);
+    /**
+     * A value written in the code, all of it: a string literal or a constant holding one, and what joins them only
+     * with other such values. Used as an encryption key, an IV or a nonce, or as the key of a MAC, it protects nothing:
+     * anyone reading the code, or its history, has it.
+     */
+    public const HARDCODED_SECRET = (1 << 37);
+
+    /**
+     * Personal data: what identifies a person, such as a name, an email address, a phone number, a postal address, a
+     * date of birth or a national id. Logs, debug output and stack traces must not get it; showing it to its owner is
+     * fine. Only a taint naming it has it: a complement, like `~header`, leaves it out, except in an escape.
+     */
+    public const PII = (1 << 38);
 
     /**
      * Bitmask of all INPUT_* taint types. Used as the default taint for
      * user-controlled sources (e.g. $_GET, $_POST) so they propagate to any
      * input sink.
-     * Excludes USER_SECRET, SYSTEM_SECRET and SECRET_KEY, which represent
-     * sensitive data leaking out rather than untrusted data flowing in.
+     * Excludes USER_SECRET, SYSTEM_SECRET, SECRET_KEY and PII, which represent
+     * sensitive data leaking out rather than untrusted data flowing in, and HARDCODED_SECRET, which represents values
+     * written in the code.
      */
     public const ALL_INPUT = (1 << 25) - 1;
 
@@ -107,7 +121,7 @@ final class TaintKind
     public const ALL = -1;
 
     /** @internal Keep this synced with the above */
-    public const BUILTIN_TAINT_COUNT = 37;
+    public const BUILTIN_TAINT_COUNT = 39;
 
 
     // Map of taint kind names to their bitmask values, used in taint annotations
@@ -143,6 +157,10 @@ final class TaintKind
         'user_secret' => self::USER_SECRET,
         'system_secret' => self::SYSTEM_SECRET,
         'secret_key' => self::SECRET_KEY,
+        'hardcoded_secret' => self::HARDCODED_SECRET,
+        'pii' => self::PII,
+        // what logs must not get
+        'log' => self::PII,
         'llm_prompt' => self::INPUT_LLM_PROMPT,
 
         'input_except_sleep' => self::ALL_INPUT & ~self::INPUT_SLEEP,

@@ -4,12 +4,18 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Type;
 
+use Psalm\Codebase;
 use Psalm\Type;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
 use function array_replace_recursive;
+use function count;
+use function str_starts_with;
 
 /**
  * This class captures the result of running Psalm's argument analysis with
@@ -56,12 +62,11 @@ final class TemplateResult
     public bool $of_receiver = false;
 
     /**
-     * The templates whose `as` type in $template_types has the receiver's bindings already: the class templates it
-     * names are the caller's
+     * In the caller's terms: a bound with these class templates replaced names the caller's ones
      *
-     * @var array<string, array<string, true>>
+     * @var array<string, array<string, Union>>
      */
-    public array $receiver_bound_template_types = [];
+    public array $receiver_bindings = [];
 
     /**
      * The class a `new` expression constructs, or a static call names: its templates stand for the type arguments
@@ -92,6 +97,16 @@ final class TemplateResult
      * @var array<string, array<string, Union>>
      */
     public array $star_input_bounds = [];
+
+    /**
+     * The templates bound by a class-string that doesn't name one class (`class-string<Node>` of a class that isn't
+     * final, `class-string<T>`, `A::class|B::class`, a `string`): the class is some unknown one within the bound
+     * (template name => defining class => true). The class of a variable (`get_class($node)`) is known for that
+     * variable: its id is kept instead of `true`.
+     *
+     * @var array<string, array<string, true|string>>
+     */
+    public array $unknown_class_bindings = [];
 
     /**
      * Whether the types are replaced as inputs: a template bound to a `*` is `never` there, as no value is known to
@@ -150,6 +165,38 @@ final class TemplateResult
     }
 
     /**
+     * @param array<string, array<string, Union>> $method_template_types
+     * @return array<string, array<string, Union>>
+     */
+    public function bindReceiverTemplatesInBounds(array $method_template_types, Codebase $codebase): array
+    {
+        foreach ($method_template_types as $template_name => $type_map) {
+            foreach ($type_map as $defining_id => $bound) {
+                $method_template_types[$template_name][$defining_id] = $this->bindReceiverTemplates($bound, $codebase);
+            }
+        }
+
+        return $method_template_types;
+    }
+
+    public function bindReceiverTemplates(Union $bound, Codebase $codebase): Union
+    {
+        if ($this->receiver_bindings === []) {
+            return $bound;
+        }
+
+        return TemplateInferredTypeReplacer::replace($bound, new self([], $this->receiver_bindings), $codebase);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function boundHasReceiverBindings(TTemplateParam $template): bool
+    {
+        return $this->receiver_bindings !== [] && str_starts_with($template->defining_class, 'fn-');
+    }
+
+    /**
      * Marks the class templates the receiver bound to a `*`, a `covariant` or a `contravariant` argument, for what is
      * read from and written to the receiver
      *
@@ -161,6 +208,24 @@ final class TemplateResult
     {
         $this->star_bindings = array_replace_recursive($this->star_bindings, $star_templates);
         $this->star_input_bounds = array_replace_recursive($this->star_input_bounds, $input_bounds);
+    }
+
+    /**
+     * Marks the template of a class-string parameter as bound to an unknown class
+     *
+     * @param list<Atomic> $class_strings the types of the argument
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function markUnknownClassBinding(TTemplateParamClass $template, array $class_strings): void
+    {
+        $class = count($class_strings) === 1 && $class_strings[0] instanceof TDependentGetClass
+            ? $class_strings[0]->typeof
+            : true;
+
+        $bound_class = $this->unknown_class_bindings[$template->param_name][$template->defining_class] ?? $class;
+
+        $this->unknown_class_bindings[$template->param_name][$template->defining_class]
+            = $bound_class === $class ? $class : true;
     }
 
     /**
