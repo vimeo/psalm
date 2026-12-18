@@ -672,7 +672,7 @@ final class Codebase
     }
 
     /**
-     * Records a reference to a global or namespaced constant declared with `const` or define().
+     * Records a reference to a global or namespaced constant, whether declared or not.
      *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
