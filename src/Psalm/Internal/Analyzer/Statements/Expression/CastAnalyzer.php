@@ -204,7 +204,7 @@ final class CastAnalyzer
 
             $stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr);
 
-            if ($stmt_expr_type && $stmt_expr_type->isString()) {
+            if ($stmt_expr_type && $stmt_expr_type->isString() && !$stmt_expr_type->from_array_key) {
                 self::handleRedundantCast($stmt_expr_type, $statements_analyzer, $stmt);
             } else {
                 self::keepCast($statements_analyzer, $stmt);

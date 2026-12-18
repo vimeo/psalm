@@ -275,6 +275,11 @@ final class AtomicStaticCallAnalyzer
 
             // the name may be that of no method of the class
             if ($stmt->name instanceof PhpParser\Node\Expr) {
+                $statements_analyzer->node_data->setType(
+                    $stmt,
+                    Type::combineUnionTypes($statements_analyzer->node_data->getType($stmt), Type::getMixed()),
+                );
+
                 self::taintMagicCall($statements_analyzer, $stmt, $fq_class_name, $context);
             }
         }
@@ -870,7 +875,7 @@ final class AtomicStaticCallAnalyzer
                                 $callstatic_return_type,
                                 $callstatic_self_class ?? $fq_class_name,
                                 $fq_class_name,
-                                $class_storage->parent_class,
+                                $codebase->methods->getParentClassInSignature($callstatic_id),
                             ),
                         );
 
@@ -1527,7 +1532,7 @@ final class AtomicStaticCallAnalyzer
             $method_template_types,
             $self_fq_class_name,
             $static_type,
-            $class_storage->parent_class,
+            $codebase->methods->getParentClassInSignature($method_id),
             $final,
         );
     }

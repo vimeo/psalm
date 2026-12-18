@@ -3754,6 +3754,7 @@ class Reconciler
      *
      * @param  list<string>          $key_parts
      * @param  array<string, Union>  $existing_types
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getPossiblyUnsetArrayValue(
         array $key_parts,
@@ -4047,6 +4048,7 @@ class Reconciler
      * @param  string[]                  $key_parts
      * @param  array<string, Union>  $existing_types
      * @param  array<string, bool>       $changed_var_ids
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function adjustTKeyedArrayType(
         array $key_parts,
@@ -4532,6 +4534,8 @@ class Reconciler
 
     /**
      * Whether the code is the one of a trait, or of an ancestor whose constructor is followed for a child
+     *
+     * @internal
      */
     protected static function isAnalysedForAnotherClass(
         StatementsAnalyzer $statements_analyzer,

@@ -3547,6 +3547,189 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'staticPropertyAssignedByAMethodTheCalledMethodCallsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class B {
+                        /** @var list<int> */
+                        private static array $q = [];
+
+                        private static function clear(): void {
+                            self::$q = [];
+                        }
+
+                        private static function nested(): void {
+                            self::clear();
+                        }
+
+                        public static function run(): void {
+                            if (self::$q !== []) {
+                                self::nested();
+
+                                if (!self::$q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAMethodTheCalledInstanceMethodCallsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class B {
+                        /** @var list<int> */
+                        private static array $q = [];
+
+                        private function clear(): void {
+                            self::$q = [];
+                        }
+
+                        private function nested(): void {
+                            $this->clear();
+                        }
+
+                        public function run(): void {
+                            if (self::$q !== []) {
+                                $this->nested();
+
+                                if (!self::$q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedThroughThreeCallsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class B {
+                        public static bool $ready = false;
+
+                        private static function a(): void {
+                            self::$ready = true;
+                        }
+
+                        private static function b(): void {
+                            self::a();
+                        }
+
+                        private static function c(): void {
+                            self::b();
+                        }
+
+                        public static function run(): void {
+                            self::$ready = false;
+                            self::c();
+
+                            if (self::$ready) {
+                                echo "ready";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByARecursiveMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class B {
+                        public static int $depth = 0;
+
+                        private static function down(int $n): void {
+                            self::$depth = $n;
+
+                            if ($n > 0) {
+                                self::up($n - 1);
+                            }
+                        }
+
+                        private static function up(int $n): void {
+                            self::down($n);
+                        }
+
+                        public static function run(): void {
+                            self::$depth = 0;
+                            self::up(3);
+
+                            if (self::$depth === 0) {
+                                echo "zero";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAMethodOfAnotherClassTheCalledMethodCallsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Registry {
+                        public static bool $ready = false;
+
+                        public static function mark(): void {
+                            self::$ready = true;
+                        }
+                    }
+
+                    final class Boot {
+                        public static function start(): void {
+                            Registry::mark();
+                        }
+                    }
+
+                    final class App {
+                        public static function run(): void {
+                            Registry::$ready = false;
+                            Boot::start();
+
+                            if (Registry::$ready) {
+                                echo "ready";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAParentMethodThroughParentIsForgottenInTheChildClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static bool $ready = false;
+
+                        public static function mark(): void {
+                            self::$ready = true;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public static function mark(): void {
+                            parent::mark();
+                        }
+
+                        public static function run(): void {
+                            Base::$ready = false;
+                            self::mark();
+
+                            if (Base::$ready) {
+                                echo "ready";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAnInheritedMethodIsTheOneOfTheClassTheMethodAppearsIn' => [
+                'code' => '<?php
+                    class RBase {
+                        public static bool $p = false;
+
+                        public static function mark(): void {
+                            self::$p = true;
+                        }
+                    }
+
+                    final class RChild extends RBase {
+                        public static bool $p = false;
+
+                        public static function go(): void {
+                            self::mark();
+                        }
+                    }
+
+                    function a(): void {
+                        RBase::$p = false;
+                        RChild::go();
+
+                        if (RBase::$p) {
+                            echo "written";
+                        }
+                    }',
+            ],
             'staticPropertyAssignedByAnInstanceMethodIsForgottenInALoop' => [
                 'code' => '<?php
                     final class Widget {
@@ -8370,6 +8553,172 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyInitializedWhereAMethodTheConstructorCallsFindsItNotSet' => [
+                'code' => '<?php
+                    final class Theme {
+                        private bool $isBlock;
+
+                        public function __construct() {
+                            $this->load();
+
+                            echo $this->isBlock ? "block" : "classic";
+                        }
+
+                        private function load(): bool {
+                            if (!isset($this->isBlock)) {
+                                $this->isBlock = is_dir(__DIR__);
+                            }
+
+                            return $this->isBlock;
+                        }
+                    }
+
+                    final class ThemeWithCoalesce {
+                        private bool $isBlock;
+
+                        public function __construct() {
+                            $this->load();
+
+                            echo $this->isBlock ? "block" : "classic";
+                        }
+
+                        private function load(): bool {
+                            return $this->isBlock ??= is_dir(__DIR__);
+                        }
+                    }
+
+                    final class ThemeWithReturn {
+                        private bool $isBlock;
+
+                        public function __construct() {
+                            $this->load();
+
+                            echo $this->isBlock ? "block" : "classic";
+                        }
+
+                        private function load(): bool {
+                            if (isset($this->isBlock)) {
+                                return $this->isBlock;
+                            }
+
+                            return $this->isBlock = is_dir(__DIR__);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
+            ],
+            'propertyReadWhereAnIssetOnTheLeftOfAnAndHoldsIsInitialized' => [
+                'code' => '<?php
+                    final class Input {
+                        public string $name = "a";
+                    }
+
+                    final class Runtime {
+                        private Input $input;
+
+                        public function __construct(bool $debug) {
+                            if (isset($this->input) && $debug) {
+                                echo $this->input->name;
+                            }
+
+                            $this->input = new Input();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyReadAfterAReturnWhereIssetIsFalseIsInitialized' => [
+                'code' => '<?php
+                    final class Input {
+                        public string $name = "a";
+                    }
+
+                    final class AfterAReturn {
+                        private Input $input;
+
+                        public function __construct(bool $debug) {
+                            if (!isset($this->input) || $debug) {
+                                $this->input = new Input();
+
+                                return;
+                            }
+
+                            echo $this->input->name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyThatIsNotEmptyIsInitialized' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+
+                        /** @param array<string, mixed> $args */
+                        public function __construct(array $args) {
+                            if (isset($args["p"]) && is_string($args["p"])) {
+                                $this->p = $args["p"];
+                            }
+
+                            if (empty($this->p)) {
+                                $this->p = "default";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyInitializedInEveryBranchOfAMethodTheConstructorCalls' => [
+                'code' => '<?php
+                    final class Or_ {
+                        private bool $p;
+
+                        public function __construct() {
+                            $this->load();
+                        }
+
+                        private function load(): void {
+                            isset($this->p) || $this->p = true;
+                        }
+                    }
+
+                    final class NullableProperty {
+                        private ?bool $p;
+
+                        public function __construct() {
+                            $this->load();
+                        }
+
+                        private function load(): void {
+                            if (!isset($this->p)) {
+                                $this->p = null;
+                            }
+                        }
+                    }
+
+                    final class AssignedInTheElse {
+                        private bool $p;
+
+                        public function __construct() {
+                            $this->load();
+                        }
+
+                        private function load(): void {
+                            if (isset($this->p)) {
+                                echo "set";
+                            } else {
+                                $this->p = true;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
+            ],
             'issetOfUninitializedPropertyInConstructor' => [
                 'code' => '<?php
                     class X {
@@ -9293,6 +9642,18 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PropertyNotSetInConstructor'],
                 'php_version' => '8.0',
+            ],
+            'inheritedConstructorSuppressPropertyNotSetInConstructor' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct() {}
+                    }
+
+                    class B extends A {
+                        public string $name;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PropertyNotSetInConstructor'],
             ],
             'issetOnATypedPropertyOfAClassWithoutAConstructorChecksWhetherItWasSet' => [
                 'code' => '<?php
@@ -10659,6 +11020,58 @@ final class PropertyTypeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'staticPropertyIsKeptAfterACallsThatDoNotAssignIt' => [
+                'code' => '<?php
+                    final class Widget {
+                        private static bool $isSomething = false;
+
+                        public function run(): void {
+                            self::$isSomething = false;
+                            $this->helper();
+
+                            if (self::$isSomething) {
+                                echo "never";
+                            }
+                        }
+
+                        private function helper(): void {
+                            $this->inner();
+                        }
+
+                        private function inner(): void {
+                            echo "nothing";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - Operand of type false is always falsy',
+            ],
+            'staticPropertyRedeclaredByTheChildIsKeptAfterACallOfAnInheritedMethodThatAssignsTheParentsOne' => [
+                'code' => '<?php
+                    class RBase {
+                        public static bool $p = false;
+
+                        public static function mark(): void {
+                            self::$p = true;
+                        }
+                    }
+
+                    final class RChild extends RBase {
+                        public static bool $p = false;
+
+                        public static function go(): void {
+                            self::mark();
+                        }
+                    }
+
+                    function b(): void {
+                        RChild::$p = false;
+                        RChild::go();
+
+                        if (RChild::$p) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:29 - Operand of type false is always falsy',
+            ],
             'staticPropertyIsKeptAfterACallThatDoesNotAssignIt' => [
                 'code' => '<?php
                     final class Widget {
@@ -11903,6 +12316,14 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'MissingConstructor',
             ],
+            'noConstructorWithPropertyNotSetInConstructorSuppressed' => [
+                'code' => '<?php
+                    class A {
+                        public int $a;
+                    }',
+                'error_message' => 'MissingConstructor',
+                'error_levels' => ['PropertyNotSetInConstructor'],
+            ],
             'abstractClassInheritsNoConstructor' => [
                 'code' => '<?php
                     abstract class A {
@@ -11995,6 +12416,14 @@ final class PropertyTypeTest extends TestCase
                         public string $foo;
                     }',
                 'error_message' => 'MissingConstructor',
+            ],
+            'inheritedConstructorOfAStubbedBuiltinClassWithPropertyNotSetInConstructorSuppressed' => [
+                'code' => '<?php
+                    final class E extends Exception {
+                        public string $foo;
+                    }',
+                'error_message' => 'MissingConstructor',
+                'error_levels' => ['PropertyNotSetInConstructor'],
             ],
             'abstractClassInheritsPrivateConstructor' => [
                 'code' => '<?php
@@ -12732,6 +13161,106 @@ final class PropertyTypeTest extends TestCase
 
                     Y::$b = 5;',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'propertyNotInitializedWhereAMethodTheConstructorCallsSetsItOnlyConditionally' => [
+                'code' => '<?php
+                    final class Theme {
+                        private bool $isBlock;
+
+                        public function __construct() {
+                            $this->load();
+                        }
+
+                        private function load(): void {
+                            if (rand(0, 1)) {
+                                $this->isBlock = true;
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyNotInitializedWhereAMethodTheConstructorCallsOnlyChecksItIsSet' => [
+                'code' => '<?php
+                    final class Theme {
+                        private bool $isBlock;
+
+                        public function __construct() {
+                            $this->load();
+                        }
+
+                        private function load(): void {
+                            if (isset($this->isBlock)) {
+                                echo "set";
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
+            ],
+            'issetOnTheLeftOfAnAndDoesNotInitializeThePropertyAfterTheIf' => [
+                'code' => '<?php
+                    final class Input {
+                        public string $name = "a";
+                    }
+
+                    final class ReadAfter {
+                        private Input $input;
+
+                        public function __construct(bool $debug) {
+                            if (isset($this->input) && $debug) {
+                                echo "x";
+                            }
+
+                            echo $this->input->name;
+                            $this->input = new Input();
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => ['PossiblyNullPropertyFetch'],
+                'php_version' => '8.1',
+            ],
+            'propertyOnlyCheckedWithAnIssetOnTheLeftOfAnAndIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    final class Input {
+                        public string $name = "a";
+                    }
+
+                    final class NeverSet {
+                        private Input $input;
+
+                        public function __construct(bool $debug) {
+                            if (isset($this->input) && $debug) {
+                                echo "x";
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
+            ],
+            'propertyNotInitializedWhereAMethodTheConstructorCallsReturnsWhenItIsNotSet' => [
+                'code' => '<?php
+                    final class Theme {
+                        private bool $isBlock;
+
+                        public function __construct() {
+                            $this->load();
+                        }
+
+                        private function load(): void {
+                            if (!isset($this->isBlock)) {
+                                return;
+                            }
+
+                            echo "set";
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
             ],
             'uninitializedProperty' => [
                 'code' => '<?php
@@ -13781,6 +14310,48 @@ final class PropertyTypeTest extends TestCase
                         public function __construct() {}
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'typedPropertyEmptyConstructorWithMissingConstructorSuppressed' => [
+                'code' => '<?php
+                    class A {
+                        private ?bool $foo;
+
+                        public function __construct() {}
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['MissingConstructor'],
+            ],
+            'untypedPropertyEmptyConstructorWithPropertyNotSetInConstructorSuppressed' => [
+                'code' => '<?php
+                    class A {
+                        public $foo;
+
+                        public function __construct() {}
+
+                        public function fill(): void {
+                            $this->foo = "a";
+                        }
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32'
+                    . ' - Property A::$foo does not have a declared type - consider string',
+                'error_levels' => ['PropertyNotSetInConstructor'],
+            ],
+            'untypedPropertyInheritedConstructorWithPropertyNotSetInConstructorSuppressed' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct() {}
+                    }
+
+                    class B extends A {
+                        public $foo;
+
+                        public function fill(): void {
+                            $this->foo = "a";
+                        }
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32'
+                    . ' - Property B::$foo does not have a declared type - consider string',
+                'error_levels' => ['PropertyNotSetInConstructor'],
             ],
             'nullableTypedPropertyUseBeforeInitialised' => [
                 'code' => '<?php

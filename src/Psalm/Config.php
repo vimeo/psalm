@@ -66,6 +66,7 @@ use Psalm\Plugin\PluginEntryPointInterface;
 use Psalm\Plugin\PluginFileExtensionsInterface;
 use Psalm\Plugin\PluginFixableIssuesInterface;
 use Psalm\Plugin\PluginInterface;
+use Psalm\Plugin\Shepherd;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
 use Psalm\Type\TaintKind;
@@ -670,6 +671,13 @@ final class Config
     public ?string $error_baseline = null;
 
     public bool $include_php_versions_in_error_baseline = false;
+
+    /**
+     * Whether Plugin\Shepherd sends the results of the analysis to the endpoint
+     *
+     * @internal
+     */
+    public bool $report_to_shepherd = false;
 
     /**
      * @internal
@@ -2635,6 +2643,12 @@ final class Config
 
         $socket->registerHooksFromClass(HtmlFunctionTainter::class);
         $socket->registerHooksFromClass(JsonFunctionTainter::class);
+
+        if ($this->report_to_shepherd) {
+            // the analysed project's autoloader may map Psalm\ to another installation of Psalm
+            self::requirePath(__DIR__ . '/Plugin/Shepherd.php');
+            $socket->registerHooksFromClass(Shepherd::class);
+        }
     }
 
     private function loadPlugin(ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
@@ -4373,6 +4387,70 @@ final class Config
             }
         }
         return false;
+    }
+
+    /**
+     * Finds files on disk for class-likes that were previously not found,
+     * bypassing Composer's internal $missingClasses cache.
+     *
+     * Note: classes only discoverable through a custom non-Composer autoloader
+     * (`autoloader=` script) are not detected.
+     *
+     * @internal
+     * @param list<string> $fq_classlike_names
+     * @return list<string>
+     */
+    public function findFilesForMissingClassLikes(array $fq_classlike_names): array
+    {
+        if ($fq_classlike_names === []) {
+            return [];
+        }
+
+        $loaders = [];
+        foreach ($this->autoloaders as $autoloader) {
+            $loader = new ClassLoader();
+            $loader->addClassMap($autoloader->getClassMap());
+            foreach ($autoloader->getPrefixesPsr4() as $prefix => $paths) {
+                $loader->setPsr4($prefix, $paths);
+            }
+            $loader->setPsr4('', $autoloader->getFallbackDirsPsr4());
+            foreach ($autoloader->getPrefixes() as $prefix => $paths) {
+                $loader->set($prefix, $paths);
+            }
+            $loader->set('', $autoloader->getFallbackDirs());
+            $loader->setUseIncludePath($autoloader->getUseIncludePath());
+            $loader->setClassMapAuthoritative($autoloader->isClassMapAuthoritative());
+            $loaders[] = $loader;
+        }
+
+        $found = [];
+        foreach ($fq_classlike_names as $fq_classlike_name) {
+            $file_path = null;
+            foreach ($loaders as $loader) {
+                $file = $loader->findFile($fq_classlike_name);
+                if ($file !== false && file_exists($file)) {
+                    $file_path = $file;
+                    break;
+                }
+            }
+
+            if ($file_path === null) {
+                foreach ($this->eventDispatcher->file_path_provider_interface as $provider) {
+                    /** @psalm-suppress ArgumentTypeCoercion */
+                    $candidate = $provider::getClassFilePath($fq_classlike_name);
+                    if ($candidate !== null && file_exists($candidate)) {
+                        $file_path = $candidate;
+                        break;
+                    }
+                }
+            }
+
+            if ($file_path !== null) {
+                $found[] = $file_path;
+            }
+        }
+
+        return $found;
     }
 
     public function getPotentialComposerFilePathForClassLike(string $class): ?string

@@ -36,6 +36,8 @@ use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\Expr\VirtualEmpty;
 use Psalm\Node\Expr\VirtualIsset;
 use Psalm\Node\Expr\VirtualPropertyFetch;
+use Psalm\Node\Expr\VirtualTernary;
+use Psalm\Node\Expr\VirtualThrow;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\InArray;
@@ -281,6 +283,44 @@ final class FormulaGenerator
             }
         }
 
+        // `$a ? $b : $c` is `($a && $b) || (!$a && $c)`; the condition is evaluated once, so one that assigns is not
+        // expanded
+        $ternary_expr = self::expandTernary($conditional, $this_class_name, $source);
+
+        if ($ternary_expr !== null) {
+            // a long chain doubles the clauses with each operand: it then asserts nothing, as before
+            try {
+                $ternary_clauses = self::getFormula(
+                    $conditional_object_id,
+                    $conditional_object_id,
+                    $ternary_expr,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    false,
+                );
+            } catch (ComplicatedExpressionException) {
+                $ternary_clauses = null;
+            }
+
+            if ($ternary_clauses !== null) {
+                // the halves of the expansion are no conditions of their own
+                return array_map(
+                    static fn(Clause $clause): Clause => new Clause(
+                        $clause->possibilities,
+                        $clause->creating_conditional_id,
+                        $clause->creating_object_id,
+                        $clause->wedge,
+                        $clause->reconcilable,
+                        true,
+                        $clause->redefined_vars,
+                    ),
+                    $ternary_clauses,
+                );
+            }
+        }
+
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
@@ -399,6 +439,26 @@ final class FormulaGenerator
                     $codebase,
                     $inside_negation,
                     $cache,
+                );
+            }
+
+            $ternary = self::getTernary($conditional->expr, $source);
+
+            if ($ternary?->if !== null) {
+                return self::getFormula(
+                    $conditional_object_id,
+                    spl_object_id($conditional->expr),
+                    new VirtualTernary(
+                        $ternary->cond,
+                        new VirtualBooleanNot($ternary->if, $conditional->getAttributes()),
+                        new VirtualBooleanNot($ternary->else, $conditional->getAttributes()),
+                        $ternary->getAttributes(),
+                    ),
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    false,
                 );
             }
 
@@ -1900,7 +1960,145 @@ final class FormulaGenerator
     }
 
     /**
-     * Whether an && or || anywhere in the node, closures included, assigns on its right side
+     * `$a ? $b : $c` as `($a && $b) || (!$a && $c)`, or as `$a && $b` where `$c` is never true
+     */
+    private static function expandTernary(
+        PhpParser\Node\Expr $conditional,
+        ?string $this_class_name,
+        FileSource $source,
+    ): ?PhpParser\Node\Expr {
+        $ternary = self::getTernary($conditional, $source);
+
+        // the condition is evaluated once, so one that assigns is not expanded
+        if ($ternary === null
+            || $ternary->if === null
+            || self::getAssignedVarIds($ternary->cond, $this_class_name, self::getNodeData($source))
+        ) {
+            return null;
+        }
+
+        // past an arm that never returns, the condition already holds (or doesn't) in the context
+        if (self::neverReturns($ternary->else)) {
+            return $ternary->if;
+        }
+
+        if (self::neverReturns($ternary->if)) {
+            return $ternary->else;
+        }
+
+        $attributes = $conditional->getAttributes();
+        $negated_cond = new VirtualBooleanNot($ternary->cond, $ternary->cond->getAttributes());
+        $if_result = self::getConstantResult($ternary->if);
+        $else_result = self::getConstantResult($ternary->else);
+
+        if ($if_result === null || $else_result === null) {
+            if ($if_result !== null) {
+                return $if_result
+                    ? new VirtualBooleanOr($ternary->cond, $ternary->else, $attributes)
+                    : new VirtualBooleanAnd($negated_cond, $ternary->else, $attributes);
+            }
+
+            if ($else_result !== null) {
+                return $else_result
+                    ? new VirtualBooleanOr($negated_cond, $ternary->if, $attributes)
+                    : new VirtualBooleanAnd($ternary->cond, $ternary->if, $attributes);
+            }
+        }
+
+        return new VirtualBooleanOr(
+            new VirtualBooleanAnd($ternary->cond, $ternary->if, $attributes),
+            new VirtualBooleanAnd($negated_cond, $ternary->else, $attributes),
+            $attributes,
+        );
+    }
+
+    /**
+     * The ternary the expression is, or the one a `match (true)` on bools stands for
+     */
+    private static function getTernary(PhpParser\Node\Expr $expr, FileSource $source): ?PhpParser\Node\Expr\Ternary
+    {
+        if ($expr instanceof PhpParser\Node\Expr\Ternary) {
+            return $expr;
+        }
+
+        if (!$expr instanceof PhpParser\Node\Expr\Match_
+            || !$expr->cond instanceof PhpParser\Node\Expr\ConstFetch
+            || $expr->cond->name->toLowerString() !== 'true'
+        ) {
+            return null;
+        }
+
+        $node_data = self::getNodeData($source);
+        // without a default arm, a value no arm matches throws
+        $ternary = new VirtualThrow($expr->cond, $expr->getAttributes());
+        $arms = [];
+
+        foreach ($expr->arms as $arm) {
+            if ($arm->conds === null) {
+                $ternary = $arm->body;
+            } else {
+                $arms[] = $arm;
+            }
+        }
+
+        foreach (array_reverse($arms) as $arm) {
+            $arm_cond = null;
+
+            foreach ($arm->conds ?? [] as $cond) {
+                $type = $node_data?->getType($cond);
+
+                if ($type === null || !self::isBoolType($type)) {
+                    return null;
+                }
+
+                $arm_cond = $arm_cond === null
+                    ? $cond
+                    : new VirtualBooleanOr($arm_cond, $cond, $arm->getAttributes());
+            }
+
+            if ($arm_cond !== null) {
+                $ternary = new VirtualTernary($arm_cond, $arm->body, $ternary, $arm->getAttributes());
+            }
+        }
+
+        return $ternary instanceof VirtualTernary ? $ternary : null;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function neverReturns(PhpParser\Node\Expr $expr): bool
+    {
+        while ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
+            $expr = $expr->expr;
+        }
+
+        return $expr instanceof PhpParser\Node\Expr\Throw_ || $expr instanceof PhpParser\Node\Expr\Exit_;
+    }
+
+    /**
+     * Whether a literal is truthy, null for any other expression
+     */
+    private static function getConstantResult(PhpParser\Node\Expr $expr): ?bool
+    {
+        $negated = false;
+
+        while ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
+            $expr = $expr->expr;
+            $negated = !$negated;
+        }
+
+        if (self::isFalsyLiteral($expr)) {
+            return $negated;
+        }
+
+        return $expr instanceof PhpParser\Node\Expr\ConstFetch && $expr->name->toLowerString() === 'true'
+            ? !$negated
+            : null;
+    }
+
+    /**
+     * Whether an &&, an || or an arm anywhere in the node, closures included, assigns where it may be skipped
      */
     private static function hasAssigningRightSide(
         PhpParser\Node $node,
@@ -1912,6 +2110,12 @@ final class FormulaGenerator
                 || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
                 || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
             && self::getAssignedVarIds($node->right, $this_class_name, $node_data) !== []
+        ) {
+            return true;
+        }
+
+        if (($node instanceof PhpParser\Node\Expr\Ternary || $node instanceof PhpParser\Node\Expr\Match_)
+            && self::getAssignedVarIds($node, $this_class_name, $node_data) !== []
         ) {
             return true;
         }
