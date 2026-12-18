@@ -23,7 +23,13 @@ function run(callable $inc, callable $f): void {
 }
 ```
 
-`|` ends the return type: `callable(): ?A|B` is `(callable(): ?A)|B`, and `callable(): (?A|B)` returns `?A|B`.
+`|` ends the return type, `&` does not:
+
+```php
+/** @return callable(): ?A|B */   // (callable(): ?A)|B
+/** @return callable(): A&B|C */  // (callable(): A&B)|C
+/** @return callable(): (?A|B) */ // returns ?A|B
+```
 
 Using this annotation you can specify that a given function return a `Closure` e.g.
 
