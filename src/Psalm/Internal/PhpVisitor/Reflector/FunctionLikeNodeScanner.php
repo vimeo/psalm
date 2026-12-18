@@ -606,6 +606,10 @@ final class FunctionLikeNodeScanner
                 $property_storage->readonly = $property_storage->native_readonly;
                 $fq_classlike_name = $classlike_storage->name;
                 $property_storage->attributes = $param_storage->attributes;
+                // a promoted property is a source if the docblock of its parameter says so, a name in the docblock of
+                // the constructor only makes the parameter one
+                $property_storage->taint_source_types = $this->getTaintSources($param, $storage, true);
+                $param_storage->taint_source_types |= $property_storage->taint_source_types ?? 0;
                 self::applyPromotedPropertyDocblockAndAttributes($property_storage, $fq_classlike_name, $var_comment);
                 $param_storage->promoted_property = true;
                 $property_storage->is_promoted = true;
@@ -821,6 +825,28 @@ final class FunctionLikeNodeScanner
         }
 
         return [$promotes || $stmt->stmts !== [] ? Capabilities::WRITE_THIS_PROPS : Capabilities::NONE, $assigned];
+    }
+
+    /**
+     * The taints of `@psalm-taint-source` in the docblock of $param, the property of a $promoted one taking `none`
+     */
+    private function getTaintSources(PhpParser\Node\Param $param, FunctionLikeStorage $storage, bool $promoted): ?int
+    {
+        $doc_comment = $param->getDocComment();
+
+        if ($doc_comment === null || !str_contains($doc_comment->getText(), '@psalm-taint-source')) {
+            return null;
+        }
+
+        return FunctionLikeDocblockParser::getDeclarationTaintSources(
+            $this->codebase,
+            DocComment::parsePreservingLength($doc_comment, true),
+            new CodeLocation($this->file_scanner, $param, null, true),
+            $promoted ? 'property' : 'parameter',
+            $promoted,
+            $storage->docblock_issues,
+            $this->file_storage->scan_issues,
+        );
     }
 
     /**
@@ -1741,6 +1767,11 @@ final class FunctionLikeNodeScanner
 
             $param_storage->may_keep_reference = KeptReferenceVisitor::mayKeepReference($stmt, $param);
 
+            // the docblock of a promoted parameter is its property's, see start()
+            if ($param->flags === 0) {
+                $param_storage->taint_source_types = $this->getTaintSources($param, $storage, false) ?? 0;
+            }
+
             if (isset($overridden_params[$param_storage->name])) {
                 $overridden_param = $overridden_params[$param_storage->name];
                 $param_storage->sinks = $overridden_param->sinks;
@@ -1764,7 +1795,7 @@ final class FunctionLikeNodeScanner
             }
 
             if ($param_storage->name === 'haystack'
-                && in_array($this->file_path, $this->codebase->config->internal_stubs)
+                && in_array($this->file_path, $this->codebase->config->internal_stubs, true)
             ) {
                 $param_storage->expect_variable = true;
             }

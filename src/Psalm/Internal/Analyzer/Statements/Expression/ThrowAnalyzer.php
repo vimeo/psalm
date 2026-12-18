@@ -17,9 +17,11 @@ use Psalm\Issue\InvalidThrow;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_pop;
 use function strtolower;
 
 /**
@@ -49,15 +51,7 @@ final class ThrowAnalyzer
 
         if ($context->finally_scope) {
             foreach ($context->vars_in_scope as $var_id => $type) {
-                if (isset($context->finally_scope->vars_in_scope[$var_id])) {
-                    $context->finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
-                        $context->finally_scope->vars_in_scope[$var_id],
-                        $type,
-                        $statements_analyzer->getCodebase(),
-                    );
-                } else {
-                    $context->finally_scope->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true, true);
-                }
+                $context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->getCodebase());
             }
         }
 
@@ -95,9 +89,33 @@ final class ThrowAnalyzer
                 } elseif (!$context->isSuppressingExceptions($statements_analyzer)) {
                     $codelocation = new CodeLocation($file_analyzer, $stmt);
                     $hash = $codelocation->getHash();
+                    $throw_atomic_types = [];
+
                     foreach ($throw_type->getAtomicTypes() as $throw_atomic_type) {
-                        if ($throw_atomic_type instanceof TNamedObject) {
+                        $throw_atomic_types[] = [$throw_atomic_type, []];
+                    }
+
+                    // a value of a template type is thrown as what its bound is
+                    while (($throw_atomic = array_pop($throw_atomic_types)) !== null) {
+                        [$throw_atomic_type, $templates] = $throw_atomic;
+
+                        if ($throw_atomic_type instanceof TTemplateParam) {
+                            $templates[] = [$throw_atomic_type->param_name, $throw_atomic_type->defining_class];
+
+                            foreach ($throw_atomic_type->as->getAtomicTypes() as $bound_atomic_type) {
+                                $throw_atomic_types[] = [$bound_atomic_type, $templates];
+                            }
+                        } elseif ($throw_atomic_type instanceof TNamedObject) {
                             $context->possibly_thrown_exceptions[$throw_atomic_type->value][$hash] = $codelocation;
+
+                            foreach ($templates as [$template_name, $defining_entity]) {
+                                $statements_analyzer->markThrownAsTemplate(
+                                    $hash,
+                                    $throw_atomic_type->value,
+                                    $template_name,
+                                    $defining_entity,
+                                );
+                            }
                         }
                     }
                 }
