@@ -300,7 +300,7 @@ final class CodeUseGraph
     }
 
     /**
-     * A global or namespaced constant declared with `const` or define().
+     * A global or namespaced constant, whether declared or not.
      *
      * @psalm-pure
      */
