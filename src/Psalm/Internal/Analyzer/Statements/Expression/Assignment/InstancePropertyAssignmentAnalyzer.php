@@ -1914,8 +1914,7 @@ final class InstancePropertyAssignmentAnalyzer
                     $possible_name_arg ?? new VirtualString($prop_name, $stmt->name->getAttributes()),
                     // the value is already analysed; only expressions safe to analyse again should be passed through
                     // so `__set()` can narrow variables without repeating effects
-                    (($assignment_value instanceof Expr\Variable && is_string($assignment_value->name))
-                        || self::isSideEffectFreeLiteral($assignment_value))
+                    self::canReanalyzeAssignmentValue($assignment_value)
                         && $statements_analyzer->node_data->getType($assignment_value) === $assignment_value_type
                         ? $assignment_value
                         : new VirtualPipeValue($assignment_value_type, $assignment_value->getAttributes()),
@@ -2483,7 +2482,7 @@ final class InstancePropertyAssignmentAnalyzer
         PropertyFetch $stmt,
         Expr\Closure|Expr\ArrowFunction $value,
     ): void {
-        if (!$stmt->name instanceof PhpParser\Node\Identifier
+        if ((!$stmt->name instanceof PhpParser\Node\Identifier && !$stmt->name instanceof PhpParser\Node\Scalar\String_)
             || !$stmt->var instanceof Expr\Variable
             || !is_string($stmt->var->name)
             || $value->getDocComment() !== null
@@ -2498,9 +2497,19 @@ final class InstancePropertyAssignmentAnalyzer
 
         $codebase = $statements_analyzer->getCodebase();
         $setter = new MethodIdentifier($receiver->value, '__set');
-        $name = $stmt->name->name;
+        $name = $stmt->name instanceof PhpParser\Node\Identifier ? $stmt->name->name : $stmt->name->value;
+        $property_id = $receiver->value . '::$' . $name;
         if (!$codebase->methodExists($setter)
-            || $codebase->properties->getDeclaringClassForProperty($receiver->value . '::$' . $name, false) !== null
+            || ($codebase->properties->getDeclaringClassForProperty($property_id, false) !== null
+                && !PropertyAccessAnalyzer::isInaccessibleFromOutside(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $property_id,
+                    $receiver->value,
+                    '$' . $stmt->var->name,
+                    true,
+                ))
         ) {
             return;
         }
@@ -2521,6 +2530,12 @@ final class InstancePropertyAssignmentAnalyzer
             $args[1],
             $param,
         );
+    }
+
+    /** @psalm-capabilities read-props */
+    private static function canReanalyzeAssignmentValue(Expr $expr): bool
+    {
+        return ($expr instanceof Expr\Variable && is_string($expr->name)) || self::isSideEffectFreeLiteral($expr);
     }
 
     /**

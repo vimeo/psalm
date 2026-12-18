@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
-use PhpParser\Node\Expr\Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PhpParser\Node\Expr\Closure;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
@@ -620,8 +620,26 @@ final class MagicPropertyTest extends TestCase
                     }
 
                     function f(S $s): void {
-                        $s->h = function ($x): int { return $x + 1; };
+                        $s->h = function ($x) { return $x + 1; };
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'magicSetterInfersForInaccessibleAndLiteralNames' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class S {
+                        private mixed $a = null;
+                        /** @param Closure(int): int $v */
+                        public function __set(string $n, Closure $v): void {}
+                    }
+
+                    function f(S $s): void {
+                        $s->a = function ($x) { return $x + 1; };
+                        $s->{"b"} = function ($x) { return $x + 1; };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType'],
             ],
             'magicSetterInfersAnUntypedArrowFunctionParameter' => [
                 'code' => '<?php
