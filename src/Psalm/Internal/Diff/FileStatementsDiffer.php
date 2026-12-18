@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Diff;
 
 use PhpParser;
+use Psalm\Internal\Codebase\CodeUseGraph;
 
 use function array_unique;
 use function array_values;
@@ -18,6 +19,8 @@ use function substr;
  */
 final class FileStatementsDiffer extends AstDiffer
 {
+    public const CHANGED_CONSTANT_PREFIX = 'const:';
+
     /**
      * Calculate diff (edit script) from $a to $b.
      *
@@ -50,6 +53,10 @@ final class FileStatementsDiffer extends AstDiffer
                 }
 
                 if (self::isConstantDeclarationStatement($a) && self::isConstantDeclarationStatement($b)) {
+                    return self::getStatementCode($a, $a_code) === self::getStatementCode($b, $b_code);
+                }
+
+                if ($a instanceof PhpParser\Node\Stmt\Function_ && $b instanceof PhpParser\Node\Stmt\Function_) {
                     return self::getStatementCode($a, $a_code) === self::getStatementCode($b, $b_code);
                 }
 
@@ -212,9 +219,9 @@ final class FileStatementsDiffer extends AstDiffer
 
         foreach ($node_finder->findInstanceOf($stmt, PhpParser\Node\Stmt\Const_::class) as $const_stmt) {
             foreach ($const_stmt->consts as $const) {
-                $constant_ids[] = 'constant:'
-                    . ($const_namespace !== '' ? $const_namespace . '\\' : '')
-                    . $const->name->name;
+                $constant_ids[] = self::CHANGED_CONSTANT_PREFIX . CodeUseGraph::constantMemberId(
+                    ($const_namespace !== '' ? $const_namespace . '\\' : '') . $const->name->name,
+                );
             }
         }
 
@@ -222,7 +229,7 @@ final class FileStatementsDiffer extends AstDiffer
             $const_name = self::getDefinedConstantName($call);
 
             if ($const_name !== null) {
-                $constant_ids[] = 'constant:' . $const_name;
+                $constant_ids[] = self::CHANGED_CONSTANT_PREFIX . CodeUseGraph::constantMemberId($const_name);
             }
         }
 

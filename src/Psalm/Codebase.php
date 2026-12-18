@@ -107,6 +107,7 @@ use function count;
 use function defined;
 use function error_log;
 use function explode;
+use function get_defined_constants;
 use function implode;
 use function in_array;
 use function intdiv;
@@ -200,6 +201,11 @@ final class Codebase
      * @var array<string, string>
      */
     private array $autoloaded_files = [];
+
+    /**
+     * @var array<string, mixed>|null
+     */
+    private static ?array $native_constants = null;
 
     /**
      * The constants of the autoloaded files invalidated since the last reload, null if none was invalidated
@@ -668,7 +674,7 @@ final class Codebase
     /**
      * Records a reference to a global or namespaced constant declared with `const` or define().
      *
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     public function addReferenceToConstant(
         string $const_name,
@@ -676,13 +682,25 @@ final class Codebase
         ?Context $context = null,
         ?string $file_path = null,
     ): void {
-        $this->code_use_graph->addReference(
-            CodeUseGraph::constantNode($const_name),
-            $context,
-            $location,
-            CodeUseGraph::EDGE_USE,
-            $file_path,
-        );
+        if (self::$native_constants === null) {
+            self::$native_constants = [];
+
+            foreach (get_defined_constants(true) as $extension => $constants) {
+                if ($extension !== 'user') {
+                    self::$native_constants += $constants;
+                }
+            }
+        }
+
+        if (!array_key_exists(CodeUseGraph::constantMemberId($const_name), self::$native_constants)) {
+            $this->code_use_graph->addReference(
+                CodeUseGraph::constantNode($const_name),
+                $context,
+                $location,
+                CodeUseGraph::EDGE_USE,
+                $file_path,
+            );
+        }
     }
 
     /**
