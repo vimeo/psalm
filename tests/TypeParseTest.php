@@ -1127,6 +1127,32 @@ final class TypeParseTest extends TestCase
         $this->assertSame('class-string<A>|class-string<B>', (string) Type::parseString('class-string<A>|class-string<B>'));
     }
 
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function tooManyTemplateParamsProvider(): iterable
+    {
+        yield 'non-empty-list' => ['non-empty-list<int, string>', 'non-empty-list'];
+        yield 'class-string' => ['class-string<Exception, Error>', 'class-string'];
+        yield 'class-string with stars' => ['class-string<*, *>', 'class-string'];
+        yield 'interface-string' => ['interface-string<Countable, Traversable>', 'interface-string'];
+        yield 'enum-string' => ['enum-string<A, B>', 'enum-string'];
+        yield 'int-mask-of with a union' => ['int-mask-of<1|2, 4>', 'int-mask-of'];
+        yield 'int-mask-of with class constants' => ['int-mask-of<A::*, B::*>', 'int-mask-of'];
+        yield 'arraylike-object' => ['arraylike-object<int, string, bool>', 'arraylike-object'];
+        yield 'associative-array' => ['associative-array<int, string, bool>', 'associative-array'];
+    }
+
+    #[DataProvider('tooManyTemplateParamsProvider')]
+    public function testTooManyTemplateParamsAreRejected(string $type, string $name): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Too many template parameters for ' . $name);
+
+        Type::parseString($type);
+    }
+
     public function testInvalidType(): void
     {
         $this->expectException(TypeParseTreeException::class);
@@ -2767,6 +2793,41 @@ final class TypeParseTest extends TestCase
         );
     }
 
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function templateBoundOutsideTheClassStringMapTemplateProvider(): iterable
+    {
+        yield 'list' => [
+            'list<T of A>',
+            'A template bound is only allowed in the first parameter of class-string-map, not in list: '
+                . 'declare the template with @template T of A',
+        ];
+        yield 'class' => [
+            'Foo<T of Bar>',
+            'A template bound is only allowed in the first parameter of class-string-map, not in Foo: '
+                . 'declare the template with @template T of Bar',
+        ];
+        yield 'as in the value of an array' => [
+            'array<string, T as int>',
+            'A template bound is only allowed in the first parameter of class-string-map, not in array: '
+                . 'declare the template with @template T as int',
+        ];
+        yield 'value of a class-string-map' => [
+            'class-string-map<string, T of Foo>',
+            'Only the first parameter of class-string-map can declare a template: class-string-map<T of Foo, ...>',
+        ];
+    }
+
+    #[DataProvider('templateBoundOutsideTheClassStringMapTemplateProvider')]
+    public function testTemplateBoundOutsideTheClassStringMapTemplateIsInvalid(string $type, string $message): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage($message);
+        Type::parseString($type);
+    }
+
     public function testVeryLargeType(): void
     {
         $very_large_type = 'array{a: Closure[impure]():(array<array-key, mixed>|null), b?: Closure[impure]():array<array-key, mixed>, c?: Closure[impure]():array<array-key, mixed>, d?: Closure[impure]():array<array-key, mixed>, e?: Closure[impure]():(array{f: null|string, g: null|string, h: null|string, i: string, j: mixed, k: mixed, l: mixed, m: mixed, n: bool, o?: array{0: string}}|null), p?: Closure[impure]():(array{f: null|string, g: null|string, h: null|string, i: string, j: mixed, k: mixed, l: mixed, m: mixed, n: bool, o?: array{0: string}}|null), q: string, r?: Closure[impure]():(array<array-key, mixed>|null), s: array<array-key, mixed>}|null';
@@ -3404,6 +3465,11 @@ final class TypeParseTest extends TestCase
         self::assertSame('interface-string', $type->toNamespacedString(null, [], null, false));
     }
 
+    public function testInterfaceStringOfAnInterfaceKeepsItsKind(): void
+    {
+        self::assertSame('interface-string<Countable>', Type::parseString('interface-string<Countable>')->getId());
+    }
+
     public function testCallableObjectParsesBackFromItsNamespacedString(): void
     {
         foreach ([
@@ -3431,6 +3497,19 @@ final class TypeParseTest extends TestCase
             self::assertSame('callable-object', $phpdoc);
             self::assertSame('callable-object', Type::parseString($phpdoc)->getId());
         }
+    }
+
+    public function testClassStringOfATemplateKeepsItsKind(): void
+    {
+        $template_type_map = ['T' => ['fn-foo' => Type::getObject()]];
+
+        $interface_string = Type::parseString('interface-string<T>', null, $template_type_map);
+        self::assertSame('interface-string<T:fn-foo as object>', $interface_string->getId());
+        self::assertSame('interface-string<T>', $interface_string->toNamespacedString(null, [], null, true));
+
+        $enum_string = Type::parseString('enum-string<T>', null, $template_type_map);
+        self::assertSame('enum-string<T:fn-foo as object>', $enum_string->getId());
+        self::assertSame('enum-string<T>', $enum_string->toNamespacedString(null, [], null, true));
     }
 
     /**

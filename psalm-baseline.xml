@@ -1230,7 +1230,6 @@
   <file src="src/Psalm/Internal/Codebase/Populator.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!strpos($fq_classlike_name_lc, '\\')]]></code>
-      <code><![CDATA[$mapped_name]]></code>
       <code><![CDATA[$parent_storage->template_extended_params]]></code>
       <code><![CDATA[$parent_storage->template_extended_params]]></code>
       <code><![CDATA[$parent_storage->template_extended_params]]></code>
@@ -1644,9 +1643,6 @@
       <code><![CDATA[self::$analyzed_methods]]></code>
       <code><![CDATA[self::$analyzed_methods]]></code>
       <code><![CDATA[self::$analyzed_methods]]></code>
-      <code><![CDATA[self::$classlike_files]]></code>
-      <code><![CDATA[self::$classlike_files]]></code>
-      <code><![CDATA[self::$classlike_files]]></code>
       <code><![CDATA[self::$classlike_files]]></code>
       <code><![CDATA[self::$deleted_files]]></code>
       <code><![CDATA[self::$file_maps]]></code>

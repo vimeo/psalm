@@ -9294,6 +9294,18 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => ['PropertyNotSetInConstructor'],
                 'php_version' => '8.0',
             ],
+            'inheritedConstructorSuppressPropertyNotSetInConstructor' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct() {}
+                    }
+
+                    class B extends A {
+                        public string $name;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PropertyNotSetInConstructor'],
+            ],
             'issetOnATypedPropertyOfAClassWithoutAConstructorChecksWhetherItWasSet' => [
                 'code' => '<?php
                     final class Book {
@@ -11903,6 +11915,14 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'MissingConstructor',
             ],
+            'noConstructorWithPropertyNotSetInConstructorSuppressed' => [
+                'code' => '<?php
+                    class A {
+                        public int $a;
+                    }',
+                'error_message' => 'MissingConstructor',
+                'error_levels' => ['PropertyNotSetInConstructor'],
+            ],
             'abstractClassInheritsNoConstructor' => [
                 'code' => '<?php
                     abstract class A {
@@ -11995,6 +12015,14 @@ final class PropertyTypeTest extends TestCase
                         public string $foo;
                     }',
                 'error_message' => 'MissingConstructor',
+            ],
+            'inheritedConstructorOfAStubbedBuiltinClassWithPropertyNotSetInConstructorSuppressed' => [
+                'code' => '<?php
+                    final class E extends Exception {
+                        public string $foo;
+                    }',
+                'error_message' => 'MissingConstructor',
+                'error_levels' => ['PropertyNotSetInConstructor'],
             ],
             'abstractClassInheritsPrivateConstructor' => [
                 'code' => '<?php
@@ -13781,6 +13809,48 @@ final class PropertyTypeTest extends TestCase
                         public function __construct() {}
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'typedPropertyEmptyConstructorWithMissingConstructorSuppressed' => [
+                'code' => '<?php
+                    class A {
+                        private ?bool $foo;
+
+                        public function __construct() {}
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['MissingConstructor'],
+            ],
+            'untypedPropertyEmptyConstructorWithPropertyNotSetInConstructorSuppressed' => [
+                'code' => '<?php
+                    class A {
+                        public $foo;
+
+                        public function __construct() {}
+
+                        public function fill(): void {
+                            $this->foo = "a";
+                        }
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32'
+                    . ' - Property A::$foo does not have a declared type - consider string',
+                'error_levels' => ['PropertyNotSetInConstructor'],
+            ],
+            'untypedPropertyInheritedConstructorWithPropertyNotSetInConstructorSuppressed' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct() {}
+                    }
+
+                    class B extends A {
+                        public $foo;
+
+                        public function fill(): void {
+                            $this->foo = "a";
+                        }
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32'
+                    . ' - Property B::$foo does not have a declared type - consider string',
+                'error_levels' => ['PropertyNotSetInConstructor'],
             ],
             'nullableTypedPropertyUseBeforeInitialised' => [
                 'code' => '<?php

@@ -263,6 +263,7 @@ final class TemplateInferredTypeReplacer
         $new_types = [];
 
         $is_mixed = false;
+        $from_array_key = false;
 
         $inferred_lower_bounds = $template_result->getLowerBounds();
 
@@ -288,6 +289,7 @@ final class TemplateInferredTypeReplacer
 
                 if ($template_type) {
                     $should_set = false;
+                    $from_array_key = $from_array_key || $template_type->from_array_key;
 
                     foreach ($template_type->getAtomicTypes() as $template_type_part) {
                         if ($template_type_part instanceof TMixed) {
@@ -353,13 +355,7 @@ final class TemplateInferredTypeReplacer
                     $new_types = [...$new_types, ...$properties_of_types];
                 }
             } elseif ($atomic_type instanceof TIntersection) {
-                $intersected_types = [];
-
-                foreach ($atomic_type->types as $intersected_type) {
-                    $intersected_types[] = self::replace($intersected_type, $template_result, $codebase);
-                }
-
-                $atomic_type = $atomic_type->setTypes($intersected_types);
+                $atomic_type = self::replaceInIntersection($atomic_type, $template_result, $codebase);
             } elseif ($atomic_type instanceof TConditional
                 && $codebase
             ) {
@@ -382,15 +378,41 @@ final class TemplateInferredTypeReplacer
             }
         }
 
-        return self::combineReplacedTypes($union, $is_mixed ? $new_types : [...$types, ...$new_types], $codebase);
+        return self::combineReplacedTypes(
+            $union,
+            $is_mixed ? $new_types : [...$types, ...$new_types],
+            $from_array_key,
+            $codebase,
+        );
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function replaceInIntersection(
+        TIntersection $intersection,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): TIntersection {
+        $intersected_types = [];
+
+        foreach ($intersection->types as $intersected_type) {
+            $intersected_types[] = self::replace($intersected_type, $template_result, $codebase);
+        }
+
+        return $intersection->setTypes($intersected_types);
     }
 
     /**
      * @param list<Atomic> $atomic_types
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function combineReplacedTypes(Union $union, array $atomic_types, ?Codebase $codebase): Union
-    {
+    private static function combineReplacedTypes(
+        Union $union,
+        array $atomic_types,
+        bool $from_array_key,
+        ?Codebase $codebase,
+    ): Union {
         // a union with no template is kept, so that the types it shares with others are not rebuilt for each of them
         if ($atomic_types === array_values($union->getAtomicTypes())) {
             return $union;
@@ -405,7 +427,9 @@ final class TemplateInferredTypeReplacer
                 $atomic_types,
                 $codebase,
             )->getAtomicTypes(),
-        )->freeze();
+        )->freeze()->setProperties([
+            'from_array_key' => $from_array_key || $union->from_array_key,
+        ]);
     }
 
     /**
@@ -721,21 +745,33 @@ final class TemplateInferredTypeReplacer
                 if ($template_type_part instanceof TMixed
                     || $template_type_part instanceof TObject
                 ) {
-                    $class_template_types[] = new TClassString();
+                    $class_template_types[] = new TClassString(
+                        is_interface: $atomic_type->is_interface,
+                        is_enum: $atomic_type->is_enum,
+                    );
                 } elseif ($template_type_part instanceof TNamedObject) {
                     $class_template_types[] = new TClassString(
                         $template_type_part->value,
                         $template_type_part,
+                        is_interface: $atomic_type->is_interface,
+                        is_enum: $atomic_type->is_enum,
                     );
                 } elseif ($template_type_part instanceof TTemplateParam) {
                     $first_atomic_type = $template_type_part->as->getSingleAtomic();
 
-                    $class_template_types[] = TTemplateParamClass::ofTemplateBoundedByTemplate($template_type_part)
+                    $class_template_types[] = TTemplateParamClass::ofTemplateBoundedByTemplate(
+                        $template_type_part,
+                        false,
+                        $atomic_type->is_interface,
+                        $atomic_type->is_enum,
+                    )
                         ?? new TTemplateParamClass(
                             $template_type_part->param_name,
                             $template_type_part->as->hasMixed() ? 'object' : $template_type_part->as->getId(),
                             $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
                             $template_type_part->defining_class,
+                            is_interface: $atomic_type->is_interface,
+                            is_enum: $atomic_type->is_enum,
                         );
                 }
             }
