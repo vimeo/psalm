@@ -8553,6 +8553,172 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyInitializedWhereAMethodTheConstructorCallsFindsItNotSet' => [
+                'code' => '<?php
+                    final class Theme {
+                        private bool $isBlock;
+
+                        public function __construct() {
+                            $this->load();
+
+                            echo $this->isBlock ? "block" : "classic";
+                        }
+
+                        private function load(): bool {
+                            if (!isset($this->isBlock)) {
+                                $this->isBlock = is_dir(__DIR__);
+                            }
+
+                            return $this->isBlock;
+                        }
+                    }
+
+                    final class ThemeWithCoalesce {
+                        private bool $isBlock;
+
+                        public function __construct() {
+                            $this->load();
+
+                            echo $this->isBlock ? "block" : "classic";
+                        }
+
+                        private function load(): bool {
+                            return $this->isBlock ??= is_dir(__DIR__);
+                        }
+                    }
+
+                    final class ThemeWithReturn {
+                        private bool $isBlock;
+
+                        public function __construct() {
+                            $this->load();
+
+                            echo $this->isBlock ? "block" : "classic";
+                        }
+
+                        private function load(): bool {
+                            if (isset($this->isBlock)) {
+                                return $this->isBlock;
+                            }
+
+                            return $this->isBlock = is_dir(__DIR__);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
+            ],
+            'propertyReadWhereAnIssetOnTheLeftOfAnAndHoldsIsInitialized' => [
+                'code' => '<?php
+                    final class Input {
+                        public string $name = "a";
+                    }
+
+                    final class Runtime {
+                        private Input $input;
+
+                        public function __construct(bool $debug) {
+                            if (isset($this->input) && $debug) {
+                                echo $this->input->name;
+                            }
+
+                            $this->input = new Input();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyReadAfterAReturnWhereIssetIsFalseIsInitialized' => [
+                'code' => '<?php
+                    final class Input {
+                        public string $name = "a";
+                    }
+
+                    final class AfterAReturn {
+                        private Input $input;
+
+                        public function __construct(bool $debug) {
+                            if (!isset($this->input) || $debug) {
+                                $this->input = new Input();
+
+                                return;
+                            }
+
+                            echo $this->input->name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyThatIsNotEmptyIsInitialized' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+
+                        /** @param array<string, mixed> $args */
+                        public function __construct(array $args) {
+                            if (isset($args["p"]) && is_string($args["p"])) {
+                                $this->p = $args["p"];
+                            }
+
+                            if (empty($this->p)) {
+                                $this->p = "default";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyInitializedInEveryBranchOfAMethodTheConstructorCalls' => [
+                'code' => '<?php
+                    final class Or_ {
+                        private bool $p;
+
+                        public function __construct() {
+                            $this->load();
+                        }
+
+                        private function load(): void {
+                            isset($this->p) || $this->p = true;
+                        }
+                    }
+
+                    final class NullableProperty {
+                        private ?bool $p;
+
+                        public function __construct() {
+                            $this->load();
+                        }
+
+                        private function load(): void {
+                            if (!isset($this->p)) {
+                                $this->p = null;
+                            }
+                        }
+                    }
+
+                    final class AssignedInTheElse {
+                        private bool $p;
+
+                        public function __construct() {
+                            $this->load();
+                        }
+
+                        private function load(): void {
+                            if (isset($this->p)) {
+                                echo "set";
+                            } else {
+                                $this->p = true;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
+            ],
             'issetOfUninitializedPropertyInConstructor' => [
                 'code' => '<?php
                     class X {
@@ -12995,6 +13161,106 @@ final class PropertyTypeTest extends TestCase
 
                     Y::$b = 5;',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'propertyNotInitializedWhereAMethodTheConstructorCallsSetsItOnlyConditionally' => [
+                'code' => '<?php
+                    final class Theme {
+                        private bool $isBlock;
+
+                        public function __construct() {
+                            $this->load();
+                        }
+
+                        private function load(): void {
+                            if (rand(0, 1)) {
+                                $this->isBlock = true;
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyNotInitializedWhereAMethodTheConstructorCallsOnlyChecksItIsSet' => [
+                'code' => '<?php
+                    final class Theme {
+                        private bool $isBlock;
+
+                        public function __construct() {
+                            $this->load();
+                        }
+
+                        private function load(): void {
+                            if (isset($this->isBlock)) {
+                                echo "set";
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
+            ],
+            'issetOnTheLeftOfAnAndDoesNotInitializeThePropertyAfterTheIf' => [
+                'code' => '<?php
+                    final class Input {
+                        public string $name = "a";
+                    }
+
+                    final class ReadAfter {
+                        private Input $input;
+
+                        public function __construct(bool $debug) {
+                            if (isset($this->input) && $debug) {
+                                echo "x";
+                            }
+
+                            echo $this->input->name;
+                            $this->input = new Input();
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => ['PossiblyNullPropertyFetch'],
+                'php_version' => '8.1',
+            ],
+            'propertyOnlyCheckedWithAnIssetOnTheLeftOfAnAndIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    final class Input {
+                        public string $name = "a";
+                    }
+
+                    final class NeverSet {
+                        private Input $input;
+
+                        public function __construct(bool $debug) {
+                            if (isset($this->input) && $debug) {
+                                echo "x";
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
+            ],
+            'propertyNotInitializedWhereAMethodTheConstructorCallsReturnsWhenItIsNotSet' => [
+                'code' => '<?php
+                    final class Theme {
+                        private bool $isBlock;
+
+                        public function __construct() {
+                            $this->load();
+                        }
+
+                        private function load(): void {
+                            if (!isset($this->isBlock)) {
+                                return;
+                            }
+
+                            echo "set";
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
             ],
             'uninitializedProperty' => [
                 'code' => '<?php
