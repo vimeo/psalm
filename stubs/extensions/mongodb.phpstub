@@ -414,7 +414,9 @@ namespace MongoDB\Driver
     interface CursorInterface extends Iterator
     {
         /**
-         * @return TValue|null
+         * The native null is for a dead cursor, whose `current()` iterating code never reads
+         *
+         * @return TValue
          */
         public function current(): array|object|null;
 
