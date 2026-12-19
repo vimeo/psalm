@@ -114,7 +114,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 // that is not set has no value unless it can hold an explicit null
                 return $key !== null && str_starts_with($key, '$') && strpbrk($key, '[-:') === false
                     ? Type::getNull()->setPossiblyUndefined(true)
-                    : ($existing_var_type->hasNull()
+                    : (self::mayHoldNull($existing_var_type)
                         ? Type::getNull()->setPossiblyUndefined(true)
                         : Type::getNever());
             }
@@ -184,7 +184,8 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 return Type::getNever();
             }
 
-            return Type::getNull();
+            // a property that is not set stays uninitialized
+            return Type::getNull()->setProperties(['initialized' => $existing_var_type->initialized]);
         }
 
         if ($assertion instanceof ArrayKeyDoesNotExist) {

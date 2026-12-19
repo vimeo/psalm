@@ -45,6 +45,7 @@ use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\DeprecatedInterface;
+use Psalm\Issue\DeprecatedProperty;
 use Psalm\Issue\DeprecatedTrait;
 use Psalm\Issue\DuplicateEnumCaseValue;
 use Psalm\Issue\DuplicateProperty;
@@ -689,8 +690,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $storage->template_type_uses_count[strtolower($trait_storage->name)] ?? 0,
                     );
 
+                    $reset_trait_closures = false;
                     foreach ($trait_node->stmts as $trait_stmt) {
                         if ($trait_stmt instanceof PhpParser\Node\Stmt\Property) {
+                            if (!$reset_trait_closures && $trait_stmt->hooks !== []) {
+                                ClosureAnalyzer::resetInferredParamTypesInRange(
+                                    $codebase,
+                                    $trait_analyzer->getFilePath(),
+                                    $trait_node->getStartFilePos(),
+                                    $trait_node->getEndFilePos(),
+                                );
+                                $reset_trait_closures = true;
+                            }
+
                             $this->analyzeProperty($trait_analyzer, $trait_stmt, $class_context);
                         }
                     }
@@ -1107,7 +1119,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                 'Property $' . $property_name . ' does not match any parent property',
                                 $attribute->name_location,
                             ),
-                            [...$property_storage->suppressed_issues, ...$storage->suppressed_issues],
+                            $property_storage->suppressed_issues + $storage->suppressed_issues,
                         );
                     }
                 }
@@ -1160,6 +1172,31 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                     . ' than ' . $guide_class_name . '::$' . $property_name . ' (public(set))',
                                 $property_storage->location,
                             ),
+                        );
+                    }
+
+                    if ($guide_property_storage->deprecated
+                        && !$guide_property_storage->is_abstract
+                        && !$property_storage->deprecated
+                        && !$storage->deprecated
+                        // declared by the class or a trait it uses
+                        && explode('::$', $appearing_property_id)[0] === $fq_class_name
+                        && $property_storage->location
+                        && $storage->parent_class !== null
+                        && strtolower($guide_class_name) === strtolower(
+                            $codebase->classlike_storage_provider->get($storage->parent_class)
+                                ->declaring_property_ids[$property_name] ?? '',
+                        )
+                    ) {
+                        IssueBuffer::maybeAdd(
+                            new DeprecatedProperty(
+                                'Property ' . $fq_class_name . '::$' . $property_name
+                                    . ' overrides the deprecated property '
+                                    . $guide_class_name . '::$' . $property_name,
+                                $property_storage->location,
+                                $guide_class_name . '::$' . $property_name,
+                            ),
+                            $property_storage->suppressed_issues + $storage->suppressed_issues,
                         );
                     }
 
@@ -1435,7 +1472,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 && ($property_storage->inherited_type
                     || $property_storage->type?->getId() !== $property_storage->signature_type->getId());
 
-            if ($property_type_location && (!$fleshed_out_type->isMixed() || $has_docblock_over_signature)) {
+            // a type that expands to mixed is checked too: an offset access with nothing at the offset gives mixed
+            if ($property_type_location && (!$property_type->isMixed() || $has_docblock_over_signature)) {
                 $suppressed_issues = self::getSuppressedIssuesOfProperty(
                     $property_storage,
                     $property_class_storage,
@@ -1444,15 +1482,17 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
 
                 if (!$property_storage->inherited_type) {
-                    // expanding the type below replaces the class constants of an intersection; a property of a
-                    // parent class is checked there, with its own constants. One of a trait is not checked: its
-                    // intersection is stored once for every class using the trait
-                    if ($property_class_storage === $storage) {
+                    // expanding the type below replaces the class constants of an intersection, an offset access or
+                    // a shape key; a property of a parent class is checked there, with its own constants. Only the
+                    // shape keys of one of a trait are checked: its type is stored once for every class using it
+                    if ($property_class_storage === $storage || $property_class_storage->is_trait) {
                         TypeChecker::checkDeferredIntersections(
                             $property_type,
                             $statements_source,
                             $property_type_location,
                             $suppressed_issues,
+                            null,
+                            $property_class_storage !== $storage,
                         );
                     }
 
@@ -1528,7 +1568,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 }
             }
 
-            // in its class, a template intersected with an array is the template, with a narrower bound
+            // in its class, a template intersected with an array is the template, with a narrower bound, and an
+            // offset access of the templates is read at their bounds
             $fleshed_out_type = TypeParser::narrowIntersectedTemplates($fleshed_out_type, $codebase);
 
             if ($property_storage->is_static) {
@@ -1979,6 +2020,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $constructor_analyzer->getFunctionLikeStorage(),
             );
 
+            $constructor_analyzer->forgetReturnVars();
+
+            $constructor_source = $constructor_analyzer->getSource();
+            if ($constructor_source instanceof TraitAnalyzer) {
+                $constructor_node = $constructor_analyzer->getFunctionNode();
+                ClosureAnalyzer::resetInferredParamTypesInRange(
+                    $codebase,
+                    $constructor_source->getFilePath(),
+                    $constructor_node->getStartFilePos(),
+                    $constructor_node->getEndFilePos(),
+                );
+            }
+
             $constructor_analyzer->analyze(
                 $method_context,
                 new NodeDataProvider(),
@@ -2424,6 +2478,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $this->fq_class_name,
             );
 
+            ClosureAnalyzer::resetInferredParamTypesInRange(
+                $codebase,
+                $trait_analyzer->getFilePath(),
+                $trait_node->getStartFilePos(),
+                $trait_node->getEndFilePos(),
+            );
+
             foreach ($trait_node->stmts as $trait_stmt) {
                 if ($trait_stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
                     $trait_method_analyzer = $this->analyzeClassMethod(
@@ -2663,13 +2724,18 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         StatementsSource $source,
         bool $docblock_only = false,
     ): void {
+        $codebase = $project_analyzer->getCodebase();
+        $inferred_type = TemplateInferredTypeReplacer::getWritableType($inferred_type, $codebase);
+
+        if ($inferred_type === null) {
+            return;
+        }
+
         $manipulator = PropertyDocblockManipulator::getForProperty(
             $project_analyzer,
             $source->getFilePath(),
             $property,
         );
-
-        $codebase = $project_analyzer->getCodebase();
 
         $allow_native_type = !$docblock_only
             && $codebase->analysis_php_version_id >= 7_04_00
@@ -3737,7 +3803,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 continue;
             }
 
-            if ($case_value !== null && $storage->enum_type === null) {
+            if (($case_value !== null || $case_storage->non_literal_value_type !== null)
+                && $storage->enum_type === null
+            ) {
                 IssueBuffer::maybeAdd(
                     new InvalidEnumCaseValue(
                         'Case of a non-backed enum should not have a value',
@@ -3745,6 +3813,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $storage->name,
                     ),
                 );
+            } elseif ($case_value === null
+                && $storage->enum_type !== null
+                && $case_storage->non_literal_value_type !== null
+            ) {
+                if ($case_storage->non_literal_value_type !== $storage->enum_type) {
+                    IssueBuffer::maybeAdd(
+                        new InvalidEnumCaseValue(
+                            'Enum case value type should be ' . $storage->enum_type,
+                            $case_storage->stmt_location,
+                            $storage->name,
+                        ),
+                    );
+                }
             } elseif ($case_value === null
                 && $storage->enum_type !== null
                 && !$case_storage->value instanceof TooDeepExpression
