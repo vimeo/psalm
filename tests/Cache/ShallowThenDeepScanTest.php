@@ -65,7 +65,7 @@ final class ShallowThenDeepScanTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|write-globals
      */
     #[Override]
     public function tearDown(): void
@@ -126,7 +126,7 @@ final class ShallowThenDeepScanTest extends TestCase
         $this->analyze($config, $providers);
 
         self::assertSame(
-            ['shallowthendeep\flags' => 1],
+            ['shallowthendeep\FLAGS' => 1],
             $providers->file_storage_provider->get(self::model()[0])->declared_constants,
         );
     }
@@ -220,7 +220,7 @@ final class ShallowThenDeepScanTest extends TestCase
 
         $without_classlikes = new Providers(
             new FileProvider(),
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             $providers->file_storage_provider->cache,
             new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -264,7 +264,7 @@ final class ShallowThenDeepScanTest extends TestCase
             $config,
             new Providers(
                 new FileProvider(),
-                new ParserCacheProvider($config, '', $mode),
+                new ParserCacheProvider($config, $mode),
                 new FileStorageCacheProvider($config, '', $mode),
                 new ClassLikeStorageCacheProvider($config, '', $mode),
                 new FileReferenceCacheProvider($config, '', $mode),

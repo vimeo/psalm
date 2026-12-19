@@ -14,7 +14,8 @@ final class FunctionStorage extends FunctionLikeStorage
     public array $byref_uses = [];
 
     /**
-     * Of a closure: the variables of the enclosing scope it captures, by `use` or as an arrow function
+     * Of a closure: the variables of the enclosing scope it captures, by `use` or as an arrow function, and
+     * `this` unless it is static
      *
      * @internal
      * @var array<string, true>
