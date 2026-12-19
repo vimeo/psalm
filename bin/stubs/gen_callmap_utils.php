@@ -384,12 +384,14 @@ return '.var_export($introductions, true).';');
 }
 
 /**
- * Writes the extension of each function and class by the callmap version it applies from, null from one that lacks the
+ * The extension of each function and class by the callmap version it applies from, null from one that lacks the
  * symbol. A class belongs to the extension of most of its methods.
  *
  * @param array<int, array<string, string>> $extensions the extension of each function and method, by version
+ * @return array{functions: array<string, array<int, string|null>>, classes: array<string, array<int, string|null>>}
+ * @psalm-pure
  */
-function writeCallMapExtensions(string $file, array $extensions): void
+function getExtensionChanges(array $extensions): array
 {
     ksort($extensions);
     $functions = [];
@@ -427,9 +429,7 @@ function writeCallMapExtensions(string $file, array $extensions): void
         }
     }
 
-    file_put_contents($file, '<?php // phpcs:ignoreFile
-
-return '.var_export($changes, true).';');
+    return $changes;
 }
 
 /**
