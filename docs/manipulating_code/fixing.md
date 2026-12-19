@@ -447,7 +447,7 @@ new A();
 
 ### PossiblyUnusedMethod
 
-This removes protected/public unused methods.
+This removes protected/public unused methods, except constructors.
 
 Running `vendor/bin/psalter --issues=PossiblyUnusedMethod` on
 

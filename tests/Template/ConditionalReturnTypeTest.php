@@ -94,6 +94,76 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$k===' => "'other'",
                 ],
             ],
+            'conditionalOnAnArrayThatMayBeAListKeepsBothBranches' => [
+                'code' => '<?php
+                    /**
+                     * @param array<array-key, mixed> $array
+                     * @return ($array is list ? false : true)
+                     */
+                    function isAssoc(array $array): bool {
+                        return !array_is_list($array);
+                    }
+
+                    /** @return array<int, stdClass> */
+                    function rows(): array {
+                        return [];
+                    }
+
+                    $assoc = isAssoc(rows());',
+                'assertions' => [
+                    '$assoc===' => 'bool',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalOnAGenericArrayKeepsBothBranchesForAShapeWithAFallbackOnly' => [
+                'code' => '<?php
+                    /**
+                     * @param array<array-key, mixed> $array
+                     * @return ($array is array<int, int> ? 1 : 2)
+                     */
+                    function pick(array $array): int {
+                        return 1;
+                    }
+
+                    /**
+                     * @param list{int|string} $shape
+                     * @param non-empty-list<int|string> $list
+                     */
+                    function check(array $shape, array $list): void {
+                        $fromShape = pick($shape);
+                        /** @psalm-check-type-exact $fromShape = 1|2 */;
+                        $fromList = pick($list);
+                        /** @psalm-check-type-exact $fromList = 2 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalOnASealedShapeThatSharesOnlyTheEmptyArrayTakesTheElseBranch' => [
+                'code' => '<?php
+                    /**
+                     * @param array<array-key, mixed> $array
+                     * @return ($array is array<string, string> ? true : false)
+                     */
+                    function isMap(array $array): bool {
+                        return true;
+                    }
+
+                    /** @param array{a?: int} $row */
+                    function sealed(array $row): bool {
+                        return isMap($row);
+                    }
+
+                    /** @param array{a?: int} $row */
+                    function check(array $row): void {
+                        $result = isMap($row);
+                        /** @psalm-check-type-exact $result = false */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'conditionalOnAnArrayShorthandWithoutParentheses' => [
                 'code' => '<?php
                     /**

@@ -414,7 +414,6 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$switch_var_id]]></code>
       <code><![CDATA[$switch_scope->new_assigned_var_ids]]></code>
-      <code><![CDATA[$switch_scope->new_vars_in_scope]]></code>
       <code><![CDATA[$switch_scope->possibly_redefined_vars]]></code>
       <code><![CDATA[$switch_scope->possibly_redefined_vars]]></code>
       <code><![CDATA[$switch_scope->redefined_vars]]></code>
@@ -428,7 +427,6 @@
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$nested_or_options]]></code>
-      <code><![CDATA[$switch_var_id]]></code>
       <code><![CDATA[$switch_var_id]]></code>
       <code><![CDATA[$switch_var_id]]></code>
     </RiskyTruthyFalsyComparison>
@@ -1076,7 +1074,6 @@
       <code><![CDATA[$ns = $this->getNamespace()]]></code>
       <code><![CDATA[$possible_traced_variable_names]]></code>
       <code><![CDATA[$this->fake_this_class]]></code>
-      <code><![CDATA[$this->vars_to_initialize]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Cache.php">
@@ -1347,7 +1344,6 @@
   </file>
   <file src="src/Psalm/Internal/FileManipulation/FunctionDocblockManipulator.php">
     <ImpureStaticProperty>
-      <code><![CDATA[self::$manipulators]]></code>
       <code><![CDATA[self::$manipulators]]></code>
       <code><![CDATA[self::$manipulators]]></code>
       <code><![CDATA[self::$manipulators]]></code>
