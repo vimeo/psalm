@@ -2242,6 +2242,103 @@ final class ClosureTest extends TestCase
                         $callback();
                     }',
             ],
+            'byRefCaptureChangedAfterTheClosureIsMadeGivesTheDeclaredReturnType' => [
+                'code' => '<?php
+                    function inspect(callable $run): string {
+                        $result = null;
+                        $getResult = static function () use (&$result): ?string {
+                            return $result;
+                        };
+                        $run(static function () use (&$result): void {
+                            $result = "ok";
+                        });
+                        $settled = $getResult();
+                        if ($settled !== null) {
+                            return $settled;
+                        }
+                        return "none";
+                    }
+
+                    $count = null;
+                    $getCount = static function () use (&$count): ?int {
+                        return $count;
+                    };
+                    $count = 5;
+                    $called = $getCount();
+                    $invoked = $getCount->__invoke();
+                    $mapped = array_map(static fn(int $_): ?int => $getCount(), [1]);',
+                'assertions' => [
+                    '$called===' => 'int|null',
+                    '$invoked===' => 'int|null',
+                    '$mapped===' => 'list{int|null}',
+                ],
+            ],
+            'byRefCaptureChangedAfterTheClosureIsMadeGivesTheDeclaredTypeToEveryConsumer' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable():T $f
+                     * @return T
+                     */
+                    function run(callable $f): mixed {
+                        return $f();
+                    }
+
+                    $count = null;
+                    $getCount = static function () use (&$count): ?int {
+                        return $count;
+                    };
+                    $count = 5;
+                    $templated = run($getCount);
+
+                    $other = null;
+                    $mapped = array_map(static function (int $_) use (&$other): ?int {
+                        return $other;
+                    }, [1]);
+                    $other = 5;',
+                'assertions' => [
+                    '$templated===' => 'int|null',
+                    '$mapped===' => 'list{int|null}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'byRefCaptureUnchangedSinceTheClosureIsMadeKeepsWhatItsBodyReturns' => [
+                'code' => '<?php
+                    $count = null;
+                    $getCount = static function () use (&$count): ?int {
+                        return $count;
+                    };
+                    $called = $getCount();
+
+                    $total = 0;
+                    $generate = function () use (&$total): Generator {
+                        yield 1;
+                    };
+                    $total = 2;
+                    $generator = $generate();',
+                'assertions' => [
+                    '$called===' => 'null',
+                    '$generator===' => 'Generator[pure]<int, 1, mixed, null>',
+                ],
+            ],
+            'byRefCaptureChangedInAClassGivesTheDeclaredReturnTypeOfThatClass' => [
+                'code' => '<?php
+                    final class Node {
+                        public function first(): self {
+                            $first = null;
+                            $get = function () use (&$first): ?self {
+                                return $first;
+                            };
+                            $first = new self();
+                            $node = $get();
+                            if ($node === null) {
+                                throw new RuntimeException();
+                            }
+                            return $node;
+                        }
+                    }',
+            ],
             'byRefCapturedArrayShapeLiteralIsNotItsCaptureTimeLiteral' => [
                 'code' => '<?php
                     function f(): void {
@@ -5642,6 +5739,27 @@ final class ClosureTest extends TestCase
                 'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'byRefCaptureChangedAfterTheClosureIsMadeDropsTheInferredTypeOfAWideDeclaredReturn' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return T|null
+                     */
+                    function tpl(mixed $v): mixed {
+                        $x = null;
+                        $get = static function () use (&$x): mixed {
+                            /** @var T|null */
+                            return $x;
+                        };
+                        $x = $v;
+
+                        return $get();
+                    }',
+                'error_message' => 'MixedReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'closureWritingAByRefCaptureInANestedClosureDropsTheClausesOnIt' => [
                 'code' => '<?php
