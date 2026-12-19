@@ -1588,12 +1588,11 @@ final class AssertionFinder
                 $guarded_function_id = strtolower($guarded_function_name);
 
                 if ($codebase->functions->functionExists($source, $guarded_function_id)) {
-                    try {
-                        $since_php_version_id = $codebase->functions
-                            ->getStorage($source, $guarded_function_id)
-                            ->since_php_version_id
+                    $guarded_function_storage = $codebase->functions->findStorage($source, $guarded_function_id);
+
+                    if ($guarded_function_storage !== null) {
+                        $since_php_version_id = $guarded_function_storage->since_php_version_id
                             ?? InternalCallMapHandler::getIntroducingPhpVersionId($guarded_function_id);
-                    } catch (UnexpectedValueException) {
                     }
                 }
             }

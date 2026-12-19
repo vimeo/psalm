@@ -992,6 +992,7 @@ final class PreloaderList {
         \Psalm\Internal\PhpVisitor\Reflector\StringStartVisitor::class,
         \Psalm\Internal\PhpVisitor\Reflector\TemplateTagParser::class,
         \Psalm\Internal\PhpVisitor\Reflector\TypeHintResolver::class,
+        \Psalm\Internal\PhpVisitor\SharedVariableVisitor::class,
         \Psalm\Internal\PhpVisitor\ShortClosureVisitor::class,
         \Psalm\Internal\PhpVisitor\SimpleNameResolver::class,
         \Psalm\Internal\PhpVisitor\ThisReturnVisitor::class,

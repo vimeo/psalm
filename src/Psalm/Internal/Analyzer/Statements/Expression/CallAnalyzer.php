@@ -544,15 +544,22 @@ abstract class CallAnalyzer
     }
 
     /**
-     * Forgets what is known of the properties that calling the closures $callable may be writes of the objects held by
-     * the variables they captured
+     * Forgets what is known of the properties that calling what $callable may be writes: those of the objects held by
+     * the variables a closure captured, and of the object of a method (`[$object, 'method']`, `$object->method(...)`)
      */
-    public static function forgetCapturedPropertiesWrittenByClosure(
+    public static function forgetPropertiesWrittenByCallable(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         PhpParser\Node\Expr $callable,
     ): void {
         foreach ($statements_analyzer->node_data->getType($callable)?->getAtomicTypes() ?? [] as $closure) {
+            if ($closure instanceof TKeyedArray
+                || ($closure instanceof TClosure && !str_ends_with($closure->callable_id ?? '', ':-:closure'))
+            ) {
+                self::forgetPropertiesWrittenByCallableMethod($statements_analyzer, $context, $callable, $closure);
+                continue;
+            }
+
             if (!$closure instanceof TClosure || $closure->callable_id === null) {
                 continue;
             }
@@ -568,8 +575,11 @@ abstract class CallAnalyzer
 
             if (($storage->capabilities & Capabilities::WRITE_PROPS) !== 0) {
                 foreach ($storage->captured_vars as $var_name => $_) {
-                    // the closure may unset a property of the object, itself or through what it passes it to
-                    $context->forgetFoundProperty('$' . $var_name . '->{}');
+                    // the closure may unset a property of the object, itself or through what it passes it to: any
+                    // closure can reach `$this`, which says nothing of what it does to it
+                    if ($var_name !== 'this') {
+                        $context->forgetFoundProperty('$' . $var_name . '->{}');
+                    }
                 }
             }
 
@@ -580,9 +590,74 @@ abstract class CallAnalyzer
             );
 
             foreach ($written as $var_name => $mutations) {
+                // a property the constructor initialised stays initialised
+                if ($var_name === 'this' && $context->collect_initializations) {
+                    continue;
+                }
+
                 self::forgetWrittenProperties($statements_analyzer, $context, '$' . $var_name, $mutations);
             }
         }
+    }
+
+    /**
+     * The object of the method is the one $callable names. Of a callable held by a variable, only its class is known:
+     * it may be `$this`.
+     */
+    private static function forgetPropertiesWrittenByCallableMethod(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $callable,
+        TKeyedArray|TClosure $callable_type,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+        $callable_id = $callable_type instanceof TKeyedArray
+            ? (string) CallableTypeComparator::getCallableMethodIdFromTKeyedArray($callable_type, $codebase)
+            : $callable_type->callable_id ?? '';
+
+        $storage = str_contains($callable_id, '::')
+            ? ObjectHandOffAnalyzer::getCallableStorage($statements_analyzer, $callable_id)
+            : null;
+
+        if (!$storage instanceof MethodStorage) {
+            return;
+        }
+
+        if ($callable instanceof PhpParser\Node\Expr\MethodCall) {
+            $object = $callable->var;
+        } elseif ($callable instanceof PhpParser\Node\Expr\Array_) {
+            $object = $callable->items[0]->value ?? null;
+        } else {
+            $object = null;
+        }
+
+        if ($object !== null) {
+            $object_id = ExpressionIdentifier::getExtendedVarId(
+                $object,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+        } else {
+            $class_name = MethodIdentifier::wrap($callable_id)->fq_class_name;
+            $object_id = isset($context->vars_in_scope['$this'])
+                && $context->self !== null
+                && (strtolower($context->self) === strtolower($class_name)
+                    || $codebase->classExtendsOrImplements($context->self, $class_name))
+                    ? '$this'
+                    : null;
+        }
+
+        // a property the constructor initialised stays initialised
+        if ($object_id === null || ($object_id === '$this' && $context->collect_initializations)) {
+            return;
+        }
+
+        self::forgetWrittenProperties(
+            $statements_analyzer,
+            $context,
+            $object_id,
+            ParamPropertyMutationResolver::getReceiverPropertyMutations($statements_analyzer, $storage),
+        );
     }
 
     /**
@@ -1509,9 +1584,9 @@ abstract class CallAnalyzer
         // unaffected), but a native function introduced in a later PHP version is undefined when
         // analysing an older version without a polyfill. The issue is reported without treating
         // the call as unknown, so its stubbed signature is still used for the rest of analysis.
-        try {
-            $function_storage = $codebase->functions->getStorage($statements_analyzer, $function_id);
-        } catch (UnexpectedValueException) {
+        $function_storage = $codebase->functions->findStorage($statements_analyzer, $function_id);
+
+        if ($function_storage === null) {
             return true;
         }
 

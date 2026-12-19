@@ -284,8 +284,8 @@ final class ArgumentsAnalyzer
             $union_receiver_assertions?->endArguments($statements_analyzer);
         }
 
-        // the callee may call a closure it is given, which may write properties of what the closure captured, and what
-        // it captured by reference
+        // the callee may call a callable it is given, which may write properties of its object or of what a closure
+        // captured, and what the closure captured by reference
         $in_call_map = ($context->references_in_scope !== [] || $context->references_possibly_bound_to !== [])
             && $method_id !== null
             && !str_contains($method_id, '::')
@@ -305,7 +305,9 @@ final class ArgumentsAnalyzer
                 CallAnalyzer::forgetVarsBoundByReferenceInto($statements_analyzer, $context, $arg->value);
             }
 
-            CallAnalyzer::forgetCapturedPropertiesWrittenByClosure($statements_analyzer, $context, $arg->value);
+            if (!self::isBuiltinOnlyReadingCallable($method_id, $param)) {
+                CallAnalyzer::forgetPropertiesWrittenByCallable($statements_analyzer, $context, $arg->value);
+            }
 
             $written_var_ids = ClosureAnalyzer::analyzeVarIdsWrittenByCall(
                 $statements_analyzer,
@@ -938,6 +940,27 @@ final class ArgumentsAnalyzer
         }
 
         return $last_param && $last_param->is_variadic ? $last_param : null;
+    }
+
+    /**
+     * Whether the argument is given to a builtin function that takes a callable there as any other value, without
+     * calling it: `is_callable([$this, 'method'])`, `count([$this, 'method'])`
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function isBuiltinOnlyReadingCallable(?string $method_id, ?FunctionLikeParameter $param): bool
+    {
+        if ($method_id === null
+            || $param?->type === null
+            || str_contains($method_id, '::')
+            || !InternalCallMapHandler::inCallMap($method_id)
+        ) {
+            return false;
+        }
+
+        // what `call_user_func()` gives the callable it calls is `mixed` too
+        return strtolower($method_id) === 'is_callable'
+            || (!$param->type->hasMixed() && !$param->type->hasCallableType());
     }
 
     /**

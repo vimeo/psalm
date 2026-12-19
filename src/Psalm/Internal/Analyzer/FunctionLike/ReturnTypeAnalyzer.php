@@ -1391,13 +1391,9 @@ final class ReturnTypeAnalyzer
         ?Union $signature_return_type = null,
     ): void {
         $codebase = $project_analyzer->getCodebase();
-        $inferred_return_type = TemplateInferredTypeReplacer::replaceGeneratedTemplates(
-            $inferred_return_type,
-            $codebase,
-        );
+        $inferred_return_type = TemplateInferredTypeReplacer::getWritableType($inferred_return_type, $codebase);
 
-        // a template generated for a mixed parameter is no mixed type before it is replaced
-        if ($inferred_return_type->hasMixed()) {
+        if ($inferred_return_type === null) {
             return;
         }
 
