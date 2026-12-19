@@ -122,7 +122,8 @@ class TArray extends Atomic
 
         if ($this instanceof TNonEmptyArray
             && $other instanceof TNonEmptyArray
-            && ($this->count !== $other->count || $this->min_count !== $other->min_count)
+            // the combiner drops the count: array_push($a, ...$b) combines $a and $b to add their items
+            && ($this->count !== null || $other->count !== null || $this->min_count !== $other->min_count)
         ) {
             return false;
         }

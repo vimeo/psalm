@@ -29,6 +29,7 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
@@ -187,6 +188,7 @@ final class TypeCombinationTest extends TestCase
 
     /**
      * @return iterable<string, array{string}>
+     * @psalm-pure
      */
     public static function providerArraysOfTheSameTypes(): iterable
     {
@@ -214,6 +216,7 @@ final class TypeCombinationTest extends TestCase
 
     /**
      * @return iterable<string, array{string, string, string}>
+     * @psalm-pure
      */
     public static function providerArraysThatDiffer(): iterable
     {
@@ -281,6 +284,49 @@ final class TypeCombinationTest extends TestCase
             Type::combineUnionTypes($literals(), $literals(), null, false, true, 2)->getId(),
         );
     }
+
+    public function testTheSameTypesWithMixedAreCombinedWhenMixedIsToStandAlone(): void
+    {
+        $union = static fn(): Union => new Union([new TArray([Type::getInt(), Type::getInt()]), new TMixed()]);
+
+        $this->assertSame('array<int, int>|mixed', Type::combineUnionTypes($union(), $union())->getId());
+        $this->assertSame('mixed', Type::combineUnionTypes($union(), $union(), null, false, false)->getId());
+    }
+
+    public function testTheSameTypesFromATypeVariableAreCombined(): void
+    {
+        $union = static fn(): Union => new Union([
+            new TArray([Type::getInt(), Type::getInt()]),
+            (new TNull())->setFromTypeVariable(true),
+        ]);
+
+        $array = Type::combineUnionTypes($union(), $union())->getArray();
+
+        $this->assertInstanceOf(TArray::class, $array);
+        $this->assertTrue($array->from_type_variable);
+    }
+
+    /**
+     * @return iterable<string, array{Atomic, Atomic}>
+     * @psalm-pure
+     */
+    public static function providerItemsThatDifferByAProperty(): iterable
+    {
+        yield 'docblock' => [new TInt(), new TInt(true)];
+        yield 'typeVariable' => [new TInt(), (new TInt())->setFromTypeVariable(true)];
+        yield 'binary' => [new TString(), new TString(is_php_binary: true)];
+        yield 'loopIsset' => [new TMixed(), new TMixed(true)];
+    }
+
+    #[DataProvider('providerItemsThatDifferByAProperty')]
+    public function testArraysOfItemsThatDifferByAPropertyAreNotTheSame(Atomic $item_1, Atomic $item_2): void
+    {
+        $this->assertFalse($item_1->isSameAs($item_2));
+        $this->assertFalse(
+            TKeyedArray::make(['k' => new Union([$item_1])])->isSameAs(TKeyedArray::make(['k' => new Union([$item_2])])),
+        );
+    }
+
     public function testEntriesOfManyKeyedArraysCombineTheirLiteralsOneArrayAtATime(): void
     {
         $location = new Raw('$a = 1;', 'somefile.php', 'somefile.php', 0, 2);
