@@ -749,10 +749,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         : $enclosing_type;
                 }
 
-                IssueBuffer::startRecording();
+                $edits_before = IssueBuffer::startDiscardedRecording();
                 $statements_analyzer->analyze([$virtual_while], $ref_context);
-                IssueBuffer::clearRecordingLevel();
-                IssueBuffer::stopRecording();
+                IssueBuffer::stopDiscardedRecording($edits_before);
             }
 
             // the analysis of the body below records the bounds of these passes again, with the types they found

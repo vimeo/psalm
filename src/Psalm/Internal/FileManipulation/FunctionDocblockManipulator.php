@@ -116,7 +116,9 @@ final class FunctionDocblockManipulator
         $function_start = (int) $stmt->getAttribute('startFilePos');
 
         if (isset(self::$manipulators[$file_path][$function_start])) {
-            return self::$manipulators[$file_path][$function_start];
+            // the caller changes it: the one FileManipulationBuffer::restoreEdits() may restore is left alone
+            return self::$manipulators[$file_path][$function_start]
+                = clone self::$manipulators[$file_path][$function_start];
         }
 
         $manipulator
@@ -726,10 +728,19 @@ final class FunctionDocblockManipulator
 
     /**
      * @return array<string, array<int, FunctionDocblockManipulator>>
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public static function getManipulators(): array
     {
         return self::$manipulators;
+    }
+
+    /**
+     * @param array<string, array<int, FunctionDocblockManipulator>> $manipulators
+     * @psalm-capabilities write-globals
+     */
+    public static function setManipulators(array $manipulators): void
+    {
+        self::$manipulators = $manipulators;
     }
 }
