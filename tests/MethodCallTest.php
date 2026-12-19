@@ -395,6 +395,123 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testThisOutsideAnObjectStopsAlsoInALoop(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public int $p = 0;
+
+                    public function foo(): int {
+                        return 1;
+                    }
+
+                    public function inAMethod(array $arr): int {
+                        $sum = 0;
+                        foreach ($arr as $_) {
+                            $sum += $this->foo() + $this->p;
+                        }
+                        return $sum;
+                    }
+
+                    public static function fStatic(): void {
+                        $x = $this;
+                    }
+
+                    public static function gStatic(array $arr): void {
+                        foreach ($arr as $_) {
+                            $x = $this;
+                        }
+                    }
+                }
+
+                function fThis(): void {
+                    $x = $this;
+                }
+
+                function gThis(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = $this;
+                    }
+                }
+
+                function gThisWhile(): void {
+                    while (rand(0, 1)) {
+                        $x = $this;
+                    }
+                }
+
+                function gThisFor(): void {
+                    for ($i = 0; $i < 3; $i++) {
+                        $x = $this;
+                    }
+                }
+
+                function gThisDo(): void {
+                    do {
+                        $x = $this;
+                    } while (rand(0, 1));
+                }
+
+                function gThisMethod(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = $this->foo();
+                    }
+                }
+
+                function gThisProperty(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = $this->p;
+                    }
+                }
+
+                $f = static function (array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = $this;
+                    }
+                };
+
+                function fSuppressed(): void {
+                    /** @psalm-suppress InvalidScope */
+                    $x = $this;
+                }
+
+                function gSuppressed(array $arr): void {
+                    foreach ($arr as $_) {
+                        /** @psalm-suppress InvalidScope */
+                        $x = $this;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // as outside a loop, a reported issue stops the analysis of the expression: no MixedAssignment follows it
+        self::assertSame(
+            [
+                'InvalidScope:29',
+                'InvalidScope:34',
+                'InvalidScope:40',
+                'InvalidScope:46',
+                'InvalidScope:52',
+                'InvalidScope:58',
+                'InvalidScope:64',
+                'InvalidScope:70',
+                'MixedAssignment:76',
+                'MixedAssignment:82',
+                'InvalidScope:18',
+                'InvalidScope:23',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testMethodCallsInALoopOnAClassWithAnUndefinedInterfaceReportMissingDependency(): void
     {
         $this->testConfig->throw_exception = false;
@@ -4464,6 +4581,46 @@ final class MethodCallTest extends TestCase
                         }
                     }',
             ],
+            'staticReturnInheritedOrFromTheCallMapIsBoundToAPlainReceiver' => [
+                'code' => '<?php
+                    interface WithX {
+                        /** @return static */
+                        public function withX(int $x): static;
+                    }
+
+                    class Bag implements WithX {
+                        public function withX(int $x): static {
+                            return clone $this;
+                        }
+                    }
+
+                    interface WithY {
+                        /** @return static */
+                        public function withY(int $y);
+                    }
+
+                    class Message implements WithY {
+                        public function withY(int $y): self {
+                            return clone $this;
+                        }
+                    }
+
+                    class MyDate extends DateTime {}
+
+                    function test(Bag $bag, Message $message, DateTime $date, MyDate $my_date): void {
+                        $x = $bag->withX(1);
+                        /** @psalm-check-type-exact $x = Bag */;
+                        $y = $message->withY(1);
+                        /** @psalm-check-type-exact $y = Message */;
+                        $time = $date->setTime(1, 2);
+                        /** @psalm-check-type-exact $time = DateTime */;
+                        $zone = $my_date->setTimezone(new DateTimeZone("UTC"));
+                        /** @psalm-check-type-exact $zone = MyDate */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType'],
+                'php_version' => '8.0',
+            ],
             'parentCallOfAStaticReturnTypeInAChildOfAGenericClass' => [
                 'code' => '<?php
                     /** @template T */
@@ -6062,6 +6219,76 @@ final class MethodCallTest extends TestCase
                     '$finalNative===' => 'D',
                     '$finalDocblock===' => 'D',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'lateStaticReceiversKeepStatic' => [
+                'code' => '<?php
+                    class Bag {
+                        public function fluent(): static {
+                            return $this;
+                        }
+
+                        public function viaThis(): static {
+                            return $this->fluent()->fluent();
+                        }
+
+                        public function viaClone(): static {
+                            $copy = clone $this;
+                            return $copy->fluent();
+                        }
+
+                        public function viaNewStatic(): static {
+                            return (new static())->fluent();
+                        }
+
+                        /** @param static $other */
+                        public function viaStaticParam($other): static {
+                            return $other->fluent();
+                        }
+
+                        public function viaInstanceofStatic(object $other): static {
+                            if ($other instanceof static) {
+                                return $other->fluent();
+                            }
+
+                            return $this;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsafeInstantiation'],
+                'php_version' => '8.0',
+            ],
+            'staticCallOnALateStaticReceiverKeepsStatic' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class Bag {
+                        public static function create(): static {
+                            return new static();
+                        }
+
+                        public function viaThis(): static {
+                            return $this::create();
+                        }
+
+                        /** @param static $other */
+                        public function viaStaticParam($other): static {
+                            return $other::create();
+                        }
+
+                        public function viaStaticKeyword(): static {
+                            return static::create();
+                        }
+
+                        public function viaInstanceofStatic(object $other): static {
+                            if ($other instanceof static) {
+                                return $other::create();
+                            }
+
+                            return $this;
+                        }
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -8586,6 +8813,22 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'staticCallOnAnotherInstanceIsNotTheCallersStatic' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class Bag {
+                        public static function create(): static {
+                            return new static();
+                        }
+
+                        public function make(self $other): static {
+                            return $other::create();
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'methodMissingFromALaterTypeOfAUnionTemplateBound' => [
                 'code' => '<?php
