@@ -26,7 +26,6 @@ use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\VirtualArg;
 use Psalm\Type;
-use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -735,17 +734,17 @@ final class IfAnalyzer
     }
 
     /**
-     * The type of an item first read in the statement when its branches only checked part of its mixed type: what
-     * the mixed itself narrows to, plus what its type already held beside mixed before the statement
+     * The type of an item first read in the statement when its branches only checked part of its mixed type: the
+     * atoms of the merged type the item already had before the statement
      *
-     * @param array<string, Union> $pre_if_vars
+     * @param array<string, Union> $pre_statement_vars
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public static function typeOfCheckedMixedItem(
         string $var_id,
         Union $type,
         bool $assigned_as_a_whole,
-        array $pre_if_vars,
+        array $pre_statement_vars,
     ): ?Union {
         if (!str_contains($var_id, '[')
             || !$type->hasMixed()
@@ -755,31 +754,43 @@ final class IfAnalyzer
             return null;
         }
 
-        $type_before = Reconciler::getPathType($var_id, $pre_if_vars) ?? Type::getMixed();
+        $type_before = Reconciler::getPathType($var_id, $pre_statement_vars) ?? Type::getMixed();
 
         if (!$type_before->hasMixed()) {
             return null;
         }
 
-        $types = [];
-
-        foreach ($type->getAtomicTypes() as $key => $atomic) {
-            if ($atomic instanceof TMixed) {
-                $types[$key] = $atomic;
-            }
-        }
-
-        foreach ($type_before->getAtomicTypes() as $key => $atomic) {
-            if (!$atomic instanceof TMixed) {
-                $types[$key] = $atomic;
-            }
-        }
+        $types = array_intersect_key($type->getAtomicTypes(), $type_before->getAtomicTypes());
 
         if ($types === []) {
             return null;
         }
 
         return $type->setTypes($types);
+    }
+
+    /**
+     * @param array<string, Union> $new_vars
+     * @param callable[_](string): bool $assigned_as_a_whole
+     * @param array<string, Union> $pre_statement_vars
+     * @return array<string, Union>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function typesOfCheckedMixedItems(
+        array $new_vars,
+        callable $assigned_as_a_whole,
+        array $pre_statement_vars,
+    ): array {
+        foreach ($new_vars as $var_id => $type) {
+            $new_vars[$var_id] = self::typeOfCheckedMixedItem(
+                $var_id,
+                $type,
+                $assigned_as_a_whole($var_id),
+                $pre_statement_vars,
+            ) ?? $type;
+        }
+
+        return $new_vars;
     }
 
     /**

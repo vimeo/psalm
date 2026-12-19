@@ -373,15 +373,16 @@ final class SwitchAnalyzer
             return;
         }
 
-        foreach ($switch_scope->new_vars_in_scope as $var_id => &$type) {
-            $type = IfAnalyzer::typeOfCheckedMixedItem(
+        $switch_scope->new_vars_in_scope = IfAnalyzer::typesOfCheckedMixedItems(
+            $switch_scope->new_vars_in_scope,
+            static fn(string $var_id): bool => IfAnalyzer::mayAssignAsAWhole(
+                $stmt->cases,
                 $var_id,
-                $type,
-                IfAnalyzer::mayAssignAsAWhole($stmt->cases, $var_id, $statements_analyzer, true),
-                $original_context->vars_in_scope,
-            ) ?? $type;
-        }
-        unset($type);
+                $statements_analyzer,
+                true,
+            ),
+            $original_context->vars_in_scope,
+        );
 
         $context->vars_in_scope = array_merge($context->vars_in_scope, $switch_scope->new_vars_in_scope);
     }
