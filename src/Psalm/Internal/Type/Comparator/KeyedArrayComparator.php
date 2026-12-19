@@ -193,6 +193,7 @@ final class KeyedArrayComparator
                         false,
                         $named_shape,
                         $key,
+                        allow_float_int_equality: $allow_float_int_equality,
                     )
                 ) {
                     $all_types_contain = false;
@@ -289,51 +290,17 @@ final class KeyedArrayComparator
         // check remaining $input_properties against container's fallback_params
         if ($container_type_part instanceof TKeyedArray
             && $container_type_part->fallback_params !== null
+            && !self::arePropertiesContainedByFallback(
+                $codebase,
+                $input_properties,
+                $input_type_part instanceof TKeyedArray ? $input_type_part : null,
+                $container_type_part->fallback_params,
+                $allow_interface_equality,
+                $atomic_comparison_result,
+                $allow_float_int_equality,
+            )
         ) {
-            [$key_type, $value_type] = $container_type_part->fallback_params;
-            // treat fallback params as possibly undefined
-            // otherwise comparison below would fail for list{0?:int} <=> list{...<int<0,max>, int>}
-            // as the latter `int` is not marked as possibly_undefined
-            $value_type = $value_type->setPossiblyUndefined(true);
-
-            foreach ($input_properties as $key => $input_property_type) {
-                $key_is_contained = self::isPartContainedBy(
-                    $codebase,
-                    is_string($key) ? Type::getString($key) : Type::getInt(false, $key),
-                    $key_type,
-                    $allow_interface_equality,
-                    $atomic_comparison_result,
-                    false,
-                    $input_type_part instanceof TKeyedArray ? $input_type_part : null,
-                    $key,
-                    true,
-                    $allow_float_int_equality,
-                );
-                $reasons = $atomic_comparison_result?->mismatch_reasons;
-
-                if (!self::isPartContainedBy(
-                    $codebase,
-                    $input_property_type,
-                    $value_type,
-                    $allow_interface_equality,
-                    $atomic_comparison_result,
-                    false,
-                    $input_type_part instanceof TKeyedArray ? $input_type_part : null,
-                    $key,
-                    allow_float_int_equality: $allow_float_int_equality,
-                )) {
-                    $all_types_contain = false;
-                }
-
-                if (!$key_is_contained) {
-                    $all_types_contain = false;
-
-                    // the value type of the fallback is not that of a key the container rules out
-                    if ($atomic_comparison_result) {
-                        $atomic_comparison_result->mismatch_reasons = $reasons;
-                    }
-                }
-            }
+            $all_types_contain = false;
         }
 
         // finally, check input type fallback params against container type fallback params
@@ -371,6 +338,70 @@ final class KeyedArrayComparator
         }
 
         return $all_types_contain;
+    }
+
+    /**
+     * Whether the entries of the input the container doesn't declare fit the type of its other items
+     *
+     * @param array<array-key, Union> $input_properties
+     * @param array{Union, Union} $fallback_params
+     */
+    private static function arePropertiesContainedByFallback(
+        Codebase $codebase,
+        array $input_properties,
+        ?TKeyedArray $input_shape,
+        array $fallback_params,
+        bool $allow_interface_equality,
+        ?TypeComparisonResult $atomic_comparison_result,
+        bool $allow_float_int_equality,
+    ): bool {
+        [$key_type, $value_type] = $fallback_params;
+        // treat fallback params as possibly undefined
+        // otherwise comparison below would fail for list{0?:int} <=> list{...<int<0,max>, int>}
+        // as the latter `int` is not marked as possibly_undefined
+        $value_type = $value_type->setPossiblyUndefined(true);
+        $all_contained = true;
+
+        foreach ($input_properties as $key => $input_property_type) {
+            $key_is_contained = self::isPartContainedBy(
+                $codebase,
+                is_string($key) ? Type::getString($key) : Type::getInt(false, $key),
+                $key_type,
+                $allow_interface_equality,
+                $atomic_comparison_result,
+                false,
+                $input_shape,
+                $key,
+                true,
+                $allow_float_int_equality,
+            );
+            $reasons = $atomic_comparison_result?->mismatch_reasons;
+
+            if (!self::isPartContainedBy(
+                $codebase,
+                $input_property_type,
+                $value_type,
+                $allow_interface_equality,
+                $atomic_comparison_result,
+                false,
+                $input_shape,
+                $key,
+                allow_float_int_equality: $allow_float_int_equality,
+            )) {
+                $all_contained = false;
+            }
+
+            if (!$key_is_contained) {
+                $all_contained = false;
+
+                // the value type of the fallback is not that of a key the container rules out
+                if ($atomic_comparison_result) {
+                    $atomic_comparison_result->mismatch_reasons = $reasons;
+                }
+            }
+        }
+
+        return $all_contained;
     }
 
     /**
