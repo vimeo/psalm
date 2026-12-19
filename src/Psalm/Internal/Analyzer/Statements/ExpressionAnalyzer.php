@@ -186,7 +186,7 @@ final class ExpressionAnalyzer
         if (($stmt instanceof PhpParser\Node\Expr\Array_
                 || $stmt instanceof PhpParser\Node\Scalar\String_
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat)
-            && $codebase->code_use_graph->recordsEdges()
+            && ($codebase->code_use_graph->recordsEdges() || $codebase->infer_types_from_usage)
         ) {
             self::addCallableLiteralUse($statements_analyzer, $stmt, $context);
         }
@@ -276,6 +276,8 @@ final class ExpressionAnalyzer
         ) {
             return;
         }
+
+        $codebase->analyzer->addMethodCallable($codebase, $method_id);
 
         $codebase->code_use_graph->enterEscapingCode();
         try {
@@ -917,7 +919,7 @@ final class ExpressionAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-    ): ?bool {
+    ): ?false {
         $event = new BeforeExpressionAnalysisEvent(
             $expr,
             $context,
@@ -944,7 +946,7 @@ final class ExpressionAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-    ): ?bool {
+    ): ?false {
         $event = new AfterExpressionAnalysisEvent(
             $expr,
             $context,

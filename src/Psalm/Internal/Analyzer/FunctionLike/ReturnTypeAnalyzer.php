@@ -25,6 +25,7 @@ use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\SourceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -34,6 +35,7 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IterationPurity;
+use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
@@ -883,18 +885,24 @@ final class ReturnTypeAnalyzer
             } elseif (!UnionTypeComparator::isContainedBy(
                 $codebase,
                 $declared_return_type,
-                $inferred_return_type,
+                // a docblock can't name a generated template, only its bound
+                TemplateInferredTypeReplacer::replaceGeneratedTemplates($inferred_return_type, $codebase),
                 false,
                 false,
             )) {
+                // a return type written in a trait applies to every class using it, the inferred one only to this class
+                $can_be_narrowed = !CallAnalyzer::isInTrait($source)
+                    && !($function_like_storage instanceof MethodStorage
+                        && ($function_like_storage->inheritdoc
+                            // an override may return any value of the declared type
+                            || $function_like_storage->overridden_somewhere));
+
                 if ($codebase->alter_code) {
-                    if ($codebase->shouldFixIssueType(
+                    if ($can_be_narrowed && $codebase->shouldFixIssueType(
                         'LessSpecificReturnType',
                         $source->getFilePath(),
                         $suppressed_issues,
-                    )
-                        && !($function_like_storage instanceof MethodStorage && $function_like_storage->inheritdoc)
-                    ) {
+                    )) {
                         self::addOrUpdateReturnType(
                             $function,
                             $project_analyzer,
@@ -949,7 +957,7 @@ final class ReturnTypeAnalyzer
                                 $return_type_location,
                             ),
                             $suppressed_issues,
-                            !($function_like_storage instanceof MethodStorage && $function_like_storage->inheritdoc),
+                            $can_be_narrowed,
                         )) {
                             return false;
                         }
@@ -1253,6 +1261,7 @@ final class ReturnTypeAnalyzer
                     $project_analyzer,
                     $storage->signature_return_type,
                     $function_like_analyzer->getSource(),
+                    signature_return_type: $storage->signature_return_type,
                 );
 
                 return null;
@@ -1379,14 +1388,27 @@ final class ReturnTypeAnalyzer
         StatementsSource $source,
         bool $docblock_only = false,
         ?FunctionLikeStorage $function_like_storage = null,
+        ?Union $signature_return_type = null,
     ): void {
+        $codebase = $project_analyzer->getCodebase();
+        $inferred_return_type = TemplateInferredTypeReplacer::replaceGeneratedTemplates(
+            $inferred_return_type,
+            $codebase,
+        );
+
+        // a template generated for a mixed parameter is no mixed type before it is replaced
+        if ($inferred_return_type->hasMixed()) {
+            return;
+        }
+
+        $signature_return_type ??= $function_like_storage?->signature_return_type;
+
         $manipulator = FunctionDocblockManipulator::getForFunction(
             $project_analyzer,
             $source->getFilePath(),
             $function,
         );
 
-        $codebase = $project_analyzer->getCodebase();
         $is_final = true;
         $fqcln = $source->getFQCLN();
 
@@ -1403,14 +1425,31 @@ final class ReturnTypeAnalyzer
                 || !$function instanceof PhpParser\Node\Stmt\ClassMethod
             );
 
+        $php_type = null;
+
+        if ($allow_native_type) {
+            $php_type = $inferred_return_type->toPhpString(
+                $source->getNamespace(),
+                $source->getAliasedClassesFlipped(),
+                $fqcln,
+                $codebase->analysis_php_version_id,
+            );
+
+            // an empty string removes the native type
+            if ($php_type === null
+                && !self::isAcceptedAsIs(
+                    $codebase,
+                    $inferred_return_type,
+                    $signature_return_type,
+                    $source,
+                )
+            ) {
+                $php_type = '';
+            }
+        }
+
         $manipulator->setReturnType(
-            $allow_native_type
-                ? (string) $inferred_return_type->toPhpString(
-                    $source->getNamespace(),
-                    $source->getAliasedClassesFlipped(),
-                    $source->getFQCLN(),
-                    $codebase->analysis_php_version_id,
-                ) : null,
+            $php_type,
             $inferred_return_type->toNamespacedString(
                 $source->getNamespace(),
                 $source->getAliasedClassesFlipped(),
@@ -1425,7 +1464,38 @@ final class ReturnTypeAnalyzer
             ),
             $inferred_return_type->canBeFullyExpressedInPhp($codebase->analysis_php_version_id),
             $function_like_storage->return_type_description ?? null,
+            $signature_return_type?->toPhpString(
+                $source->getNamespace(),
+                $source->getAliasedClassesFlipped(),
+                $source->getFQCLN(),
+                $codebase->analysis_php_version_id,
+            ),
         );
+    }
+
+    /**
+     * Whether a function with the native return type $signature_type returns a value of $type without converting it
+     */
+    private static function isAcceptedAsIs(
+        Codebase $codebase,
+        Union $type,
+        ?Union $signature_type,
+        StatementsSource $source,
+    ): bool {
+        if ($signature_type === null) {
+            return false;
+        }
+
+        $fqcln = $source->getFQCLN();
+        $comparison_result = new TypeComparisonResult();
+
+        return UnionTypeComparator::isContainedBy(
+            $codebase,
+            $type,
+            TypeExpander::expandUnion($codebase, $signature_type, $fqcln, $fqcln, $source->getParentFQCLN()),
+            union_comparison_result: $comparison_result,
+            allow_float_int_equality: false,
+        ) && !$comparison_result->to_string_cast;
     }
 
     /**
