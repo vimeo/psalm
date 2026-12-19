@@ -164,6 +164,133 @@ final class EnumTest extends TestCase
         $hundred_cases = range(0, 99);
 
         return [
+            'enumCaseValueOfAConstantWithANonLiteralType' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Version: int {
+                        case Current = PHP_VERSION_ID;
+                        case Size = PHP_INT_SIZE;
+                        case Fixed = 1;
+                    }
+
+                    enum Os: string {
+                        case Name = PHP_OS;
+                    }
+
+                    $v = Version::Current->value;
+                    $n = Os::Name->value;
+                    PHP,
+                'assertions' => [
+                    '$v' => 'int',
+                    '$n' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'enumFromAndTryFromOfCasesWithAConstantOfANonLiteralType' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Version: int {
+                        case Current = PHP_VERSION_ID;
+                    }
+
+                    enum Os: string {
+                        case Name = PHP_OS;
+                    }
+
+                    function f(int $i, string $s): void {
+                        $a = Version::from($i);
+                        $b = Version::tryFrom($i);
+                        $c = Os::from($s);
+                        $d = Os::tryFrom($s);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'enumFromAndTryFromOfCasesWithAConstantOfANonLiteralTypeKeepTheCaseForANarrowerArgument' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Version: int {
+                        case Current = PHP_VERSION_ID;
+                    }
+
+                    enum Os: string {
+                        case Name = PHP_OS;
+                    }
+
+                    /** @var positive-int $positive */
+                    $positive = 1;
+                    /** @var non-empty-string $non_empty */
+                    $non_empty = 'a';
+
+                    $a = Version::from(80300);
+                    $b = Version::from($positive);
+                    $c = Version::tryFrom($positive);
+                    $d = Os::from('Linux');
+                    $e = Os::from($non_empty);
+                    $f = Os::tryFrom($non_empty);
+                    PHP,
+                'assertions' => [
+                    '$a===' => 'enum(Version::Current)',
+                    '$b===' => 'enum(Version::Current)',
+                    '$c===' => 'enum(Version::Current)|null',
+                    '$d===' => 'enum(Os::Name)',
+                    '$e===' => 'enum(Os::Name)',
+                    '$f===' => 'enum(Os::Name)|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'enumFromOfTheValueOfALiteralCaseIsNotAlsoTheCaseWithAConstantOfANonLiteralType' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Size: int {
+                        case Bytes = PHP_INT_SIZE;
+                        case One = 1;
+                    }
+
+                    enum Separator: string {
+                        case System = DIRECTORY_SEPARATOR;
+                        case Slash = '/';
+                    }
+
+                    $a = Size::from(1);
+                    $b = Size::from(8);
+                    $c = Size::tryFrom(1);
+                    $d = Separator::from('/');
+                    $e = Separator::from('-');
+                    $f = match (Size::from(1)) {
+                        Size::One => 'one',
+                    };
+                    PHP,
+                'assertions' => [
+                    '$a===' => 'enum(Size::One)',
+                    '$b===' => 'enum(Size::Bytes)',
+                    '$c===' => 'enum(Size::One)|null',
+                    '$d===' => 'enum(Separator::Slash)',
+                    '$e===' => 'enum(Separator::System)',
+                    '$f===' => '\'one\'',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'getObjectVarsOfACaseWithAConstantOfANonLiteralTypeHasItsValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Version: int {
+                        case Current = PHP_VERSION_ID;
+                    }
+
+                    $vars = get_object_vars(Version::Current);
+                    PHP,
+                'assertions' => [
+                    '$vars===' => 'array{name: \'Current\', value: int}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'casesOfAnEnumWithAsManyCasesAsAShapeHoldsAreAShape' => [
                 'code' => '<?php
                     enum Icon {
@@ -1608,6 +1735,50 @@ final class EnumTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
+            'enumCaseValueOfAnIntTypeInANonBackedEnumIsInvalid' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Version {
+                        case Current = PHP_VERSION_ID;
+                    }
+                    PHP,
+                'error_message' => 'InvalidEnumCaseValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:5 - Case of a non-backed enum should not have a value',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'enumCaseValueOfAStringTypeInANonBackedEnumIsInvalid' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Os {
+                        case Name = PHP_OS;
+                    }
+                    PHP,
+                'error_message' => 'InvalidEnumCaseValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:5 - Case of a non-backed enum should not have a value',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'enumCaseValueOfAStringTypeInAnIntEnumIsInvalid' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Os: int {
+                        case Name = PHP_OS;
+                    }
+                    PHP,
+                'error_message' => 'InvalidEnumCaseValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:5 - Enum case value type should be int',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'enumCaseValueOfAnIntTypeInAStringEnumIsInvalid' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Version: string {
+                        case Current = PHP_VERSION_ID;
+                    }
+                    PHP,
+                'error_message' => 'InvalidEnumCaseValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:5 - Enum case value type should be string',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'enumCaseValueFromABoolConstantIsInvalid' => [
                 'code' => <<<'PHP'
                     <?php
@@ -2238,7 +2409,7 @@ final class EnumTest extends TestCase
                 'code' => '<?php
                     enum Bar: string
                     {
-                        case Foo = \PHP_BINARY;
+                        case Foo = \PHP_VERSION_ID;
                     }
                 ',
                 'error_message' => 'InvalidEnumCaseValue',
@@ -2249,7 +2420,7 @@ final class EnumTest extends TestCase
                 'code' => '<?php
                     enum Bar: int
                     {
-                        case Foo = \PHP_VERSION_ID;
+                        case Foo = \PHP_BINARY;
                     }
                 ',
                 'error_message' => 'InvalidEnumCaseValue',

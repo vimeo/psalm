@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Tests\EndToEnd;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Tests\Config\Plugin\FileHooksPlugin;
 
 use function extension_loaded;
 use function file_get_contents;
 use function file_put_contents;
 use function mkdir;
+use function preg_match;
 use function str_replace;
 use function substr_count;
 use function unlink;
@@ -251,16 +253,21 @@ final class PsalmFileChangedDuringRunEndToEndTest extends PsalmEndToEndTestCase
 
         mkdir(self::$tmpDir . '/plugins');
         file_put_contents(self::$tmpDir . '/plugins/plugin.php', $plugin);
+        $this->assertSame(1, preg_match('/^final class (\w+)/m', $plugin, $matches));
+        $declaration = FileHooksPlugin::getDeclaration(
+            'Repro\\' . ($matches[1] ?? ''),
+            self::$tmpDir . '/plugins/plugin.php',
+        );
         file_put_contents(
             self::$tmpDir . '/psalm.xml',
-            <<<'XML'
+            <<<XML
                 <?xml version="1.0"?>
                 <psalm errorLevel="1" findUnusedCode="false" resolveFromConfigFile="true">
                     <projectFiles>
                         <directory name="src"/>
                     </projectFiles>
                     <plugins>
-                        <plugin filename="plugins/plugin.php"/>
+                        $declaration
                     </plugins>
                 </psalm>
                 XML,
