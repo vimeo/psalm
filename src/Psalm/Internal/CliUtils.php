@@ -749,21 +749,6 @@ final class CliUtils
     }
 
     /**
-     * A command for proc_open() as a list, which runs without a shell: the arguments are not shell code. Psalm's
-     * own proc_open() sink does not tell a list from a command line. Only for a program Psalm chose (PHP_BINARY):
-     * the program of a list is still run.
-     *
-     * @param list<string> $command
-     * @return list<string>
-     * @psalm-pure
-     * @psalm-taint-escape shell
-     */
-    public static function withoutShell(array $command): array
-    {
-        return $command;
-    }
-
-    /**
      * The value of --move, --into, --rename or --to is kept even when realpath() accepts it,
      * because a symbol name can also match an existing path, such as a directory named src.
      *
