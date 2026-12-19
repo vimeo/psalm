@@ -2215,10 +2215,15 @@ final class TypeExpander
         self::$expanding_constants[$constant_id] = true;
 
         try {
-            return ClassConstAnalyzer::expandDeclaredType($codebase, $type, $class_storage, $const_name);
+            $expanded = ClassConstAnalyzer::expandDeclaredType($codebase, $type, $class_storage, $const_name);
         } finally {
             unset(self::$expanding_constants[$constant_id]);
         }
+
+        // a constant that may be a float from an overflow stays one where it is fetched
+        return $expanded->from_calculation === $type->from_calculation
+            ? $expanded
+            : $expanded->setProperties(['from_calculation' => $type->from_calculation]);
     }
 
     /**
