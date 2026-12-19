@@ -58,6 +58,8 @@ final class CodebaseTest extends TestCase
     {
         parent::setUp();
         $this->codebase = $this->project_analyzer->getCodebase();
+        // as in an analysis by Psalm
+        $this->codebase->populator->may_share_equal_values = true;
     }
 
     #[DataProvider('typeContainments')]
