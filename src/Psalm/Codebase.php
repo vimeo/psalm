@@ -3811,14 +3811,14 @@ final class Codebase
             return null;
         }
 
-        try {
-            $storage = $this->functions->getStorage(
-                null,
-                $function_id,
-                $source->getRootFilePath(),
-                $source->getFilePath(),
-            );
-        } catch (UnexpectedValueException) {
+        $storage = $this->functions->findStorage(
+            null,
+            $function_id,
+            $source->getRootFilePath(),
+            $source->getFilePath(),
+        );
+
+        if ($storage === null) {
             return null;
         }
 
