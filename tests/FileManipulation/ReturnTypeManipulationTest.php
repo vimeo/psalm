@@ -720,6 +720,207 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['LessSpecificReturnType'],
                 'safe_types' => true,
             ],
+            'dontNarrowReturnTypeOfTraitMethodToOneOfTheClassesUsingIt' => [
+                'input' => '<?php
+                    trait Renames {
+                        public string $name = "";
+
+                        /** @return static */
+                        public function withName(string $name): self {
+                            $clone = clone $this;
+                            $clone->name = $name;
+                            return $clone;
+                        }
+                    }
+
+                    final class A {
+                        use Renames;
+                    }
+
+                    final class B {
+                        use Renames;
+                    }',
+                'output' => '<?php
+                    trait Renames {
+                        public string $name = "";
+
+                        /** @return static */
+                        public function withName(string $name): self {
+                            $clone = clone $this;
+                            $clone->name = $name;
+                            return $clone;
+                        }
+                    }
+
+                    final class A {
+                        use Renames;
+                    }
+
+                    final class B {
+                        use Renames;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontNarrowReturnTypeOfPrivateTraitMethodToTheOneOfOneClass' => [
+                'input' => '<?php
+                    trait T {
+                        private function get(): string|int {
+                            return $this->value;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        private int $value = 0;
+                    }
+
+                    final class B {
+                        use T;
+
+                        private string $value = "";
+                    }',
+                'output' => '<?php
+                    trait T {
+                        private function get(): string|int {
+                            return $this->value;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        private int $value = 0;
+                    }
+
+                    final class B {
+                        use T;
+
+                        private string $value = "";
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontNarrowReturnTypeOfClosureInTraitToOneOfTheClassesUsingIt' => [
+                'input' => '<?php
+                    trait T {
+                        public function run(): void {
+                            $f = function (): object {
+                                return $this;
+                            };
+                            $g = fn(): object => $this;
+                            $f();
+                            $g();
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }',
+                'output' => '<?php
+                    trait T {
+                        public function run(): void {
+                            $f = function (): object {
+                                return $this;
+                            };
+                            $g = fn(): object => $this;
+                            $f();
+                            $g();
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'narrowReturnTypeOfAnonymousClassMethodInTrait' => [
+                'input' => '<?php
+                    trait T {
+                        public function run(): object {
+                            return new class {
+                                public function get(): ?int {
+                                    return random_int(0, 5);
+                                }
+                            };
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+                'output' => '<?php
+                    trait T {
+                        public function run(): object {
+                            return new class {
+                                /**
+                                 * @psalm-return int<0, 5>
+                                 */
+                                public function get(): int {
+                                    return random_int(0, 5);
+                                }
+                            };
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'narrowReturnTypeOfMethodOfClassUsingTrait' => [
+                'input' => '<?php
+                    trait T {
+                        public function get(): ?int {
+                            return null;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        public function own(): ?A {
+                            return $this;
+                        }
+                    }',
+                'output' => '<?php
+                    trait T {
+                        public function get(): ?int {
+                            return null;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        public function own(): self {
+                            return $this;
+                        }
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
             'dontReplaceConditionalReturnTypeWithTheBoundOfItsParameter' => [
                 'input' => '<?php
                     /**

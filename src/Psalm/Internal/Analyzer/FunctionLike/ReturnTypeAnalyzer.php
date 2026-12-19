@@ -25,6 +25,7 @@ use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\SourceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -889,14 +890,16 @@ final class ReturnTypeAnalyzer
                 false,
                 false,
             )) {
+                // a return type written in a trait applies to every class using it, the inferred one only to this class
+                $can_be_narrowed = !CallAnalyzer::isInTrait($source)
+                    && !($function_like_storage instanceof MethodStorage && $function_like_storage->inheritdoc);
+
                 if ($codebase->alter_code) {
-                    if ($codebase->shouldFixIssueType(
+                    if ($can_be_narrowed && $codebase->shouldFixIssueType(
                         'LessSpecificReturnType',
                         $source->getFilePath(),
                         $suppressed_issues,
-                    )
-                        && !($function_like_storage instanceof MethodStorage && $function_like_storage->inheritdoc)
-                    ) {
+                    )) {
                         self::addOrUpdateReturnType(
                             $function,
                             $project_analyzer,
@@ -951,7 +954,7 @@ final class ReturnTypeAnalyzer
                                 $return_type_location,
                             ),
                             $suppressed_issues,
-                            !($function_like_storage instanceof MethodStorage && $function_like_storage->inheritdoc),
+                            $can_be_narrowed,
                         )) {
                             return false;
                         }
