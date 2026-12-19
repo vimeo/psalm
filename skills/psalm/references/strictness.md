@@ -19,7 +19,7 @@ higher level, a suppression or a baseline is the user's call.
 | Attribute | Default |
 |---|---|
 | `strictBinaryOperands`, `disableSuppressAll`, `ensureOverrideAttribute`, `sealAllMethods`, `sealAllProperties`, `findUnusedCode`, `findUnusedBaselineEntry`, `findUnusedIssueHandlerSuppression` | on |
-| `findUnusedPsalmSuppress`, `ensureArrayStringOffsetsExist`, `ensureArrayIntOffsetsExist`, `strictNullableComparison`, `restrictReturnTypes`, `disallowLiteralKeysOnUnshapedArrays`, `checkForThrowsDocblock` | off |
+| `findUnusedPsalmSuppress`, `ensureArrayStringOffsetsExist`, `ensureArrayIntOffsetsExist`, `ensureStringOffsetsExist`, `strictNullableComparison`, `restrictReturnTypes`, `disallowLiteralKeysOnUnshapedArrays`, `checkForThrowsDocblock` | off |
 | `reportMixedIssues` | on at `errorLevel` 1 and 2 |
 | `findUnusedVariablesAndParams` | copies `findUnusedCode` when that is set; otherwise on at `errorLevel="1"` unless `reportMixedIssues="false"` |
 
@@ -59,7 +59,8 @@ Psalter fixes part of what a level adds. Pass the types the report shows that
 
 ```bash
 vendor/bin/psalter --issues=MissingReturnType,MissingPropertyType,MissingClosureReturnType,InvalidReturnType,\
-LessSpecificReturnType,MismatchingDocblockReturnType,RedundantCast,UnnecessaryVarAnnotation \
+LessSpecificReturnType,MismatchingDocblockReturnType,RedundantCast,UnnecessaryVarAnnotation,LegacySyntax,\
+LooseEqualityComparison \
   --php-version=<phpv> --dry-run
 ```
 
@@ -78,6 +79,20 @@ LessSpecificReturnType,MismatchingDocblockReturnType,RedundantCast,UnnecessaryVa
 
 `MissingClassConstType` is reported only for PHP 8.3 and later, and Psalter doesn't fix it.
 
+`InvalidAttribute` for `#[\ReturnTypeWillChange]`: the attribute only silences the tentative return type of a native
+method. On an override of a method that is not native, delete the attribute and declare the return type.
+
+```php
+final class B extends A {
+    #[\ReturnTypeWillChange] // InvalidAttribute: A::run() is not native
+    public function run(): int { return 1; }
+}
+final class Items implements Countable {
+    #[\ReturnTypeWillChange] // valid: Countable::count() has a tentative return type
+    public function count() { return 1; }
+}
+```
+
 ## Phase 3 — The rest by hand, sources before users
 
 Fix in this order and rerun the preview between the steps: each step removes issues of the next.
@@ -86,6 +101,19 @@ Fix in this order and rerun the preview between the steps: each step removes iss
    (`MissingTemplateParam`, `TooManyTemplateParams`).
 2. `Possibly*`: `null` and `false` handling, see SKILL.md.
 3. `Mixed*` (level 1): narrow outside data, add templates and shapes; many go once step 1 is done.
+4. `RedundantNullsafeOperator` (level 1): replace the `?->` of a property fetch in `isset()`, `empty()` or the left side
+   of `??` with `->` (`$a?->b ?? 1` becomes `$a->b ?? 1`). Keep it on method calls and on a chain whose offset or
+   property name has side effects: the `?->` is what skips them for a null `$a`.
+5. `DynamicPropertyAssignment` (level 1): make the type of the name a union of the property names (`"id"|"name"`), or
+   assign each property by its name.
+6. `MissingStrictParameter` (level 1): pass the comparison the code means as the `$strict` argument of `in_array()`,
+   `array_search()` and `array_keys()`: `true` for `===`, `false` where it relies on `==`. Matching types don't make
+   them equivalent: `==` compares numeric strings as numbers, so `in_array('1e1', ['10'])` is `true` and becomes
+   `false` with `true`.
+7. `LooseEqualityComparison` (level 1): Psalter has replaced the `==`, `!=` and `<>` whose result can't change.
+   Replace the others with `===`/`!==` where the code means it; where it relies on `==` (numeric strings, arrays in
+   another key order, objects compared by value), keep it with `@psalm-suppress LooseEqualityComparison` and say why.
+   List classes compared by value in `<classesComparedByValue>` (see config.md).
 
 One type at a time: `php scripts/summary.php <report> --type=<Type> --snippets`.
 

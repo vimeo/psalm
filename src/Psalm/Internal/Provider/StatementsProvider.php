@@ -9,6 +9,7 @@ use PhpParser;
 use PhpParser\ErrorHandler\Collecting;
 use PhpParser\Node;
 use PhpParser\Node\Stmt;
+use PhpParser\NodeVisitor;
 use PhpParser\NodeVisitorAbstract;
 use PhpParser\Parser;
 use PhpParser\PhpVersion;
@@ -39,7 +40,6 @@ use function array_values;
 use function count;
 use function hash;
 use function ini_set;
-use function max;
 use function serialize;
 use function str_contains;
 use function str_replace;
@@ -116,6 +116,24 @@ final class StatementsProvider
     }
 
     /**
+     * @psalm-capabilities read-props|write-props|write-refs
+     */
+    public function evictAllStatements(): void
+    {
+        $this->parser_cache_provider?->evictAllStatements();
+    }
+
+    public function packStatements(string $file_path): void
+    {
+        $this->parser_cache_provider?->packStatements($file_path);
+    }
+
+    public function unpackStatements(string $file_path): void
+    {
+        $this->parser_cache_provider?->unpackStatements($file_path);
+    }
+
+    /**
      * @return list<Stmt>
      */
     public function getStatementsForFile(
@@ -173,7 +191,7 @@ final class StatementsProvider
             if ($parsed_from !== null && $parse_errors === []) {
                 $this->vendor_statements[$file_path] = [
                     $parsed_from,
-                    $kept_parsed_from === $parsed_from && self::getNesting($stmts) <= self::MAX_KEPT_NESTING
+                    $kept_parsed_from === $parsed_from && !self::isNestedDeeperThan($stmts, self::MAX_KEPT_NESTING)
                         ? self::serializeStatements($stmts)
                         : null,
                 ];
@@ -182,10 +200,7 @@ final class StatementsProvider
             return $stmts;
         }
 
-        $cached = $this->parser_cache_provider->loadStatementsFromCache(
-            $file_path,
-            $file_contents,
-        );
+        $cached = $this->loadCachedStatements($file_path, $file_contents, $analysis_php_version_id);
 
         if ($cached !== null) {
             return $this->useCachedStatements($file_path, $file_contents, ...$cached);
@@ -200,9 +215,10 @@ final class StatementsProvider
         if ($do_diff) {
             $existing_file_contents = $this->parser_cache_provider->getHash($file_path);
 
-            $existing = $this->parser_cache_provider->loadStatementsFromCache(
+            $existing = $this->loadCachedStatements(
                 $file_path,
                 $existing_file_contents,
+                $analysis_php_version_id,
             );
 
             $existing_statements = $existing[0] ?? null;
@@ -479,7 +495,6 @@ final class StatementsProvider
                 $stmts = $existing_statements;
             } else {
                 try {
-                    /** @var list<Stmt> */
                     $stmts = self::$parser->parse($file_contents, $error_handler) ?: [];
                 } catch (Throwable) {
                     $stmts = [];
@@ -489,7 +504,6 @@ final class StatementsProvider
             }
         } else {
             try {
-                /** @var list<Stmt> */
                 $stmts = self::$parser->parse($file_contents, $error_handler) ?: [];
             } catch (Throwable) {
                 $stmts = [];
@@ -510,6 +524,35 @@ final class StatementsProvider
         $parse_errors = array_values($error_handler->getErrors());
 
         return $stmts;
+    }
+
+    /**
+     * @return array{list<Stmt>, list<PhpParser\Error>}|null
+     */
+    private function loadCachedStatements(
+        string $file_path,
+        ?string $file_contents,
+        int $analysis_php_version_id,
+    ): ?array {
+        $cached = $this->parser_cache_provider?->loadStatementsFromCache($file_path, $file_contents);
+
+        if ($cached === null) {
+            return null;
+        }
+
+        [$stmts, $parse_errors] = $cached;
+
+        if ($stmts === null) {
+            if ($file_contents === null) {
+                return null;
+            }
+
+            // the cache doesn't keep statements that nest too deep
+            $parse_errors = [];
+            $stmts = self::parseStatements($file_contents, $analysis_php_version_id, $parse_errors);
+        }
+
+        return [$stmts, $parse_errors];
     }
 
     /**
@@ -570,24 +613,37 @@ final class StatementsProvider
     }
 
     /**
-     * @param list<Stmt> $stmts
+     * @param list<Node> $nodes
      */
-    private static function getNesting(array $stmts): int
+    public static function isNestedDeeperThan(array $nodes, int $max_nesting): bool
     {
-        $visitor = new class extends NodeVisitorAbstract {
-            public int $nesting = 0;
+        $visitor = new class($max_nesting) extends NodeVisitorAbstract {
+            public bool $is_deeper = false;
 
             private int $depth = 0;
 
             /**
-             * @psalm-capabilities read-props|write-this-props|write-refs
+             * @psalm-mutation-free
              */
-            #[Override]
-            public function enterNode(Node $node): null
+            public function __construct(private readonly int $max_nesting)
             {
-                $this->nesting = max($this->nesting, ++$this->depth);
+            }
 
-                return null;
+            #[Override]
+            public function enterNode(Node $node): ?int
+            {
+                if (++$this->depth > $this->max_nesting) {
+                    $this->is_deeper = true;
+
+                    return NodeVisitor::STOP_TRAVERSAL;
+                }
+
+                // two nested nodes (an array item and the array in it) take at least one character more than what
+                // they hold, and the innermost one can hold two more (a constant and its name), so most nodes are too
+                // short to nest that deep
+                return 2 * ($node->getEndFilePos() - $node->getStartFilePos()) + 2 < $this->max_nesting - $this->depth
+                    ? NodeVisitor::DONT_TRAVERSE_CHILDREN
+                    : null;
             }
 
             /**
@@ -602,9 +658,9 @@ final class StatementsProvider
             }
         };
 
-        (new PhpParser\NodeTraverser($visitor))->traverse($stmts);
+        (new PhpParser\NodeTraverser($visitor))->traverse($nodes);
 
-        return $visitor->nesting;
+        return $visitor->is_deeper;
     }
 
     /**

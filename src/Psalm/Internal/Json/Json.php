@@ -16,6 +16,7 @@ use function is_string;
 use function json_encode;
 use function json_last_error_msg;
 use function preg_replace_callback;
+use function str_replace;
 
 use const JSON_PRETTY_PRINT;
 use const JSON_UNESCAPED_SLASHES;
@@ -71,7 +72,7 @@ final class Json
 
         $result = json_encode($data, $options);
 
-        if ($result == false) {
+        if ($result === false) {
             $result = json_encode(self::scrub($data), $options);
         }
 
@@ -81,6 +82,28 @@ final class Json
         }
 
         return $result;
+    }
+
+    /**
+     * An item of a list as encode() writes it in the list, for a list too long to encode as one string: the list is
+     * '[' . implode(',', its items) . endList(), or '[]' without items
+     *
+     * @param array<array-key, mixed> $item
+     * @psalm-pure
+     */
+    public static function encodeListItem(array $item, int $options): string
+    {
+        $json = self::encode($item, $options);
+
+        return ($options & JSON_PRETTY_PRINT) === 0 ? $json : "\n    " . str_replace("\n", "\n    ", $json);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function endList(int $options): string
+    {
+        return ($options & JSON_PRETTY_PRINT) === 0 ? ']' : "\n]";
     }
 
     /**
