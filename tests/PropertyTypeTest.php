@@ -4324,6 +4324,91 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'nonNullStaticPropertyStaysNonNullAfterACallThatOnlyWritesItemsOfIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @var list<int>|null */
+                        private static ?array $s = null;
+
+                        private static function add(): void {
+                            if (self::$s !== null) {
+                                self::$s[] = 1;
+                            }
+                        }
+
+                        /** @return list<int> */
+                        public static function get(): array {
+                            if (self::$s === null) {
+                                self::$s = [2];
+                            }
+
+                            self::add();
+
+                            return self::$s;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nonNullStaticPropertyOfANamedClassStaysNonNullAfterACallThatOnlyWritesItemsOfIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Registry {
+                        /** @var list<int>|null */
+                        public static ?array $items = null;
+                    }
+
+                    final class Adder {
+                        public static function add(): void {
+                            Registry::$items[] = 1;
+                        }
+                    }
+
+                    final class User {
+                        /** @return list<int> */
+                        public static function get(): array {
+                            if (Registry::$items === null) {
+                                Registry::$items = [2];
+                            }
+
+                            Adder::add();
+
+                            return Registry::$items;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nullStaticPropertyMayHoldAnArrayAfterACallThatWritesItemsOfIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @var list<int>|null */
+                        private static ?array $s = null;
+
+                        private static function add(): void {
+                            self::$s[] = 1;
+                        }
+
+                        public static function get(): void {
+                            self::$s = null;
+                            self::add();
+
+                            $after = self::$s;
+
+                            /** @psalm-check-type-exact $after = list<int>|null */
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'propertyPassedByReferenceToABuiltinByAMethodIsForgottenAfterTheCall' => [
                 'code' => '<?php
                     class Queue {
@@ -11510,6 +11595,57 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:24:38 - Type non-empty-list<string> for $this->q is never falsy',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'staticPropertyItemWrittenThenAssignedThroughAReferenceByAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<int>|null */
+                        private static ?array $s = null;
+
+                        /** @param list<int>|null $x */
+                        private static function clear(?array &$x): void {
+                            $x = null;
+                        }
+
+                        private static function addThenClear(): void {
+                            self::$s[] = 1;
+                            self::clear(self::$s);
+                        }
+
+                        /** @return list<int> */
+                        public static function get(): array {
+                            self::$s = [2];
+                            self::addThenClear();
+
+                            return self::$s;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'staticPropertyAssignedAndItemWrittenByAMethodIsForgottenAfterTheCall' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @var list<int>|null */
+                        private static ?array $s = null;
+
+                        private static function reset(): void {
+                            self::$s[] = 1;
+                            self::$s = null;
+                        }
+
+                        /** @return list<int> */
+                        public static function get(): array {
+                            self::$s = [2];
+                            self::reset();
+
+                            return self::$s;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
