@@ -834,49 +834,6 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
-            'dontChangeTypeOfExplicitMixedParam' => [
-                'input' => '<?php
-
-                    class ConfigContainer
-                    {
-
-                        public function setValue(mixed $value): void
-                        {
-                        }
-
-
-                    }
-
-                    function foo(){
-                        $config = new ConfigContainer();
-
-                        $config->setValue([1,2,3,4]);
-
-                    }
-                    ',
-                'output' => '<?php
-
-                    class ConfigContainer
-                    {
-
-                        public function setValue(mixed $value): void
-                        {
-                        }
-
-
-                    }
-
-                    function foo(){
-                        $config = new ConfigContainer();
-
-                        $config->setValue([1,2,3,4]);
-
-                    }
-                    ',
-                'php_version' => '8.0',
-                'issues_to_fix' => ['MissingParamType'],
-                'safe_types' => false,
-            ],
             'noParamTypeOfADeclaredMixedWhenAnotherParamHasNoType' => [
                 'input' => '<?php
                     final class C {
@@ -933,6 +890,49 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
 
                     echo Json::encode(["a" => "b"]);',
                 'php_version' => '8.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'dontChangeTypeOfExplicitMixedParam' => [
+                'input' => '<?php
+
+                    class ConfigContainer
+                    {
+
+                        public function setValue(mixed $value): void
+                        {
+                        }
+
+
+                    }
+
+                    function foo(){
+                        $config = new ConfigContainer();
+
+                        $config->setValue([1,2,3,4]);
+
+                    }
+                    ',
+                'output' => '<?php
+
+                    class ConfigContainer
+                    {
+
+                        public function setValue(mixed $value): void
+                        {
+                        }
+
+
+                    }
+
+                    function foo(){
+                        $config = new ConfigContainer();
+
+                        $config->setValue([1,2,3,4]);
+
+                    }
+                    ',
+                'php_version' => '8.0',
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => false,
             ],
