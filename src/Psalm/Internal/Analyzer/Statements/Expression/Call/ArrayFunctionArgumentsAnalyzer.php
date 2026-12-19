@@ -1025,7 +1025,7 @@ final class ArrayFunctionArgumentsAnalyzer
                     )
                     : null;
 
-                $array_type = self::removeAnElement(
+                $array_type = $parent_of_items[2] ?? self::removeAnElement(
                     $context->vars_in_scope[$var_id],
                     $context,
                     $is_array_shift,
@@ -1176,9 +1176,10 @@ final class ArrayFunctionArgumentsAnalyzer
     }
 
     /**
-     * The variable and its new type, when the item is that of a key of several disjoint shapes of the variable
+     * The variable, its new type and that of the item, when the item is that of a key of several disjoint shapes of
+     * the variable
      *
-     * @return array{string, Union}|null
+     * @return array{string, Union, Union}|null
      */
     private static function removeAnElementOfTheItemOfEachShape(
         StatementsAnalyzer $statements_analyzer,
@@ -1205,6 +1206,7 @@ final class ArrayFunctionArgumentsAnalyzer
         $key = $item->dim->value;
         $codebase = $statements_analyzer->getCodebase();
         $shapes = [];
+        $item_types = [];
 
         foreach ($parent_shape->disjoint_shapes as $shape) {
             $item_type = $shape->properties[$key] ?? null;
@@ -1213,13 +1215,15 @@ final class ArrayFunctionArgumentsAnalyzer
                 return null;
             }
 
-            $shapes[] = $shape->setProperties([
-                ...$shape->properties,
-                $key => self::removeAnElement($item_type, $context, $is_array_shift, $codebase),
-            ]);
+            $item_types[] = $item_type = self::removeAnElement($item_type, $context, $is_array_shift, $codebase);
+            $shapes[] = $shape->setProperties([...$shape->properties, $key => $item_type]);
         }
 
-        return [$parent_id, TypeCombiner::combine($shapes, $codebase)];
+        return [
+            $parent_id,
+            TypeCombiner::combine($shapes, $codebase),
+            Type::combineUnionTypeArray($item_types, $codebase),
+        ];
     }
 
     /**
