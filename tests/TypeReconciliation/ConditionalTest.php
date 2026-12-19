@@ -11068,6 +11068,23 @@ final class ConditionalTest extends TestCase
                 'error_message' => 'PossiblyInvalidArgument',
                 'error_levels' => ['MixedArgument'],
             ],
+            'mixedNestedArrayItemAssignedInIfConditionStaysUnioned' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c, string $k): string {
+                        /** @psalm-suppress MixedArrayAssignment */
+                        if (!isset($c[$k][$k]) && ($c[$k][$k] = 5)) {
+                            echo "set";
+                        }
+
+                        /**
+                         * @psalm-suppress MixedArrayAccess
+                         * @psalm-suppress MixedReturnStatement
+                         */
+                        return $c[$k][$k];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'mixedOffsetAssignedAsAWholeInIfStaysUnioned' => [
                 'code' => '<?php
                     /** @return mixed */

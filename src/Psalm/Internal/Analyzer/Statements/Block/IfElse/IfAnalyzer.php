@@ -783,7 +783,7 @@ final class IfAnalyzer
     }
 
     /**
-     * Records whether the branch assigns a new array item as a whole, in its condition or its statements
+     * Records whether the branch assigns a new array item, in its condition or its statements
      *
      * @param array<string, int> $assigned_in_conditional_var_ids
      * @param array<PhpParser\Node> $branch_nodes
@@ -803,14 +803,16 @@ final class IfAnalyzer
             if ($assigned_var_id === $var_id
                 || str_starts_with($var_id, $assigned_var_id . '[')
                 || str_starts_with($var_id, $assigned_var_id . '->')
+                || str_starts_with($assigned_var_id, $var_id . '[')
+                || str_starts_with($assigned_var_id, $var_id . '->')
             ) {
-                $if_scope->new_vars_assigned_as_a_whole[$var_id] = true;
+                $if_scope->new_vars_with_assignments[$var_id] = true;
                 return;
             }
         }
 
         if (self::mayAssignAsAWhole($branch_nodes, $var_id, $statements_analyzer, true)) {
-            $if_scope->new_vars_assigned_as_a_whole[$var_id] = true;
+            $if_scope->new_vars_with_assignments[$var_id] = true;
         }
     }
 

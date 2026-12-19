@@ -24,11 +24,11 @@ final class IfScope
     public ?array $new_vars = null;
 
     /**
-     * Array items a branch reaching the end assigns as a whole, directly or through what holds them
+     * Array items a branch reaching the end assigns, directly or through what holds them or part of them
      *
      * @var array<string, true>
      */
-    public array $new_vars_assigned_as_a_whole = [];
+    public array $new_vars_with_assignments = [];
 
     /**
      * Offsets some branches reaching the end know to be set and others not (e.g. by `isset()`): the type of the
