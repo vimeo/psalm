@@ -100,6 +100,7 @@ use const STDOUT;
 
 /**
  * @api
+ * @psalm-import-type Edits from FileManipulationBuffer
  */
 final class IssueBuffer
 {
@@ -1760,6 +1761,33 @@ final class IssueBuffer
         }
 
         --self::$recording_level;
+    }
+
+    /**
+     * Like startRecording(), for an analysis whose issues and edits are dropped: ended by stopDiscardedRecording()
+     *
+     * @internal
+     * @param bool $is_trial see startRecording()
+     * @return Edits the edits made before, for stopDiscardedRecording()
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     */
+    public static function startDiscardedRecording(bool $is_trial = false): array
+    {
+        self::startRecording($is_trial);
+
+        return FileManipulationBuffer::getEdits();
+    }
+
+    /**
+     * @internal
+     * @param Edits $edits_before
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     */
+    public static function stopDiscardedRecording(array $edits_before): void
+    {
+        self::clearRecordingLevel();
+        self::stopRecording();
+        FileManipulationBuffer::restoreEdits($edits_before);
     }
 
     /**

@@ -134,6 +134,12 @@ final class TemplateResult
     public bool $static_class_is_final = false;
 
     /**
+     * `static` of a call in a trait on the class using it (see CallAnalyzer::isStaticOfTraitUser()), which is not a
+     * $static_class_type: the arguments are still checked with its type arguments
+     */
+    public ?TNamedObject $trait_user_static_type = null;
+
+    /**
      * The class the called method appears in (the class using it, for a method of a trait): `self` in its template
      * bounds, which is not the class of the caller
      */

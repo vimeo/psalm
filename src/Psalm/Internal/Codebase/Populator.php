@@ -79,6 +79,12 @@ use function substr;
 final class Populator
 {
     /**
+     * Whether populateCodebase() may share equal values. It only saves memory: most unit tests turn it off, as it takes
+     * longer than the analysis of their snippet.
+     */
+    public bool $may_share_equal_values = true;
+
+    /**
      * The classes whose Traversable purity template has been bound (see bindIterationPurity)
      *
      * @var array<string, true>
@@ -224,7 +230,7 @@ final class Populator
 
         Perf\Collector::step('populate.share_types');
 
-        if ($share_equal_values) {
+        if ($share_equal_values && $this->may_share_equal_values) {
             self::shareEqualTypes(
                 $this->classlike_storage_provider->getNew(),
                 $this->file_storage_provider->getNew(),
