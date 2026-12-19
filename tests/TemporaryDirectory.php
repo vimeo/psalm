@@ -9,6 +9,7 @@ use RuntimeException;
 use function bin2hex;
 use function mkdir;
 use function random_bytes;
+use function realpath;
 use function sys_get_temp_dir;
 
 use const DIRECTORY_SEPARATOR;
@@ -26,9 +27,18 @@ final class TemporaryDirectory
             $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . $prefix . bin2hex(random_bytes(8));
 
             // mkdir() fails on a name that is taken
-            if (@mkdir($dir)) {
-                return $dir;
+            if (!@mkdir($dir)) {
+                continue;
             }
+
+            // the long name, as tempnam() gives it: the temp directory may be an 8.3 short name (`RUNNER~1`) on Windows,
+            // which an INI value can't hold and the paths Psalm prints don't use
+            $real_dir = realpath($dir);
+            if ($real_dir === false) {
+                throw new RuntimeException('Could not resolve the temporary directory ' . $dir);
+            }
+
+            return $real_dir;
         }
 
         throw new RuntimeException('Could not create a temporary directory for ' . $prefix);
