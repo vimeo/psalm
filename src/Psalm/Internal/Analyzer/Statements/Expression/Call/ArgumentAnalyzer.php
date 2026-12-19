@@ -991,7 +991,7 @@ final class ArgumentAnalyzer
      *
      * @param list<TTemplateParam> $bindable_template_params
      */
-    private static function addConstraintFallbacks(
+    public static function addConstraintFallbacks(
         Codebase $codebase,
         TemplateResult $template_result,
         array $bindable_template_params,
