@@ -19,6 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # setup-php downloads PHP with curl, which waits 5 minutes for a server that doesn't answer before trying a mirror
+      - name: Limit how long curl waits for a connection
+        run: echo 'connect-timeout = 10' | sudo tee /root/.curlrc
+
       - name: Set up PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
@@ -75,6 +79,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # setup-php downloads PHP with curl, which waits 5 minutes for a server that doesn't answer before trying a mirror
+      - name: Limit how long curl waits for a connection
+        run: echo 'connect-timeout = 10' | sudo tee /root/.curlrc
+
       - name: Set up PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
@@ -116,6 +124,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # setup-php downloads PHP with curl, which waits 5 minutes for a server that doesn't answer before trying a mirror
+      - name: Limit how long curl waits for a connection
+        run: echo 'connect-timeout = 10' | sudo tee /root/.curlrc
+
       - name: Set up PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
@@ -180,6 +192,10 @@ jobs:
       CHUNK_NUMBER: "${{ matrix.chunk }}"
 
     steps:
+      # setup-php downloads PHP with curl, which waits 5 minutes for a server that doesn't answer before trying a mirror
+      - name: Limit how long curl waits for a connection
+        run: echo 'connect-timeout = 10' | sudo tee /root/.curlrc
+
       - name: Set up PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
@@ -238,6 +254,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # setup-php downloads PHP with curl, which waits 5 minutes for a server that doesn't answer before trying a mirror
+      - name: Limit how long curl waits for a connection
+        run: echo 'connect-timeout = 10' | sudo tee /root/.curlrc
+
       - name: Set up PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
