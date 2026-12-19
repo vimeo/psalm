@@ -171,6 +171,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private ?string $fake_this_class = null;
 
     /**
+     * The statements this was last asked to analyse, as opposed to the blocks in them
+     *
+     * @var array<PhpParser\Node\Stmt>
+     */
+    private array $outermost_statements = [];
+
+    /**
      * The source's class when this analyzer is built. An enclosing analyzer's later `setFQCLN()` doesn't reach it,
      * which is fine: `setFQCLN()` is only called on the analyzer of the statement being analysed.
      */
@@ -388,7 +395,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
         if (!$stmts) {
             return null;
         }
-        $this->depth++;
+        if ($this->depth++ === 0) {
+            $this->outermost_statements = $stmts;
+        }
+
         $outer_block_start = $this->block_start;
         $first_stmt_start = reset($stmts)->getStartFilePos();
 
@@ -1771,6 +1781,15 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public function getFunctionAnalyzers(): array
     {
         return $this->function_analyzers;
+    }
+
+    /**
+     * @return array<PhpParser\Node\Stmt>
+     * @psalm-mutation-free
+     */
+    public function getOutermostStatements(): array
+    {
+        return $this->outermost_statements;
     }
 
     /**
