@@ -98,18 +98,12 @@ trait UnionTrait
      */
     public function __construct(array $types, array $properties = [])
     {
-        // Without properties, the type maps, cached ids and $checked already hold their defaults.
         if ($properties !== []) {
             foreach ($properties as $key => $value) {
                 $this->{$key} = $value;
             }
-            $this->literal_int_types = [];
-            $this->literal_string_types = [];
-            $this->literal_float_types = [];
-            $this->typed_class_strings = [];
+            // a new union is always unchecked, whatever $properties say
             $this->checked = false;
-            $this->id = null;
-            $this->exact_id = null;
         }
 
         $keyed_types = [];
