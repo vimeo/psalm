@@ -94,6 +94,37 @@ final class InstancePropertyFetchAnalyzer
         return ExpressionIdentifier::getLiteralPropertyNames($name_type);
     }
 
+    /**
+     * The type of the object an analyzed fetch reads the property of
+     */
+    public static function getReceiverType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        Context $context,
+        ?string $stmt_var_id,
+    ): ?Union {
+        if ($stmt_var_id && $context->hasVariable($stmt_var_id)) {
+            $stmt_var_type = $context->vars_in_scope[$stmt_var_id];
+        } else {
+            $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
+        }
+
+        if (!$stmt_var_type) {
+            return null;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        // A bare type variable minted for a class template stands for the object
+        // inferred at its construction site; resolve it so the property is
+        // fetched on that object rather than being rejected as a non-object, as
+        // MethodCallAnalyzer does for method-call receivers. Only top-level
+        // variables resolve: one nested in a generic object stays live.
+        $stmt_var_type = TypeVariableResolver::resolveTopLevel($stmt_var_type, $codebase);
+
+        return TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $stmt_var_type);
+    }
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\PropertyFetch $stmt,
@@ -178,23 +209,11 @@ final class InstancePropertyFetchAnalyzer
             return true;
         }
 
-        if ($stmt_var_id && $context->hasVariable($stmt_var_id)) {
-            $stmt_var_type = $context->vars_in_scope[$stmt_var_id];
-        } else {
-            $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
-        }
+        $stmt_var_type = self::getReceiverType($statements_analyzer, $stmt, $context, $stmt_var_id);
 
         if (!$stmt_var_type) {
             return true;
         }
-
-        // A bare type variable minted for a class template stands for the object
-        // inferred at its construction site; resolve it so the property is
-        // fetched on that object rather than being rejected as a non-object, as
-        // MethodCallAnalyzer does for method-call receivers. Only top-level
-        // variables resolve: one nested in a generic object stays live.
-        $stmt_var_type = TypeVariableResolver::resolveTopLevel($stmt_var_type, $codebase);
-        $stmt_var_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $stmt_var_type);
 
         if ($stmt_var_type->isNull() && $other_parts_are_valid) {
             IssueBuffer::maybeAdd(
