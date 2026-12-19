@@ -200,7 +200,7 @@ final class AnalysisStopTest extends TestCase
                             if ($j === 3) { echo 1; }
                         }
                     }',
-                ['TypeDoesNotContainType 4', 'TypeDoesNotContainType 4', 'UndefinedClass 3'],
+                ['UndefinedClass 3', 'TypeDoesNotContainType 4', 'TypeDoesNotContainType 4'],
             ],
             'valueTheAnalysisStopsForReplacedAfterTheStopInALoop' => [
                 '<?php
@@ -220,6 +220,24 @@ final class AnalysisStopTest extends TestCase
                         }
                     }',
                 ['UndefinedClass 7', 'UndefinedClass 10', 'UnanalyzedCode 11'],
+            ],
+            'classExcludedBeforeTheLoopIsNotReportedAtAStopInALoop' => [
+                '<?php
+                    final class A { public function scan(int $i): void { echo $i; } }
+                    final class B {
+                        public function __construct(private A|Missing|Missing2 $o) {}
+                        public function f(): void {
+                            if ($this->o instanceof Missing) {
+                                $n = 0;
+                                while ($n < 5) {
+                                    $n = $n + 1;
+                                    $this->o->scan("z", "a", 5);
+                                    echo 1;
+                                }
+                            }
+                        }
+                    }',
+                ['UndefinedClass 4', 'UndefinedClass 4', 'UndefinedClass 6', 'UndefinedClass 10', 'UnanalyzedCode 11'],
             ],
             'valueTheFirstIterationKnowsIsNotReportedAtAStopInALoop' => [
                 '<?php
@@ -259,8 +277,14 @@ final class AnalysisStopTest extends TestCase
                             if ($o->p) { echo 1; }
                             echo strlen([]);
                         }
+                    }
+                    function h(Countable $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            if ($o->p) { echo 1; }
+                            echo strlen([]);
+                        }
                     }',
-                ['InvalidArgument 7', 'InvalidArgument 13'],
+                ['InvalidArgument 7', 'InvalidArgument 13', 'InvalidArgument 19'],
             ],
             'valueTheConditionStopsForReplacedInALoop' => [
                 '<?php
@@ -1274,10 +1298,15 @@ final class AnalysisStopTest extends TestCase
                     public function run(object $o): void { $n = \'calledByName\'; new Missing(); $o->$n(); }
                     private function calledByName(): void {}
                 }
+                final class OnItsOwnClass {
+                    public function run(self $o, string $s): void { new Missing(); $o->{\'get\' . $s}(); }
+                    private function getName(): void {}
+                }
                 (new Service())->run();
                 (new ByName())->run();
                 (new NotByName())->run();
                 (new ByAVariable())->run(new ByAVariable());
+                (new OnItsOwnClass())->run(new OnItsOwnClass(), \'name\');
                 echo (new Service())->inReturn();',
         );
 
@@ -1291,6 +1320,8 @@ final class AnalysisStopTest extends TestCase
             'UnanalyzedCode 48',
             'UndefinedClass 53',
             'UnanalyzedCode 53',
+            'UndefinedClass 57',
+            'UnanalyzedCode 57',
         ];
 
         self::assertSame($stops, $issues);
