@@ -26,7 +26,10 @@ use UnexpectedValueException;
 
 use function array_filter;
 use function array_key_first;
+use function array_keys;
+use function array_map;
 use function array_search;
+use function array_slice;
 use function arsort;
 use function assert;
 use function count;
@@ -86,6 +89,8 @@ final class InternalCallMapHandler
 
     /** see keepsStateBetweenCalls() */
     private const STATEFUL_FUNCTIONS = ['strtok' => true, 'inflate_add' => true];
+
+    private const MAX_UNPACKED_LENGTH_VARIANTS = 16;
 
     /** The PHP version of $call_map, without its patch number: 804 for PHP 8.4 */
     private static ?int $loaded_php_version = null;
@@ -214,22 +219,136 @@ final class InternalCallMapHandler
             return $callables[0];
         }
 
-        $matching_param_count_callable = null;
-        $matching_coerced_param_count_callable = null;
-
-        // a sealed list unpacked as an argument stands for the values it holds: the parameter each argument starts at
-        // and the arguments passed are worked out as the validation of the arguments does
-        $arg_param_offsets = [];
+        // a sealed list unpacked as an argument stands for the values it holds
         $unpacked_values = [];
-        $arg_count = 0;
-        $definite_arg_count = 0;
 
         foreach ($args as $argument_offset => $arg) {
-            $arg_param_offsets[$argument_offset] = $arg_count;
-
             $values = $arg->unpack && $arg->name === null && $nodes
                 ? ArgumentsAnalyzer::getUnpackedValues($codebase, $nodes->getType($arg->value))
                 : null;
+
+            if ($values !== null) {
+                $unpacked_values[$argument_offset] = $values;
+            }
+        }
+
+        [$matching_callable, $matching_param_count_callable] = self::findMatchingCallable(
+            $codebase,
+            $callables,
+            $args,
+            $nodes,
+            $method_id,
+            $unpacked_values,
+        );
+
+        // if we don't succeed in finding a match, set to the first possible and wait for issues below
+        $callable = $matching_callable ?? $matching_param_count_callable ?? $callables[0];
+
+        // a list whose last items may be missing gives an argument list of each length, and the function returns
+        // what the signature matching each of them returns
+        foreach (self::getUnpackedValuesOfEachLength($unpacked_values) as $values_of_a_length) {
+            [$matching_callable] = self::findMatchingCallable(
+                $codebase,
+                $callables,
+                $args,
+                $nodes,
+                $method_id,
+                $values_of_a_length,
+            );
+
+            if ($matching_callable !== null
+                && $matching_callable !== $callable
+                && $callable->return_type
+                && $matching_callable->return_type
+            ) {
+                $callable = $callable->replace(
+                    $callable->params,
+                    Type::combineUnionTypes($callable->return_type, $matching_callable->return_type),
+                );
+            }
+        }
+
+        return $callable;
+    }
+
+    /**
+     * @param array<int, list<Union>> $unpacked_values
+     * @return list<array<int, list<Union>>>
+     * @psalm-capabilities read-props
+     */
+    private static function getUnpackedValuesOfEachLength(array $unpacked_values): array
+    {
+        $variants = [[]];
+
+        foreach ($unpacked_values as $argument_offset => $values) {
+            $lengths = [];
+
+            foreach ($values as $value_index => $value) {
+                if ($value->possibly_undefined) {
+                    $lengths[] = $value_index;
+                }
+            }
+
+            if ($lengths === []) {
+                $variants = array_map(
+                    static fn(array $variant): array => $variant + [$argument_offset => $values],
+                    $variants,
+                );
+
+                continue;
+            }
+
+            $lengths[] = count($values);
+
+            if (count($variants) * count($lengths) > self::MAX_UNPACKED_LENGTH_VARIANTS) {
+                return [];
+            }
+
+            $new_variants = [];
+
+            foreach ($variants as $variant) {
+                foreach ($lengths as $length) {
+                    $variant[$argument_offset] = array_map(
+                        static fn(Union $value): Union => $value->setPossiblyUndefined(false),
+                        array_slice($values, 0, $length),
+                    );
+                    $new_variants[] = $variant;
+                }
+            }
+
+            $variants = $new_variants;
+        }
+
+        return count($variants) > 1 ? $variants : [];
+    }
+
+    /**
+     * @param  non-empty-list<TCallable>  $callables
+     * @param  list<PhpParser\Node\Arg>  $args
+     * @param  array<int, list<Union>>  $unpacked_values
+     * @return array{?TCallable, ?TCallable} the signature the arguments match, and one taking as many of them
+     */
+    private static function findMatchingCallable(
+        Codebase $codebase,
+        array $callables,
+        array $args,
+        ?NodeTypeProvider $nodes,
+        string $method_id,
+        array $unpacked_values,
+    ): array {
+        $matching_param_count_callable = null;
+        $matching_coerced_param_count_callable = null;
+
+        // the parameter each argument starts at and the arguments passed are worked out as the validation of the
+        // arguments does
+        $arg_param_offsets = [];
+        $arg_count = 0;
+        $definite_arg_count = 0;
+
+        foreach (array_keys($args) as $argument_offset) {
+            $arg_param_offsets[$argument_offset] = $arg_count;
+
+            $values = $unpacked_values[$argument_offset] ?? null;
 
             if ($values === null) {
                 $arg_count++;
@@ -237,7 +356,6 @@ final class InternalCallMapHandler
                 continue;
             }
 
-            $unpacked_values[$argument_offset] = $values;
             $arg_count += count($values);
             $definite_arg_count += count(array_filter(
                 $values,
@@ -377,7 +495,7 @@ final class InternalCallMapHandler
             }
 
             if ($all_args_match && (!$type_coerced || $method_id === 'max' || $method_id === 'min')) {
-                return $possible_callable;
+                return [$possible_callable, null];
             }
 
             if ($all_args_match) {
@@ -385,16 +503,7 @@ final class InternalCallMapHandler
             }
         }
 
-        if ($matching_coerced_param_count_callable) {
-            return $matching_coerced_param_count_callable;
-        }
-
-        if ($matching_param_count_callable) {
-            return $matching_param_count_callable;
-        }
-
-        // if we don't succeed in finding a match, set to the first possible and wait for issues below
-        return $callables[0];
+        return [$matching_coerced_param_count_callable, $matching_param_count_callable];
     }
 
     /**
