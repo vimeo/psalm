@@ -1168,6 +1168,7 @@ final class PreloaderList {
         \Psalm\Internal\Scope\IfConditionalScope::class,
         \Psalm\Internal\Scope\IfScope::class,
         \Psalm\Internal\Scope\LoopScope::class,
+        \Psalm\Internal\Scope\PendingReturn::class,
         \Psalm\Internal\Scope\SwitchScope::class,
         \Psalm\Internal\Scope\TryScope::class,
         \Psalm\Internal\SerializedProperties::class,
