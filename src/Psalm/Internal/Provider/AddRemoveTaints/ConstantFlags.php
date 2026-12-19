@@ -52,6 +52,7 @@ use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Type\IntMask;
 use Psalm\StatementsSource;
@@ -69,7 +70,6 @@ use function interface_exists;
 use function is_array;
 use function is_int;
 use function is_string;
-use function ltrim;
 use function strtolower;
 
 /**
@@ -547,7 +547,7 @@ final class ConstantFlags
             return [$value, $value];
         }
 
-        $id = 'const ' . strtolower($resolved_name);
+        $id = 'const ' . CodeUseGraph::constantMemberId($resolved_name);
 
         if (isset($visited[$id]) || self::countConstantDeclarations($resolved_name) !== 1) {
             return self::UNKNOWN;
@@ -588,7 +588,7 @@ final class ConstantFlags
      */
     private static function countConstantDeclarations(string $name, bool $count_dynamic = true): ?int
     {
-        $name_lc = strtolower($name);
+        $const_id = CodeUseGraph::constantMemberId($name);
         $count = 0;
 
         foreach (FileStorageProvider::getAll() as $file_storage) {
@@ -596,7 +596,7 @@ final class ConstantFlags
                 return null;
             }
 
-            $count += $file_storage->declared_constants[$name_lc] ?? 0;
+            $count += $file_storage->declared_constants[$const_id] ?? 0;
         }
 
         return $count;
@@ -608,10 +608,10 @@ final class ConstantFlags
      */
     private static function getDeclaredConstantValue(Codebase $codebase, string $name): ?Expr
     {
-        $name_lc = strtolower($name);
+        $const_id = CodeUseGraph::constantMemberId($name);
 
         foreach (FileStorageProvider::getAll() as $file_storage) {
-            if (!isset($file_storage->declared_constants[$name_lc])) {
+            if (!isset($file_storage->declared_constants[$const_id])) {
                 continue;
             }
 
@@ -627,7 +627,7 @@ final class ConstantFlags
                         ? $namespace_stmt->stmts ?? []
                         : [$namespace_stmt] as $declaration
                     ) {
-                        $value = self::getConstantValueOfDeclaration($declaration, $namespace, $name_lc);
+                        $value = self::getConstantValueOfDeclaration($declaration, $namespace, $const_id);
 
                         if ($value !== null) {
                             return $value;
@@ -645,14 +645,12 @@ final class ConstantFlags
     /**
      * The value the statement gives the constant if it is a `const` statement or a call of the builtin define()
      * declaring it
-     *
-     * @param lowercase-string $name_lc
      */
-    private static function getConstantValueOfDeclaration(Node $declaration, string $namespace, string $name_lc): ?Expr
+    private static function getConstantValueOfDeclaration(Node $declaration, string $namespace, string $const_id): ?Expr
     {
         if ($declaration instanceof Stmt\Const_) {
             foreach ($declaration->consts as $const) {
-                if (strtolower($namespace . $const->name->name) === $name_lc) {
+                if (CodeUseGraph::constantMemberId($namespace . $const->name->name) === $const_id) {
                     return $const->value;
                 }
             }
@@ -693,7 +691,7 @@ final class ConstantFlags
             }
         }
 
-        return $constant_name instanceof String_ && strtolower(ltrim($constant_name->value, '\\')) === $name_lc
+        return $constant_name instanceof String_ && CodeUseGraph::constantMemberId($constant_name->value) === $const_id
             ? $value
             : null;
     }

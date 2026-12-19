@@ -46,7 +46,6 @@ use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 
 use function array_pop;
 use function count;
@@ -576,14 +575,10 @@ final class PartialApplicationAnalyzer
             return false;
         }
 
-        try {
-            return (bool) $statements_analyzer->getCodebase()->functions->getStorage(
-                $statements_analyzer,
-                $closure->callable_id,
-            )->template_types;
-        } catch (UnexpectedValueException) {
-            return false;
-        }
+        return (bool) $statements_analyzer->getCodebase()->functions->findStorage(
+            $statements_analyzer,
+            $closure->callable_id,
+        )?->template_types;
     }
 
     /**
