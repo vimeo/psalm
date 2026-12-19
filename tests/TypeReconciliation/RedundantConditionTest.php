@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\TypeReconciliation;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
@@ -17,6 +18,7 @@ use function array_filter;
 use function array_map;
 use function array_values;
 use function sort;
+use function str_starts_with;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -24,6 +26,122 @@ final class RedundantConditionTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function redundantOperandsOfAnAndProvider(): iterable
+    {
+        $header = '<?php
+                /**
+                 * @param int<0, 10> $num
+                 * @param string $col_type
+                 * @param object $object
+                 */
+                function f(int $num, $col_type, string $other, $object, string $method, bool $c): int {
+                    ';
+        $footer = '
+                    return 0;
+                }';
+
+        yield 'parenthesised operands' => [
+            $header . 'if (($num <= 20) && ($num >= 0)) {return 1;}' . $footer,
+            [
+                '8:26 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '8:26 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+            ],
+        ];
+        yield 'parenthesised left operand' => [
+            $header . 'if (($num <= 20) && $num >= 0) {return 1;}' . $footer,
+            [
+                '8:26 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '8:26 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+            ],
+        ];
+        yield 'parenthesised right operand' => [
+            $header . 'if ($num <= 20 && ($num >= 0)) {return 1;}' . $footer,
+            [
+                '8:25 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '8:25 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+            ],
+        ];
+        yield 'operands without parentheses' => [
+            $header . 'if ($num <= 20 && $num >= 0) {return 1;}' . $footer,
+            [
+                '8:25 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '8:25 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+            ],
+        ];
+        yield 'only the left operand is redundant' => [
+            $header . 'if (($num <= 20) && ($num >= 5)) {return 1;}' . $footer,
+            [
+                '8:26 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+            ],
+        ];
+        yield 'three parenthesised operands' => [
+            $header . 'if (($num <= 20) && ($num >= 0) && ($num < 30)) {return 1;}' . $footer,
+            [
+                '8:26 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always < 30',
+                '8:26 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '8:26 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+            ],
+        ];
+        yield 'comparison with null' => [
+            $header . 'if ((null !== $col_type) && ($other !== $col_type)) {return 1;}' . $footer,
+            [
+                '8:26 RedundantConditionGivenDocblockType Docblock-defined type string can never be null',
+            ],
+        ];
+        yield 'or in parentheses' => [
+            $header . 'if ((is_object($object) || class_exists($object)) && method_exists($object, $method)) {return 1;}'
+                . $footer,
+            [
+                '8:26 RedundantConditionGivenDocblockType Docblock-defined type object for $object is always object',
+            ],
+        ];
+        yield 'elseif' => [
+            $header . 'if ($c) {return 1;} elseif (($num <= 20) && ($num >= 0)) {return 2;}' . $footer,
+            [
+                '8:50 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '8:50 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+            ],
+        ];
+        yield 'ternary' => [
+            $header . 'return (($num <= 20) && ($num >= 0)) ? 1 : 2;' . $footer,
+            [
+                '8:30 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '8:30 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+            ],
+        ];
+    }
+
+    /**
+     * @param list<string> $expected
+     */
+    #[DataProvider('redundantOperandsOfAnAndProvider')]
+    public function testRedundantOperandsOfAnAndAreReportedOnce(string $code, array $expected): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => $issue->line_from . ':' . $issue->column_from . ' '
+                . $issue->type . ' ' . $issue->message,
+            array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Redundant'),
+            ),
+        );
+        sort($issues);
+
+        self::assertSame($expected, $issues);
+    }
 
     public function testAssertOfATypeCheckFunctionIsReportedOnce(): void
     {

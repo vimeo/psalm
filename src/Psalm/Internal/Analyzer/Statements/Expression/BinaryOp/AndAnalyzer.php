@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\FileSource;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
@@ -211,7 +212,7 @@ final class AndAnalyzer
                     $statements_analyzer,
                     $statements_analyzer->getTemplateTypeMap() ?: [],
                     $context->inside_loop,
-                    self::getLeftLocation($statements_analyzer, $stmt),
+                    self::getConditionLocation($statements_analyzer->getSource(), $stmt->left),
                     $context->inside_negation,
                 );
         } else {
@@ -425,29 +426,38 @@ final class AndAnalyzer
 
             $context->vars_assigned_in_and = [...$vars_assigned_in_and, ...$vars_assigned_in_right];
 
-            // the left operand always runs: what it assigns holds whenever this `&&` is evaluated, even in a negation
-            $left_core = $stmt->left;
-
-            while ($left_core instanceof PhpParser\Node\Expr\BooleanNot) {
-                $left_core = $left_core->expr;
-            }
-
-            $vars_assigned_always = [];
-
-            if (self::isAnd($left_core)) {
-                $vars_assigned_always = $left_context->vars_assigned_always_in_and;
-            } else {
-                foreach ($left_context->vars_in_scope as $var_id => $type) {
-                    if (isset($left_context->assigned_var_ids[$var_id])) {
-                        $vars_assigned_always[$var_id] = $type;
-                    }
-                }
-            }
-
-            $context->vars_assigned_always_in_and = $vars_assigned_always;
+            $context->vars_assigned_always_in_and = self::getVarsAssignedAlwaysInAnd($stmt->left, $left_context);
         }
 
         return true;
+    }
+
+    /**
+     * What the left operand of an `&&` assigns: it always runs, so this holds whenever the `&&` is evaluated, even in a
+     * negation
+     *
+     * @return array<string, Union>
+     * @psalm-capabilities read-props
+     */
+    private static function getVarsAssignedAlwaysInAnd(PhpParser\Node\Expr $left, Context $left_context): array
+    {
+        while ($left instanceof PhpParser\Node\Expr\BooleanNot) {
+            $left = $left->expr;
+        }
+
+        if (self::isAnd($left)) {
+            return $left_context->vars_assigned_always_in_and;
+        }
+
+        $vars_assigned_always = [];
+
+        foreach ($left_context->vars_in_scope as $var_id => $type) {
+            if (isset($left_context->assigned_var_ids[$var_id])) {
+                $vars_assigned_always[$var_id] = $type;
+            }
+        }
+
+        return $vars_assigned_always;
     }
 
     /**
@@ -532,21 +542,29 @@ final class AndAnalyzer
     }
 
     /**
-     * The location of the left operand, from the start of the `&&` if the operand is in parentheses: the condition
-     * it is part of is reported there, and the issues are not twice the same where they are at the same position
+     * The location of a condition from its first operand of `&&` on, whatever parentheses enclose it: each pass that
+     * reconciles the operands of an `&&` (the one of each `&&` and the one of the whole condition) reports its issues
+     * at the same position, where they are deduplicated
      */
-    private static function getLeftLocation(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\BinaryOp $stmt,
+    public static function getConditionLocation(
+        FileSource $file_source,
+        PhpParser\Node\Expr $cond,
+        ?CodeLocation $previous_location = null,
     ): CodeLocation {
-        $left = $stmt->left;
+        $first_operand = $cond;
 
-        if ($left->getStartFilePos() !== $stmt->getStartFilePos()) {
-            $left = clone $left;
-            $left->setAttribute('startFilePos', $stmt->getStartFilePos());
-            $left->setAttribute('startLine', $stmt->getStartLine());
+        while ($first_operand instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $first_operand instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+        ) {
+            $first_operand = $first_operand->left;
         }
 
-        return new CodeLocation($statements_analyzer->getSource(), $left);
+        if ($first_operand->getStartFilePos() !== $cond->getStartFilePos()) {
+            $cond = clone $cond;
+            $cond->setAttribute('startFilePos', $first_operand->getStartFilePos());
+            $cond->setAttribute('startLine', $first_operand->getStartLine());
+        }
+
+        return new CodeLocation($file_source, $cond, $previous_location);
     }
 }
