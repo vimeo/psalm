@@ -2625,7 +2625,8 @@ final class AssignmentAnalyzer
         $is_set = true;
 
         foreach ($array_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TArray && $atomic_type->isEmptyArray()) {
+            // the binding makes a null array one that holds the offset ({@see self::makeReferencedArrayNonNull()})
+            if (($atomic_type instanceof TArray && $atomic_type->isEmptyArray()) || $atomic_type instanceof TNull) {
                 $is_set = false;
                 continue;
             }
