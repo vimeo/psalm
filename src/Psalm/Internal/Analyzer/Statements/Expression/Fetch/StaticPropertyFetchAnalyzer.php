@@ -12,6 +12,7 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -19,7 +20,9 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureStaticProperty;
 use Psalm\Issue\InvalidStringClass;
+use Psalm\Issue\NullPropertyFetch;
 use Psalm\Issue\ParentNotFound;
+use Psalm\Issue\PossiblyNullPropertyFetch;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualPropertyFetch;
 use Psalm\Node\Expr\VirtualStaticPropertyFetch;
@@ -32,6 +35,7 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
@@ -58,6 +62,22 @@ final class StaticPropertyFetchAnalyzer
         PhpParser\Node\Expr\StaticPropertyFetch $stmt,
         Context $context,
     ): bool {
+        if (!self::analyzeFetch($statements_analyzer, $stmt, $context)) {
+            return false;
+        }
+
+        if ($stmt->getAttribute(self::ASSIGNMENT_TARGET_ATTRIBUTE) !== true) {
+            AtomicPropertyFetchAnalyzer::addPluginTaints($statements_analyzer, $stmt, $context);
+        }
+
+        return true;
+    }
+
+    private static function analyzeFetch(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticPropertyFetch $stmt,
+        Context $context,
+    ): bool {
         if (!$stmt->class instanceof PhpParser\Node\Name) {
             self::analyzeVariableStaticPropertyFetch($statements_analyzer, $stmt->class, $stmt, $context);
             return true;
@@ -72,7 +92,7 @@ final class StaticPropertyFetchAnalyzer
                 $fq_class_name = $statements_analyzer->getParentFQCLN();
 
                 if ($fq_class_name === null) {
-                    return !IssueBuffer::accepts(
+                    return !IssueBuffer::acceptsOrRecords(
                         new ParentNotFound(
                             'Cannot check property fetch on parent as this class does not extend another',
                             new CodeLocation($statements_analyzer->getSource(), $stmt),
@@ -112,11 +132,9 @@ final class StaticPropertyFetchAnalyzer
             }
         }
 
-        $class_storage_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
+        $referenced_class_storage = $codebase->classlikes->getStorageFor($fq_class_name);
 
-        if ($codebase->classlike_storage_provider->has($class_storage_name)) {
-            $referenced_class_storage = $codebase->classlike_storage_provider->get($class_storage_name);
-
+        if ($referenced_class_storage !== null) {
             ClassLikeAnalyzer::checkClassReferenceProhibitions(
                 $statements_analyzer,
                 $context,
@@ -233,8 +251,16 @@ final class StaticPropertyFetchAnalyzer
                 $stmt_type,
                 $property_id,
                 false,
-                0,
-                0,
+            );
+
+            // the type in scope keeps where the value came from, the read itself is still a source
+            $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
+                $statements_analyzer,
+                $stmt,
+                $stmt_type,
+                $referenced_class_storage,
+                $prop_name,
+                $context,
             );
 
             $context->vars_in_scope[$var_id] = $stmt_type;
@@ -449,12 +475,24 @@ final class StaticPropertyFetchAnalyzer
                 $stmt_type,
                 $property_id,
                 false,
-                0,
-                0,
             );
+        } else {
+            $stmt_type = Type::getMixed();
+        }
 
+        $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
+            $statements_analyzer,
+            $stmt,
+            $stmt_type,
+            $referenced_class_storage,
+            $prop_name,
+            $context,
+        );
+
+        $statements_analyzer->node_data->setType($stmt, $stmt_type);
+
+        if ($var_id !== null) {
             $context->vars_in_scope[$var_id] = $stmt_type;
-            $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
             if ($codebase->store_node_types
                 && !$context->collect_initializations
@@ -465,8 +503,6 @@ final class StaticPropertyFetchAnalyzer
                     $stmt_type->getId(),
                 );
             }
-        } else {
-            $statements_analyzer->node_data->setType($stmt, Type::getMixed());
         }
 
         return true;
@@ -541,6 +577,8 @@ final class StaticPropertyFetchAnalyzer
         PhpParser\Node\Expr\StaticPropertyFetch $stmt,
         Context $context,
     ): void {
+        NullsafeChainState::reset($stmt);
+
         $was_inside_general_use = $context->inside_general_use;
 
         $context->inside_general_use = true;
@@ -561,7 +599,28 @@ final class StaticPropertyFetchAnalyzer
 
         $codebase = $statements_analyzer->getCodebase();
 
+        $receiver_state = NullsafeChainState::of($stmt_class);
+
+        // the null of a `?->` short-circuit is added to the result below, it is not a fetch on null
+        if (!$receiver_state->isNullOnlyByShortCircuit()) {
+            self::checkNullClass(
+                $statements_analyzer,
+                $stmt,
+                $stmt_class_type,
+                ExpressionIdentifier::getExtendedVarId(
+                    $stmt_class,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                ) ?? ExpressionIdentifier::getNameForMessage(null, $stmt_class),
+            );
+        }
+
         foreach ($stmt_class_type->getAtomicTypes() as $class_atomic_type) {
+            // a fetch on null is an error, reported above
+            if ($class_atomic_type instanceof TNull) {
+                continue;
+            }
+
             // The literal fast-path below otherwise bypasses the strict string-class policy.
             if ($class_atomic_type::class === TLiteralString::class
                 && !$codebase->config->allow_string_standin_for_class
@@ -596,7 +655,7 @@ final class StaticPropertyFetchAnalyzer
                         $stmt->getAttributes(),
                     );
 
-                    self::analyze($statements_analyzer, $fake_static_property, $context);
+                    self::analyzeFetch($statements_analyzer, $fake_static_property, $context);
 
                     $fake_stmt_type = Type::combineUnionTypes(
                         $fake_stmt_type,
@@ -667,12 +726,54 @@ final class StaticPropertyFetchAnalyzer
 
             $fake_stmt_type = $statements_analyzer->node_data->getType($fake_instance_property) ?? Type::getMixed();
 
+            $context->remove('$' . $fake_var_name);
+
             $stmt_type = $stmt_type
                 ? Type::combineUnionTypes($stmt_type, $fake_stmt_type, $codebase)
                 : $fake_stmt_type;
         }
 
-        $statements_analyzer->node_data->setType($stmt, $stmt_type ?? Type::getMixed());
+        $stmt_type ??= Type::getMixed();
+
+        // `?->` short-circuits the static fetch on its result too
+        if ($receiver_state !== NullsafeChainState::None && $stmt_class_type->isNullable()) {
+            $receiver_state->afterLink($stmt_type)->markOn($stmt);
+
+            if (!$stmt_type->isNullable()) {
+                $stmt_type = $stmt_type->getBuilder()->addType(new TNull)->freeze();
+            }
+        }
+
+        $statements_analyzer->node_data->setType($stmt, $stmt_type);
+    }
+
+    /**
+     * Reports `$object::$property` on an object that is null or may be, as for `$object->property`
+     */
+    private static function checkNullClass(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticPropertyFetch $stmt,
+        Union $stmt_class_type,
+        string $class_name_for_message,
+    ): void {
+        if ($stmt_class_type->isNull()) {
+            IssueBuffer::maybeAdd(
+                new NullPropertyFetch(
+                    'Cannot get property on null variable ' . $class_name_for_message,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        } elseif ($stmt_class_type->isNullable() && !$stmt_class_type->ignore_nullable_issues) {
+            IssueBuffer::maybeAdd(
+                new PossiblyNullPropertyFetch(
+                    'Cannot get property on possibly null variable ' . $class_name_for_message
+                        . ' of type ' . $stmt_class_type->getId(),
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
     }
 
     /**

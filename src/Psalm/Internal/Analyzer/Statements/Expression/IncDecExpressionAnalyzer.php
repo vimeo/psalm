@@ -39,6 +39,9 @@ use function usort;
  */
 final class IncDecExpressionAnalyzer
 {
+    /** Set on the addition or the subtraction `++` or `--` is analyzed as */
+    public const INC_DEC_ATTRIBUTE = 'incDec';
+
     /**
      * @param PostInc|PostDec|PreInc|PreDec $stmt
      */
@@ -172,6 +175,7 @@ final class IncDecExpressionAnalyzer
                     $fake_right_expr,
                     $stmt->var->getAttributes(),
                 );
+            $operation->setAttribute(self::INC_DEC_ATTRIBUTE, true);
 
             $fake_assignment = new VirtualAssign(
                 $stmt->var,

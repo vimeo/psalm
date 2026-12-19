@@ -4690,6 +4690,75 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
+            'narrowTemplateOfAGenericClassOrAnotherWithInstanceof' => [
+                'code' => '<?php
+                    /** @template V */
+                    final class Box {
+                        /** @param V $v */
+                        public function __construct(private mixed $v) {}
+
+                        /** @return V */
+                        public function get(): mixed {
+                            return $this->v;
+                        }
+                    }
+
+                    final class Other {}
+
+                    /** @template T of Box<int>|Other */
+                    final class Holder {
+                        /** @param T $t */
+                        public function __construct(Box|Other $t) {
+                            if ($t instanceof Box) {
+                                echo $t->get();
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofInterfaceNarrowsClassTemplateBoundedByUnion' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    abstract class Type {}
+
+                    /** @template T of Type */
+                    interface WrappingTypeInterface {
+                        /** @return T */
+                        public function getWrappedType(): Type;
+                    }
+
+                    /**
+                     * @template-covariant T of object
+                     * @extends Type<T>
+                     */
+                    class ObjectType extends Type {}
+
+                    /**
+                     * @template T of ObjectType
+                     * @extends Type<mixed>
+                     * @implements WrappingTypeInterface<T>
+                     */
+                    final class GenericType extends Type implements WrappingTypeInterface {
+                        /** @param T $t */
+                        public function __construct(private Type $t) {}
+                        public function getWrappedType(): Type { return $this->t; }
+                    }
+
+                    /** @template T of ObjectType|GenericType<ObjectType> */
+                    final class TemplateOnly {
+                        public Type $wrapped;
+
+                        /** @param T $type */
+                        public function __construct(Type $type) {
+                            $this->wrapped = $type instanceof WrappingTypeInterface ? $type->getWrappedType() : $type;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'flippedParamsMethodInside' => [
                 'code' => '<?php
                     /**
