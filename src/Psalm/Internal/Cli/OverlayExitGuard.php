@@ -30,6 +30,7 @@ use function register_shutdown_function;
 use function set_time_limit;
 use function str_contains;
 use function str_starts_with;
+use function strlen;
 use function substr;
 use function usleep;
 
@@ -54,22 +55,53 @@ use const STDOUT;
  */
 final class OverlayExitGuard
 {
-
-    private const REJECTED_OPTIONS = [
-        'set-baseline',
-        'update-baseline',
-        'alter',
-        'clear-cache',
-        'clear-global-cache',
-        'consolidate-cache',
-        'no-cache',
-        'diff',
-        'record-references',
-        'find-references-to',
-        'generate-json-map',
-        'generate-stubs',
-        'init',
-        'i',
+    /**
+     * What configures the analysis and its output, as the run that recorded the references could be given it. The rest
+     * is another mode, writes files, or acts after the analysis, which overlay mode never reaches: it is rejected
+     * rather than ignored.
+     */
+    private const ALLOWED_OPTIONS = [
+        'overlay' => true,
+        'overlays-from' => true,
+        'overlay-timeout' => true,
+        'c' => true,
+        'config' => true,
+        'r' => true,
+        'root' => true,
+        'plugin' => true,
+        'php-version' => true,
+        'error-level' => true,
+        'use-baseline' => true,
+        'ignore-baseline' => true,
+        'taint-analysis' => true,
+        'security-analysis' => true,
+        'track-tainted-input' => true,
+        'no-taint-analysis' => true,
+        'find-dead-code' => true,
+        'find-unused-code' => true,
+        'find-unused-variables' => true,
+        'find-unused-psalm-suppress' => true,
+        'threads' => true,
+        'scan-threads' => true,
+        'memory-limit' => true,
+        'disable-extension' => true,
+        'force-jit' => true,
+        'use-ini-defaults' => true,
+        'output-format' => true,
+        'pretty-print' => true,
+        'm' => true,
+        'monochrome' => true,
+        'show-info' => true,
+        'show-snippet' => true,
+        'no-suggestions' => true,
+        'no-progress' => true,
+        'long-progress' => true,
+        'no-diff' => true,
+        'no-file-cache' => true,
+        'no-reflection-cache' => true,
+        'debug' => true,
+        'debug-by-line' => true,
+        'debug-emitted-issues' => true,
     ];
     private const OVERLAY_OPTIONS = ['--overlay', '--overlays-from', '--overlay-timeout'];
 
@@ -189,8 +221,6 @@ final class OverlayExitGuard
     }
 
     /**
-     * What overlay mode cannot be combined with: other modes, and whatever writes
-     *
      * @param array<string, mixed> $options
      */
     public static function rejectOptions(array $options): void
@@ -203,9 +233,12 @@ final class OverlayExitGuard
             self::fail('invalid_request', 'No overlay given: use --overlay or --overlays-from');
         }
 
-        foreach (self::REJECTED_OPTIONS as $option) {
-            if (isset($options[$option])) {
-                self::fail('invalid_request', '--' . $option . ' cannot be used with overlays');
+        foreach ($options as $option => $_) {
+            if (!isset(self::ALLOWED_OPTIONS[$option])) {
+                self::fail(
+                    'invalid_request',
+                    (strlen((string) $option) === 1 ? '-' : '--') . $option . ' cannot be used with overlays',
+                );
             }
         }
 
@@ -328,9 +361,13 @@ final class OverlayExitGuard
         return self::$started;
     }
 
+    public static function isInstalled(): bool
+    {
+        return self::$pid !== null;
+    }
+
     /**
-     * The process has answered (or hands the answer over to the process it restarted into): the deadline no longer
-     * interrupts it
+     * The process has answered, or another one answers for it: the deadline no longer interrupts it
      */
     public static function answered(): void
     {
