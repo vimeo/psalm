@@ -20,6 +20,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureStaticProperty;
 use Psalm\Issue\InvalidStringClass;
+use Psalm\Issue\NonStaticSelfCall;
 use Psalm\Issue\NullPropertyFetch;
 use Psalm\Issue\ParentNotFound;
 use Psalm\Issue\PossiblyNullPropertyFetch;
@@ -101,7 +102,17 @@ final class StaticPropertyFetchAnalyzer
                     );
                 }
             } else {
-                $fq_class_name = (string)$context->self;
+                if ($context->self === null) {
+                    return !IssueBuffer::acceptsOrRecords(
+                        new NonStaticSelfCall(
+                            'Cannot use ' . strtolower($stmt->class->toString()) . ' outside class context',
+                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
+
+                $fq_class_name = $context->self;
             }
 
             if ($context->isPhantomClass($fq_class_name)) {
