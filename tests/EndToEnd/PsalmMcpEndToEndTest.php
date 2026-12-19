@@ -13,6 +13,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Internal\Mcp\SharedSession;
 use Psalm\Internal\Mcp\Worker;
 use Psalm\Internal\VersionUtils;
+use Psalm\Tests\Config\Plugin\FileHooksPlugin;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use RuntimeException;
@@ -945,7 +946,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $config = (string) file_get_contents($dir . '/psalm.xml');
         file_put_contents($dir . '/psalm.xml', str_replace(
             '</psalm>',
-            '<plugins><plugin filename="SlowPlugin.php" /></plugins></psalm>',
+            '<plugins>' . FileHooksPlugin::getDeclaration('SlowPlugin', $dir . '/SlowPlugin.php') . '</plugins></psalm>',
             $config,
         ));
     }
@@ -1807,7 +1808,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         // slows the check down: the worker loads it, `psalm --alter` doesn't
         file_put_contents(
             self::$tmpDir . '/src/Slow.php',
-            '<?php if (in_array("--worker", (array) ($_SERVER["argv"] ?? []), true)) { sleep(10); }',
+            '<?php if (in_array("--worker", (array) ($_SERVER["argv"] ?? []), true)) { sleep(3); }',
         );
         $this->initPsalm();
         $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');

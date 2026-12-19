@@ -146,7 +146,7 @@ final class SimpleTypeInferer
 
             if (BinaryOpAnalyzer::isComparison($stmt) || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship) {
                 return BinaryOpAnalyzer::getComparisonType(
-                    $stmt,
+                    $stmt::class,
                     self::infer(
                         $codebase,
                         $nodes,

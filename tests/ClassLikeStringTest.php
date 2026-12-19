@@ -3000,6 +3000,35 @@ final class ClassLikeStringTest extends TestCase
                     PHP,
                 'error_message' => 'Argument 1 of takes expects interface-string<Payable>, but Invoice::class provided',
             ],
+            'classLiteralForInterfaceStringIntersectedWithAClassStringOfATemplate' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface Payable {}
+                    final class Invoice implements Payable {}
+
+                    /**
+                     * @template T of Payable
+                     * @param interface-string&class-string<T> $name
+                     */
+                    function takes(string $name): void {}
+
+                    takes(Invoice::class);
+                    PHP,
+                'error_message' => 'Argument 1 of takes expects interface-string<Payable>, but Invoice::class provided',
+            ],
+            'interfaceStringOfATemplateIntersectedWithAnEnumString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface Payable {}
+
+                    /**
+                     * @template T of Payable
+                     * @param interface-string<T>&enum-string<T> $name
+                     */
+                    function takes(string $name): void {}
+                    PHP,
+                'error_message' => 'No value has all the types of the intersection',
+            ],
             'enumLiteralForInterfaceString' => [
                 'code' => <<<'PHP'
                     <?php
