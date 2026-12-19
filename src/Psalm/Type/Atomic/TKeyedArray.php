@@ -1208,6 +1208,70 @@ final class TKeyedArray extends Atomic
         return true;
     }
 
+    /**
+     * @internal
+     */
+    #[Override]
+    public function isSameAs(Atomic $other): bool
+    {
+        if ($this === $other) {
+            return true;
+        }
+
+        if (!$other instanceof self
+            || count($this->properties) !== count($other->properties)
+            || $this->is_list !== $other->is_list
+            || $this->is_callable !== $other->is_callable
+            || $this->is_non_empty !== $other->is_non_empty
+            || $this->refines_native_array !== $other->refines_native_array
+            || $this->from_docblock !== $other->from_docblock
+            || $this->from_type_variable !== $other->from_type_variable
+            || $this->class_strings !== $other->class_strings
+            || ($this->fallback_params === null) !== ($other->fallback_params === null)
+            || ($this->fallback_params !== null
+                && $other->fallback_params !== null
+                && (!$this->fallback_params[0]->isSameAs($other->fallback_params[0])
+                    || !$this->fallback_params[1]->isSameAs($other->fallback_params[1])))
+        ) {
+            return false;
+        }
+
+        foreach ($this->properties as $key => $property) {
+            $other_property = $other->properties[$key] ?? null;
+
+            if ($other_property === null || !$property->isSameAs($other_property)) {
+                return false;
+            }
+        }
+
+        return self::areSameShapes($this->disjoint_shapes, $other->disjoint_shapes)
+            && self::areSameShapes($this->disjoint_shapes_beside_empty, $other->disjoint_shapes_beside_empty);
+    }
+
+    /**
+     * @param list<TKeyedArray>|null $shapes
+     * @param list<TKeyedArray>|null $other_shapes
+     * @psalm-pure
+     */
+    private static function areSameShapes(?array $shapes, ?array $other_shapes): bool
+    {
+        if ($shapes === $other_shapes) {
+            return true;
+        }
+
+        if ($shapes === null || $other_shapes === null || count($shapes) !== count($other_shapes)) {
+            return false;
+        }
+
+        foreach ($shapes as $i => $shape) {
+            if (!$shape->isSameAs($other_shapes[$i])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     #[Override]
     public function getAssertionString(): string
     {
