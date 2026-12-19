@@ -10,6 +10,7 @@ namespace Psalm\Internal\Mcp;
  * they are bugs like the errors, so the agent works the project up to level 1
  *
  * @internal
+ * @psalm-pure
  */
 final class ErrorLevelNote
 {
