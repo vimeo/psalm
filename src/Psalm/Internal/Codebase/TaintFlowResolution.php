@@ -1353,10 +1353,12 @@ final class TaintFlowResolution
             }
         }
 
-        foreach ($this->forward_edges as $from_id => $destinations) {
-            if (!isset($sink_reachable[$from_id])) {
-                unset($this->forward_edges[$from_id]);
+        // The edges are shared with the graph: the few kept go in a new array rather than the graph's
+        // being copied to unset the rest.
+        $forward_edges = [];
 
+        foreach ($sink_reachable === [] ? [] : $this->forward_edges as $from_id => $destinations) {
+            if (!isset($sink_reachable[$from_id])) {
                 continue;
             }
 
@@ -1371,8 +1373,11 @@ final class TaintFlowResolution
             if (count($destinations) > 1) {
                 ksort($destinations, SORT_STRING);
             }
-            $this->forward_edges[$from_id] = $destinations;
+            $forward_edges[$from_id] = $destinations;
         }
+
+        $this->forward_edges = $forward_edges;
+        unset($forward_edges);
 
         // The states, and so where flows converge (see enterConvergence()) and the traces of the flows
         // reported, depend on the order the call sites of a node are left through (see walk()).
@@ -1407,22 +1412,32 @@ final class TaintFlowResolution
     ): array {
         $links = [];
 
+        // most ids are of no specialization: they are told apart here rather than by a call for each
         foreach ($forward_edges as $from_id => $destinations) {
-            self::linkSpecialization($links, $from_id);
+            if (str_contains($from_id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)) {
+                self::linkSpecialization($links, $from_id);
+            }
 
             foreach ($destinations as $to_id => $_) {
-                self::linkSpecialization($links, $to_id);
+                if (str_contains($to_id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)) {
+                    self::linkSpecialization($links, $to_id);
+                }
             }
         }
 
         // Specialization links taken from the unspecialized_id of the nodes, rather than from their ids, as
-        // well (see linkSpecialization()). Sinks are registered in $nodes too, but sources are not.
+        // well (see linkSpecialization()). Sinks are registered in $nodes too, but sources are not. A row the
+        // table encodes is specialized only with the id of its specialization (see NodeTable::encode()).
         foreach ($nodes as $id => $row) {
-            self::linkSpecializationByField($links, $id, $row, $table);
+            if (!is_string($row) || str_contains($id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)) {
+                self::linkSpecializationByField($links, $id, $row, $table);
+            }
         }
 
         foreach ($sources as $id => $row) {
-            self::linkSpecializationByField($links, $id, $row, $table);
+            if (!is_string($row) || str_contains($id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)) {
+                self::linkSpecializationByField($links, $id, $row, $table);
+            }
         }
 
         // A specialized node holds its own copy of the id of its unspecialized form: link it to the string the
