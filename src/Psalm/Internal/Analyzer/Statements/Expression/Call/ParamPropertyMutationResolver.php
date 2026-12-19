@@ -34,7 +34,7 @@ use function substr;
  */
 final class ParamPropertyMutationResolver
 {
-    /** Stands for what a builtin writes of an object: it has no body telling which properties */
+    /** Stands for what is written of an object with no body telling which properties: a builtin's, or an unscanned one */
     public const UNKNOWN_PROPERTY = '{}';
 
     /**
@@ -164,7 +164,10 @@ final class ParamPropertyMutationResolver
 
                     $written = match (true) {
                         $property !== null => self::getPassedPropertyMutations($method_storage, $arg, $property),
-                        $arg === null => self::writesUnknownProperty($method_storage)
+                        $arg === null => self::writesUnknownProperty(
+                            $statements_analyzer->getCodebase(),
+                            $method_storage,
+                        )
                             ? [self::UNKNOWN_PROPERTY => true]
                             : self::getThisPropertyMutations($statements_analyzer, $method_storage) ?? [],
                         $param_name === null => [],
@@ -195,13 +198,20 @@ final class ParamPropertyMutationResolver
     }
 
     /**
-     * @psalm-mutation-free
+     * Whether the method may write properties of the object it is called on that nothing tells: it is a builtin, or
+     * its body was not scanned, as when its file is outside the project and no project class depends on it
+     *
+     * @psalm-capabilities read-props|write-props
      */
-    private static function writesUnknownProperty(MethodStorage $storage): bool
+    private static function writesUnknownProperty(Codebase $codebase, MethodStorage $storage): bool
     {
+        if ($storage->is_static || ($storage->capabilities & Capabilities::WRITE_THIS_PROPS) === 0) {
+            return false;
+        }
+
         return $storage->builtin
-            && !$storage->is_static
-            && ($storage->capabilities & Capabilities::WRITE_THIS_PROPS) !== 0;
+            || ($storage->location !== null
+                && !$codebase->file_storage_provider->get($storage->location->file_path)->deep_scan);
     }
 
     /**
@@ -288,7 +298,7 @@ final class ParamPropertyMutationResolver
                     $property !== null => self::getPassedPropertyMutations($callee_storage, $arg, $property),
                     $arg === null => $callee_storage instanceof MethodStorage
                         ? self::mergeWrites(
-                            self::writesUnknownProperty($callee_storage)
+                            self::writesUnknownProperty($statements_analyzer->getCodebase(), $callee_storage)
                                 ? [self::UNKNOWN_PROPERTY => true]
                                 : $callee_storage->this_property_mutations ?? [],
                             self::resolveOnce(

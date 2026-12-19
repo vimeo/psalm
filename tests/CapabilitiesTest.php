@@ -13489,6 +13489,63 @@ final class CapabilitiesTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testCallPassingAnObjectToShallowScannedMethodsForgetsGetters(): void
+    {
+        Config::getInstance()->memoize_method_calls = true;
+
+        $this->addFile(
+            'dependency.php',
+            '<?php
+                final class Badge {}
+                final class Coll {
+                    private array $items = [];
+                    /** @psalm-mutation-free */
+                    public function first(): ?Badge { return null; }
+                    /** @psalm-mutation-free */
+                    public function size(): int { return 0; }
+                    public function pop(): void { array_pop($this->items); }
+                }',
+        );
+        $this->project_analyzer->getCodebase()->scanner->addFilesToShallowScan(['dependency.php' => 'dependency.php']);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function measure(Coll $coll): void { $coll->size(); }
+                function drain(Coll $coll): void { $coll->pop(); }
+
+                function afterMeasure(Coll $coll): void {
+                    if ($coll->first() === null) {
+                        return;
+                    }
+                    measure($coll);
+                    $first = $coll->first();
+                    /** @psalm-check-type-exact $first = Badge */
+                }
+
+                function afterDrain(Coll $coll): void {
+                    if ($coll->first() === null) {
+                        return;
+                    }
+                    drain($coll);
+                    $first = $coll->first();
+                    /** @psalm-check-type-exact $first = Badge|null */
+                }
+
+                function afterClosure(Coll $coll): void {
+                    $drain = function () use ($coll): void { $coll->pop(); };
+                    if ($coll->first() === null) {
+                        return;
+                    }
+                    $drain();
+                    $first = $coll->first();
+                    /** @psalm-check-type-exact $first = Badge|null */
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testCallToAWriteCachesMethodWithoutBodyForgetsGetters(): void
     {
         $this->expectException(CodeException::class);
