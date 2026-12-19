@@ -12116,6 +12116,25 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UndefinedThisPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:36',
             ],
+            'undeclaredPropertyWrittenByAParentMethodIsNotDefinedInTheChild' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    class Counter {
+                        protected function start(): void {
+                            /** @psalm-suppress UndefinedThisPropertyAssignment */
+                            $this->count = 1;
+                        }
+                    }
+
+                    final class PageCounter extends Counter {
+                        public function hit(): void {
+                            parent::start();
+
+                            echo $this->count;
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyFetch',
+            ],
             'propertySetWhenAGetterIsNotNullAfterAParentCallInTheConstructor' => [
                 'code' => '<?php
                     class Form {
