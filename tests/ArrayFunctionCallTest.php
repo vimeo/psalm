@@ -5929,6 +5929,14 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $e = array<string, int> */
                     }',
             ],
+            'arrayShiftRenumbersTheIntKeysOfAnItem' => [
+                'code' => '<?php
+                    /** @param array{k: array<int, string>} $a */
+                    function f(array $a): void {
+                        array_shift($a["k"]);
+                        /** @psalm-check-type-exact $a = array{k: list<string>} */
+                    }',
+            ],
             'arraySpliceOffsetNotRepresentableAsIntIsNotZero' => [
                 'code' => '<?php
                     /** @param list<int> $d */
