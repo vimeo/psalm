@@ -3984,8 +3984,11 @@ final class TaintFlowGraph extends DataFlowGraph
     {
         $reverse = [];
 
+        // most ids are of no specialization: they are told apart here rather than by a call for each
         foreach ($this->forward_edges as $from_id => $destinations) {
-            self::linkSpecialization($reverse, $from_id);
+            if (str_contains($from_id, self::SPECIALIZATION_SEPARATOR)) {
+                self::linkSpecialization($reverse, $from_id);
+            }
 
             foreach ($destinations as $to_id => $_) {
                 // addOrigin(), inline: once per edge
@@ -3997,11 +4000,18 @@ final class TaintFlowGraph extends DataFlowGraph
                     $reverse[$to_id] = [$reverse[$to_id] => true, $from_id => true];
                 }
 
-                self::linkSpecialization($reverse, $to_id);
+                if (str_contains($to_id, self::SPECIALIZATION_SEPARATOR)) {
+                    self::linkSpecialization($reverse, $to_id);
+                }
             }
         }
 
         foreach ($this->nodes as $id => $row) {
+            // a row the table encodes is specialized only with the id of its specialization (see NodeTable::encode())
+            if (is_string($row) && !str_contains($id, self::SPECIALIZATION_SEPARATOR)) {
+                continue;
+            }
+
             $unspecialized_id = $this->table->getUnspecializedId($id, $row);
 
             if ($unspecialized_id !== null) {
