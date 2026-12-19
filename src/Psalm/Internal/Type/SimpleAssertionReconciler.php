@@ -3633,7 +3633,7 @@ final class SimpleAssertionReconciler extends Reconciler
             // For value-of<MyBackedEnum>, the assertion is meant to return *ANY* value of *ANY* enum case
             if ($enum_case_to_assert === null) {
                 foreach ($class_storage->enum_cases as $enum_case) {
-                    $reconciled_types[] = $enum_case->getValue($codebase->classlikes) ?? new TMixed();
+                    $reconciled_types[] = $enum_case->getValueType($codebase->classlikes);
                 }
 
                 continue;
@@ -3644,7 +3644,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 return null;
             }
 
-            $reconciled_types[] = $enum_case->getValue($codebase->classlikes) ?? new TMixed();
+            $reconciled_types[] = $enum_case->getValueType($codebase->classlikes);
         }
 
         if ($reconciled_types === []) {
