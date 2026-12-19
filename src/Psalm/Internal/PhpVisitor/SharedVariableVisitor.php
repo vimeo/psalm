@@ -12,9 +12,9 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 
 /**
  * Tells whether a closure tests a variable it captures by reference, and finds the nodes that may write the variable
- * between the creation of the closure and a call of it: those of the scope of the variable that run after the closure
- * is created, and those of the other closures sharing the variable, which may be called at any time. A call that is passed
- * the variable is one of them, as it may take it by reference.
+ * between the creation of the closure and a call of it: those of the scope of the variable that run after the
+ * creation, and those of the other closures sharing the variable, which may be called at any time. A call that is
+ * passed the variable is one of them, as it may take it by reference.
  *
  * @internal
  */
