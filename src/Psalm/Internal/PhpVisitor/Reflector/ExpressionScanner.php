@@ -8,11 +8,13 @@ use PhpParser;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Config;
+use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\FileIncludeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
@@ -31,14 +33,17 @@ use Symfony\Component\Filesystem\Path;
 
 use function array_any;
 use function array_filter;
+use function array_unshift;
 use function array_values;
 use function assert;
 use function defined;
 use function dirname;
 use function explode;
+use function implode;
 use function in_array;
 use function is_string;
 use function str_contains;
+use function str_starts_with;
 use function strlen;
 use function strtolower;
 use function substr;
@@ -57,7 +62,8 @@ final class ExpressionScanner
         Aliases $aliases,
         PhpParser\Node\Expr $node,
         ?FunctionLikeStorage $functionlike_storage,
-        ?int $skip_if_descendants,
+        bool $skip_if_descendants,
+        ?PhpParser\Comment\Doc $statement_doc_comment = null,
     ): void {
         if ($functionlike_storage) {
             self::scanGlobalWrites($codebase, $node, $aliases, $functionlike_storage);
@@ -65,6 +71,7 @@ final class ExpressionScanner
 
             if ($functionlike_storage->params
                 || ($functionlike_storage instanceof FunctionStorage && $functionlike_storage->captured_vars)
+                || $functionlike_storage instanceof MethodStorage
             ) {
                 self::scanParamCalls($codebase, $node, $aliases, $functionlike_storage);
             }
@@ -120,6 +127,7 @@ final class ExpressionScanner
                     $node,
                     $functionlike_storage,
                     $skip_if_descendants,
+                    $statement_doc_comment,
                 );
             }
         } elseif ($node instanceof PhpParser\Node\Expr\ConstFetch) {
@@ -223,7 +231,8 @@ final class ExpressionScanner
 
     /**
      * The ids of the function-likes a call names: a function, a static method or the constructor of a class, or a
-     * method of `$this`. Builtin functions are left out: they write no global and no property of their arguments.
+     * method of `$this`. Builtin functions are left out, unless they change the objects they are given: the
+     * others write no global and no property of their arguments.
      *
      * @return list<lowercase-string>
      */
@@ -236,7 +245,8 @@ final class ExpressionScanner
         if ($node instanceof PhpParser\Node\Expr\FuncCall && $node->name instanceof PhpParser\Node\Name) {
             return array_values(array_filter(
                 self::getFunctionIds($node->name, $aliases),
-                static fn(string $id): bool => !InternalCallMapHandler::inCallMap($id),
+                static fn(string $id): bool => !InternalCallMapHandler::inCallMap($id)
+                    || ParamPropertyMutationResolver::isBuiltinWritingItsArguments($id),
             ));
         }
 
@@ -296,8 +306,8 @@ final class ExpressionScanner
     }
 
     /**
-     * Records the calls the function-like of $storage passes its parameters and captured variables to, or calls
-     * methods of them with (see FunctionLikeStorage::$param_calls)
+     * Records the calls the function-like of $storage passes its parameters, captured variables and, of a method,
+     * `$this`, or properties of those to, or calls methods of them with (see FunctionLikeStorage::$param_calls)
      */
     private static function scanParamCalls(
         Codebase $codebase,
@@ -314,7 +324,7 @@ final class ExpressionScanner
                 || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall)
             && $node->var instanceof PhpParser\Node\Expr\Variable
             && is_string($node->var->name)
-            && $node->var->name !== 'this'
+            && ($node->var->name !== 'this' || !$storage instanceof MethodStorage)
             && $node->name instanceof PhpParser\Node\Identifier
         ) {
             if (!self::isParamOrCapture($storage, $node->var->name)) {
@@ -322,7 +332,7 @@ final class ExpressionScanner
             }
 
             $callee_ids = [strtolower('$' . $node->var->name . '::' . $node->name->name)];
-            $storage->param_calls[] = [$node->var->name, $callee_ids[0], null];
+            $storage->param_calls[] = [$node->var->name, $callee_ids[0], null, null];
         } elseif ($node instanceof PhpParser\Node\Expr\StaticCall
             && $node->class instanceof PhpParser\Node\Expr\Variable
             && is_string($node->class->name)
@@ -348,17 +358,125 @@ final class ExpressionScanner
                 continue;
             }
 
-            if (!$arg->value instanceof PhpParser\Node\Expr\Variable
-                || !is_string($arg->value->name)
-                || !self::isParamOrCapture($storage, $arg->value->name)
+            $var = $arg->value;
+            $path = [];
+            $passes_property = true;
+
+            // the property a by-reference parameter would write, or the first one whose items it would
+            while ($var instanceof PhpParser\Node\Expr\ArrayDimFetch
+                || $var instanceof PhpParser\Node\Expr\PropertyFetch
+            ) {
+                if ($var instanceof PhpParser\Node\Expr\PropertyFetch
+                    && $var->name instanceof PhpParser\Node\Identifier
+                ) {
+                    array_unshift($path, $var->name->name);
+                } else {
+                    $path = [];
+                    $passes_property = false;
+                }
+
+                $var = $var->var;
+            }
+
+            $property = $path ? [implode('->', $path), $passes_property] : null;
+
+            if ($var instanceof PhpParser\Node\Expr\StaticPropertyFetch && $storage instanceof MethodStorage) {
+                $static_property_id = self::getWrittenStaticPropertyId($var);
+
+                if ($static_property_id === null) {
+                    continue;
+                }
+
+                foreach ($callee_ids as $callee_id) {
+                    $storage->param_calls[] = [
+                        '::',
+                        $callee_id,
+                        $arg->name->name ?? $offset,
+                        [$static_property_id, $var === $arg->value],
+                    ];
+                }
+
+                continue;
+            }
+
+            if (!$var instanceof PhpParser\Node\Expr\Variable
+                || !is_string($var->name)
+                || ($property === null && $var !== $arg->value)
+                || !(($var->name === 'this' && $storage instanceof MethodStorage)
+                    || self::isParamOrCapture($storage, $var->name))
             ) {
                 continue;
             }
 
             foreach ($callee_ids as $callee_id) {
-                $storage->param_calls[] = [$arg->value->name, $callee_id, $arg->name?->name ?? $offset];
+                $storage->param_calls[] = [$var->name, $callee_id, $arg->name->name ?? $offset, $property];
             }
         }
+    }
+
+    /**
+     * The id of a static property in MethodStorage::$static_property_mutations
+     */
+    public static function getWrittenStaticPropertyId(PhpParser\Node\Expr\StaticPropertyFetch $node): ?string
+    {
+        if (!$node->class instanceof PhpParser\Node\Name || !$node->name instanceof PhpParser\Node\Identifier) {
+            return null;
+        }
+
+        $class_name = $node->class->getFirst();
+
+        $written_class = $node->class->isUnqualified()
+            && in_array(strtolower($class_name), ['self', 'static', 'parent'], true)
+            ? strtolower($class_name)
+            : strtolower((string) ($node->class->getAttribute('resolvedName') ?? $class_name));
+
+        return $written_class . '::$' . $node->name->name;
+    }
+
+    /**
+     * What a builtin function writes of the arguments of its call: those it takes by reference, or an item of those it
+     * leaves an array
+     *
+     * @return list<PhpParser\Node\Expr>
+     */
+    public static function getArgumentsWrittenByBuiltin(
+        PhpParser\Node\Expr\FuncCall $node,
+        PhpParser\Node\Name $name,
+        Aliases $aliases,
+    ): array {
+        $written = [];
+
+        foreach (self::getFunctionIds($name, $aliases) as $function_id) {
+            // these only move the internal pointer of the array, or read it
+            if (in_array($function_id, ['reset', 'end', 'next', 'prev', 'each', 'extract'], true)) {
+                continue;
+            }
+
+            foreach ($node->getArgs() as $offset => $arg) {
+                if ($arg->unpack) {
+                    continue;
+                }
+
+                $writes_variable = null;
+
+                foreach (InternalCallMapHandler::getCallablesFromCallMap($function_id) ?? [] as $callable) {
+                    $callable_writes_variable = ParamPropertyMutationResolver::writesArgumentByReference(
+                        $callable->params ?? [],
+                        $arg->name->name ?? $offset,
+                    );
+
+                    if ($callable_writes_variable !== null) {
+                        $writes_variable = $callable_writes_variable || $writes_variable === true;
+                    }
+                }
+
+                if ($writes_variable !== null) {
+                    $written[] = $writes_variable ? $arg->value : new PhpParser\Node\Expr\ArrayDimFetch($arg->value);
+                }
+            }
+        }
+
+        return $written;
     }
 
     /**
@@ -428,7 +546,8 @@ final class ExpressionScanner
         string $function_id,
         PhpParser\Node\Expr\FuncCall $node,
         ?FunctionLikeStorage $functionlike_storage,
-        ?int $skip_if_descendants,
+        bool $skip_if_descendants,
+        ?PhpParser\Comment\Doc $statement_doc_comment = null,
     ): void {
         $callables = InternalCallMapHandler::getCallablesFromCallMap($function_id);
 
@@ -518,9 +637,17 @@ final class ExpressionScanner
 
                     $defined_in_file = !$functionlike_storage || $config->hoist_constants;
 
+                    $deprecated = $defined_in_file
+                        && $statement_doc_comment !== null
+                        && isset(DocComment::parsePreservingLength($statement_doc_comment, true)->tags['deprecated']);
+
                     if ($defined_in_file) {
                         $file_storage->constants[$const_name] = $stored_const_type;
                         $file_storage->declaring_constants[$const_name] = $file_storage->file_path;
+
+                        if ($deprecated) {
+                            $file_storage->deprecated_constants[$const_name] = true;
+                        }
                     } else {
                         $functionlike_storage->defined_constants[$const_name] = $stored_const_type;
                     }
@@ -533,12 +660,14 @@ final class ExpressionScanner
                         ) && (!defined($const_name) || !$const_type->isMixed())
                     ) {
                         $codebase->addGlobalConstantType($const_name, $stored_const_type);
+
+                        if ($deprecated) {
+                            $codebase->addDeprecatedGlobalConstant($const_name);
+                        }
                     }
                 }
             }
         }
-
-        $mapping_function_ids = [];
 
         $callback_arg = $function_id === 'array_map'
             ? $args[0] ?? null
@@ -546,6 +675,7 @@ final class ExpressionScanner
 
         if ($callback_arg !== null) {
             $node_arg_value = $callback_arg->value;
+            $mapping_function_ids = [];
 
             if ($node_arg_value instanceof PhpParser\Node\Scalar\String_
                 || $node_arg_value instanceof PhpParser\Node\Expr\Array_
@@ -622,12 +752,16 @@ final class ExpressionScanner
             }
 
             if ($first_arg_value !== null && $second_arg_value !== null) {
-                if ($first_arg_value[0] === '\\') {
+                if (str_starts_with($first_arg_value, '\\')) {
                     $first_arg_value = substr($first_arg_value, 1);
                 }
 
-                if ($second_arg_value[0] === '\\') {
+                if (str_starts_with($second_arg_value, '\\')) {
                     $second_arg_value = substr($second_arg_value, 1);
+                }
+
+                if ($first_arg_value === '' || $second_arg_value === '') {
+                    return;
                 }
 
                 $codebase->classlikes->addClassAlias(

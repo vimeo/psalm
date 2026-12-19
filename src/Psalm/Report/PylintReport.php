@@ -39,7 +39,7 @@ final class PylintReport extends Report
         $message = sprintf(
             '%s: %s',
             $issue_data->type,
-            $this->escapeControlCharacters(self::getMessageWithCwe($issue_data)),
+            $this->escapeControlCharacters(self::getOneLineMessageWithCwe($issue_data)),
         );
 
         if ($issue_data->severity === Config::REPORT_ERROR) {

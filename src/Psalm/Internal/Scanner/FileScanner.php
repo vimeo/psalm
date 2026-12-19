@@ -11,6 +11,7 @@ use PhpParser\NodeTraverser;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\FileSource;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\PhpVisitor\ReflectorVisitor;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
@@ -98,13 +99,16 @@ class FileScanner implements FileSource
 
         $file_storage->deep_scan = $this->will_analyze;
 
-        // stubs are never analyzed, so nothing else evicts their statements; the few later reads load them from disk
-        if ($codebase->scanner->isStubFile($file_storage->file_path)
-            && !$codebase->diff_methods
-            && !$codebase->language_server
-            && !$codebase->server_mode
-        ) {
-            $codebase->statements_provider->evictStatements($file_storage->file_path);
+        if (!$codebase->diff_methods && !$codebase->language_server && !$codebase->server_mode) {
+            if ($codebase->scanner->isStubFile($file_storage->file_path)) {
+                // stubs are never analyzed, so nothing else evicts their statements; the few later reads load them
+                // from disk
+                $codebase->statements_provider->evictStatements($file_storage->file_path);
+            } else {
+                // a single process scans every file before it analyzes the first one: kept as they are, the statements
+                // of all of them would stay in memory until then
+                $codebase->statements_provider->packStatements($file_storage->file_path);
+            }
         }
     }
 
@@ -349,8 +353,7 @@ class FileScanner implements FileSource
 
     private static function addDeclaredConstant(FileStorage $file_storage, string $name): void
     {
-        // the namespace of a constant is case-insensitive
-        $name = strtolower($name);
+        $name = CodeUseGraph::constantMemberId($name);
         $file_storage->declared_constants[$name] = ($file_storage->declared_constants[$name] ?? 0) + 1;
     }
 

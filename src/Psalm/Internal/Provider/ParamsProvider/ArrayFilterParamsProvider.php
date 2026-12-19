@@ -6,9 +6,9 @@ namespace Psalm\Internal\Provider\ParamsProvider;
 
 use Override;
 use PhpParser\Node\Expr\ConstFetch;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
-use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\InvalidArgument;
@@ -141,24 +141,17 @@ final class ArrayFilterParamsProvider implements FunctionParamsProviderInterface
             $key_type   = $first_arg_array->getGenericKeyType();
         }
 
+        $key_type = ArrayAnalyzer::getReadKeyType($key_type);
+
         $has_both = false;
         if (isset($call_args[2])) {
-            $mode_type = SimpleTypeInferer::infer(
-                $statements_source->getCodebase(),
-                $statements_source->node_data,
-                $call_args[2]->value,
-                $statements_source->getAliases(),
+            $mode_type = SimpleTypeInferer::inferWithConstFallback(
                 $statements_source,
+                $call_args[2]->value,
+                $event->getContext(),
             );
 
-            if (!$mode_type && $call_args[2]->value instanceof ConstFetch) {
-                $mode_type = ConstFetchAnalyzer::getConstType(
-                    $statements_source,
-                    $call_args[2]->value->name->toString(),
-                    true,
-                    $event->getContext(),
-                );
-            } elseif (!$mode_type) {
+            if (!$mode_type && !$call_args[2]->value instanceof ConstFetch) {
                 $extended_var_id = ExpressionIdentifier::getExtendedVarId(
                     $call_args[2]->value,
                     null,

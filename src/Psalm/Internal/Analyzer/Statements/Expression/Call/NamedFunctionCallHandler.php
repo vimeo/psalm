@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\TimingComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -294,7 +295,7 @@ final class NamedFunctionCallHandler
             return;
         }
 
-        if (in_array($function_id, ['is_file', 'file_exists']) && $first_arg) {
+        if (in_array($function_id, ['is_file', 'file_exists'], true) && $first_arg) {
             $var_id = ExpressionIdentifier::getExtendedVarId($first_arg->value, null)
                 ?? IncludeAnalyzer::getConstantPhantomFileId($first_arg->value);
 
@@ -396,9 +397,10 @@ final class NamedFunctionCallHandler
                             $context->check_consts = false;
                         }
                     } elseif (isset($codebase->file_storage_provider->get($statements_analyzer->getFilePath())
-                            ->declared_constants[strtolower($fq_const_name = ltrim($fq_const_name, '\\'))])
-                        && !$context->hasVariable($fq_const_name)
+                            ->declared_constants[CodeUseGraph::constantMemberId($fq_const_name)])
+                        && !$context->hasVariable(ltrim($fq_const_name, '\\'))
                     ) {
+                        $fq_const_name = ltrim($fq_const_name, '\\');
                         // a constant the file declares further down is known with its type once it is checked,
                         // in this context only: setConstType() would count it as declared for the whole file
                         $context->vars_in_scope[$fq_const_name] = $const_type;
@@ -468,6 +470,10 @@ final class NamedFunctionCallHandler
             return;
         }
 
+        if ($function_id === 'get_defined_vars') {
+            $statements_analyzer->markVariablesInScopeUsed($context);
+        }
+
         if ($function_id === 'func_get_args') {
             $source = $statements_analyzer->getSource();
 
@@ -482,8 +488,6 @@ final class NamedFunctionCallHandler
                     }
                 }
             }
-
-            return;
         }
 
         if ($function_id === 'var_dump'
@@ -913,7 +917,12 @@ final class NamedFunctionCallHandler
         }
 
         foreach ($context->vars_in_scope as $var_id => $_) {
-            if ($var_id === '$this' || strpos($var_id, '[') || strpos($var_id, '>')) {
+            if ($var_id === '$this'
+                || strpos($var_id, '[')
+                || strpos($var_id, '>')
+                || ExpressionIdentifier::isFunctionCallId($var_id)
+                || str_starts_with($var_id, '#')
+            ) {
                 continue;
             }
 
@@ -1115,7 +1124,7 @@ final class NamedFunctionCallHandler
         if ($arg->value instanceof PhpParser\Node\Expr\ClassConstFetch
             && $arg->value->class instanceof PhpParser\Node\Name
             && $arg->value->name instanceof PhpParser\Node\Identifier
-            && $arg->value->name->name === 'class'
+            && $arg->value->name->toLowerString() === 'class'
         ) {
             return (string) $arg->value->class->getAttribute('resolvedName');
         }
@@ -1633,7 +1642,7 @@ final class NamedFunctionCallHandler
 
         $filters = 0;
 
-        $parts = preg_split('~/~', $matches[1] ?? '', -1, PREG_SPLIT_NO_EMPTY);
+        $parts = preg_split('~/~', $matches[1], -1, PREG_SPLIT_NO_EMPTY);
 
         // `read=a|b`, `write=c`, or filters for both
         foreach ($parts === false ? [] : $parts as $part) {

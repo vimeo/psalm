@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal;
 
-use Psalm\Progress\Phase;
 use Psalm\Progress\Progress;
 
 use function class_exists;
@@ -13,19 +12,23 @@ use function class_exists;
 final class Preloader
 {
     private static bool $preloaded = false;
-    public static function preload(?Progress $progress = null, bool $hasJit = false): void
+
+    /**
+     * Loads the classes before a worker pool forks, so that the workers share them instead of each loading its own
+     * copy. Call it only when a pool will fork: otherwise it only loads classes the run may never use.
+     */
+    public static function preload(Progress $progress): void
     {
         if (self::$preloaded) {
             return;
         }
 
-        $progress?->startPhase($hasJit ? Phase::JIT_COMPILATION : Phase::PRELOADING);
+        $progress->debug("Preloading classes for the workers\n");
 
         foreach (PreloaderList::CLASSES as $class) {
             class_exists($class);
         }
 
-        $progress?->finish();
         self::$preloaded = true;
     }
 }

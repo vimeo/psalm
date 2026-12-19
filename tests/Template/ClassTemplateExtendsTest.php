@@ -6,12 +6,15 @@ namespace Psalm\Tests\Template;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function array_map;
+use function implode;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -104,6 +107,487 @@ final class ClassTemplateExtendsTest extends TestCase
         );
     }
 
+    public function testInheritedConstructorPassesAParamOfAClassConstantTemplateArgumentToATemplatedMethodOfThis(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Http {
+                    public const int STATUS_OK = 200;
+                    public const int STATUS_NOT_FOUND = 404;
+                }
+
+                /** @template S of int */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(int $status) {
+                        $this->setStatus($status);
+                    }
+
+                    /**
+                     * @template NewS of int
+                     * @param NewS $status
+                     * @psalm-this-out static<NewS>
+                     */
+                    public function setStatus(int $status): void {}
+                }
+
+                /**
+                 * @template T
+                 * @extends Response<Http::STATUS_*>
+                 */
+                final class DataResponse extends Response {
+                    private string $data;
+
+                    /** @param Http::STATUS_* $status */
+                    public function __construct(string $data, int $status) {
+                        parent::__construct($status);
+                        $this->data = $data;
+                    }
+
+                    public function getData(): string {
+                        return $this->data;
+                    }
+                }',
+        );
+
+        // the analysis used to hit an "Undefined array key 0" warning, which PHPUnit does not report as a failure
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, new Context()));
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+    }
+
+    public function testTemplateOfAFunctionInfersTheClassConstantTemplateArgumentOfAMappedSubclass(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Http {
+                    public const int STATUS_OK = 200;
+                    public const int STATUS_NOT_FOUND = 404;
+                }
+
+                /** @template S of int */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(protected int $status) {}
+
+                    /** @return S */
+                    public function getStatus(): int {
+                        return $this->status;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @extends Response<Http::STATUS_*>
+                 */
+                final class DataResponse extends Response {}
+
+                /**
+                 * @template U of int
+                 * @param Response<U> $r
+                 * @return U
+                 */
+                function statusOf(Response $r): int {
+                    return $r->getStatus();
+                }
+
+                /** @var DataResponse<string> $dr */
+                $dr = new DataResponse(200);
+                $s = statusOf($dr);',
+        );
+
+        $context = new Context();
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+        self::assertSame('200|404', $context->vars_in_scope['$s']->getId());
+    }
+
+    public function testTemplateOfAFunctionInfersTheImportedTypeAliasTemplateArgumentOfAMappedSubclass(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Http {
+                    public const int STATUS_OK = 200;
+                    public const int STATUS_NOT_FOUND = 404;
+                }
+
+                /** @psalm-type Status = Http::STATUS_* */
+                final class Holder {}
+
+                /** @template S of int */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(protected int $status) {}
+
+                    /** @return S */
+                    public function getStatus(): int {
+                        return $this->status;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @psalm-import-type Status from Holder
+                 * @extends Response<Status>
+                 */
+                final class DataResponse extends Response {}
+
+                /**
+                 * @template U of int
+                 * @param Response<U> $r
+                 * @return U
+                 */
+                function statusOf(Response $r): int {
+                    return $r->getStatus();
+                }
+
+                /** @var DataResponse<string> $dr */
+                $dr = new DataResponse(200);
+                $s = statusOf($dr);',
+        );
+
+        $context = new Context();
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+        self::assertSame('200|404', $context->vars_in_scope['$s']->getId());
+    }
+
+    public function testTemplateOfAFunctionKeepsAStringOfAnImportedAliasOfANonEmptyStringInTheTemplateArgumentOfAMappedSubclass(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @psalm-type NotBlank = non-empty-string */
+                final class Holder {}
+
+                /** @template S of string */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(protected string $status) {}
+
+                    /** @return S */
+                    public function getStatus(): string {
+                        return $this->status;
+                    }
+                }
+
+                /**
+                 * @template T of string
+                 * @psalm-import-type NotBlank from Holder
+                 * @extends Response<T|NotBlank>
+                 */
+                final class DataResponse extends Response {}
+
+                /**
+                 * @template U of string
+                 * @param Response<U> $r
+                 * @return U
+                 */
+                function statusOf(Response $r): string {
+                    return $r->getStatus();
+                }
+
+                /** @var DataResponse<string> $dr */
+                $dr = new DataResponse("a");
+                $s = statusOf($dr);
+
+                /** @var DataResponse<"a"> $literal_dr */
+                $literal_dr = new DataResponse("a");
+                $t = statusOf($literal_dr);',
+        );
+
+        $context = new Context();
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+        self::assertSame('string', $context->vars_in_scope['$s']->getId());
+        self::assertSame('non-empty-string', $context->vars_in_scope['$t']->getId());
+    }
+
+    public function testTemplateOfAFunctionInfersAConstantOfAStubWhoseDocblockNamesAnotherConstantsWildcard(): void
+    {
+        $this->assertStubConstantChainInfersTheStatuses(
+            '/** @var Http::STATUS_* */
+                    public const DEFAULT_STATUS = 200;',
+            'DEFAULT_STATUS',
+            // no false InvalidArgument, https://github.com/vimeo/psalm/issues/17447
+            [],
+        );
+    }
+
+    public function testTemplateOfAFunctionInfersAConstantOfAStubWhoseDocblocksNameEachOtherForManyHops(): void
+    {
+        $constants = [];
+
+        for ($hop = 0; $hop < 9; $hop++) {
+            $constants[] = '/** @var Http::' . ($hop === 8 ? 'STATUS_*' : 'K' . ($hop + 1)) . ' */
+                    public const K' . $hop . ' = 200;';
+        }
+
+        // no false InvalidArgument, https://github.com/vimeo/psalm/issues/17447
+        $this->assertStubConstantChainInfersTheStatuses(implode("\n\n                    ", $constants), 'K0', []);
+    }
+
+    public function testTemplateOfAFunctionResolvesImportedConstantsOfStubsThatShareALocalName(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $this->testConfig->throw_exception = false;
+        $this->addStubFile(
+            'start.phpstub',
+            '<?php
+                namespace Lib;
+
+                use const Lib\CHAIN as NEXT;
+
+                /** @var NEXT */
+                const START = 1;',
+        );
+        $this->addStubFile(
+            'chain.phpstub',
+            '<?php
+                namespace Lib;
+
+                use const Lib\VALUE as NEXT;
+
+                /** @var NEXT */
+                const CHAIN = 1;
+
+                /** @var 200|404 */
+                const VALUE = 200;',
+        );
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template S of int */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(protected int $status) {}
+
+                    /** @return S */
+                    public function getStatus(): int {
+                        return $this->status;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @extends Response<\Lib\START>
+                 */
+                final class DataResponse extends Response {}
+
+                /**
+                 * @template U of int
+                 * @param Response<U> $r
+                 * @return U
+                 */
+                function statusOf(Response $r): int {
+                    return $r->getStatus();
+                }
+
+                /** @var DataResponse<string> $dr */
+                $dr = new DataResponse(200);
+                $s = statusOf($dr);',
+        );
+
+        $context = new Context();
+        // the analysis used to hit an "Undefined array key 0" error: the two imports are both `NEXT`
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertArrayHasKey('$s', $context->vars_in_scope);
+    }
+
+    public function testTemplateOfAFunctionKeepsTheRangesOfTheTemplateArgumentOfAMappedSubclassApart(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Http {
+                    public const int ZERO = 0;
+                }
+
+                /** @template S of int */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(protected int $status) {}
+
+                    /** @return S */
+                    public function getStatus(): int {
+                        return $this->status;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @extends Response<int<1, 10>|Http::ZERO>
+                 */
+                final class DataResponse extends Response {}
+
+                /**
+                 * @template U of positive-int
+                 * @param Response<U|0> $r
+                 * @return U
+                 */
+                function statusOf(Response $r): int {
+                    throw new LogicException();
+                }
+
+                /** @var DataResponse<string> $dr */
+                $dr = new DataResponse(1);
+                $s = statusOf($dr);',
+        );
+
+        $context = new Context();
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+        self::assertSame('int<1, 10>', $context->vars_in_scope['$s']->getId());
+    }
+
+    public function testTemplateOfAFunctionInfersTheClassConstantTemplateArgumentOfAContravariantInterface(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Http {
+                    public const int STATUS_OK = 200;
+                    public const int STATUS_NOT_FOUND = 404;
+                }
+
+                /** @template-contravariant T */
+                interface Sink {
+                    /** @param T $value */
+                    public function put(mixed $value): void;
+                }
+
+                /** @implements Sink<Http::STATUS_*> */
+                final class StatusSink implements Sink {
+                    public function put(mixed $value): void {
+                        echo $value;
+                    }
+                }
+
+                /**
+                 * @template U of int
+                 * @param Sink<U> $sink
+                 * @return U
+                 */
+                function statusOf(Sink $sink): int {
+                    throw new LogicException();
+                }
+
+                $s = statusOf(new StatusSink());',
+        );
+
+        $context = new Context();
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+        self::assertSame('200|404', $context->vars_in_scope['$s']->getId());
+    }
+
+    /**
+     * @param list<string>|null $expected_issues null where the stub chain is also reported by other, unrelated gaps
+     */
+    private function assertStubConstantChainInfersTheStatuses(
+        string $constants,
+        string $constant,
+        ?array $expected_issues = null,
+    ): void {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $this->testConfig->throw_exception = false;
+        $this->addStubFile(
+            'http.phpstub',
+            '<?php
+                final class Http {
+                    public const int STATUS_OK = 200;
+                    public const int STATUS_NOT_FOUND = 404;
+
+                    ' . $constants . '
+                }',
+        );
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template S of int */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(protected int $status) {}
+
+                    /** @return S */
+                    public function getStatus(): int {
+                        return $this->status;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @extends Response<Http::' . $constant . '>
+                 */
+                final class DataResponse extends Response {}
+
+                /**
+                 * @template U of int
+                 * @param Response<U> $r
+                 * @return U
+                 */
+                function statusOf(Response $r): int {
+                    return $r->getStatus();
+                }
+
+                /** @var DataResponse<string> $dr */
+                $dr = new DataResponse(200);
+                $s = statusOf($dr);',
+        );
+
+        $context = new Context();
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        if ($expected_issues !== null) {
+            self::assertSame($expected_issues, $this->getIssueLines($file_path));
+        }
+
+        self::assertSame('200|404', $context->vars_in_scope['$s']->getId());
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @return list<string>
+     */
+    private function getIssueLines(string $file_path): array
+    {
+        return array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -111,6 +595,113 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'classImplementingADiamondOfInterfacesFitsTheirCommonParent' => [
+                'code' => '<?php
+                    /** @template A */
+                    interface Brand {}
+
+                    /** @implements Brand<Maybe> */
+                    final class MaybeBrand implements Brand {}
+
+                    /**
+                     * @template F of Brand
+                     * @template-covariant A
+                     */
+                    interface HK1 {}
+
+                    /**
+                     * @template F of Brand
+                     * @template-covariant A
+                     * @extends HK1<F, A>
+                     */
+                    interface DefaultFunctor extends HK1 {}
+
+                    /**
+                     * @template T of Brand
+                     * @template-covariant A
+                     * @extends HK1<T, A>
+                     */
+                    interface DefaultFoldable extends HK1 {}
+
+                    /**
+                     * @template T of Brand
+                     * @template-covariant A
+                     * @extends DefaultFunctor<T, A>
+                     * @extends DefaultFoldable<T, A>
+                     */
+                    interface DefaultTraversable extends DefaultFunctor, DefaultFoldable {}
+
+                    /**
+                     * @template A
+                     * @implements DefaultTraversable<MaybeBrand, A>
+                     */
+                    final class Maybe implements DefaultTraversable {}
+
+                    /** @param HK1<MaybeBrand, string> $_ */
+                    function foo(HK1 $_): void {}
+
+                    /** @var Maybe<string> $maybe */
+                    $maybe = new Maybe();
+
+                    foo($maybe);',
+            ],
+            'methodOfAClassImplementingADiamondOfInterfacesFitsTheCommonParentMethod' => [
+                'code' => '<?php
+                    interface Brand {}
+
+                    /**
+                     * @template F
+                     * @template A
+                     */
+                    interface HK1 {}
+
+                    /**
+                     * @template F of Brand
+                     * @template A
+                     * @extends HK1<F, A>
+                     */
+                    interface DefaultFunctor extends HK1 {
+                        /**
+                         * @template B
+                         * @param callable(A): B $f
+                         * @return HK1<F, B>
+                         */
+                        public function map(callable $f): HK1;
+                    }
+
+                    /**
+                     * @template T of Brand
+                     * @template A
+                     * @extends HK1<T, A>
+                     */
+                    interface DefaultFoldable extends HK1 {}
+
+                    /**
+                     * @template T of Brand
+                     * @template A
+                     * @extends DefaultFunctor<T, A>
+                     * @extends DefaultFoldable<T, A>
+                     */
+                    interface DefaultTraversable extends DefaultFunctor, DefaultFoldable {}
+
+                    final class EitherBrand implements Brand {}
+
+                    /**
+                     * @template A
+                     * @implements DefaultFunctor<EitherBrand, A>
+                     * @implements DefaultTraversable<EitherBrand, A>
+                     */
+                    final class Either implements DefaultFunctor, DefaultTraversable {
+                        /**
+                         * @template B
+                         * @param callable(A): B $f
+                         * @return Either<B>
+                         */
+                        public function map(callable $f): Either {
+                            return new self();
+                        }
+                    }',
+            ],
             'inheritedConstructorBindsATemplateGivenInsideAnExtendedType' => [
                 'code' => '<?php
                     /** @template A */
@@ -315,6 +906,117 @@ final class ClassTemplateExtendsTest extends TestCase
                 'assertions' => ['$child===' => 'Child'],
                 'ignored_issues' => ['MissingOverrideAttribute'],
             ],
+            'templateBoundedByItselfIsFilledInExtendsAndParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    /** @extends Repository<Version> */
+                    final class VersionRepository extends Repository {}
+
+                    /** @param Repository<Version> $repository */
+                    function f(Repository $repository): void {}',
+            ],
+            'templateBoundedByItselfMayBeLeftOutInTypes' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    /**
+                     * @param Repository $b
+                     * @param list<Repository> $list
+                     * @param class-string<Repository> $class
+                     */
+                    function f(Repository $a, object $b, array $list, string $class): void {}',
+            ],
+            'templateArgumentWrittenLikeTheBoundIsUsedInLaterBounds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @template V of list<U>
+                     */
+                    abstract class Foo {
+                        /** @param Foo<T, T, list<T>> $foo */
+                        public function take(Foo $foo): void {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Foo<T, T, list<T>>
+                     */
+                    abstract class Child extends Foo {}',
+            ],
+            'templateArgumentWrittenLikeTheBoundIsUsedInEarlierBounds' => [
+                'code' => '<?php
+                    /**
+                     * @template V of list<U>
+                     * @template U of T
+                     * @template T
+                     */
+                    abstract class Foo {
+                        /** @param Foo<list<T>, T, T> $foo */
+                        public function take(Foo $foo): void {}
+                    }',
+            ],
+            'templateBoundedByItselfLeftOutInExtendsIsOnlyMissing' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    final class ChildRepository extends Repository {}',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+            ],
+            'templateBoundedByAnIndexedAccessOfAnotherIsFilledInExtends' => [
+                'code' => '<?php
+                    /**
+                     * @template TArr of array<string, int>
+                     * @template TVal of TArr["x"]
+                     */
+                    abstract class Base {}
+
+                    /** @extends Base<array{x: int}, int> */
+                    final class Child extends Base {}',
+            ],
+            'templatesBoundedByEachOtherAreFilledInExtendsAndParams' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /** @implements Node<Road> */
+                    final class City implements Node {}
+
+                    /** @implements Edge<City> */
+                    final class Road implements Edge {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     */
+                    abstract class Graph {}
+
+                    /** @extends Graph<City, Road> */
+                    final class Map extends Graph {}
+
+                    /** @param Graph<City, Road> $graph */
+                    function f(Graph $graph): void {}',
+            ],
             'subclassAssertedOfAGenericParentTakesTheTypeArgumentsOfTheParent' => [
                 'code' => '<?php
                     /**
@@ -357,6 +1059,351 @@ final class ClassTemplateExtendsTest extends TestCase
                     $value = expectSuccess($r);',
                 'assertions' => [
                     '$value===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classAssertedOfAGenericGrandparentInterfaceTakesItsTypeArgumentsThroughTheChain' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @extends Arrayable<TKey, TValue>
+                     */
+                    interface Enumerable extends Arrayable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @implements Enumerable<TKey, TValue>
+                     */
+                    final class Collection implements Enumerable {
+                        /** @return TValue */
+                        public function first(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param Arrayable<TKey, TValue> $items
+                     * @return TValue
+                     */
+                    function first(Arrayable $items): mixed {
+                        assert($items instanceof Collection);
+
+                        return $items->first();
+                    }
+
+                    /** @return Arrayable<int, string> */
+                    function arrayable(): Arrayable {
+                        throw new RuntimeException();
+                    }
+
+                    $a = arrayable();
+                    $value = first($a);
+                    assert($a instanceof Collection);',
+                'assertions' => [
+                    '$value===' => 'string',
+                    '$a===' => 'Collection<int, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classAssertedOfAGenericGrandparentClassTakesItsTypeArgumentsThroughTheChain' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    abstract class AbstractCollection {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @extends AbstractCollection<TKey, TValue>
+                     */
+                    abstract class MiddleCollection extends AbstractCollection {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @extends MiddleCollection<TKey, TValue>
+                     */
+                    final class Collection extends MiddleCollection {
+                        /** @return TValue */
+                        public function first(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param AbstractCollection<TKey, TValue> $items
+                     * @return TValue
+                     */
+                    function first(AbstractCollection $items): mixed {
+                        assert($items instanceof Collection);
+
+                        return $items->first();
+                    }
+
+                    /** @return AbstractCollection<int, string> */
+                    function collection(): AbstractCollection {
+                        throw new RuntimeException();
+                    }
+
+                    $a = collection();
+                    $value = first($a);
+                    assert($a instanceof Collection);',
+                'assertions' => [
+                    '$value===' => 'string',
+                    '$a===' => 'Collection<int, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classAssertedOfAGrandparentWithReorderedTypeArgumentsMapsThemThroughTheChain' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template A
+                     * @template B of array-key
+                     * @extends Arrayable<B, A>
+                     */
+                    interface Swapped extends Arrayable {}
+
+                    /**
+                     * @template V
+                     * @implements Swapped<V, int>
+                     */
+                    final class SwappedImpl implements Swapped {}
+
+                    /** @return Arrayable<int, string> */
+                    function intKeys(): Arrayable {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return Arrayable<string, string> */
+                    function stringKeys(): Arrayable {
+                        throw new RuntimeException();
+                    }
+
+                    $a = intKeys();
+                    assert($a instanceof SwappedImpl);
+                    $b = stringKeys();
+                    assert($b instanceof SwappedImpl);',
+                'assertions' => [
+                    '$a===' => 'SwappedImpl<string>',
+                    // a SwappedImpl only has int keys
+                    '$b===' => 'Arrayable<string, string>&SwappedImpl<string>',
+                ],
+            ],
+            'classAssertedOfAGenericParentKeepsItsTemplateBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Base {}
+
+                    /**
+                     * @template V of int
+                     * @implements Base<V>
+                     */
+                    final class IntBase implements Base {}
+
+                    /** @return Base<string> */
+                    function strings(): Base {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return Base<int> */
+                    function ints(): Base {
+                        throw new RuntimeException();
+                    }
+
+                    $a = strings();
+                    assert($a instanceof IntBase);
+                    $b = ints();
+                    assert($b instanceof IntBase);',
+                'assertions' => [
+                    '$a===' => 'Base<string>&IntBase<int>',
+                    '$b===' => 'IntBase<int>',
+                ],
+            ],
+            'classAssertedInAGenericClassTakesItsTemplatesAsTypeArguments' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @implements Arrayable<TKey, TValue>
+                     */
+                    abstract class Middle implements Arrayable {
+                        /**
+                         * @param Arrayable<TKey, TValue> $other
+                         * @return TValue
+                         */
+                        public function firstOf(Arrayable $other): mixed {
+                            assert($other instanceof Leaf);
+
+                            return $other->first();
+                        }
+
+                        /** @return TValue */
+                        public function ownFirst(): mixed {
+                            assert($this instanceof Leaf);
+
+                            return $this->first();
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @extends Middle<TKey, TValue>
+                     */
+                    final class Leaf extends Middle {
+                        /** @return TValue */
+                        public function first(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classAssertedOfAUnionOfGenericTypesKeepsTheirTypeArguments' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @extends Arrayable<TKey, TValue>
+                     * @extends IteratorAggregate<TKey, TValue>
+                     */
+                    interface Enumerable extends Arrayable, IteratorAggregate {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @implements Enumerable<TKey, TValue>
+                     */
+                    final class Collection implements Enumerable {
+                        /** @return TValue */
+                        public function first(): mixed {
+                            throw new RuntimeException();
+                        }
+
+                        public function getIterator(): Iterator {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param Collection<TKey, TValue>|null $items
+                     * @return TValue
+                     */
+                    function fromCollection(?Collection $items): mixed {
+                        assert($items instanceof Collection);
+
+                        return $items->first();
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param iterable<TKey, TValue> $items
+                     * @return TValue
+                     */
+                    function fromIterable(iterable $items): mixed {
+                        assert($items instanceof Collection);
+
+                        return $items->first();
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param Collection<TKey, TValue>|Arrayable<TKey, TValue>|iterable<TKey, TValue>|null $items
+                     * @return Collection<TKey, TValue>
+                     */
+                    function fromAny($items): Collection {
+                        assert($items instanceof Collection);
+
+                        return $items;
+                    }
+
+                    /** @var Collection<int, string>|null $c */
+                    $c = null;
+                    $value_from_collection = fromCollection($c);
+                    /** @var iterable<int, string> $i */
+                    $i = [];
+                    $value_from_iterable = fromIterable($i);
+                    /** @var Arrayable<int, string> $a */
+                    $a = new Collection();
+                    $collection = fromAny($a);',
+                'assertions' => [
+                    '$value_from_collection===' => 'string',
+                    '$value_from_iterable===' => 'string',
+                    '$collection===' => 'Collection<int, string>',
+                ],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
+            ],
+            'classAssertedOfItselfKeepsItsTypeArgumentsWithStaticAndShapes' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box {
+                        /** @return T */
+                        abstract public function get(): mixed;
+
+                        /** @param Box<mixed> $b */
+                        public function fromStatic(Box $b): void {
+                            if ($b instanceof static) {
+                                $this->takesStatic($b);
+                            }
+                        }
+
+                        /** @param static $_s */
+                        private function takesStatic(Box $_s): void {}
+                    }
+
+                    /** @psalm-assert Box&object{b: string} $x */
+                    function assertBoxWithB(mixed $x): void {}
+
+                    /** @return Box<mixed>&object{a: int} */
+                    function boxWithA(): Box {
+                        throw new RuntimeException();
+                    }
+
+                    $x = boxWithA();
+                    assertBoxWithB($x);',
+                'assertions' => [
+                    '$x===' => 'Box<mixed>&object{a:int, b:string}',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -408,6 +1455,39 @@ final class ClassTemplateExtendsTest extends TestCase
                             return $this->retries;
                         }
                     }',
+            ],
+            'constructorOfAMiddleClassPassesItsTemplatedParamToTheParentForTheInitializationsOfASubclass' => [
+                'code' => '<?php
+                    class A {}
+                    class B extends A {}
+                    final class C extends B {}
+
+                    /** @template-covariant T of A */
+                    abstract class Base {
+                        /** @param T $value */
+                        public function __construct(protected A $value) {}
+                    }
+
+                    /**
+                     * @template-covariant T of B
+                     * @extends Base<T>
+                     */
+                    abstract class Middle extends Base {
+                        /** @param T $value */
+                        public function __construct(B $value) {
+                            parent::__construct($value);
+                        }
+                    }
+
+                    /** @extends Middle<C> */
+                    final class Leaf extends Middle {
+                        public function __construct(C $value) {
+                            parent::__construct($value);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.0',
             ],
             'nonTemplatedParentMethodsImplementAnInterfaceOfTheChild' => [
                 'code' => '<?php
@@ -3278,12 +4358,12 @@ final class ClassTemplateExtendsTest extends TestCase
                     class ArrayCollection implements Collection
                     {
                         /**
-                         * @psalm-var T[]
+                         * @psalm-var array<TKey, T>
                          */
                         private $elements;
 
                         /**
-                         * @psalm-param array<T> $elements
+                         * @psalm-param array<TKey, T> $elements
                          */
                         public function __construct(array $elements = [])
                         {
@@ -7229,6 +8309,60 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'classImplementingADiamondOfInterfacesDoesNotFitTheirParentOfAnotherArgument' => [
+                'code' => '<?php
+                    /** @template A */
+                    interface Brand {}
+
+                    /** @implements Brand<Maybe> */
+                    final class MaybeBrand implements Brand {}
+
+                    /**
+                     * @template F of Brand
+                     * @template-covariant A
+                     */
+                    interface HK1 {}
+
+                    /**
+                     * @template F of Brand
+                     * @template-covariant A
+                     * @extends HK1<F, A>
+                     */
+                    interface DefaultFunctor extends HK1 {}
+
+                    /**
+                     * @template T of Brand
+                     * @template-covariant A
+                     * @extends HK1<T, A>
+                     */
+                    interface DefaultFoldable extends HK1 {}
+
+                    /**
+                     * @template T of Brand
+                     * @template-covariant A
+                     * @extends DefaultFunctor<T, A>
+                     * @extends DefaultFoldable<T, A>
+                     */
+                    interface DefaultTraversable extends DefaultFunctor, DefaultFoldable {}
+
+                    /**
+                     * @template A
+                     * @implements DefaultTraversable<MaybeBrand, A>
+                     */
+                    final class Maybe implements DefaultTraversable {}
+
+                    /** @implements Brand<Maybe> */
+                    final class OtherBrand implements Brand {}
+
+                    /** @param HK1<OtherBrand, string> $_ */
+                    function foo(HK1 $_): void {}
+
+                    /** @var Maybe<string> $maybe */
+                    $maybe = new Maybe();
+
+                    foo($maybe);',
+                'error_message' => 'InvalidArgument',
+            ],
             'inheritedConstructorBindsATemplateGivenInsideAnExtendedTypeOfACallback' => [
                 'code' => '<?php
                     /** @template A */
@@ -7600,6 +8734,35 @@ final class ClassTemplateExtendsTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => ['UnsafeGenericInstantiation'],
                 'php_version' => '8.3',
+            ],
+            'classAssertedOfAGenericInterfaceOfFunctionTemplatesIsTheClassWithTheirTypeArguments' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @implements Arrayable<TKey, TValue>
+                     */
+                    final class Collection implements Arrayable {}
+
+                    function takesInt(int $_i): void {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param Arrayable<TKey, TValue> $items
+                     */
+                    function g(Arrayable $items): void {
+                        assert($items instanceof Collection);
+                        takesInt($items);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:24:34 - Argument 1 of'
+                    . ' takesInt expects int, but Collection<TKey:fn-g as array-key, TValue:fn-g as mixed> provided',
             ],
             'extendsFillsThePartialGenericInAGeneratedDefault' => [
                 'code' => '<?php
@@ -8176,6 +9339,54 @@ final class ClassTemplateExtendsTest extends TestCase
                     /** @template-extends Base<int> */
                     class SpecializedByInheritance extends Base {}',
                 'error_message' => 'InvalidTemplateParam',
+            ],
+            'templateBoundedByItselfIsEnforcedInExtends' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Other implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    /** @extends Repository<Other> */
+                    final class OtherRepository extends Repository {}',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:33 - Extended template param T expects type Comparable<Other>, type Other given',
+            ],
+            'templateBoundedByAnIndexedAccessOfAnotherIsEnforcedInExtends' => [
+                'code' => '<?php
+                    /**
+                     * @template TArr of array<string, int>
+                     * @template TVal of TArr["x"]
+                     */
+                    abstract class Base {}
+
+                    /** @extends Base<array{x: int}, string> */
+                    final class Child extends Base {}',
+                'error_message' => 'Extended template param TVal expects type int, type string given',
+            ],
+            'templateBoundedByItselfIsEnforcedInParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Other implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    /** @param Repository<Other> $repository */
+                    function f(Repository $repository): void {}',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:32 - Extended template param T of Repository<Other> expects type Comparable<Other>, type Other given',
             ],
             'selfAsTemplateArgInImplementsStillEnforcesBoundWhenViolated' => [
                 'code' => '<?php
@@ -9092,7 +10303,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     abstract class Box {}
 
                     final class NoArgs extends Box {}',
-                'error_message' => 'NoArgs has missing template params when extending Box, expecting at least 1',
+                'error_message' => 'NoArgs has missing template params when extending Box, expecting 1',
             ],
             'extendsLeavingOutTemplateWithoutDefaultAfterOneWithDefault' => [
                 'code' => '<?php

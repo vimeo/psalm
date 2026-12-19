@@ -447,7 +447,7 @@ new A();
 
 ### PossiblyUnusedMethod
 
-This removes protected/public unused methods.
+This removes protected/public unused methods, except constructors.
 
 Running `vendor/bin/psalter --issues=PossiblyUnusedMethod` on
 
@@ -614,5 +614,62 @@ class AChild extends A {
     public function foo(string $str, bool $b = false) : void {
         echo $str;
     }
+}
+```
+
+### LegacySyntax
+
+This replaces `empty` in an array type with `array{}`.
+
+Running `vendor/bin/psalter --issues=LegacySyntax` on
+
+```php
+<?php
+
+/**
+ * @param list<empty> $ids
+ * @return array<string, list<empty>>
+ */
+function none(array $ids): array {
+    return ['a' => $ids];
+}
+```
+
+gives
+
+```php
+<?php
+
+/**
+ * @param array{} $ids
+ * @return array<string, array{}>
+ */
+function none(array $ids): array {
+    return ['a' => $ids];
+}
+```
+
+### LooseEqualityComparison
+
+This replaces `==` with `===`, and `!=` and `<>` with `!==`, when they give the same result for every value of the
+compared types.
+
+Running `vendor/bin/psalter --issues=LooseEqualityComparison --php-version=8.0` on
+
+```php
+<?php
+
+function f(int $i, string $s, string $t, float $f): bool {
+    return $i == 0 || $s <> 'abc' || $t == '10' || $f == 1.0;
+}
+```
+
+gives
+
+```php
+<?php
+
+function f(int $i, string $s, string $t, float $f): bool {
+    return $i === 0 || $s !== 'abc' || $t == '10' || $f == 1.0;
 }
 ```

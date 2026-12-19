@@ -7,8 +7,10 @@ namespace Psalm\Type\Atomic;
 use Closure;
 use Override;
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -118,6 +120,18 @@ final class TKeyedArray extends Atomic
         $cloned = clone $this;
         $cloned->refines_native_array = $refines_native_array;
         return $cloned;
+    }
+
+    /**
+     * This shape, rebuilt from the keys of `$shape`, with what those keys don't say taken from `$shape`
+     *
+     * @internal
+     */
+    public function keepFlagsOf(self $shape): self
+    {
+        $kept = $this->setIsCallable($shape->is_callable)->setRefinesNativeArray($shape->refines_native_array);
+
+        return $shape->is_non_empty ? $kept->setNonEmpty() : $kept;
     }
 
     /**
@@ -471,14 +485,7 @@ final class TKeyedArray extends Atomic
                 continue;
             }
 
-            $class_string_suffix = '';
-            if (isset($this->class_strings[$name])) {
-                $class_string_suffix = '::class';
-            }
-
-            $name = $this->escapeAndQuote($name);
-
-            $property_strings[$name] = $name . $class_string_suffix . ($type->possibly_undefined ? '?' : '')
+            $property_strings[] = $this->getKeyId($name) . ($type->possibly_undefined ? '?' : '')
                 . ': ' . $to_string($type);
         }
 
@@ -582,6 +589,21 @@ final class TKeyedArray extends Atomic
             TypeCombiner::LITERAL_LIMIT,
             $possibly_undefined,
         );
+    }
+
+    /**
+     * The value read under a key that is not known: any value when the keys the shape doesn't list hold any value,
+     * whatever its listed keys hold
+     */
+    public function getValueTypeOfUnknownKey(bool $possibly_undefined = false): Union
+    {
+        $value_type = $this->getGenericValueType($possibly_undefined);
+
+        if ($this->fallback_params === null || !$this->fallback_params[1]->isVanillaMixed()) {
+            return $value_type;
+        }
+
+        return $value_type->setTypes($this->fallback_params[1]->getAtomicTypes());
     }
 
     /**
@@ -1056,13 +1078,7 @@ final class TKeyedArray extends Atomic
      */
     private static function isLiteralValue(Atomic $type): bool
     {
-        return ($type instanceof TLiteralString && !$type instanceof TLiteralClassString)
-            || $type instanceof TLiteralInt
-            || $type instanceof TLiteralFloat
-            || $type instanceof TTrue
-            || $type instanceof TFalse
-            || $type instanceof TNull
-            || $type instanceof TEnumCase;
+        return AtomicKind::isSingleValue($type) && !$type instanceof TLiteralClassString;
     }
 
     /**
@@ -1100,7 +1116,7 @@ final class TKeyedArray extends Atomic
             $kept_shapes[$shape->getId()] = $shape;
         }
 
-        if (!$kept_shapes || count($kept_shapes) > TypeCombiner::MAX_DISJOINT_SHAPES) {
+        if (!$kept_shapes || count($kept_shapes) > Config::getInstance()->max_disjoint_shapes) {
             return [null, null];
         }
 
@@ -1192,6 +1208,70 @@ final class TKeyedArray extends Atomic
         return true;
     }
 
+    /**
+     * @internal
+     */
+    #[Override]
+    public function isSameAs(Atomic $other): bool
+    {
+        if ($this === $other) {
+            return true;
+        }
+
+        if (!$other instanceof self
+            || count($this->properties) !== count($other->properties)
+            || $this->is_list !== $other->is_list
+            || $this->is_callable !== $other->is_callable
+            || $this->is_non_empty !== $other->is_non_empty
+            || $this->refines_native_array !== $other->refines_native_array
+            || $this->from_docblock !== $other->from_docblock
+            || $this->from_type_variable !== $other->from_type_variable
+            || $this->class_strings !== $other->class_strings
+            || ($this->fallback_params === null) !== ($other->fallback_params === null)
+            || ($this->fallback_params !== null
+                && $other->fallback_params !== null
+                && (!$this->fallback_params[0]->isSameAs($other->fallback_params[0])
+                    || !$this->fallback_params[1]->isSameAs($other->fallback_params[1])))
+        ) {
+            return false;
+        }
+
+        foreach ($this->properties as $key => $property) {
+            $other_property = $other->properties[$key] ?? null;
+
+            if ($other_property === null || !$property->isSameAs($other_property)) {
+                return false;
+            }
+        }
+
+        return self::areSameShapes($this->disjoint_shapes, $other->disjoint_shapes)
+            && self::areSameShapes($this->disjoint_shapes_beside_empty, $other->disjoint_shapes_beside_empty);
+    }
+
+    /**
+     * @param list<TKeyedArray>|null $shapes
+     * @param list<TKeyedArray>|null $other_shapes
+     * @psalm-pure
+     */
+    private static function areSameShapes(?array $shapes, ?array $other_shapes): bool
+    {
+        if ($shapes === $other_shapes) {
+            return true;
+        }
+
+        if ($shapes === null || $other_shapes === null || count($shapes) !== count($other_shapes)) {
+            return false;
+        }
+
+        foreach ($shapes as $i => $shape) {
+            if (!$shape->isSameAs($other_shapes[$i])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     #[Override]
     public function getAssertionString(): string
     {
@@ -1199,9 +1279,21 @@ final class TKeyedArray extends Atomic
     }
 
     /**
+     * A key as getId() prints it, before the `?` of an optional key: `id`, `'a b'`, `Foo::class`
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function getKeyId(string|int $name): string
+    {
+        return self::escapeAndQuote($name) . (isset($this->class_strings[$name]) ? '::class' : '');
+    }
+
+    /**
+     * @internal
      * @psalm-pure
      */
-    private function escapeAndQuote(string|int $name): string|int
+    public static function escapeAndQuote(string|int $name): string|int
     {
         if (is_string($name)) {
             $quote = false;

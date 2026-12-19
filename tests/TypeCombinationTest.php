@@ -10,24 +10,31 @@ use Psalm\CodeLocation\Raw;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Type\TypeCombiner;
+use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
+use Psalm\Storage\Capabilities;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
+use Psalm\Type\Atomic\TCallableString;
+use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
@@ -36,6 +43,8 @@ use function array_keys;
 use function array_map;
 use function array_reverse;
 use function array_slice;
+use function implode;
+use function in_array;
 use function ini_get;
 use function ini_set;
 use function range;
@@ -84,6 +93,34 @@ final class TypeCombinationTest extends TestCase
         $this->assertSame('string', TypeCombiner::combine([...$words, new TLiteralString('')])->getId());
     }
 
+    public function testLiteralsBesideACallableStringAreNotLostWhenTheyReachTheLimit(): void
+    {
+        foreach ([
+            ['a', '', 'b', 'c'],
+            ['a', 'b', '', 'c'],
+            ['a', 'b', 'c', ''],
+            ['', 'a', 'b', 'c'],
+            ['a', '', 'b', '0'],
+            ['a', 'b', 'c', '0'],
+            ['a', '0', 'b', 'c'],
+            ['0', 'a', 'b', 'c'],
+        ] as $order) {
+            $expected = in_array('', $order, true) ? 'string' : 'non-empty-string';
+            $literals = array_map(static fn(string $value): TLiteralString => new TLiteralString($value), $order);
+
+            $this->assertSame(
+                $expected,
+                TypeCombiner::combine([new TCallableString(), ...$literals], literal_limit: 3)->getId(),
+                'callable-string first, literals ' . implode(',', $order),
+            );
+            $this->assertSame(
+                $expected,
+                TypeCombiner::combine([...$literals, new TCallableString()], literal_limit: 3)->getId(),
+                'callable-string last, literals ' . implode(',', $order),
+            );
+        }
+    }
+
     public function testCombiningCountsTheLiteralLimitOnceForEachKindItWidens(): void
     {
         $ints = array_map(static fn(int $i): TLiteralInt => new TLiteralInt($i), range(1, 513));
@@ -110,6 +147,27 @@ final class TypeCombinationTest extends TestCase
         );
     }
 
+    public function testCombiningTooManyDisjointIntRangesCountsTheCap(): void
+    {
+        $ints = array_map(static fn(int $i): TLiteralInt => new TLiteralInt($i * 10), range(0, 8));
+
+        Collector::start(null, []);
+
+        try {
+            $this->assertSame(
+                '0|10|20|30|40|50|int<100, 200>|int<60, 80>',
+                TypeCombiner::combine([...$ints, new TIntRange(100, 200)])->getId(),
+            );
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertNotNull($result);
+        $this->assertSame(['int_ranges.disjoint' => 1], array_column($result['caps'], 'count', 'name'));
+    }
+
     public function testCombiningALiteralAlreadyHeldKeepsTheLiteralsAndMergesTheFlags(): void
     {
         $literals = TypeCombiner::combine([new TLiteralString('a'), new TLiteralString('b'), new TLiteralInt(1)]);
@@ -126,6 +184,156 @@ final class TypeCombinationTest extends TestCase
             new Union([new TLiteralString('b')]),
         );
         $this->assertSame('string', $with_string->getId());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerArraysOfTheSameTypes(): iterable
+    {
+        yield 'shape' => ["array{a: 'x', b?: array{c: int, d: list<string>}}"];
+        yield 'unsealedShape' => ["array{a: true, ...<string, 1|2>}"];
+        yield 'shapesKeptApart' => ["array{k: 'a', v: int}|array{k: 'b', w: string}"];
+        yield 'shapesKeptApartBesideTheEmptyArray' => ["array<never, never>|array{k: 'a', v: int}|array{k: 'b', w: string}"];
+        yield 'array' => ['array<string, array<int, mixed>>'];
+        yield 'nonEmptyArray' => ['non-empty-array<string, array{a: float|null}>'];
+        yield 'list' => ['list{0: non-empty-string, 1?: bool}'];
+    }
+
+    #[DataProvider('providerArraysOfTheSameTypes')]
+    public function testArraysOfTheSameTypesAreNotCombinedAgain(string $type): void
+    {
+        $type_1 = Type::parseString($type);
+        $type_2 = Type::parseString($type)->setPossiblyUndefined(true);
+
+        $combined = Type::combineUnionTypes($type_1, $type_2);
+
+        $this->assertSame($type_1->getId(), $combined->getId());
+        $this->assertTrue($combined->possibly_undefined);
+        $this->assertSame($type_2->getArray(), $combined->getArray());
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function providerArraysThatDiffer(): iterable
+    {
+        yield 'itemThatMayBeMissing' => ['array{a: int}', 'array{a?: int}', 'array{a?: int}'];
+        yield 'literal' => ['array{a: 1}', 'array{a: 2}', 'array{a: 1|2}'];
+        yield 'typeOfTheItem' => ['array{a: array{b: int}}', 'array{a: array{b: string}}', 'array{a: array{b: int|string}}'];
+        yield 'key' => ['array{a: int}', 'array{b: int}', 'array{a: int}|array{b: int}'];
+        yield 'list' => ['list{int}', 'array{0: int}', 'array{0: int}'];
+        yield 'fallback' => [
+            'array{a: int, ...<string, int>}',
+            'array{a: int, ...<string, string>}',
+            'array{a: int, ...<string, int|string>}',
+        ];
+        yield 'sealed' => ['array{a: int}', 'array{a: int, ...<string, int>}', 'array{a: int, ...<string, int>}'];
+        yield 'shapesKeptApart' => [
+            "array{k: 'a', v: int}|array{k: 'b', w: string}",
+            "array{k: 'a', v: int}|array{k: 'c', w: string}",
+            "array{k: 'a', v: int}|array{k: 'b'|'c', w: string}",
+        ];
+        yield 'keyOfAnArray' => ['array<int, int>', 'array<string, int>', 'array<int|string, int>'];
+        yield 'nonEmptyArray' => ['array<int, int>', 'non-empty-array<int, int>', 'array<int, int>'];
+    }
+
+    #[DataProvider('providerArraysThatDiffer')]
+    public function testArraysThatDifferAreCombined(string $type_1, string $type_2, string $expected): void
+    {
+        $this->assertSame(
+            $expected,
+            Type::combineUnionTypes(Type::parseString($type_1), Type::parseString($type_2))->getId(),
+        );
+    }
+
+    public function testItemsOfArraysOfTheSameTypesKeepTheNodesAndFlagsOfEach(): void
+    {
+        $location = new Raw('$a = 1;', 'somefile.php', 'somefile.php', 0, 2);
+        $node_1 = DataFlowNode::getForAssignment('$a', $location);
+        $node_2 = DataFlowNode::getForAssignment('$b', $location);
+        $item = new Union([new TInt()]);
+
+        $combined = Type::combineUnionTypes(
+            new Union([TKeyedArray::make(['k' => $item->setParentNodes([$node_1])])]),
+            new Union([TKeyedArray::make(['k' => $item->setParentNodes([$node_2])
+                ->setProperties(['ignore_nullable_issues' => true])])]),
+        )->getArray();
+
+        $this->assertInstanceOf(TKeyedArray::class, $combined);
+        $this->assertSame([$node_1->id, $node_2->id], array_keys($combined->properties['k']->parent_nodes));
+        $this->assertTrue($combined->properties['k']->ignore_nullable_issues);
+    }
+
+    public function testTheSameTypesOfAUnionThatWasNotCombinedAreCombined(): void
+    {
+        $union = static fn(): Union => new Union([new TLiteralString(''), new TString()]);
+
+        $this->assertSame("''|string", $union()->getId());
+        $this->assertSame('string', Type::combineUnionTypes($union(), $union())->getId());
+    }
+
+    public function testTheSameLiteralsAreWidenedWhenTheyReachTheLimit(): void
+    {
+        $literals = static fn(): Union => new Union([new TLiteralString('a'), new TLiteralString('b')]);
+
+        $this->assertSame(
+            'non-falsy-string',
+            Type::combineUnionTypes($literals(), $literals(), null, false, true, 2)->getId(),
+        );
+    }
+
+    public function testTheSameTypesWithMixedAreCombinedWhenMixedIsToStandAlone(): void
+    {
+        $union = static fn(): Union => new Union([new TArray([Type::getInt(), Type::getInt()]), new TMixed()]);
+
+        $this->assertSame('array<int, int>|mixed', Type::combineUnionTypes($union(), $union())->getId());
+        $this->assertSame('mixed', Type::combineUnionTypes($union(), $union(), null, false, false)->getId());
+    }
+
+    public function testTheSameTypesWithTheEmptyArrayAreCombinedWhenItIsToBeOverwritten(): void
+    {
+        $empty_array = new TArray([Type::getNever(), Type::getNever()]);
+        $union = static fn(): Union => new Union([$empty_array, new TFalse()]);
+
+        $this->assertSame('array<never, never>|false', Type::combineUnionTypes($union(), $union())->getId());
+        $this->assertSame('false', Type::combineUnionTypes($union(), $union(), null, true)->getId());
+    }
+
+    public function testTheSameTypesFromATypeVariableAreCombined(): void
+    {
+        $union = static fn(): Union => new Union([
+            new TArray([Type::getInt(), Type::getInt()]),
+            (new TNull())->setFromTypeVariable(true),
+        ]);
+
+        $array = Type::combineUnionTypes($union(), $union())->getArray();
+
+        $this->assertInstanceOf(TArray::class, $array);
+        $this->assertTrue($array->from_type_variable);
+    }
+
+    /**
+     * @return iterable<string, array{Atomic, Atomic}>
+     * @psalm-pure
+     */
+    public static function providerItemsThatDifferByAProperty(): iterable
+    {
+        yield 'docblock' => [new TInt(), new TInt(true)];
+        yield 'typeVariable' => [new TInt(), (new TInt())->setFromTypeVariable(true)];
+        yield 'binary' => [new TString(), new TString(is_php_binary: true)];
+        yield 'loopIsset' => [new TMixed(), new TMixed(true)];
+    }
+
+    #[DataProvider('providerItemsThatDifferByAProperty')]
+    public function testArraysOfItemsThatDifferByAPropertyAreNotTheSame(Atomic $item_1, Atomic $item_2): void
+    {
+        $this->assertFalse($item_1->isSameAs($item_2));
+        $this->assertFalse(
+            TKeyedArray::make(['k' => new Union([$item_1])])->isSameAs(TKeyedArray::make(['k' => new Union([$item_2])])),
+        );
     }
 
     public function testEntriesOfManyKeyedArraysCombineTheirLiteralsOneArrayAtATime(): void
@@ -444,6 +652,22 @@ final class TypeCombinationTest extends TestCase
         );
     }
 
+    public function testClassStringMapTemplateInAnIntersectionIsReplacedByEachTypeOfItsBound(): void
+    {
+        $bound = new TNamedObject('Foo', false, false, ['Countable' => new TNamedObject('Countable')]);
+        $template = new TTemplateParam('T', new Union([$bound]), 'class-string-map');
+        $map = new TClassStringMap(
+            'T',
+            $bound,
+            new Union([new TNamedObject('Bar', false, false, [$template->getKey() => $template])]),
+        );
+
+        $value_type = ClassStringMapBoundReplacer::getValueType($map)->getSingleAtomic();
+
+        $this->assertInstanceOf(TNamedObject::class, $value_type);
+        $this->assertSame(['Foo', 'Countable'], array_keys($value_type->extra_types));
+    }
+
     public function testCallableObjectsWithDifferentIntersectionsAreKeptApart(): void
     {
         $countable = (new TCallableObject())->addIntersectionType(new TNamedObject('Countable'));
@@ -452,6 +676,18 @@ final class TypeCombinationTest extends TestCase
         $this->assertSame(
             'callable-object&Countable|callable-object&Traversable',
             TypeCombiner::combine([$countable, $traversable])->getId(),
+        );
+    }
+
+    public function testCallableObjectsOfADifferentPurityAreKeptApart(): void
+    {
+        $return_type = Type::getString();
+        $pure = new TCallableObject(false, new TCallable([], $return_type, Capabilities::NONE));
+        $impure = new TCallableObject(false, new TCallable([], $return_type));
+
+        $this->assertSame(
+            'callable-object():string|callable-object[pure]():string',
+            TypeCombiner::combine([$pure, $impure])->getId(),
         );
     }
 
@@ -620,8 +856,52 @@ final class TypeCombinationTest extends TestCase
                         $x[] = "some_" . $id;
                     }',
                 'assertions' => [
+                    '$x===' => "list{0?: 'TEXT', ...<non-falsy-string>}",
+                ],
+            ],
+            'loopNonLowercaseLiteralWithPossiblyFalsyNonEmptyLowercaseShouldBeNonEmptyAndNotLowercase' => [
+                'code' => '<?php
+                    /** @var list<lowercase-string> $strings */
+                    $strings = [];
+
+                    $x = array();
+                    foreach ($strings as $string) {
+                        $x[] = "TEXT";
+                        $x[] = "0" . $string;
+                    }',
+                'assertions' => [
                     '$x===' => "list{0?: 'TEXT', ...<non-empty-string>}",
                 ],
+            ],
+            'literalCombinedWithAStringOffset' => [
+                'code' => '<?php
+                    function after(string $s, bool $c): string {
+                        $x = $c ? $s[0] : "abc";
+                        return $x[1];
+                    }
+
+                    function before(string $s, bool $c): string {
+                        $x = $c ? "abc" : $s[0];
+                        return $x[1];
+                    }',
+            ],
+            'literalNamingAFunctionCombinedWithACallableStringIsCallable' => [
+                'code' => '<?php
+                    /**
+                     * @param callable-string $f
+                     * @return callable-string
+                     */
+                    function after(bool $c, string $f): string {
+                        return $c ? $f : "strlen";
+                    }
+
+                    /**
+                     * @param callable-string $f
+                     * @return callable-string
+                     */
+                    function before(bool $c, string $f): string {
+                        return $c ? "strlen" : $f;
+                    }',
             ],
             'nonemptyliteralstring' => [
                 'code' => '<?php
@@ -631,7 +911,7 @@ final class TypeCombinationTest extends TestCase
                     $key = "";
                     if (random_int(0, 1)) {
                         $key = "{$instance}_{$provider}";
-                        /** @psalm-check-type-exact $key=non-empty-literal-string */;
+                        /** @psalm-check-type-exact $key=literal-string&non-falsy-string */;
                     }
                     /** @psalm-check-type-exact $key=literal-string */;
 
@@ -648,6 +928,112 @@ final class TypeCombinationTest extends TestCase
     public static function providerTestValidTypeCombination(): iterable
     {
         return [
+            'nonEmptyLowercaseStringAndNonLowercaseLiteral' => [
+                'non-empty-string',
+                [
+                    'non-empty-lowercase-string',
+                    '"N/A"',
+                ],
+            ],
+            'nonEmptyLowercaseStringAndLowercaseLiteral' => [
+                'non-empty-lowercase-string',
+                [
+                    'non-empty-lowercase-string',
+                    '"abc"',
+                ],
+            ],
+            'nonEmptyLiteralStringAndEmptyLiteral' => [
+                'literal-string',
+                [
+                    'non-empty-literal-string',
+                    '""',
+                ],
+            ],
+            'callableStringAndLiteral' => [
+                "'no_such_function'|callable-string",
+                [
+                    'callable-string',
+                    '"no_such_function"',
+                ],
+            ],
+            'literalAndCallableString' => [
+                "'no_such_function'|callable-string",
+                [
+                    '"no_such_function"',
+                    'callable-string',
+                ],
+            ],
+            'shapeAndNonEmptyArrayOfLiteralKeys' => [
+                'non-empty-array{a?: int|string, b?: int}',
+                [
+                    'array{a: string}',
+                    'non-empty-array<"a"|"b", int>',
+                ],
+            ],
+            'shapeAndNonEmptyArrayOfOtherLiteralKeys' => [
+                'non-empty-array{a?: int, b?: int, c?: string}',
+                [
+                    'array{c: string}',
+                    'non-empty-array<"a"|"b", int>',
+                ],
+            ],
+            'shapeAndNonEmptyArrayOfClassStringKeys' => [
+                'non-empty-array{Exception::class?: int, b?: int, x?: int}',
+                [
+                    'array{x: int}',
+                    'non-empty-array<Exception::class|"b", int>',
+                ],
+            ],
+            'shapeWithAStringKeyAndNonEmptyArrayOfThatKeyAsAClassString' => [
+                'non-empty-array{Exception?: int|string, b?: int}',
+                [
+                    'array{Exception: string}',
+                    'non-empty-array<Exception::class|"b", int>',
+                ],
+            ],
+            'shapeAndNonEmptyArrayOfItsOnlyKey' => [
+                'array{a: int|string}',
+                [
+                    'array{a: string}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'shapeWithAnOptionalKeyAndNonEmptyArrayOfThatKey' => [
+                'non-empty-array{a?: int|string, c?: string}',
+                [
+                    'array{a?: string, c: string}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'shapeAndNonEmptyArrayOfAnotherSingleLiteralKey' => [
+                'non-empty-array{a?: int, c?: string}',
+                [
+                    'array{c: string}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'unsealedShapeAndNonEmptyArrayOfAKeyInItsFallback' => [
+                'non-empty-array{a?: float|int, c?: string, ...<string, float>}',
+                [
+                    'array{c: string, ...<string, float>}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'twoShapesAndNonEmptyArrayOfALiteralKey' => [
+                'non-empty-array{a?: int|string, b?: float}',
+                [
+                    'array{a: string}',
+                    'array{b: float}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'listAndNonEmptyArrayOfALiteralKey' => [
+                'non-empty-array{0?: string, a?: int, ...<int<0, max>, string>}',
+                [
+                    'non-empty-list<string>',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
             'numericStringAndNonEmptyLiteralString' => [
                 'non-empty-string',
                 [
@@ -1894,6 +2280,21 @@ final class TypeCombinationTest extends TestCase
                     'callable',
                 ],
             ],
+            'combineCallableObjectAndNamedObjectKeepsBoth' => [
+                'Exception|callable-object',
+                [
+                    'callable-object',
+                    'Exception',
+                ],
+            ],
+            'combineCallableObjectNamedObjectAndCallableKeepsTheNamedObject' => [
+                'Exception|callable[impure]',
+                [
+                    'callable-object',
+                    'Exception',
+                    'callable',
+                ],
+            ],
             'combineCallableAndCallableArray' => [
                 'callable[impure]',
                 [
@@ -1986,7 +2387,7 @@ final class TypeCombinationTest extends TestCase
                 ],
             ],
             'combinePositiveIntAndMinusOne' => [
-                'int<-1, max>',
+                '-1|int<1, max>',
                 [
                     'positive-int',
                     '-1',
@@ -2001,7 +2402,7 @@ final class TypeCombinationTest extends TestCase
                 ],
             ],
             'combineMinusOneAndPositiveInt' => [
-                'int<-1, max>',
+                '-1|int<1, max>',
                 [
                     '-1',
                     'positive-int',
@@ -2036,6 +2437,90 @@ final class TypeCombinationTest extends TestCase
                 [
                     'positive-int',
                     'positive-int',
+                ],
+            ],
+            'combineDisjointIntRanges' => [
+                'int<0, 5>|int<10, 20>',
+                [
+                    'int<10, 20>',
+                    'int<0, 5>',
+                ],
+            ],
+            'combineAdjacentIntRanges' => [
+                'int<0, 9>',
+                [
+                    'int<5, 9>',
+                    'int<0, 4>',
+                ],
+            ],
+            'combineIntRangesAndARangeFillingTheirGap' => [
+                'int<0, 20>',
+                [
+                    'int<0, 5>',
+                    'int<10, 20>',
+                    'int<4, 11>',
+                ],
+            ],
+            'combineIntRangeAndAdjacentLiteral' => [
+                'int<0, 5>',
+                [
+                    'int<0, 4>',
+                    '5',
+                ],
+            ],
+            'combineIntRangeAndLiteralsAroundIt' => [
+                '-5|9|int<0, 5>',
+                [
+                    'int<0, 5>',
+                    '9',
+                    '3',
+                    '-5',
+                ],
+            ],
+            'combineIntRangesWithOneIntBetweenThem' => [
+                'int<1, max>|int<min, -1>',
+                [
+                    'negative-int',
+                    'positive-int',
+                ],
+            ],
+            'combineIntRangesWithTheIntBetweenThem' => [
+                'int<min, max>',
+                [
+                    'negative-int',
+                    'positive-int',
+                    '0',
+                ],
+            ],
+            'combineDisjointIntRangesAndInt' => [
+                'int',
+                [
+                    'int<0, 5>',
+                    'int<10, 20>',
+                    'int',
+                ],
+            ],
+            'combineIntRangesOfOneIntToLiterals' => [
+                '0|2',
+                [
+                    'int<0, 0>',
+                    'int<2, 2>',
+                ],
+            ],
+            'combineTooManyDisjointIntRangesClosesTheSmallestGaps' => [
+                '0|10|20|30|int<100, 200>|int<40, 42>|int<50, 52>|int<60, 62>',
+                [
+                    '0',
+                    '10',
+                    '20',
+                    '30',
+                    '40',
+                    '42',
+                    '50',
+                    '52',
+                    '60',
+                    '62',
+                    'int<100, 200>',
                 ],
             ],
             'combineNonEmptyArrayAndKeyedArray' => [
@@ -2122,6 +2607,50 @@ final class TypeCombinationTest extends TestCase
                     'empty-scalar',
                 ],
             ],
+            'combineNonEmptyScalarAndAFalsyScalar' => [
+                'scalar',
+                [
+                    'non-empty-scalar',
+                    '0',
+                ],
+            ],
+            'combineAFalsyScalarAndNonEmptyScalar' => [
+                'scalar',
+                [
+                    'false',
+                    'non-empty-scalar',
+                ],
+            ],
+            'combineEmptyScalarAndATruthyScalar' => [
+                'scalar',
+                [
+                    '"yes"',
+                    'empty-scalar',
+                ],
+            ],
+            'combineEmptyScalarAndABool' => [
+                'scalar',
+                [
+                    'empty-scalar',
+                    'bool',
+                ],
+            ],
+            'combineNonEmptyScalarAndATruthyScalar' => [
+                'non-empty-scalar',
+                [
+                    'non-empty-scalar',
+                    '"x"',
+                    '5',
+                ],
+            ],
+            'combineEmptyScalarAndAFalsyScalar' => [
+                'empty-scalar',
+                [
+                    '0',
+                    'empty-scalar',
+                    '""',
+                ],
+            ],
             'combineLiteralStringAndNonspecificLiteral' => [
                 'literal-string',
                 [
@@ -2206,6 +2735,83 @@ final class TypeCombinationTest extends TestCase
                     'non-empty-literal-string',
                 ],
             ],
+            'combineNonFalsyLiteralStringWithNonFalsyLiteral' => [
+                'literal-string&non-falsy-string',
+                [
+                    'literal-string&non-falsy-string',
+                    "'abc'",
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithFalsyLiteral' => [
+                'non-empty-literal-string',
+                [
+                    'literal-string&non-falsy-string',
+                    "'0'",
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithEmptyLiteral' => [
+                'literal-string',
+                [
+                    'literal-string&non-falsy-string',
+                    "''",
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithNonEmptyLiteralString' => [
+                'non-empty-literal-string',
+                [
+                    'literal-string&non-falsy-string',
+                    'non-empty-literal-string',
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithLiteralString' => [
+                'literal-string',
+                [
+                    'literal-string&non-falsy-string',
+                    'literal-string',
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithNonFalsyString' => [
+                'non-falsy-string',
+                [
+                    'literal-string&non-falsy-string',
+                    'non-falsy-string',
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithNonFalsyLowercaseString' => [
+                'non-falsy-string',
+                [
+                    'literal-string&non-falsy-string',
+                    'lowercase-string&non-falsy-string',
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithNonEmptyString' => [
+                'non-empty-string',
+                [
+                    'literal-string&non-falsy-string',
+                    'non-empty-string',
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithNumericString' => [
+                'non-empty-string',
+                [
+                    'literal-string&non-falsy-string',
+                    'numeric-string',
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithLowercaseString' => [
+                'string',
+                [
+                    'literal-string&non-falsy-string',
+                    'lowercase-string',
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithString' => [
+                'string',
+                [
+                    'string',
+                    'literal-string&non-falsy-string',
+                ],
+            ],
             'classStringMapAndArrayReplaceTheMapTemplateByItsBound' => [
                 'array<class-string<Foo>|int, Foo|int>',
                 [
@@ -2224,6 +2830,55 @@ final class TypeCombinationTest extends TestCase
                 'array<class-string|int, Bar|int>',
                 [
                     'class-string-map<T, T&Bar>',
+                    'array<int, int>',
+                ],
+            ],
+            'classStringMapWithItsTemplateLastInAnIntersectionAndArrayReplaceItByItsBound' => [
+                'array<class-string<Foo>|int, Bar&Foo|int>',
+                [
+                    'class-string-map<T as Foo, Bar&T>',
+                    'array<int, int>',
+                ],
+            ],
+            'classStringMapWithoutBoundWithItsTemplateLastInAnIntersectionAndArray' => [
+                'array<class-string|int, Bar|int>',
+                [
+                    'class-string-map<T, Bar&T>',
+                    'array<int, int>',
+                ],
+            ],
+            'classStringMapWithoutBoundWithItsTemplateInsideAnIntersectionAndArray' => [
+                'array<class-string|int, Bar&Countable|int>',
+                [
+                    'class-string-map<T, Bar&T&Countable>',
+                    'array<int, int>',
+                ],
+            ],
+            'classStringMapWithoutBoundWithItsTemplateIntersectedWithAShapeAndArray' => [
+                'array<class-string|int, int|object{a:int}>',
+                [
+                    'class-string-map<T, object{a: int}&T>',
+                    'array<int, int>',
+                ],
+            ],
+            'classStringMapWithoutBoundWithItsTemplateIntersectedWithACallableObjectAndArray' => [
+                'array<class-string|int, callable-object|int>',
+                [
+                    'class-string-map<T, callable-object&T>',
+                    'array<int, int>',
+                ],
+            ],
+            'classStringMapWithItsTemplateInsideATypeItIsIntersectedWithAndArray' => [
+                'array<class-string<Foo>|int, Foo&Traversable<int, Foo>|int>',
+                [
+                    'class-string-map<T as Foo, T&Traversable<int, T>>',
+                    'array<int, int>',
+                ],
+            ],
+            'classStringMapWithoutBoundWithItsTemplateInsideATypeItIsIntersectedWithAndArray' => [
+                'array<class-string|int, Traversable<int, object>|int>',
+                [
+                    'class-string-map<T, T&Traversable<int, T>>',
                     'array<int, int>',
                 ],
             ],

@@ -14,6 +14,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\IntMaskComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\TimingComparisonAnalyzer;
@@ -25,9 +26,11 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\ConditionCloningVisitor;
 use Psalm\Internal\Scope\CaseScope;
 use Psalm\Internal\Scope\SwitchScope;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Issue\ContinueOutsideLoop;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\ParadoxicalCondition;
+use Psalm\Issue\RedundantCondition;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanOr;
 use Psalm\Node\Expr\BinaryOp\VirtualEqual;
@@ -46,18 +49,15 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
-use Psalm\Type\Atomic\TEnumCase;
-use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
-use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
 
+use function array_all;
 use function array_diff_key;
 use function array_intersect;
 use function array_intersect_key;
@@ -75,7 +75,6 @@ use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
-use function strtolower;
 use function substr;
 use function var_export;
 
@@ -201,18 +200,10 @@ final class SwitchCaseAnalyzer
 
         $case_equality_expr = null;
 
-        $fake_switch_condition = false;
-
-        if ($switch_var_id && str_starts_with($switch_var_id, '$__tmp_switch__')) {
-            $switch_condition = new VirtualVariable(
-                substr($switch_var_id, 1),
-                $stmt->cond->getAttributes(),
-            );
-
-            $fake_switch_condition = true;
-        } else {
-            $switch_condition = $stmt->cond;
-        }
+        // a call is compared through a temporary variable holding its value
+        $switch_condition = $switch_var_id !== null && str_starts_with($switch_var_id, '$__tmp_switch__')
+            ? new VirtualVariable(substr($switch_var_id, 1), $stmt->cond->getAttributes())
+            : $stmt->cond;
 
         if ($case->cond) {
             $was_inside_conditional = $case_context->inside_conditional;
@@ -241,54 +232,37 @@ final class SwitchCaseAnalyzer
                 $case->cond,
             );
 
-            $traverser = new PhpParser\NodeTraverser;
-            $traverser->addVisitor(
-                new ConditionCloningVisitor(
-                    $statements_analyzer->node_data,
-                ),
+            [$switch_condition, $case_equality_expr] = self::getCaseComparison(
+                $statements_analyzer,
+                $stmt,
+                $switch_var_id,
+                $switch_condition,
+                $case->cond,
+                $context,
+                $case_context,
             );
+        }
 
-            /** @var PhpParser\Node\Expr */
-            $switch_condition = $traverser->traverse([$switch_condition])[0];
+        $label_key = null;
+        $repeats_fall_through_label = false;
 
-            if ($fake_switch_condition) {
-                $statements_analyzer->node_data->setType(
-                    $switch_condition,
-                    $switch_var_id === null
-                        ? Type::getMixed()
-                        : ($case_context->vars_in_scope[$switch_var_id] ?? Type::getMixed()),
+        if ($case->cond && $case_equality_expr !== $case->cond) {
+            $label_type = $statements_analyzer->node_data->getType($case->cond);
+            $label_atomic_type = $label_type && $label_type->isSingleAtomic() ? $label_type->getSingleAtomic() : null;
+            $label_key = $label_atomic_type ? self::getLiteralKey($label_atomic_type) : null;
+
+            // a label repeated among the cases falling through to this one adds nothing to their condition
+            if ($label_atomic_type && $label_key !== null && isset($switch_scope->fall_through_labels[$label_key])) {
+                $repeats_fall_through_label = true;
+
+                IssueBuffer::maybeAdd(
+                    new RedundantCondition(
+                        'Case ' . $label_atomic_type->getId() . ' repeats a case that falls through to it',
+                        new CodeLocation($statements_analyzer->getSource(), $case->cond),
+                        'case ' . $label_atomic_type->getId(),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
                 );
-            }
-
-            if ($switch_condition instanceof PhpParser\Node\Expr\Variable
-                && is_string($switch_condition->name)
-                && isset($context->vars_in_scope['$' . $switch_condition->name])
-            ) {
-                $dependent_type_condition = self::getDependentTypeCondition(
-                    $context->vars_in_scope['$' . $switch_condition->name],
-                    $stmt->cond->getAttributes(),
-                );
-
-                if ($dependent_type_condition) {
-                    $switch_condition = $dependent_type_condition;
-
-                    if ($fake_switch_condition) {
-                        $statements_analyzer->node_data->setType(
-                            $switch_condition,
-                            $switch_var_id === null
-                                ? Type::getMixed()
-                                : ($case_context->vars_in_scope[$switch_var_id] ?? Type::getMixed()),
-                        );
-                    }
-                }
-            }
-
-            if ($switch_condition instanceof PhpParser\Node\Expr\ConstFetch
-                && $switch_condition->name->getParts() === ['true']
-            ) {
-                $case_equality_expr = $case->cond;
-            } else {
-                $case_equality_expr = self::getCaseEqualityExpr($statements_analyzer, $switch_condition, $case->cond);
             }
         }
 
@@ -302,11 +276,15 @@ final class SwitchCaseAnalyzer
         }
 
         if (!$has_leaving_statements && !$is_last) {
+            if ($label_key !== null) {
+                $switch_scope->fall_through_labels[$label_key] = true;
+            }
+
             self::addFallThroughCase(
                 $statements_analyzer,
                 $switch_scope,
                 $case,
-                $case_equality_expr,
+                $repeats_fall_through_label ? $switch_scope->leftover_case_equality_expr : $case_equality_expr,
                 $case_stmts,
                 $continue_case_equality_expr,
                 $context,
@@ -320,7 +298,16 @@ final class SwitchCaseAnalyzer
 
         $last_label_expr = $case_equality_expr;
 
-        if ($switch_scope->leftover_case_equality_expr) {
+        if ($repeats_fall_through_label) {
+            $case_equality_expr = $switch_scope->leftover_case_equality_expr;
+            $fall_through_stmt = $case_stmts[0] ?? null;
+
+            // the statements of the cases falling through to this one run whenever it does
+            if ($fall_through_stmt instanceof VirtualIf && $fall_through_stmt->getAttribute('switchFallthrough')) {
+                $case_stmts = [...$fall_through_stmt->stmts, ...array_slice($case_stmts, 1)];
+                $switch_scope->leftover_statements = [];
+            }
+        } elseif ($switch_scope->leftover_case_equality_expr) {
             $case_or_default_equality_expr = $case_equality_expr;
 
             if (!$case_or_default_equality_expr) {
@@ -367,6 +354,7 @@ final class SwitchCaseAnalyzer
 
         $switch_scope->leftover_statements = [];
         $switch_scope->leftover_case_equality_expr = null;
+        $switch_scope->fall_through_labels = [];
 
         self::addCaseClauses(
             $statements_analyzer,
@@ -386,8 +374,9 @@ final class SwitchCaseAnalyzer
             && $switch_var_id !== null
             && isset($case_context->vars_in_scope[$switch_var_id])
         ) {
-            self::simplifyFallThroughConditions(
+            $case_stmts = self::simplifyFallThroughStatements(
                 $statements_analyzer,
+                $case_stmts,
                 $fall_through_if,
                 $last_label_expr,
                 $switch_var_id,
@@ -429,6 +418,11 @@ final class SwitchCaseAnalyzer
     ): ?bool {
         $statements_analyzer->analyze($case_stmts, $case_context);
 
+        if ($case_context->isUnreachableForThis()) {
+            $case_exit_type = 'return_throw';
+            $case_context->has_returned = true;
+        }
+
         foreach ($case_scope->references_in_scope_at_breaks as $references_in_scope_at_break) {
             $context->detachReferencesReboundWhere($references_in_scope_at_break, $statements_analyzer, $case->stmts);
         }
@@ -443,6 +437,16 @@ final class SwitchCaseAnalyzer
                         [ScopeAnalyzer::ACTION_END, ScopeAnalyzer::ACTION_BREAK, ScopeAnalyzer::ACTION_CONTINUE],
                         $case_actions,
                     ))));
+
+        if ($case_exit_type !== 'return_throw') {
+            $paths = $ends_unless_breaking ? [] : [[$case_context->parent_remove_vars, $case_context->vars_in_scope]];
+
+            if ($case_scope->break_vars !== null) {
+                $paths[] = [$case_scope->parent_remove_vars_at_breaks, $case_scope->break_vars];
+            }
+
+            $context->releaseKeysReleasedOn($case_context->list_key_bound_lists, $paths);
+        }
 
         // a case left only through its breaks forgets what they changed, not what its unreachable end did
         if ($ends_unless_breaking) {
@@ -489,7 +493,14 @@ final class SwitchCaseAnalyzer
         }
 
         if ($case_scope->null_array_offsets_read_at_breaks !== null) {
-            $switch_scope->addWayOut($case_scope->null_array_offsets_read_at_breaks);
+            $switch_scope->addWayOut(
+                $case_scope->null_array_offsets_read_at_breaks,
+                $case_scope->mixed_assignment_offsets_at_breaks,
+            );
+        }
+
+        if ($case_scope->released_references_at_breaks !== null) {
+            $switch_scope->keepReleasedReferences($case_scope->released_references_at_breaks);
         }
 
         self::addBreakVars($context, $case_context, $case_scope, $switch_scope, $case_exit_type, $ends_unless_breaking);
@@ -642,14 +653,7 @@ final class SwitchCaseAnalyzer
         }
 
         foreach ($type->getAtomicTypes() as $atomic) {
-            if (!$atomic instanceof TLiteralString
-                && !$atomic instanceof TLiteralInt
-                && !$atomic instanceof TLiteralFloat
-                && !$atomic instanceof TTrue
-                && !$atomic instanceof TFalse
-                && !$atomic instanceof TNull
-                && !$atomic instanceof TEnumCase
-            ) {
+            if (!AtomicKind::isSingleValue($atomic)) {
                 return false;
             }
         }
@@ -806,7 +810,7 @@ final class SwitchCaseAnalyzer
 
         $is_switch_true = $case->cond !== null
             && $stmt->cond instanceof PhpParser\Node\Expr\ConstFetch
-            && strtolower($stmt->cond->name->getFirst()) === 'true';
+            && $stmt->cond->name->toLowerString() === 'true';
 
         $changed_var_ids = [];
 
@@ -879,7 +883,10 @@ final class SwitchCaseAnalyzer
         bool $continue_case_equality_expr,
         Context $context,
     ): void {
-        if ($case->cond && $case_equality_expr) {
+        $repeats_label = $case_equality_expr !== null
+            && $case_equality_expr === $switch_scope->leftover_case_equality_expr;
+
+        if ($case->cond && $case_equality_expr && !$repeats_label) {
             self::addFallThroughNegation($statements_analyzer, $switch_scope, $case_equality_expr, $context);
         }
 
@@ -887,7 +894,7 @@ final class SwitchCaseAnalyzer
             $case_equality_expr = self::getDefaultCaseCondition($case);
         }
 
-        $switch_scope->leftover_case_equality_expr = $switch_scope->leftover_case_equality_expr
+        $switch_scope->leftover_case_equality_expr = $switch_scope->leftover_case_equality_expr && !$repeats_label
             ? new VirtualBooleanOr(
                 $switch_scope->leftover_case_equality_expr,
                 $case_equality_expr,
@@ -1040,30 +1047,113 @@ final class SwitchCaseAnalyzer
     }
 
     /**
+     * The switch condition as the case $case_cond compares with it (a copy of $switch_condition, or what a condition
+     * on the type of a variable depends on), and the comparison
+     *
+     * @return array{PhpParser\Node\Expr, PhpParser\Node\Expr}
+     */
+    private static function getCaseComparison(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Switch_ $stmt,
+        ?string $switch_var_id,
+        PhpParser\Node\Expr $switch_condition,
+        PhpParser\Node\Expr $case_cond,
+        Context $context,
+        Context $case_context,
+    ): array {
+        $fake_switch_condition = $switch_condition !== $stmt->cond;
+
+        $traverser = new PhpParser\NodeTraverser;
+        $traverser->addVisitor(
+            new ConditionCloningVisitor(
+                $statements_analyzer->node_data,
+            ),
+        );
+
+        /** @var PhpParser\Node\Expr */
+        $switch_condition = $traverser->traverse([$switch_condition])[0];
+
+        if ($fake_switch_condition) {
+            $statements_analyzer->node_data->setType(
+                $switch_condition,
+                $switch_var_id === null
+                    ? Type::getMixed()
+                    : ($case_context->vars_in_scope[$switch_var_id] ?? Type::getMixed()),
+            );
+        }
+
+        if ($switch_condition instanceof PhpParser\Node\Expr\Variable
+            && is_string($switch_condition->name)
+            && isset($context->vars_in_scope['$' . $switch_condition->name])
+        ) {
+            $dependent_type_condition = self::getDependentTypeCondition(
+                $context->vars_in_scope['$' . $switch_condition->name],
+                $stmt->cond->getAttributes(),
+            );
+
+            if ($dependent_type_condition) {
+                $switch_condition = $dependent_type_condition;
+
+                if ($fake_switch_condition) {
+                    $statements_analyzer->node_data->setType(
+                        $switch_condition,
+                        $switch_var_id === null
+                            ? Type::getMixed()
+                            : ($case_context->vars_in_scope[$switch_var_id] ?? Type::getMixed()),
+                    );
+                }
+            }
+        }
+
+        if ($switch_condition instanceof PhpParser\Node\Expr\ConstFetch
+            && $switch_condition->name->getParts() === ['true']
+        ) {
+            return [$switch_condition, $case_cond];
+        }
+
+        return [
+            $switch_condition,
+            self::getCaseEqualityExpr($statements_analyzer, $case_context, $stmt->cond, $switch_condition, $case_cond),
+        ];
+    }
+
+    /**
      * @return null|false
      */
     /**
-     * The comparison of a case with the switch condition: `===` where `==` compares the same way (two ints, two floats,
-     * two strings one of which is a non-numeric literal), `==` otherwise.
+     * The comparison of a case with the switch condition: `===` where `==` compares the same way, `==` otherwise.
+     * A `==` between an object and a string calls the `__toString()` of the object, which for the switch is the value
+     * of $switch_cond itself, even where $switch_condition is a temporary variable holding it.
      */
     private static function getCaseEqualityExpr(
         StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $switch_cond,
         PhpParser\Node\Expr $switch_condition,
         PhpParser\Node\Expr $case_cond,
     ): VirtualIdentical|VirtualEqual {
         $switch_condition_type = $statements_analyzer->node_data->getType($switch_condition);
         $case_cond_type = $statements_analyzer->node_data->getType($case_cond);
 
-        // two strings are compared as numbers when both are numeric (`"01" == "1"`)
         $is_identical = $switch_condition_type
             && $case_cond_type
-            && (($switch_condition_type->isString()
-                    && $case_cond_type->isString()
-                    && (AssertionFinder::isNonNumericStringLiteral($switch_condition_type)
-                        || AssertionFinder::isNonNumericStringLiteral($case_cond_type)))
-                || ($switch_condition_type->isInt() && $case_cond_type->isInt())
-                || ($switch_condition_type->isFloat() && $case_cond_type->isFloat())
+            && AssertionFinder::isLooseComparisonStrict(
+                $switch_condition_type,
+                $case_cond_type,
+                $statements_analyzer->getCodebase()->analysis_php_version_id,
             );
+
+        if (!$is_identical && $switch_condition_type && $case_cond_type) {
+            BinaryOpAnalyzer::signalImplicitToStringComparison(
+                $context,
+                $statements_analyzer,
+                $switch_cond,
+                $case_cond,
+                $switch_condition_type,
+                $case_cond_type,
+                $case_cond,
+            );
+        }
 
         $case_equality_expr = $is_identical
             ? new VirtualIdentical($switch_condition, $case_cond, $case_cond->getAttributes())
@@ -1109,6 +1199,15 @@ final class SwitchCaseAnalyzer
             ...array_diff_key($case_scope->vars_possibly_in_scope_at_breaks, $context->vars_possibly_in_scope),
             ...$switch_scope->new_vars_possibly_in_scope,
         ];
+
+        foreach ($case_scope->break_vars as $var_id => $type) {
+            if (!isset($context->vars_in_scope[$var_id]) && isset($case_context->assigned_var_ids[$var_id])) {
+                $switch_scope->partial_new_vars[$var_id] = Type::combineUnionTypes(
+                    $type,
+                    $switch_scope->partial_new_vars[$var_id] ?? null,
+                );
+            }
+        }
 
         if ($ends_unless_breaking && $switch_scope->new_vars_in_scope === null) {
             $switch_scope->new_vars_in_scope = array_diff_key($case_scope->break_vars, $context->vars_in_scope);
@@ -1158,7 +1257,9 @@ final class SwitchCaseAnalyzer
         bool $reaches_its_end,
     ): void {
         foreach ($original_context->vars_in_scope as $var_id => $type) {
-            if ((!str_contains($var_id, '[') && !str_contains($var_id, '->'))
+            if ((!str_contains($var_id, '[')
+                    && !str_contains($var_id, '->')
+                    && !ExpressionIdentifier::isFunctionCallId($var_id))
                 || isset($switch_scope->forgotten_vars[$var_id])
             ) {
                 continue;
@@ -1207,13 +1308,14 @@ final class SwitchCaseAnalyzer
         Context $original_context,
         string $case_exit_type,
         SwitchScope $switch_scope,
-    ): ?bool {
+    ): ?false {
         $context->mergeConstraintsOfReferencesReboundIn(
             $case_context,
             $case_stmts,
             $statements_analyzer->getCodebase(),
         );
         $context->keepReferencesPossiblyBoundIn($case_context);
+        $switch_scope->keepReleasedReferences($case_context->released_references);
 
         if (!$case->cond
             && $switch_var_id
@@ -1250,7 +1352,10 @@ final class SwitchCaseAnalyzer
                 ];
             }
         } else {
-            $switch_scope->addWayOut($case_context->null_array_offsets_read);
+            $switch_scope->addWayOut(
+                $case_context->null_array_offsets_read,
+                StatementsAnalyzer::getMixedAssignmentOffsets($case_context),
+            );
 
             $case_redefined_vars = $case_context->getRedefinedVars($original_context->vars_in_scope);
 
@@ -1292,6 +1397,16 @@ final class SwitchCaseAnalyzer
 
             $context_new_vars = array_diff_key($case_context->vars_in_scope, $context->vars_in_scope);
 
+            // the case leaves the switch through its end
+            foreach ($context_new_vars as $var_id => $type) {
+                if (isset($case_context->assigned_var_ids[$var_id])) {
+                    $switch_scope->partial_new_vars[$var_id] = Type::combineUnionTypes(
+                        $type,
+                        $switch_scope->partial_new_vars[$var_id] ?? null,
+                    );
+                }
+            }
+
             if ($switch_scope->new_vars_in_scope === null) {
                 $switch_scope->new_vars_in_scope = $context_new_vars;
                 $switch_scope->new_vars_possibly_in_scope = array_diff_key(
@@ -1318,6 +1433,11 @@ final class SwitchCaseAnalyzer
                     $context->vars_possibly_in_scope,
                 ), ...$switch_scope->new_vars_possibly_in_scope];
             }
+        }
+
+        // a case that jumps out of the loop doesn't go on after the switch: the loop scope keeps what its jumps did
+        if ($case_exit_type !== 'continue' && $case_exit_type !== 'leave') {
+            $context->mergeVariableChecks($case_context);
         }
 
         if ($context->collect_exceptions) {
@@ -1381,6 +1501,40 @@ final class SwitchCaseAnalyzer
             ],
             $call_attributes,
         );
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $case_stmts
+     * @return array<PhpParser\Node\Stmt>
+     */
+    private static function simplifyFallThroughStatements(
+        StatementsAnalyzer $statements_analyzer,
+        array $case_stmts,
+        VirtualIf $fall_through_if,
+        PhpParser\Node\Expr\BinaryOp\Identical $last_label_expr,
+        string $switch_var_id,
+        Type\Union $var_type,
+    ): array {
+        if (!$var_type->isNever() || !self::hasOnlyStrictLabels($fall_through_if->cond)) {
+            self::simplifyFallThroughConditions(
+                $statements_analyzer,
+                $fall_through_if,
+                $last_label_expr,
+                $switch_var_id,
+                $var_type,
+            );
+
+            return $case_stmts;
+        }
+
+        // the group is already reported as impossible: its labels compared again would be reported as never
+        while (($first_stmt = $case_stmts[0] ?? null) instanceof VirtualIf
+            && $first_stmt->getAttribute('switchFallthrough')
+        ) {
+            $case_stmts = [...$first_stmt->stmts, ...array_slice($case_stmts, 1)];
+        }
+
+        return $case_stmts;
     }
 
     /**
@@ -1503,6 +1657,19 @@ final class SwitchCaseAnalyzer
                 ? new VirtualBooleanOr($in_array_call, $default_term, $attributes)
                 : $in_array_call;
         }
+    }
+
+    /**
+     * Whether a `||` chain of case conditions holds no `default` and no label compared with `==`
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function hasOnlyStrictLabels(PhpParser\Node\Expr $expr): bool
+    {
+        return array_all(
+            self::getOredTerms($expr),
+            static fn(PhpParser\Node\Expr $term): bool => $term instanceof PhpParser\Node\Expr\BinaryOp\Identical,
+        );
     }
 
     /**
