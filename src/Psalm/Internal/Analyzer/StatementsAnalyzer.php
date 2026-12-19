@@ -217,8 +217,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /** Whether the analysis stopped at a statement: the ones after it, in the blocks around it too, aren't analysed */
     public bool $analysis_stopped = false;
 
-    /** Whether some code isn't analysed: the code after a statement the analysis stopped at, or a part of that one */
-    public bool $has_unanalyzed_code = false;
+    /** @var list<PhpParser\Node\Expr> what isn't analysed of the expressions a `return` or a `throw` takes */
+    public array $unanalyzed_exit_expressions = [];
 
     /** @var list<PhpParser\Node\Stmt> the statement the analysis stopped at and the ones after it */
     public array $unanalyzed_statements = [];
@@ -413,7 +413,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         if ($this->depth === 0) {
             $this->outermost_statements = $stmts;
-            $this->has_unanalyzed_code = false;
+            $this->unanalyzed_exit_expressions = [];
             $this->resumeAnalysis();
         } elseif ($this->analysis_stopped) {
             return false;
@@ -460,7 +460,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
                     if ($analysis_result === false || $this->analysis_stopped) {
                         $this->analysis_stopped = true;
-                        $this->has_unanalyzed_code = true;
                         $this->unanalyzed_statements = array_slice($stmts, $offset);
                         $this->skipStatements(array_slice($stmts, $offset + 1), $context, $global_context);
 
@@ -485,7 +484,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && !$context->collect_initializations
                 && $codebase->find_unused_variables
                 && $context->check_variables
-                && !$this->has_unanalyzed_code
+                && !$this->analysis_stopped
             ) {
                 $this->checkUnreferencedVars($stmts, $context);
             }
@@ -498,11 +497,15 @@ final class StatementsAnalyzer extends SourceAnalyzer
             if ($this->depth === 0) {
                 $this->outer_mixed_assignments = [];
 
-                if ($this->has_unanalyzed_code
+                $unanalyzed_code = $this->analysis_stopped
+                    ? [...$this->unanalyzed_exit_expressions, ...$this->unanalyzed_statements]
+                    : $this->unanalyzed_exit_expressions;
+
+                if ($unanalyzed_code
                     && $this->codebase->find_unused_code
                     && !$context->collect_initializations
                 ) {
-                    UnanalyzedCodeReferences::add($this, $stmts, $context);
+                    UnanalyzedCodeReferences::add($this, $unanalyzed_code, $context);
                 }
             }
         }
@@ -544,6 +547,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 || $context->has_returned
                 || $stmt instanceof PhpParser\Node\Stmt\Nop
                 || $stmt instanceof PhpParser\Node\Stmt\ClassLike
+                || $stmt instanceof PhpParser\Node\Stmt\ClassConst
+                || $stmt instanceof PhpParser\Node\Stmt\Property
             ) {
                 continue;
             }

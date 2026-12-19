@@ -262,12 +262,14 @@ final class ClassConstAnalyzer
                 $is_class_name = $stmt->name instanceof PhpParser\Node\Identifier
                     && $stmt->name->toLowerString() === 'class';
 
+                $is_missing = false;
+
                 if ((!$context->inside_class_exists || !$is_class_name)
                     && !isset($context->phantom_classes[strtolower($fq_class_name)])
                     // PHP allows the name of a class that is missing, such as in the message about it
                     && (!$is_class_name || !isset($context->negated_phantom_classes[strtolower($fq_class_name)]))
                 ) {
-                    if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                    $is_missing = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                         $statements_analyzer,
                         $fq_class_name,
                         new CodeLocation($statements_analyzer->getSource(), $stmt->class),
@@ -279,9 +281,11 @@ final class ClassConstAnalyzer
                             context: $context,
                             required_at_runtime: !$is_class_name,
                         ),
-                    ) === false && !$is_class_name) {
-                        return false;
-                    }
+                    ) === false;
+                }
+
+                if ($is_missing) {
+                    return $is_class_name;
                 }
             }
 
@@ -532,7 +536,19 @@ final class ClassConstAnalyzer
             if (!$codebase->classlikes->classOrInterfaceOrEnumExists($fq_class_name, null, $context)) {
                 $statements_analyzer->node_data->setType($stmt, Type::getMixed());
 
-                return true;
+                return !$lhs_type->isSingle()
+                    || !$lhs_type->getSingleAtomic() instanceof TNamedObject
+                    || ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                        $statements_analyzer,
+                        $fq_class_name,
+                        new CodeLocation($statements_analyzer->getSource(), $stmt->class),
+                        $context,
+                        $statements_analyzer->getSuppressedIssues(),
+                        new ClassLikeNameOptions(
+                            from_docblock: $lhs_type->from_docblock,
+                            context: $context,
+                        ),
+                    ) !== false;
             }
 
             if ($codebase->store_node_types

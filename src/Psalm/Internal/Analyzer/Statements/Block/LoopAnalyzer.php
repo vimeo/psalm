@@ -34,6 +34,7 @@ use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\KnownArraySizesCollector;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\MixedIssue;
+use Psalm\Issue\UnhandledMatchCondition;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
 use Psalm\Storage\Assertion;
@@ -81,6 +82,7 @@ use function strcspn;
 use function strrpos;
 use function substr;
 
+use const ARRAY_FILTER_USE_KEY;
 use const PHP_INT_MAX;
 
 /**
@@ -389,10 +391,6 @@ final class LoopAnalyzer
                 $first_condition_written_var_ids,
                 $forgets_mixed_items,
             );
-
-            if ($assigned_by_condition === false) {
-                return false;
-            }
 
             $always_assigned_before_loop_body_vars = array_unique(
                 [...$assigned_by_condition, ...$always_assigned_before_loop_body_vars],
@@ -770,7 +768,7 @@ final class LoopAnalyzer
 
                 $continue_context->protected_var_ids = $original_protected_var_ids;
 
-                if (self::analyzeLoopEnd(
+                self::analyzeLoopEnd(
                     $statements_analyzer,
                     $pre_conditions,
                     $pre_condition_clauses,
@@ -781,9 +779,7 @@ final class LoopAnalyzer
                     $inner_do_context,
                     $condition_written_var_ids,
                     $forgets_mixed_items,
-                ) === false) {
-                    return false;
-                }
+                );
 
                 $recorded_issues = IssueBuffer::clearRecordingLevel();
 
@@ -981,7 +977,7 @@ final class LoopAnalyzer
                 foreach ($recorded_issues as $recorded_issue) {
                     // a value only mixed because the code that assigns it isn't analysed
                     if ($statements_analyzer->analysis_stopped
-                        && $recorded_issue instanceof MixedIssue
+                        && self::isDueToAMixedValue($recorded_issue)
                         && !isset($first_pass_mixed_issues[self::getIssueKey($recorded_issue)])
                     ) {
                         continue;
@@ -2789,7 +2785,7 @@ final class LoopAnalyzer
         ?Context &$inner_do_context,
         array &$written_var_ids,
         bool $forgets_mixed_items,
-    ): array|false {
+    ): array {
         $assigned_var_ids = [];
 
         if ($is_do) {
@@ -2816,7 +2812,9 @@ final class LoopAnalyzer
 
         foreach ($post_expressions as $post_expression) {
             if (ExpressionAnalyzer::analyze($statements_analyzer, $post_expression, $context) === false) {
-                return false;
+                self::forgetWhatIsWrittenIn($post_expressions, $context);
+
+                break;
             }
         }
 
@@ -3881,6 +3879,14 @@ final class LoopAnalyzer
     }
 
     /**
+     * @psalm-pure
+     */
+    private static function isDueToAMixedValue(CodeIssue $issue): bool
+    {
+        return $issue instanceof MixedIssue || $issue instanceof UnhandledMatchCondition;
+    }
+
+    /**
      * @param array<CodeIssue> $issues
      * @return array<string, true>
      * @psalm-capabilities read-props
@@ -3890,7 +3896,7 @@ final class LoopAnalyzer
         $mixed_issues = [];
 
         foreach ($issues as $issue) {
-            if ($issue instanceof MixedIssue) {
+            if (self::isDueToAMixedValue($issue)) {
                 $mixed_issues[self::getIssueKey($issue)] = true;
             }
         }
@@ -3917,16 +3923,70 @@ final class LoopAnalyzer
             return;
         }
 
-        $visitor = new AssignmentMapVisitor($continue_context->self);
+        self::forgetWhatIsWrittenIn($statements_analyzer->unanalyzed_statements, $continue_context);
+    }
+
+    /**
+     * @param array<PhpParser\Node> $nodes
+     */
+    private static function forgetWhatIsWrittenIn(array $nodes, Context $context): void
+    {
+        $visitor = new AssignmentMapVisitor($context->self);
         $traverser = new PhpParser\NodeTraverser;
         $traverser->addVisitor($visitor);
-        $traverser->traverse($statements_analyzer->unanalyzed_statements);
+        $traverser->traverse($nodes);
 
-        foreach ($visitor->getWrittenVarIds() + $visitor->getDefinedVarIds() as $var_id => $_) {
-            if (isset($continue_context->vars_in_scope[$var_id])) {
-                $continue_context->removeDescendents($var_id, $continue_context->vars_in_scope[$var_id]);
-                $continue_context->vars_in_scope[$var_id] = Type::getMixed();
+        $written_var_ids = $visitor->getWrittenVarIds()
+            + $visitor->getDefinedVarIds()
+            + $visitor->getByRefArgVarIds();
+
+        $node_finder = new PhpParser\NodeFinder();
+
+        if ($node_finder->findFirst($nodes, self::mayWriteAnyVariable(...)) !== null) {
+            $written_var_ids += array_filter(
+                $context->vars_in_scope,
+                static fn(string $var_id): bool => $var_id !== '$this',
+                ARRAY_FILTER_USE_KEY,
+            );
+        }
+
+        $calls = $node_finder->findFirst(
+            $nodes,
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\CallLike,
+        ) !== null;
+
+        foreach ($context->references_in_scope as $reference_id => $referenced_id) {
+            // a closure that is called may write what it captured by reference
+            if ($calls || isset($written_var_ids[$reference_id]) || isset($written_var_ids[$referenced_id])) {
+                $written_var_ids[$reference_id] = true;
+                $written_var_ids[$referenced_id] = true;
             }
         }
+
+        foreach ($written_var_ids as $var_id => $_) {
+            if (isset($context->vars_in_scope[$var_id])) {
+                $context->removeDescendents($var_id, $context->vars_in_scope[$var_id]);
+                $context->vars_in_scope[$var_id] = Type::getMixed();
+            }
+        }
+
+        if ($calls) {
+            $context->removeMutableObjectVars();
+        }
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function mayWriteAnyVariable(PhpParser\Node $node): bool
+    {
+        return $node instanceof PhpParser\Node\Expr\Include_
+            || $node instanceof PhpParser\Node\Expr\Eval_
+            || ($node instanceof PhpParser\Node\Expr\FuncCall
+                && $node->name instanceof PhpParser\Node\Name
+                && $node->name->toLowerString() === 'extract')
+            || ($node instanceof PhpParser\Node\Expr\Assign
+                && $node->var instanceof PhpParser\Node\Expr\Variable
+                && !is_string($node->var->name));
     }
 }

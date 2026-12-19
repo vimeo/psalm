@@ -1771,15 +1771,17 @@ final class AtomicPropertyFetchAnalyzer
                 $missing_class_type = $inside_isset ? null : self::findMissingClass($codebase, $intersection_types);
 
                 // the missing class may have the property
-                if ($missing_class_type !== null) {
-                    $interface_exists = false;
-
-                    return PropertyAccessAnalyzer::reportUndefinedClass(
+                if ($missing_class_type !== null
+                    && PropertyAccessAnalyzer::reportUndefinedClass(
                         $statements_analyzer,
                         $stmt,
                         $missing_class_type,
                         false,
-                    );
+                    )
+                ) {
+                    $interface_exists = false;
+
+                    return true;
                 }
 
                 // isset() and ?? only test whether the property is there, one that property_exists() found is

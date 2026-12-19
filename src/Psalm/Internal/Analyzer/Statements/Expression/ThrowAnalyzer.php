@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Analyzer\UnanalyzedCodeReferences;
 use Psalm\Internal\Scope\TryScope;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\InvalidThrow;
@@ -39,7 +40,7 @@ final class ThrowAnalyzer
         $analysis_was_stopped = $statements_analyzer->analysis_stopped;
 
         if (!ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context)) {
-            $statements_analyzer->has_unanalyzed_code = true;
+            UnanalyzedCodeReferences::addExitExpression($statements_analyzer, $stmt->expr, $context);
         }
 
         $statements_analyzer->analysis_stopped = $analysis_was_stopped;

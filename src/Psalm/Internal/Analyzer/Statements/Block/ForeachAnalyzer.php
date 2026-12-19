@@ -70,6 +70,7 @@ use Psalm\Issue\PossiblyNullIterator;
 use Psalm\Issue\RawObjectIteration;
 use Psalm\Issue\RedundantCondition;
 use Psalm\Issue\TypeDoesNotContainType;
+use Psalm\Issue\UnanalyzedCode;
 use Psalm\Issue\UndefinedClass;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualMethodCall;
@@ -151,6 +152,7 @@ final class ForeachAnalyzer
         MixedAssignment::class => true,
         MixedMethodCall::class => true,
         MixedPropertyFetch::class => true,
+        UnanalyzedCode::class => true,
         NoValue::class => true,
         ParadoxicalCondition::class => true,
         RedundantCondition::class => true,
@@ -468,6 +470,8 @@ final class ForeachAnalyzer
             self::reportWhatIsNotDueToANeverItem();
             // the types the closures of the body return are made of the item
             FunctionDocblockManipulator::setManipulators($function_fixes_before);
+            // the body never runs
+            $statements_analyzer->resumeAnalysis();
         }
 
         if ($loop_result === false) {
