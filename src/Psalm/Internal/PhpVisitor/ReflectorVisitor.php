@@ -1133,8 +1133,11 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             return;
         }
 
+        $writes_property = true;
+
         while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
             $target = $target->var;
+            $writes_property = false;
         }
 
         $functionlike_storage = end($this->functionlike_node_scanners)->storage;
@@ -1144,7 +1147,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             : null;
 
         if ($static_property_id !== null && $functionlike_storage instanceof MethodStorage) {
-            $functionlike_storage->static_property_mutations[$static_property_id] = true;
+            $functionlike_storage->static_property_mutations[$static_property_id] = $writes_property
+                || ($functionlike_storage->static_property_mutations[$static_property_id] ?? false);
         }
     }
 
