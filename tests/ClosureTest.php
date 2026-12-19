@@ -1568,6 +1568,25 @@ final class ClosureTest extends TestCase
                         }
                     }',
             ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToAnotherOfTheBounds' => [
+                'code' => '<?php
+                    class A {
+                        public static function a(): void {}
+                    }
+                    class B {
+                        public static function b(): void {}
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c): void {
+                        if (is_a($c, B::class, true)) {
+                            $c::b();
+                        }
+                    }',
+            ],
             'closureGivenToAStaticMethodOfAClassStringOfATemplateBoundedByAUnionIsRedundantOnlyIfItIsForEachOfTheBounds' => [
                 'code' => '<?php
                     final class Ints {
