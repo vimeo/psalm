@@ -2242,6 +2242,68 @@ final class ClosureTest extends TestCase
                         $callback();
                     }',
             ],
+            'emptyArrayCapturedByRefThenAssignedInTheEnclosingScope' => [
+                'code' => '<?php
+                    function total(): int {
+                        $items = [];
+                        $count = function () use (&$items): int {
+                            if ($items !== []) {
+                                return count($items);
+                            }
+
+                            return 0;
+                        };
+                        $items = [1];
+
+                        return $count();
+                    }',
+            ],
+            'emptyArrayCapturedByRefThenGivenAnOffset' => [
+                'code' => '<?php
+                    function total(): int {
+                        $items = [];
+                        $count = function () use (&$items): int {
+                            if ($items !== []) {
+                                return count($items);
+                            }
+
+                            return 0;
+                        };
+                        $items[] = 1;
+
+                        return $count();
+                    }',
+            ],
+            'emptyArrayCapturedByRefThenPassedByReference' => [
+                'code' => '<?php
+                    /** @param-out non-empty-list<int> $out */
+                    function fill(array &$out): void {
+                        $out = [1];
+                    }
+
+                    function total(): int {
+                        $items = [];
+                        $reset = [];
+                        $count = function () use (&$items, &$reset): int {
+                            if ($reset !== []) {
+                                echo "filled";
+                                $reset = [];
+                            }
+
+                            if ($items !== []) {
+                                return count($items);
+                            }
+
+                            return 0;
+                        };
+                        fill($items);
+                        fill($reset);
+
+                        return $count();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+            ],
             'byRefCaptureChangedAfterTheClosureIsMadeGivesTheDeclaredReturnType' => [
                 'code' => '<?php
                     function inspect(callable $run): string {
@@ -6277,6 +6339,36 @@ final class ClosureTest extends TestCase
                         $get();
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33',
+            ],
+            'emptyArrayCapturedByRefThatNothingElseWrites' => [
+                'code' => '<?php
+                    function f(): void {
+                        $items = [];
+                        $get = function () use (&$items): void {
+                            if ($items !== []) {
+                                echo "set";
+                            }
+                        };
+                        $get();
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'emptyArrayCapturedByRefThenAssignedAScalar' => [
+                'code' => '<?php
+                    function f(): int {
+                        $items = [];
+                        $count = function () use (&$items): int {
+                            if ($items !== []) {
+                                return count($items);
+                            }
+
+                            return 0;
+                        };
+                        $items = "x";
+
+                        return $count();
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'nullCapturedByRefThenDecremented' => [
                 'code' => '<?php
