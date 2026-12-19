@@ -10,10 +10,12 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
-use Psalm\Internal\PhpVisitor\SharedVariableWritesVisitor;
+use Psalm\Internal\PhpVisitor\SharedVariableVisitor;
 use Psalm\Internal\PhpVisitor\ShortClosureVisitor;
+use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\FinallyScope;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\TypeVisitor\CapturedValueVisitor;
@@ -637,8 +639,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
-     * The type of a variable that is null when a closure captures it by reference, joined with the types it may be
-     * given before the closure is called: null says nothing about them, unlike the type of another value.
+     * The type of a variable that is null when a closure that tests it captures it by reference, joined with the types
+     * it may be given before the closure is called: null says nothing about them, unlike the type of another value.
      */
     private static function addTypesWrittenToSharedVariable(
         StatementsAnalyzer $statements_analyzer,
@@ -647,6 +649,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         Union $type,
         Context $context,
     ): Union {
+        // elsewhere, not knowing what the variable is given would only hide what is known of it
+        if (!SharedVariableVisitor::isTested($stmt, $var_name)) {
+            return $type;
+        }
+
         $scope = $statements_analyzer;
         $function = $scope->getSource();
 
@@ -660,21 +667,58 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $function = $scope->getSource();
         }
 
-        $writes = SharedVariableWritesVisitor::getWrites(
+        $writes = SharedVariableVisitor::getWrites(
             $function instanceof FunctionLikeAnalyzer
-                ? $function->function->getStmts()
+                ? $function->function->getStmts() ?? []
                 : $scope->getOutermostStatements(),
             $var_name,
             $stmt,
         );
 
-        return SharedVariableWriteAnalyzer::addWrittenTypes(
-            $statements_analyzer,
-            $context,
-            $type,
-            $var_name,
-            $writes,
-        );
+        foreach ($writes as $write) {
+            $type = Type::combineUnionTypes(
+                $type,
+                self::getWrittenType($statements_analyzer, $write, $context),
+                $statements_analyzer->getCodebase(),
+            );
+        }
+
+        return $type;
+    }
+
+    /**
+     * What the node leaves in the variable it writes, as far as it can be told before the node is analysed
+     */
+    private static function getWrittenType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node $write,
+        Context $context,
+    ): Union {
+        if ((!$write instanceof PhpParser\Node\Expr\Assign && !$write instanceof PhpParser\Node\Expr\AssignOp\Coalesce)
+            || !$write->var instanceof PhpParser\Node\Expr\Variable
+        ) {
+            return Type::getMixed();
+        }
+
+        if ($write->expr instanceof PhpParser\Node\Expr\Closure) {
+            return new Union([new TNamedObject('Closure')]);
+        }
+
+        // `new self` is not resolved
+        if ($write->expr instanceof PhpParser\Node\Expr\New_
+            && $write->expr->class instanceof PhpParser\Node\Name
+            && $write->expr->class->isSpecialClassName()
+        ) {
+            return Type::getMixed();
+        }
+
+        return SimpleTypeInferer::infer(
+            $statements_analyzer->getCodebase(),
+            new NodeDataProvider(),
+            $write->expr,
+            $statements_analyzer->getAliases(),
+            fq_classlike_name: $context->self,
+        ) ?? Type::getMixed();
     }
 
     /**

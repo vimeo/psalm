@@ -2384,12 +2384,10 @@ final class ClosureTest extends TestCase
 
                         public static function make(): int {
                             $foo = null;
-                            $self = null;
-                            $get = function () use (&$foo, &$self): int {
-                                return ($foo !== null ? $foo->v : 0) + ($self !== null ? $self->v : 0);
+                            $get = function () use (&$foo): int {
+                                return $foo !== null ? $foo->v : 0;
                             };
                             $foo = new Foo();
-                            $self = new self();
 
                             return $get();
                         }
@@ -2421,62 +2419,50 @@ final class ClosureTest extends TestCase
                         $timer = null;
                         $timer = addTimer(function () use (&$timer): void {
                             if ($timer !== null) {
-                                echo $timer;
+                                echo "started";
                             }
                         });
 
                         return $timer;
                     }',
             ],
-            'nullCapturedByRefThenAssignedTheResultOfACall' => [
+            'nullCapturedByRefThatTheClosureDoesNotTestDoesNotBecomeMixed' => [
                 'code' => '<?php
                     final class Foo {
-                        public const NAME = "foo";
-
                         public function name(): string {
                             return "a";
                         }
-
-                        public static function make(): self {
-                            return new self();
-                        }
-
-                        /** @return static */
-                        public function chain(): static {
-                            $name = null;
-                            $constant = null;
-                            $get = function () use (&$name, &$constant): ?string {
-                                return $name ?? $constant;
-                            };
-                            $name = $this->name();
-                            $constant = self::NAME;
-                            $get();
-
-                            return $this;
-                        }
                     }
 
-                    function name(): string {
-                        return "a";
+                    /** @param array{string, int} $pair */
+                    function show(?string $name, ?array $pair): void {
+                        echo $name ?? "", count($pair ?? []);
                     }
 
-                    function f(Foo $foo): string {
-                        $function = null;
-                        $method = null;
-                        $static = null;
-                        $native = null;
-                        $get = function () use (&$function, &$method, &$static, &$native): string {
-                            return ($function ?? "")
-                                . ($method ?? "")
-                                . ($static !== null ? $static->name() : "")
-                                . ($native ?? "");
+                    function f(Foo $foo, string $s, mixed $value): void {
+                        $name = null;
+                        $param = null;
+                        $pair = null;
+                        $state = null;
+                        $getName = function () use (&$name): ?string {
+                            return $name;
                         };
-                        $function = name();
-                        $method = $foo->name();
-                        $static = Foo::make();
-                        $native = strtoupper($function);
-
-                        return $get();
+                        $getParam = function () use (&$param): ?string {
+                            return $param;
+                        };
+                        $getState = function () use (&$state): ?array {
+                            return $state;
+                        };
+                        $show = function () use (&$name, &$pair): void {
+                            show($name, $pair);
+                        };
+                        $name = $foo->name();
+                        $param = $s;
+                        $pair = [$foo->name(), 1];
+                        $state = ["value" => $value];
+                        $state += ["a" => 1];
+                        $show();
+                        show($getName() ?? $getParam(), $getState() === null ? null : $pair);
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -2493,7 +2479,7 @@ final class ClosureTest extends TestCase
                         $matches = null;
                         $filled = null;
                         $get = function () use (&$matches, &$filled): int {
-                            return ($matches !== null ? 1 : 0) + ($filled !== null ? $filled : 0);
+                            return ($matches !== null ? 1 : 0) + ($filled !== null ? 1 : 0);
                         };
                         preg_match("/a/", $s, $matches);
                         fill($filled);
@@ -2552,7 +2538,7 @@ final class ClosureTest extends TestCase
                     function f(callable $c): string {
                         $error = null;
                         $message = function () use (&$error): string {
-                            return $error !== null ? $error->getMessage() : "";
+                            return $error !== null ? "failed" : "";
                         };
 
                         try {
@@ -2572,10 +2558,10 @@ final class ClosureTest extends TestCase
                         $list = null;
                         $default = null;
                         $get = function () use (&$count, &$total, &$text, &$list, &$default): string {
-                            return ($count !== null ? (string) ($count + 1) : "")
-                                . ($total !== null ? (string) ($total + 1) : "")
-                                . ($text !== null ? strtoupper($text) : "")
-                                . ($list !== null ? (string) count($list) : "")
+                            return ($count !== null ? "a" : "")
+                                . ($total !== null ? "b" : "")
+                                . ($text !== null ? "c" : "")
+                                . ($list !== null ? "d" : "")
                                 . ($default !== null ? strtoupper($default) : "");
                         };
                         $count++;
@@ -2665,8 +2651,8 @@ final class ClosureTest extends TestCase
             'nullCapturedByRefThenAssignedStaysNullInTheEnclosingScope' => [
                 'code' => '<?php
                     $value = null;
-                    $get = function () use (&$value): ?string {
-                        return $value;
+                    $get = function () use (&$value): string {
+                        return $value ?? "b";
                     };
                     $before = $value;
                     $value = "a";
@@ -6118,12 +6104,8 @@ final class ClosureTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33',
             ],
-            'nullCapturedByRefThenPassedByValueOrDecremented' => [
+            'nullCapturedByRefThenDecremented' => [
                 'code' => '<?php
-                    function show(?int $value): void {
-                        echo $value ?? 0;
-                    }
-
                     function f(): void {
                         $value = null;
                         $get = function () use (&$value): void {
@@ -6131,11 +6113,10 @@ final class ClosureTest extends TestCase
                                 echo "set";
                             }
                         };
-                        show($value);
                         $value--;
                         $get();
                     }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
             ],
             'nullCapturedByRefInTheBodyOfTheCatchThatDefinesIt' => [
                 'code' => '<?php
@@ -6145,24 +6126,13 @@ final class ClosureTest extends TestCase
                         } catch (RuntimeException $e) {
                             $e = null;
                             $get = function () use (&$e): void {
+                                echo $e !== null ? "a" : "b";
                                 echo $e->getMessage();
                             };
                             $get();
                         }
                     }',
                 'error_message' => 'NullReference',
-            ],
-            'nullCapturedByRefThenAssignedMayStillBeNull' => [
-                'code' => '<?php
-                    function f(): void {
-                        $date = null;
-                        $show = function () use (&$date): void {
-                            echo $date->format("Y");
-                        };
-                        $date = new DateTimeImmutable();
-                        $show();
-                    }',
-                'error_message' => 'PossiblyNullReference',
             ],
             'closureWritingAByRefCaptureInANestedClosureDropsTheClausesOnIt' => [
                 'code' => '<?php

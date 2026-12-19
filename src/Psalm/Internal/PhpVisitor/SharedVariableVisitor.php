@@ -8,16 +8,17 @@ use Override;
 use PhpParser;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Stmt;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 
 /**
- * Finds the nodes that may write a variable between the creation of a closure that captures it by reference and a
- * call of that closure: those of the scope of the variable that run after the closure is created, and those of the
- * other closures sharing the variable, which may be called at any time. A call that is passed the variable is one of
- * them, as it may take it by reference.
+ * Tells whether a closure tests a variable it captures by reference, and finds the nodes that may write the variable
+ * between the creation of the closure and a call of it: those of the scope of the variable that run after the closure
+ * is created, and those of the other closures sharing the variable, which may be called at any time. A call that is passed
+ * the variable is one of them, as it may take it by reference.
  *
  * @internal
  */
-final class SharedVariableWritesVisitor extends PhpParser\NodeVisitorAbstract
+final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
 {
     /**
      * @var list<PhpParser\Node>
@@ -38,6 +39,76 @@ final class SharedVariableWritesVisitor extends PhpParser\NodeVisitorAbstract
         private readonly int $closure_start,
         private readonly int $closure_end,
     ) {
+    }
+
+    /**
+     * Whether the closure, or one in it, tests the variable: what it holds then decides what runs
+     */
+    public static function isTested(Expr\Closure $closure, string $var_name): bool
+    {
+        return (new PhpParser\NodeFinder())->findFirst(
+            $closure->stmts,
+            static function (PhpParser\Node $node) use ($var_name): bool {
+                foreach (self::getTestedExpressions($node) as $expr) {
+                    // `is_string($x)`, `count($x)`
+                    $args = $expr instanceof Expr\FuncCall && !$expr->isFirstClassCallable() ? $expr->getArgs() : [];
+
+                    foreach ($args === [] ? [$expr] : $args as $tested) {
+                        $tested = $tested instanceof PhpParser\Node\Arg ? $tested->value : $tested;
+
+                        while ($tested instanceof Expr\ArrayDimFetch || $tested instanceof Expr\PropertyFetch) {
+                            $tested = $tested->var;
+                        }
+
+                        if ($tested instanceof Expr\Variable && $tested->name === $var_name) {
+                            return true;
+                        }
+                    }
+                }
+
+                return false;
+            },
+        ) !== null;
+    }
+
+    /**
+     * @return array<Expr>
+     * @psalm-mutation-free
+     */
+    private static function getTestedExpressions(PhpParser\Node $node): array
+    {
+        if ($node instanceof Expr\BinaryOp) {
+            return BinaryOpAnalyzer::isComparison($node)
+                || $node instanceof Expr\BinaryOp\Coalesce
+                || $node instanceof Expr\BinaryOp\BooleanAnd
+                || $node instanceof Expr\BinaryOp\BooleanOr
+                || $node instanceof Expr\BinaryOp\LogicalAnd
+                || $node instanceof Expr\BinaryOp\LogicalOr
+                || $node instanceof Expr\BinaryOp\LogicalXor
+                    ? [$node->left, $node->right]
+                    : [];
+        }
+
+        if ($node instanceof Stmt\If_
+            || $node instanceof Stmt\ElseIf_
+            || $node instanceof Stmt\While_
+            || $node instanceof Stmt\Do_
+            || $node instanceof Stmt\Switch_
+            || $node instanceof Expr\Ternary
+            || $node instanceof Expr\Match_
+        ) {
+            return [$node->cond];
+        }
+
+        if ($node instanceof Expr\BooleanNot || $node instanceof Expr\Instanceof_ || $node instanceof Expr\Empty_) {
+            return [$node->expr];
+        }
+
+        if ($node instanceof Expr\NullsafeMethodCall || $node instanceof Expr\NullsafePropertyFetch) {
+            return [$node->var];
+        }
+
+        return $node instanceof Expr\Isset_ ? $node->vars : [];
     }
 
     /**
@@ -131,11 +202,12 @@ final class SharedVariableWritesVisitor extends PhpParser\NodeVisitorAbstract
      */
     private function isWrite(PhpParser\Node $node): bool
     {
-        if ($node instanceof Expr\Assign || $node instanceof Expr\AssignOp) {
-            return $this->isTarget($node->var);
-        }
-
-        if ($node instanceof Expr\AssignRef || $node instanceof Expr\PreInc || $node instanceof Expr\PostInc) {
+        if ($node instanceof Expr\Assign
+            || $node instanceof Expr\AssignOp
+            || $node instanceof Expr\AssignRef
+            || $node instanceof Expr\PreInc
+            || $node instanceof Expr\PostInc
+        ) {
             return $this->isTarget($node->var);
         }
 

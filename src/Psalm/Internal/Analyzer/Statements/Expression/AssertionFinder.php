@@ -2593,7 +2593,7 @@ final class AssertionFinder
      *
      * @return lowercase-string|null
      */
-    public static function getCalledFunctionId(PhpParser\Node\Expr\FuncCall $expr, FileSource $source): ?string
+    private static function getCalledFunctionId(PhpParser\Node\Expr\FuncCall $expr, FileSource $source): ?string
     {
         if (!$expr->name instanceof PhpParser\Node\Name) {
             return null;
