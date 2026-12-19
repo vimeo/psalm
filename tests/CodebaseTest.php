@@ -548,6 +548,41 @@ final class CodebaseTest extends TestCase
     }
 
     #[Test]
+    public function aSharedTemplateIsCheckedInEachPosition(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template-covariant T */
+                interface A {
+                    /** @return T */
+                    public function a();
+
+                    /** @param T $x */
+                    public function b($x): void;
+                }
+            ',
+        );
+
+        $this->analyzeFile($file_path, new Context);
+
+        $methods = $this->codebase->classlike_storage_provider->get('a')->methods;
+
+        self::assertSame($methods['a']->return_type, $methods['b']->params[0]->type);
+        self::assertSame(
+            [['InvalidTemplateParam', 7]],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    #[Test]
     public function stubOfAPopulatedClassIsInheritedByItsIndirectDescendantsWithoutTaintAnalysis(): void
     {
         $this->codebase->config->run_taint_analysis = false;
