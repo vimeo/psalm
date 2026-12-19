@@ -3183,18 +3183,13 @@ final class ArgumentsAnalyzer
         }
 
         if ($function_storage && !$in_call_map && $statements_analyzer->taint_flow_graph) {
-            $body_id = FuncGetArgsTaints::getBodyId($statements_analyzer, $method_id, $function_storage);
-
-            if ($body_id !== null) {
-                FuncGetArgsTaints::taintArguments(
-                    $statements_analyzer,
-                    $body_id,
-                    $function_storage,
-                    $args,
-                    $specialize_taint ? $code_location : null,
-                    $method_id instanceof MethodIdentifier ? $method_id : null,
-                );
-            }
+            FuncGetArgsTaints::taintArguments(
+                $statements_analyzer,
+                $method_id instanceof MethodIdentifier ? $method_id : $function_storage->cased_name,
+                $function_storage,
+                $args,
+                $specialize_taint ? $code_location : null,
+            );
         }
 
         // the type of these by-ref params names templates that later arguments bind: handled once they are bound
