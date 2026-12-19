@@ -125,7 +125,7 @@ final class AnalysisStopTest extends TestCase
                         echo Missing::class;
                         echo strlen([]);
                     }',
-                ['UndefinedClass 3', 'InvalidArgument 4'],
+                ['UndefinedClass 3', 'MixedArgument 3', 'InvalidArgument 4'],
             ],
             'instanceofAMissingClassDoesNotStop' => [
                 '<?php
@@ -181,6 +181,164 @@ final class AnalysisStopTest extends TestCase
                         }
                     }',
                 ['UndefinedClass 4', 'UndefinedClass 6', 'UnanalyzedCode 7'],
+            ],
+            'incrementTheAnalysisStopsInDoesNotHideTheOtherIssues' => [
+                '<?php
+                    function f(): void {
+                        for ($i = 0; $i < 3; $i = $i + Missing::A) {
+                            echo $i;
+                        }
+                        echo strlen([]);
+                    }
+                    function g(): void { echo strlen([]); }',
+                ['UndefinedClass 3', 'UnanalyzedCode 6', 'InvalidArgument 8'],
+            ],
+            'variableWrittenByACallAfterAStopInALoop' => [
+                '<?php
+                    final class A {
+                        public ?int $p = null;
+                        public function set(): void { $this->p = 1; }
+                        /** @param list<int> $l */
+                        public function f(array $l): void {
+                            $this->p = null;
+                            $m = [];
+                            $n = 0;
+                            foreach ($l as $x) {
+                                $n = $n + $x;
+                                if ($this->p !== null) { echo 1; }
+                                if ($m !== []) { echo 1; }
+                                new Missing();
+                                $this->set();
+                                preg_match("/a/", "a", $m);
+                            }
+                        }
+                    }',
+                ['UndefinedClass 14', 'UnanalyzedCode 15'],
+            ],
+            'variableWrittenByExtractAfterAStopInALoop' => [
+                '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, array $vars): void {
+                        $a = null;
+                        $n = 0;
+                        foreach ($l as $x) {
+                            $n = $n + $x;
+                            if ($a !== null) { echo 1; }
+                            new Missing();
+                            extract($vars);
+                        }
+                    }',
+                ['UndefinedClass 9', 'UnanalyzedCode 10'],
+            ],
+            'matchOnAVariableAssignedAfterAStopInALoop' => [
+                '<?php
+                    /** @param list<int> $l */
+                    function f(array $l): void {
+                        $s = "a";
+                        $n = 0;
+                        foreach ($l as $x) {
+                            $n = $n + $x;
+                            echo match ($s) { "a" => 1, "b" => 2 };
+                            new Missing();
+                            $s = "b";
+                        }
+                    }',
+                ['UndefinedClass 9', 'UnanalyzedCode 10'],
+            ],
+            'foreachThatIteratesNothingDoesNotStop' => [
+                '<?php
+                    function f(): void {
+                        foreach ([] as $_) {
+                            new Missing();
+                            echo 1;
+                        }
+                        echo strlen([]);
+                    }',
+                ['InvalidArgument 7'],
+            ],
+            'classMemberDoesNotStopTheOnesAfterIt' => [
+                '<?php
+                    final class A {
+                        public const int B = Missing::B;
+                        public const int C = Missing2::C;
+                        public int $d = Missing::D;
+                        public int $e = Missing2::E;
+                    }
+                    interface I {
+                        public const int B = Missing::B;
+                        public const int C = Missing2::C;
+                    }',
+                [
+                    'UndefinedClass 9',
+                    'UndefinedClass 10',
+                    'UndefinedClass 3',
+                    'UndefinedClass 4',
+                    'UndefinedClass 5',
+                    'UndefinedClass 6',
+                ],
+            ],
+            'cloneOfAnObjectOfAMissingClassStops' => [
+                '<?php
+                    function f(object $o): void {
+                        if ($o instanceof Missing) {
+                            $c = clone $o;
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 3', 'UndefinedClass 4', 'UnanalyzedCode 5'],
+            ],
+            'constantOfTheClassOfAnObjectOfAMissingClassStops' => [
+                '<?php
+                    function f(object $o): void {
+                        if ($o instanceof Missing) {
+                            $c = $o::A;
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 3', 'UndefinedClass 4', 'UnanalyzedCode 5'],
+            ],
+            'callableMayBeOfAMissingClass' => [
+                '<?php
+                    function f(?callable $c): void {
+                        if ($c instanceof Missing) {
+                            echo 1;
+                        }
+                    }',
+                ['UndefinedClass 3'],
+            ],
+            'issetOfThisOutsideOfAClassDoesNotStop' => [
+                '<?php
+                    if (isset($this)) {
+                        echo 1;
+                    }
+                    echo strlen([]);',
+                ['InvalidScope 2', 'InvalidArgument 5'],
+            ],
+            'nameOfAMissingClassIsNotCheckedAgainstAType' => [
+                '<?php
+                    interface I {}
+                    /** @param class-string<I> $c */
+                    function f(string $c): void { echo $c; }
+                    f(Missing::class);',
+                ['UndefinedClass 5', 'MixedArgument 5'],
+            ],
+            'propertyOfNullIsNull' => [
+                '<?php
+                    function f(): void {
+                        $n = null;
+                        $p = $n->p;
+                        echo strlen($p);
+                    }',
+                ['NullPropertyFetch 4', 'NullArgument 5'],
+            ],
+            'variableUnusedInAFunctionThatReturnsAMissingClassIsReported' => [
+                '<?php
+                    function f(int $p, int $unused): int {
+                        $used = 2;
+                        $dead = 1;
+                        return Missing::f($used, $p);
+                    }',
+                ['UndefinedClass 5', 'UnusedVariable 4', 'UnusedParam 2'],
             ],
             'branchThatGoesOnStopsTheCodeAfterIt' => [
                 '<?php

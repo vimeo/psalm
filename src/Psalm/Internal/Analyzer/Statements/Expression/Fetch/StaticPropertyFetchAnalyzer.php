@@ -29,6 +29,7 @@ use Psalm\Node\Expr\VirtualStaticPropertyFetch;
 use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClassString;
@@ -136,7 +137,7 @@ final class StaticPropertyFetchAnalyzer
     ): void {
         $codebase = $statements_analyzer->getCodebase();
 
-        if (!$context->calling_method_id || !isset($codebase->methods_to_move[$context->calling_method_id])) {
+        if ($context->calling_method_id === null || !isset($codebase->methods_to_move[$context->calling_method_id])) {
             return;
         }
 
@@ -255,6 +256,26 @@ final class StaticPropertyFetchAnalyzer
         ) {
             return true;
         }
+
+        return self::analyzeNamedProperty(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            $fq_class_name,
+            $prop_name,
+            $referenced_class_storage,
+        );
+    }
+
+    private static function analyzeNamedProperty(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticPropertyFetch $stmt,
+        Context $context,
+        string $fq_class_name,
+        string $prop_name,
+        ?ClassLikeStorage $referenced_class_storage,
+    ): bool {
+        $codebase = $statements_analyzer->getCodebase();
 
         $var_id = ExpressionIdentifier::getVarId(
             $stmt,

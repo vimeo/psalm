@@ -213,6 +213,8 @@ final class InstancePropertyFetchAnalyzer
         }
 
         if ($stmt_var_type->isNull()) {
+            $statements_analyzer->node_data->setType($stmt, Type::getNull());
+
             IssueBuffer::maybeAdd(
                 new NullPropertyFetch(
                     'Cannot get property on null variable ' . $name_in_message,

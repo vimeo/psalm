@@ -27,6 +27,7 @@ use Psalm\Internal\Analyzer\Statements\TypeMismatch\ReturnTypeMismatchReporter;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
+use Psalm\Internal\Analyzer\UnanalyzedCodeReferences;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
@@ -246,7 +247,7 @@ final class ReturnAnalyzer
             if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context) === false) {
                 // nothing runs after it in its scope, so what is returned doesn't have to be known
                 $statements_analyzer->analysis_stopped = false;
-                $statements_analyzer->has_unanalyzed_code = true;
+                UnanalyzedCodeReferences::addExitExpression($statements_analyzer, $stmt->expr, $context);
                 $context->inside_return = $was_inside_return;
                 $context->has_returned = true;
 

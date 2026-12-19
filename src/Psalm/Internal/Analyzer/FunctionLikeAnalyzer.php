@@ -155,8 +155,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     /** Whether the analysis stopped before the end of the body */
     public bool $analysis_stopped = false;
 
-    private bool $has_unanalyzed_code = false;
-
     use HasSuppressedIssues;
 
     private const MAGIC_METHODS_WITH_REQUIRED_PARAMS = [
@@ -947,9 +945,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         $statements_analyzer->analyze($function_stmts, $context, $global_context);
         $this->analysis_stopped = $statements_analyzer->analysis_stopped;
-        $this->has_unanalyzed_code = $statements_analyzer->has_unanalyzed_code;
 
-        if ($this->has_unanalyzed_code) {
+        if ($this->analysis_stopped || $statements_analyzer->unanalyzed_exit_expressions) {
             // the code that wasn't analysed may need them, those of its class included
             $used_suppressions = [];
 
@@ -1780,7 +1777,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     ): void {
         // after `eval`, `extract` or an include the uses of the params are unknown, as they are when the analysis
         // stopped (at a missing class) before it saw them all
-        $unused_params = $context->check_variables && !$this->has_unanalyzed_code
+        $unused_params = $context->check_variables && !$this->analysis_stopped
             ? $this->detectUnusedParameters($statements_analyzer, $storage, $context)
             : [];
 
