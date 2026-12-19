@@ -1985,7 +1985,7 @@ final class ArgumentAnalyzer
         Context $context,
         Codebase $codebase,
         StatementsAnalyzer $statements_analyzer,
-    ): ?bool {
+    ): ?false {
         if (!$method_id
             || $potential_method_id->fq_class_name !== $context->self
             || $method_id->fq_class_name !== $context->self) {

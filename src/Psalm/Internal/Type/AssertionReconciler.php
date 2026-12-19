@@ -3451,7 +3451,7 @@ final class AssertionReconciler extends Reconciler
      *
      * @psalm-pure
      */
-    private static function intersectDecimalIntString(Atomic $type_1_atomic, Atomic $type_2_atomic): ?Atomic
+    private static function intersectDecimalIntString(Atomic $type_1_atomic, Atomic $type_2_atomic): ?TString
     {
         if (!$type_1_atomic instanceof TString
             || !$type_2_atomic instanceof TString
