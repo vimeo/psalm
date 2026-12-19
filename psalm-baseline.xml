@@ -1727,7 +1727,6 @@
       <code><![CDATA[self::$storage]]></code>
       <code><![CDATA[self::$storage]]></code>
       <code><![CDATA[self::$storage]]></code>
-      <code><![CDATA[self::$storage]]></code>
     </ImpureStaticProperty>
   </file>
   <file src="src/Psalm/Internal/Provider/FunctionExistenceProvider.php">
