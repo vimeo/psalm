@@ -327,8 +327,7 @@ final class ClassTemplateExtendsTest extends TestCase
             '/** @var Http::STATUS_* */
                     public const DEFAULT_STATUS = 200;',
             'DEFAULT_STATUS',
-            // the false InvalidArgument of https://github.com/vimeo/psalm/issues/17447
-            ['InvalidArgument 30'],
+            [],
         );
     }
 
@@ -341,7 +340,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     public const K' . $hop . ' = 200;';
         }
 
-        $this->assertStubConstantChainInfersTheStatuses(implode("\n\n                    ", $constants), 'K0');
+        $this->assertStubConstantChainInfersTheStatuses(implode("\n\n                    ", $constants), 'K0', []);
     }
 
     public function testTemplateOfAFunctionResolvesImportedConstantsOfStubsThatShareALocalName(): void
