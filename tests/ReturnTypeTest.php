@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -13,6 +14,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TLiteralString;
 
 use function array_column;
+use function array_map;
 use function mb_internal_encoding;
 use function sort;
 
@@ -109,6 +111,61 @@ final class ReturnTypeTest extends TestCase
         self::assertSame(
             ['InvalidReturnStatement', 'InvalidReturnStatement', 'InvalidReturnType', 'InvalidToString'],
             $types,
+        );
+    }
+
+    public function testParamOfAConditionalReturnTypeIsNotMoreSpecificThanTheDeclaredType(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->restrict_return_types = true;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @param list<int> $values
+                 * @return ($values is non-empty-list ? non-empty-list<int> : list<int>)
+                 */
+                function fill(array $values): array {
+                    if (rand(0, 1)) {
+                        return $values;
+                    }
+
+                    return [1, 2];
+                }
+
+                /**
+                 * @param list<int> $values
+                 * @return ($values is non-empty-list ? array<int> : array<string>)
+                 */
+                function wider(array $values): array {
+                    return $values;
+                }
+
+                /**
+                 * @param int|string $x
+                 * @return ($x is int ? array{int|string, int} : array{int|string, int})
+                 */
+                function narrowed($x): array {
+                    $original = $x;
+                    if (is_int($x)) {
+                        return [$original, $x];
+                    }
+                    exit;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [['LessSpecificReturnType', 16]],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
         );
     }
 
@@ -2555,6 +2612,90 @@ final class ReturnTypeTest extends TestCase
                     }
                     PHP,
             ],
+            'returnByReferenceArrayItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Registry {
+                        /** @var array<string, list<int>> */
+                        private array $lists = ['a' => [1]];
+
+                        /** @return list<int> */
+                        public function &get(string $key): array {
+                            return $this->lists[$key];
+                        }
+                    }
+                    PHP,
+            ],
+            'returnByReferenceCallOfAFunctionThatReturnsAReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Query {
+                        /** @var array<string, int> */
+                        private array $range = ['start' => 1];
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+
+                        public static function &shared(): array {
+                            /** @var array $shared */
+                            static $shared = [];
+                            return $shared;
+                        }
+                    }
+
+                    function &free(): array {
+                        /** @var array $free */
+                        static $free = [];
+                        return $free;
+                    }
+
+                    final class PagedQuery extends Query {
+                        /** @return array<string, int> */
+                        #[\Override]
+                        public function &getRange(): array {
+                            return parent::getRange();
+                        }
+
+                        public function &viaStatic(): array {
+                            return Query::shared();
+                        }
+
+                        public function &viaMethod(): array {
+                            return $this->getRange();
+                        }
+
+                        public function &viaFunction(): array {
+                            return free();
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferenceOfAnItemOfAVariableRoot' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<string, int> $arr
+                     */
+                    function &item(array &$arr, string $k): int {
+                        return $arr[$k];
+                    }
+
+                    /**
+                     * @param array<string, array<string, int>> $arr
+                     */
+                    function &nestedItem(array &$arr, string $k): int {
+                        return $arr[$k]['x'];
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'returnedReferenceAssignmentExpressionHasType' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3909,11 +4050,11 @@ final class ReturnTypeTest extends TestCase
             ],
             'unrepresentableScalarIntersection' => [
                 'code' => '<?php
-                    /** @return literal-string&non-falsy-string */
+                    /** @return literal-string&lowercase-string */
                     function f(): string {
                         return "1";
                     }',
-                'error_message' => 'Psalm has no type for the intersection of literal-string and non-falsy-string',
+                'error_message' => 'Psalm has no type for the intersection of literal-string and lowercase-string',
             ],
             'nonFalsyNumericStringRejectsZero' => [
                 'code' => '<?php
@@ -4649,6 +4790,163 @@ final class ReturnTypeTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'NonVariableReferenceReturn',
+            ],
+            'returnByReferenceCallOfAFunctionThatReturnsAValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Query {
+                        private array $range = ['start' => 1];
+
+                        public function byValue(): array {
+                            return $this->range;
+                        }
+
+                        public function &byReference(): array {
+                            return $this->byValue();
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+            ],
+            'returnByReferenceCallThroughANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Query {
+                        /** @var array<string, int> */
+                        private array $range = ['start' => 1];
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+                    }
+
+                    /** @return array<string, int>|null */
+                    function &viaNullsafe(?Query $query): ?array {
+                        return $query?->getRange();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:12',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferenceCallFurtherDownANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Query {
+                        /** @var array<string, int> */
+                        public array $range = ['start' => 1];
+                        public ?Query $inner = null;
+                        /** @var array<string, int> */
+                        public static array $shared = [];
+
+                        public function self(): self {
+                            return $this;
+                        }
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+
+                        /** @return array<string, int> */
+                        public static function &shared(): array {
+                            return self::$shared;
+                        }
+                    }
+
+                    /** @return array<string, int>|null */
+                    function &f(?Query $q): ?array {
+                        return $q?->self()->getRange();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:12',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferencePropertyFurtherDownANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Query {
+                        /** @var array<string, int> */
+                        public array $range = ['start' => 1];
+                        public ?Query $inner = null;
+                        /** @var array<string, int> */
+                        public static array $shared = [];
+
+                        public function self(): self {
+                            return $this;
+                        }
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+
+                        /** @return array<string, int> */
+                        public static function &shared(): array {
+                            return self::$shared;
+                        }
+                    }
+
+                    /** @return array<string, int>|null */
+                    function &f(?Query $q): ?array {
+                        return $q?->self()->range;
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:12',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferenceStaticCallOfANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Query {
+                        /** @var array<string, int> */
+                        public array $range = ['start' => 1];
+                        public ?Query $inner = null;
+                        /** @var array<string, int> */
+                        public static array $shared = [];
+
+                        public function self(): self {
+                            return $this;
+                        }
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+
+                        /** @return array<string, int> */
+                        public static function &shared(): array {
+                            return self::$shared;
+                        }
+                    }
+
+                    /** @return array<string, int>|null */
+                    function &f(?Query $q): ?array {
+                        return $q?->self()::shared();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:12',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferenceItemThroughANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Holder {
+                        /** @var array<string, int> */
+                        public array $items = [];
+
+                        public function &viaNullsafe(?Holder $holder): ?int {
+                            return $holder?->items['x'];
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:16',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'returnByReferenceNonVariableInFunction' => [
                 'code' => <<<'PHP'

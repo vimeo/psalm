@@ -248,29 +248,17 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         $template_result = new TemplateResult([], $class_template_params ?: []);
+        $template_result->receiver_bindings = $class_template_params ?? [];
         $template_result->lower_bounds += $method_template_params;
 
         if ($inferred_template_result) {
             $template_result->lower_bounds += $inferred_template_result->lower_bounds;
         }
         if ($method_storage && $method_storage->template_types) {
-            $receiver_bindings = $class_template_params ?? [];
-            $method_template_types = $method_storage->template_types;
-
-            // the `as` types of the method's templates name the class templates, which take the receiver's bindings
-            if ($receiver_bindings !== []) {
-                $receiver_template_result = new TemplateResult([], $receiver_bindings);
-
-                foreach ($method_template_types as $template_name => $type_map) {
-                    foreach ($type_map as $defining_id => $as_type) {
-                        $method_template_types[$template_name][$defining_id]
-                            = TemplateInferredTypeReplacer::replace($as_type, $receiver_template_result, $codebase);
-                        $template_result->receiver_bound_template_types[$template_name][$defining_id] = true;
-                    }
-                }
-            }
-
-            $template_result->template_types += $method_template_types;
+            $template_result->template_types += $template_result->bindReceiverTemplatesInBounds(
+                $method_storage->template_types,
+                $codebase,
+            );
         }
 
         // a template (or intersection) receiver keeps `static` as declared, which the return type expansion resolves;
@@ -280,16 +268,20 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             && !$static_type->extra_types
             && (strtolower($static_type->value) === strtolower($method_id->fq_class_name)
                 || $codebase->classExtendsOrImplements($static_type->value, $method_id->fq_class_name))
-            && !self::isStaticOfTraitUser(
+        ) {
+            if (self::isStaticOfTraitUser(
                 $statements_analyzer,
                 $context,
                 $static_type->value,
                 $static_type->is_static,
-            )
-        ) {
-            $template_result->static_class_type = $static_type;
-            $template_result->static_class_is_final = $codebase->classlike_storage_provider->get($static_type->value)
-                ->final;
+            )) {
+                $template_result->trait_user_static_type = $static_type;
+            } else {
+                $template_result->static_class_type = $static_type;
+                $template_result->static_class_is_final = $codebase->classlike_storage_provider
+                    ->get($static_type->value)
+                    ->final;
+            }
         }
 
         // what is read from a `*` receiver is as unknown as the receiver, and what is written to it is never
@@ -302,6 +294,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         );
 
         $is_first_class_callable = $stmt->isFirstClassCallable();
+
+        if ($is_first_class_callable) {
+            $codebase->analyzer->addMethodCallable($codebase, $method_id);
+        }
 
         $overload = null;
 
@@ -420,6 +416,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         if ($is_first_class_callable) {
+            MethodCallPurityAnalyzer::markCallableReturningThis($codebase, $stmt, $method_id, $method_storage);
+
             return $return_type_candidate;
         }
 

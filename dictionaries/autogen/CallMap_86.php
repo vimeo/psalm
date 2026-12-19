@@ -45971,7 +45971,7 @@ return array (
   'snmp_init_mib' => 
   array (
     -1 => 'void',
-    'mibdirs' => 'null|string',
+    'mibdirs=' => 'null|string',
   ),
   'snmp_read_mib' => 
   array (

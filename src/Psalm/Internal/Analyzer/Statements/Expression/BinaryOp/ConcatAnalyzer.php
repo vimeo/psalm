@@ -10,15 +10,14 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\DataFlow\DataFlowNode;
-use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -28,7 +27,6 @@ use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\FalseOperand;
 use Psalm\Issue\ImplicitToStringCast;
-use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InvalidOperand;
 use Psalm\Issue\MixedOperand;
 use Psalm\Issue\NullOperand;
@@ -48,7 +46,6 @@ use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLowercaseNumericString;
 use Psalm\Type\Atomic\TLowercaseString;
-use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyLowercaseNumericString;
 use Psalm\Type\Atomic\TNonFalsyString;
@@ -59,7 +56,6 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 
 use function array_any;
 use function array_values;
@@ -620,8 +616,8 @@ final class ConcatAnalyzer
     public static function getTypeFromRefinements(int $refinements): Union
     {
         if (($refinements & StringRefinement::LITERAL) !== 0) {
-            // Psalm has no type for a literal string that is also non-falsy, lowercase or numeric
-            $refinements &= StringRefinement::LITERAL | StringRefinement::NON_EMPTY;
+            // Psalm has no type for a literal string that is also lowercase or numeric
+            $refinements &= StringRefinement::LITERAL | StringRefinement::NON_EMPTY | StringRefinement::NON_FALSY;
         }
 
         return new Union([StringRefinement::getType($refinements) ?? new TString()]);
@@ -827,9 +823,10 @@ final class ConcatAnalyzer
         $has_valid_operand = false;
         $comparison_result = new TypeComparisonResult();
 
-        $operand_atomic_types = self::getAtomicTypesOfTemplatesWithABound(
+        // a callable is concatenated as the string it may be, not as the array or the object
+        $operand_atomic_types = AtomicParts::splitCallables(self::getAtomicTypesOfTemplatesWithABound(
             array_values($operand_type->getAtomicTypes()),
-        );
+        ));
 
         foreach ($operand_atomic_types as $operand_type_part) {
             if ($operand_type_part instanceof TTypeVariable) {
@@ -891,55 +888,14 @@ final class ConcatAnalyzer
                 );
             }
 
-            foreach ($operand_atomic_types as $atomic_type) {
-                if ($atomic_type instanceof TNamedObject) {
-                    $to_string_method_id = new MethodIdentifier(
-                        $atomic_type->value,
-                        '__tostring',
-                    );
-
-                    if ($codebase->methodExists(
-                        $to_string_method_id,
-                        $context->calling_method_id,
-                        $codebase->collect_locations
-                            ? new CodeLocation($statements_analyzer->getSource(), $operand)
-                            : null,
-                        !$context->collect_initializations
-                            ? $statements_analyzer
-                            : null,
-                        $statements_analyzer->getFilePath(),
-                    )) {
-                        try {
-                            $storage = $codebase->methods->getStorage($to_string_method_id);
-                        } catch (UnexpectedValueException) {
-                            continue;
-                        }
-
-                        $var_id = ExpressionIdentifier::getExtendedVarId(
-                            $operand,
-                            $statements_analyzer->getFQCLN(),
-                            $statements_analyzer,
-                        );
-                        $statements_analyzer->signalMutation(
-                            CallPurityResolver::getImplicitCallCapabilities(
-                                $statements_analyzer,
-                                $codebase,
-                                $storage,
-                                $codebase->methods->getDeclaringMethodId($to_string_method_id) ?? $to_string_method_id,
-                                $atomic_type,
-                                $operand,
-                            ),
-                            $context,
-                            'possibly-mutating method '
-                                        . $atomic_type->value . '::__toString',
-                            ImpureMethodCall::class,
-                            $operand,
-                            null,
-                            false,
-                            $var_id === '$this' ? $storage : null,
-                        );
-                    }
-                }
+            foreach (CastAnalyzer::getStringConvertedObjects([$operand_type_part]) as $object_type) {
+                MethodCallPurityAnalyzer::signalImplicitToStringCall(
+                    $statements_analyzer,
+                    $context,
+                    $operand,
+                    $object_type,
+                    $operand,
+                );
             }
         }
 

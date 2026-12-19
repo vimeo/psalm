@@ -693,7 +693,7 @@ final class TypeCombiner
                 $combination->objectlike_entry_literals[$key] = $literals;
 
                 return self::setEntryTypes(
-                    Type::combineUnionTypes($entry, $type, $codebase, $overwrite_empty_array),
+                    self::combineValues($entry, $type, $codebase, $overwrite_empty_array),
                     $entry->getAtomicTypes(),
                 );
             }
@@ -703,7 +703,24 @@ final class TypeCombiner
             $entry = self::getEntryWithLiterals($entry, $literals);
         }
 
-        return Type::combineUnionTypes($entry, $type, $codebase, $overwrite_empty_array);
+        return self::combineValues($entry, $type, $codebase, $overwrite_empty_array);
+    }
+
+    /**
+     * Combines the values of arrays. With $overwrite_empty_array, an empty array that is one of the values is
+     * overwritten (the item a write created), but not the empty arrays in such a value
+     *
+     * @psalm-external-mutation-free
+     */
+    private static function combineValues(
+        ?Union $combined,
+        Union $type,
+        ?Codebase $codebase,
+        bool $overwrite_empty_array,
+    ): Union {
+        return $combined !== null && $overwrite_empty_array
+            ? Type::combineArrayWithWrite($combined, $type, $codebase, false)
+            : Type::combineUnionTypes($combined, $type, $codebase);
     }
 
     /**
@@ -1230,10 +1247,12 @@ final class TypeCombiner
             }
 
             foreach ($type->type_params as $i => $type_param) {
+                $combined_param = $combination->array_type_params[$i] ?? null;
+
                 // See https://github.com/vimeo/psalm/pull/9439#issuecomment-1464563015
                 /** @psalm-suppress PropertyTypeCoercion */
-                $combination->array_type_params[$i] = Type::combineUnionTypes(
-                    $combination->array_type_params[$i] ?? null,
+                $combination->array_type_params[$i] = self::combineValues(
+                    $combined_param,
                     $type_param,
                     $codebase,
                     $overwrite_empty_array && $overwrite_array_values,
@@ -1477,9 +1496,9 @@ final class TypeCombiner
                     $codebase,
                     $overwrite_empty_array,
                 );
-                $combination->objectlike_value_type = Type::combineUnionTypes(
-                    $type->fallback_params[1],
+                $combination->objectlike_value_type = self::combineValues(
                     $combination->objectlike_value_type,
+                    $type->fallback_params[1],
                     $codebase,
                     $overwrite_empty_array && $overwrite_array_values,
                 );
@@ -2605,8 +2624,13 @@ final class TypeCombiner
     {
         $refinements = StringRefinement::getImplied($type_1) & StringRefinement::getImplied($type_2);
 
-        // the refinements shared by two string types, without the literal one, always make a string type
-        $type = StringRefinement::getType($refinements & ~StringRefinement::LITERAL);
+        // a literal string type has no other refinement than being non-empty or non-falsy
+        $refinements &= ($refinements & StringRefinement::LITERAL) !== 0
+            ? StringRefinement::LITERAL | StringRefinement::NON_EMPTY | StringRefinement::NON_FALSY
+            : ~StringRefinement::LITERAL;
+
+        // the refinements shared by two string types always make a string type then
+        $type = StringRefinement::getType($refinements);
         assert($type !== null);
 
         return $type;
@@ -3167,6 +3191,7 @@ final class TypeCombiner
         TKeyedArray $b,
         ?Codebase $codebase,
     ): ?TKeyedArray {
+        /** @psalm-suppress LooseEqualityComparison null and [] both mean no class-string key, in any order */
         if ($a->is_list !== $b->is_list || $a->class_strings != $b->class_strings) {
             return null;
         }
