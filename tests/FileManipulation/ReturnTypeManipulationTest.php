@@ -627,10 +627,6 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                         function qualified(bool $b): \\Foo\\Bar|string {
                             return $b ? new Bar() : "a";
                         }
-
-                        function otherCase(bool $b): bar|string {
-                            return $b ? new Bar() : "a";
-                        }
                     }',
                 'output' => '<?php
                     namespace Foo {
@@ -643,12 +639,44 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                         function qualified(bool $b): \\Foo\\Bar|string {
                             return $b ? new Bar() : "a";
                         }
-
-                        function otherCase(bool $b): bar|string {
-                            return $b ? new Bar() : "a";
-                        }
                     }',
                 'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'keepCaseOfTheNameOfAnEquivalentReturnType80' => [
+                'input' => '<?php
+                    class Bar {}
+
+                    function foo(bool $b): bar|string {
+                        return $b ? new Bar() : "a";
+                    }',
+                'output' => '<?php
+                    class Bar {}
+
+                    function foo(bool $b): bar|string {
+                        return $b ? new Bar() : "a";
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'keepOrderOfAnEquivalentIntersectionReturnType82' => [
+                'input' => '<?php
+                    interface A {}
+                    interface B {}
+
+                    function foo(A&B $x, bool $b): string|(B&A) {
+                        return $b ? $x : "a";
+                    }',
+                'output' => '<?php
+                    interface A {}
+                    interface B {}
+
+                    function foo(A&B $x, bool $b): string|(B&A) {
+                        return $b ? $x : "a";
+                    }',
+                'php_version' => '8.2',
                 'issues_to_fix' => ['LessSpecificReturnType'],
                 'safe_types' => true,
             ],
