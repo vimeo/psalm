@@ -69,6 +69,33 @@ final class StaticPropertyFetchAnalyzer
         return true;
     }
 
+    /**
+     * Analyses the expression that gives the name of the property (`A::$$name`)
+     */
+    private static function analyzeName(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr|PhpParser\Node\VarLikeIdentifier $name,
+        Context $context,
+    ): bool {
+        if ($name instanceof PhpParser\Node\VarLikeIdentifier) {
+            return true;
+        }
+
+        $was_inside_general_use = $context->inside_general_use;
+        $context->inside_general_use = true;
+
+        // the name is read even in isset mode
+        $was_inside_isset = $context->inside_isset;
+        $context->inside_isset = false;
+
+        $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $name, $context);
+
+        $context->inside_general_use = $was_inside_general_use;
+        $context->inside_isset = $was_inside_isset;
+
+        return $analyzed;
+    }
+
     private static function analyzeFetch(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\StaticPropertyFetch $stmt,
@@ -123,7 +150,8 @@ final class StaticPropertyFetchAnalyzer
                     $statements_analyzer->getSuppressedIssues(),
                     new ClassLikeNameOptions(context: $context, required_at_runtime: true),
                 ) !== true) {
-                    return false;
+                    // the property of a class that is missing is mixed
+                    return self::analyzeName($statements_analyzer, $stmt->name, $context);
                 }
             }
         }
@@ -167,23 +195,9 @@ final class StaticPropertyFetchAnalyzer
         if ($stmt->name instanceof PhpParser\Node\VarLikeIdentifier) {
             $prop_name = $stmt->name->name;
         } else {
-            $was_inside_general_use = $context->inside_general_use;
-
-            $context->inside_general_use = true;
-
-            // the name is read even in isset mode
-            $was_inside_isset = $context->inside_isset;
-            $context->inside_isset = false;
-
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->name, $context) === false) {
-                $context->inside_general_use = $was_inside_general_use;
-                $context->inside_isset = $was_inside_isset;
-
+            if (!self::analyzeName($statements_analyzer, $stmt->name, $context)) {
                 return false;
             }
-
-            $context->inside_general_use = $was_inside_general_use;
-            $context->inside_isset = $was_inside_isset;
 
             if (($stmt_name_type = $statements_analyzer->node_data->getType($stmt->name))
                 && $stmt_name_type->isSingleStringLiteral()

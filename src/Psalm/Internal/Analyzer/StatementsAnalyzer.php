@@ -384,7 +384,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
      *
      * @param  array<PhpParser\Node\Stmt>   $stmts
      * @param  ?int $block_start where the code that runs before every run of the statements starts, if before them
-     * @return null|false
+     * @return null|false false when the analysis stopped at a statement: the ones after it weren't analysed. An issue
+     *                    alone is no reason to stop: an expression whose type isn't known is mixed (it has no type)
      */
     public function analyze(
         array $stmts,
@@ -1005,9 +1006,69 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     $statements_analyzer->source->getSuppressedIssues(),
                 );
             }
+
+            if ($new_issues) {
+                $statements_analyzer->removeSuppressedIssues($new_issues);
+            }
+
             return null;
         }
 
+        $analysis_result = self::analyzeStatementOfItsKind($statements_analyzer, $stmt, $context, $global_context);
+
+        if ($new_issues) {
+            $statements_analyzer->removeSuppressedIssues($new_issues);
+        }
+
+        if ($ignore_variable_property) {
+            $context->ignore_variable_property = false;
+        }
+
+        if ($ignore_variable_method) {
+            $context->ignore_variable_method = false;
+        }
+
+        if ($analysis_result === false) {
+            return false;
+        }
+
+        foreach ($traced_variables as $traced_variable) {
+            $traced_type = $context->vars_in_scope[$traced_variable]
+                ?? self::getStaticPropertyTraceType($statements_analyzer, $context, $traced_variable);
+
+            if ($traced_type !== null) {
+                IssueBuffer::maybeAdd(
+                    new Trace(
+                        $traced_variable . ': ' . $traced_type->getId(),
+                        new CodeLocation($statements_analyzer->source, $stmt),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            } else {
+                IssueBuffer::maybeAdd(
+                    new UndefinedTrace(
+                        'Attempt to trace undefined variable ' . $traced_variable,
+                        new CodeLocation($statements_analyzer->source, $stmt),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+        }
+
+        self::analyzeCheckedTypes($statements_analyzer, $stmt, $context, $checked_types);
+
+        return null;
+    }
+
+    /**
+     * @return false|null
+     */
+    private static function analyzeStatementOfItsKind(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt $stmt,
+        Context $context,
+        ?Context $global_context,
+    ): ?bool {
         TryAnalyzer::addThrownTypesToFinally($statements_analyzer, $stmt, $context);
 
         if ($stmt instanceof PhpParser\Node\Stmt\If_) {
@@ -1100,48 +1161,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
             TryAnalyzer::addThrownTypesToFinally($statements_analyzer, $stmt, $context, true);
         }
 
-        if (self::afterStatementAnalysis($stmt, $context, $statements_analyzer, $codebase) === false) {
-            return false;
-        }
-
-        if ($new_issues) {
-            $statements_analyzer->removeSuppressedIssues($new_issues);
-        }
-
-        if ($ignore_variable_property) {
-            $context->ignore_variable_property = false;
-        }
-
-        if ($ignore_variable_method) {
-            $context->ignore_variable_method = false;
-        }
-
-        foreach ($traced_variables as $traced_variable) {
-            $traced_type = $context->vars_in_scope[$traced_variable]
-                ?? self::getStaticPropertyTraceType($statements_analyzer, $context, $traced_variable);
-
-            if ($traced_type !== null) {
-                IssueBuffer::maybeAdd(
-                    new Trace(
-                        $traced_variable . ': ' . $traced_type->getId(),
-                        new CodeLocation($statements_analyzer->source, $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } else {
-                IssueBuffer::maybeAdd(
-                    new UndefinedTrace(
-                        'Attempt to trace undefined variable ' . $traced_variable,
-                        new CodeLocation($statements_analyzer->source, $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
-        }
-
-        self::analyzeCheckedTypes($statements_analyzer, $stmt, $context, $checked_types);
-
-        return null;
+        return self::afterStatementAnalysis(
+            $stmt,
+            $context,
+            $statements_analyzer,
+            $statements_analyzer->getCodebase(),
+        );
     }
 
     /**
