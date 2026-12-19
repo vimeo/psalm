@@ -7465,6 +7465,26 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $b = list{0: 1|string, 1?: 1|string, ...<1|string>} */
                     }',
             ],
+            'arrayPushOfUnpackedValuesAddsToTheCount' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, int> $a
+                     * @param array<int, int> $b
+                     * @param array<int, int> $c
+                     */
+                    function f(array $a, array $b, array $c): void {
+                        if (count($a) === 2 && count($b) === 2 && count($c) === 2) {
+                            array_push($a, ...$b);
+                            if (count($a) === 4) {
+                                echo "pushed";
+                            }
+                            array_unshift($c, ...$b);
+                            if (count($c) === 4) {
+                                echo "unshifted";
+                            }
+                        }
+                    }',
+            ],
             'arrayPushLeavesAPossiblyUndefinedVariableDefined' => [
                 'code' => '<?php
                     function f(bool $b): int {
