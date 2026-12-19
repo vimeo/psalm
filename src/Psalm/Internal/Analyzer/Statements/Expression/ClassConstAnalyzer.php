@@ -118,7 +118,7 @@ final class ClassConstAnalyzer
             }
 
             $all_declared = $all_declared && (!$binds_late || self::hasDeclaredType($user_constant));
-            $types[] = $type;
+            $types[] = TypeExpander::expandClassConstantType($codebase, $type, $user_storage->name, $constant_name);
         }
 
         if ($types === []) {
@@ -134,14 +134,14 @@ final class ClassConstAnalyzer
      * The declared type $type of the constant of $class_storage, which may name other constants (`self::ROLE_*`), with
      * its `self` and `parent` resolved in the class that declares the constant
      */
-    private static function expandDeclaredType(
+    public static function expandDeclaredType(
         Codebase $codebase,
         Union $type,
         ClassLikeStorage $class_storage,
         string $constant_name,
         bool $final = false,
     ): Union {
-        $declaring_storage = self::getDeclaringClass($codebase, $class_storage, $constant_name);
+        $declaring_storage = $codebase->classlikes->getConstantDeclaringStorage($class_storage, $constant_name);
 
         return TypeExpander::expandUnion(
             $codebase,
@@ -196,37 +196,6 @@ final class ClassConstAnalyzer
             ? null
             // a declared type may name its own constant (`@var static::NAME`): its `static` isn't late again
             : self::expandDeclaredType($codebase, $type, $class_storage, $constant_name, true);
-    }
-
-    /**
-     * The class or interface $class_storage has the constant from: the classes inheriting a constant share its storage
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function getDeclaringClass(
-        Codebase $codebase,
-        ClassLikeStorage $class_storage,
-        string $constant_name,
-    ): ClassLikeStorage {
-        $constant_storage = $class_storage->constants[$constant_name] ?? null;
-        $ancestors = [
-            ...$class_storage->parent_classes,
-            ...$class_storage->class_implements,
-            ...$class_storage->parent_interfaces,
-        ];
-
-        foreach ($ancestors as $ancestor) {
-            $ancestor_storage = $codebase->classlikes->getStorageFor($ancestor);
-
-            if ($constant_storage !== null
-                && $ancestor_storage !== null
-                && ($ancestor_storage->constants[$constant_name] ?? null) === $constant_storage
-            ) {
-                return self::getDeclaringClass($codebase, $ancestor_storage, $constant_name);
-            }
-        }
-
-        return $class_storage;
     }
 
     /**
@@ -942,6 +911,7 @@ final class ClassConstAnalyzer
 
         $is_declared = $class_constant_type->from_docblock || self::hasDeclaredType($const_storage);
         $may_be_overridden = $late_static_binding;
+        $using_classes_type = null;
 
         // a trait is analysed for each class using it, and each class gives the constant its own value: what the
         // code of the trait can rely on is the values they give it together
@@ -977,7 +947,9 @@ final class ClassConstAnalyzer
             return true;
         }
 
-        $stmt_type = $class_constant_type;
+        $stmt_type = $using_classes_type === null
+            ? TypeExpander::expandClassConstantType($codebase, $class_constant_type, $fq_class_name, $const_name)
+            : $class_constant_type;
 
         if ($class_keyword === 'static') {
             // a condition on `static::NAME` holds for the next `static::NAME`, not for `self::NAME`
