@@ -140,6 +140,7 @@ final class FunctionLikeNodeScanner
                     $offset,
                     [],
                     $template_map,
+                    array_fill_keys(array_keys($this->type_aliases), true),
                 );
             } catch (DocblockParseException $e) {
                 $storage->docblock_issues[] = new InvalidDocblock(
@@ -1795,7 +1796,7 @@ final class FunctionLikeNodeScanner
             }
 
             if ($param_storage->name === 'haystack'
-                && in_array($this->file_path, $this->codebase->config->internal_stubs)
+                && in_array($this->file_path, $this->codebase->config->internal_stubs, true)
             ) {
                 $param_storage->expect_variable = true;
             }

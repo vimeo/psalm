@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Codebase\ClassConstantByWildcardResolver;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
@@ -732,6 +733,7 @@ final class SimpleAssertionReconciler extends Reconciler
         $existing_var_type->possibly_undefined = false;
         $existing_var_type->possibly_undefined_from_try = false;
         $existing_var_type->ignore_isset = false;
+        $existing_var_type->initialized = true;
 
         return $existing_var_type->freeze();
     }
@@ -2308,6 +2310,8 @@ final class SimpleAssertionReconciler extends Reconciler
      */
     public static function getTypeInArray(Codebase $codebase, Union $existing_var_type, Union $new_var_type): ?Union
     {
+        $new_var_type = ArrayAnalyzer::addHiddenIntKeyComparedWith($new_var_type, $existing_var_type);
+
         $intersection = Type::intersectUnionTypes(
             $new_var_type,
             $existing_var_type,
@@ -3138,7 +3142,7 @@ final class SimpleAssertionReconciler extends Reconciler
     /**
      * The object itself when it has __invoke(), else the object as a callable one, null when it can't be callable
      */
-    private static function getCallableNamedObject(Codebase $codebase, TNamedObject $type): ?Atomic
+    private static function getCallableNamedObject(Codebase $codebase, TNamedObject $type): ?TNamedObject
     {
         $invoke_member = CallableTypeComparator::getInvokeMember($codebase, $type);
         if ($invoke_member !== null
@@ -3323,7 +3327,7 @@ final class SimpleAssertionReconciler extends Reconciler
             if (!$types) {
                 throw new AssertionError("We must have some types here!");
             }
-            return $existing_var_type->setTypes($types);
+            return $existing_var_type->setTypes($types)->setProperties(['initialized' => true]);
         }
 
         if (isset($types['bool'])) {
@@ -3469,7 +3473,9 @@ final class SimpleAssertionReconciler extends Reconciler
             /** @psalm-suppress InaccessibleProperty We just created this type */
             $new->possibly_undefined_from_try = false;
         }
-        return $new;
+
+        // a property that is not empty has been set
+        return $new->setProperties(['initialized' => true]);
     }
 
     /**
@@ -3541,7 +3547,7 @@ final class SimpleAssertionReconciler extends Reconciler
             // For value-of<MyBackedEnum>, the assertion is meant to return *ANY* value of *ANY* enum case
             if ($enum_case_to_assert === null) {
                 foreach ($class_storage->enum_cases as $enum_case) {
-                    $reconciled_types[] = $enum_case->getValue($codebase->classlikes) ?? new TMixed();
+                    $reconciled_types[] = $enum_case->getValueType($codebase->classlikes);
                 }
 
                 continue;
@@ -3552,7 +3558,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 return null;
             }
 
-            $reconciled_types[] = $enum_case->getValue($codebase->classlikes) ?? new TMixed();
+            $reconciled_types[] = $enum_case->getValueType($codebase->classlikes);
         }
 
         if ($reconciled_types === []) {
@@ -3709,17 +3715,33 @@ final class SimpleAssertionReconciler extends Reconciler
             return false;
         }
 
-        // the __toString() of an intersection can come from any of its parts
+        // the __toString() of an intersection can come from any of its parts, of a class that isn't final from a
+        // child class, and of a class Psalm doesn't know from its unseen declaration. An intersection with a final
+        // class or an enum that has no __toString() is never stringable: its object is of that class
+        $can_be_stringable = false;
+
         foreach ([$type, ...$type->extra_types] as $part) {
-            if ($part instanceof TNamedObject
-                && $codebase->classOrInterfaceExists($part->value)
-                && $codebase->methodExists(new MethodIdentifier($part->value, '__tostring'))
-            ) {
-                return true;
+            if (!$part instanceof TNamedObject) {
+                continue;
             }
+
+            if (!$codebase->classOrInterfaceOrEnumExists($part->value)
+                || $codebase->methodExists(new MethodIdentifier($part->value, '__tostring'))
+            ) {
+                $can_be_stringable = true;
+                continue;
+            }
+
+            $storage = $codebase->classlike_storage_provider->get($part->value);
+
+            if ($storage->final || $storage->is_enum) {
+                return false;
+            }
+
+            $can_be_stringable = true;
         }
 
-        return false;
+        return $can_be_stringable;
     }
 
     /**

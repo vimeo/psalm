@@ -75,6 +75,7 @@ use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\Possibilities;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
@@ -329,6 +330,14 @@ abstract class CallAnalyzer
 
                 $context->calling_method_id = $old_calling_method_id;
 
+                // the properties the method initialized are assigned by the call (a finally block hands them to the
+                // returns of the constructor it runs for)
+                foreach ($context->vars_in_scope as $var => $type) {
+                    if (str_starts_with($var, '$this->') && $type->initialized && !isset($local_vars_in_scope[$var])) {
+                        $context->assigned_var_ids[$var] ??= 0;
+                    }
+                }
+
                 foreach ($local_vars_in_scope as $var => $type) {
                     $context->vars_in_scope[$var] = $type;
                 }
@@ -450,6 +459,57 @@ abstract class CallAnalyzer
             }
 
             self::forgetWrittenProperties($statements_analyzer, $context, $arg_var_id, $mutations);
+        }
+    }
+
+    /**
+     * The items of an array that are references share their value with the variable they were bound to, so the callee
+     * that gets the array may write that variable
+     */
+    public static function forgetVarsBoundByReferenceInto(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $arg,
+    ): void {
+        if ($context->references_in_scope === [] && $context->references_possibly_bound_to === []) {
+            return;
+        }
+
+        $arg_id = ExpressionIdentifier::getExtendedVarId($arg, $statements_analyzer->getFQCLN(), $statements_analyzer);
+
+        if ($arg_id === null) {
+            return;
+        }
+
+        $item_prefix = $arg_id . '[';
+        $bound_ids = [];
+
+        foreach ($context->references_in_scope as $item_id => $referenced_id) {
+            if (str_starts_with($item_id, $item_prefix)) {
+                $bound_ids[$referenced_id] = true;
+            }
+
+            // the variable was bound to the item: `$e = &$context['k']`
+            if (str_starts_with($referenced_id, $item_prefix)) {
+                $bound_ids[$item_id] = true;
+            }
+        }
+
+        foreach ($context->references_possibly_bound_to as $item_id => $referenced_ids) {
+            if (str_starts_with($item_id, $item_prefix)) {
+                $bound_ids += $referenced_ids;
+            }
+        }
+
+        foreach ($bound_ids as $bound_id => $_) {
+            if (!isset($context->vars_in_scope[$bound_id])) {
+                continue;
+            }
+
+            $bound_type = $context->vars_in_scope[$bound_id];
+
+            $context->removeDescendents($bound_id, $bound_type, null, $statements_analyzer);
+            $context->vars_in_scope[$bound_id] = $bound_type->isArray() ? Type::getArray() : Type::getMixed();
         }
     }
 
@@ -787,7 +847,109 @@ abstract class CallAnalyzer
             );
         }
 
+        if ($method_storage !== null) {
+            self::bindThrownTemplates(
+                $statements_analyzer,
+                $context,
+                $method_storage,
+                $code_location,
+                $template_result,
+                $codebase,
+            );
+        }
+
         return true;
+    }
+
+    /**
+     * A call throws what it binds the templates its callee declares as thrown to (`@throws E`), not their bound
+     */
+    public static function bindThrownTemplates(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        FunctionLikeStorage $storage,
+        CodeLocation $code_location,
+        TemplateResult $template_result,
+        Codebase $codebase,
+    ): void {
+        $hash = $code_location->getHash();
+
+        $throw_templates = $storage->throw_templates;
+
+        foreach ($storage->inherited_throw_templates as $bound_class => $templates) {
+            $throw_templates[$bound_class] = [...($throw_templates[$bound_class] ?? []), ...$templates];
+        }
+
+        foreach ($throw_templates as $bound_class => $templates) {
+            if (!isset($context->possibly_thrown_exceptions[$bound_class][$hash])) {
+                continue;
+            }
+
+            $thrown_classes = [];
+
+            foreach ($templates as [$template_name, $defining_entity]) {
+                $lower_bounds = $template_result->lower_bounds[$template_name][$defining_entity] ?? null;
+                $template_classes = $lower_bounds !== null
+                    ? self::getThrownClasses(
+                        TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($lower_bounds, $codebase),
+                    )
+                    : null;
+
+                if ($template_classes === null) {
+                    continue 2;
+                }
+
+                $thrown_classes = [...$thrown_classes, ...$template_classes];
+            }
+
+            unset($context->possibly_thrown_exceptions[$bound_class][$hash]);
+
+            if ($context->possibly_thrown_exceptions[$bound_class] === []) {
+                unset($context->possibly_thrown_exceptions[$bound_class]);
+            }
+
+            foreach ($thrown_classes as [$thrown_class, $thrown_templates]) {
+                $context->possibly_thrown_exceptions[$thrown_class][$hash] = $code_location;
+
+                foreach ($thrown_templates as [$template_name, $defining_entity]) {
+                    $statements_analyzer->markThrownAsTemplate($hash, $thrown_class, $template_name, $defining_entity);
+                }
+            }
+        }
+    }
+
+    /**
+     * The classes of the exceptions of the given type, those of the bound of a template included, each with the
+     * templates met on the way to it; null when it isn't only objects of classes
+     *
+     * @param list<array{string, string}> $templates the templates the type is the bound of
+     * @return list<array{string, list<array{string, string}>}>|null
+     * @psalm-pure
+     */
+    private static function getThrownClasses(Union $type, array $templates = []): ?array
+    {
+        $classes = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TTemplateParam) {
+                $bound = self::getThrownClasses(
+                    $atomic->as,
+                    [...$templates, [$atomic->param_name, $atomic->defining_class]],
+                );
+
+                if ($bound === null) {
+                    return null;
+                }
+
+                $classes = [...$classes, ...$bound];
+            } elseif ($atomic instanceof TNamedObject) {
+                $classes[] = [$atomic->value, $templates];
+            } else {
+                return null;
+            }
+        }
+
+        return $classes;
     }
 
     /**
@@ -1086,7 +1248,7 @@ abstract class CallAnalyzer
                 && $callable_arg->left->class instanceof Name
                 && $callable_arg->left->name instanceof Identifier
                 && strtolower($callable_arg->left->name->name) === 'class'
-                && !in_array(strtolower($callable_arg->left->class->toString()), ['self', 'static', 'parent'])
+                && !in_array(strtolower($callable_arg->left->class->toString()), ['self', 'static', 'parent'], true)
                 && $callable_arg->right instanceof PhpParser\Node\Scalar\String_
                 && preg_match('/^::[A-Za-z0-9]+$/', $callable_arg->right->value)
             ) {
@@ -1124,7 +1286,10 @@ abstract class CallAnalyzer
         $class_arg = $callable_arg->items[0]->value;
         $method_name_arg = $callable_arg->items[1]->value;
 
-        if (!$method_name_arg instanceof PhpParser\Node\Scalar\String_) {
+        // no identifier holds an empty name, and the ids are split on `::` and `&`
+        if (!$method_name_arg instanceof PhpParser\Node\Scalar\String_
+            || preg_match('/^$|::|&/D', $method_name_arg->value)
+        ) {
             return [];
         }
 
@@ -1881,6 +2046,10 @@ abstract class CallAnalyzer
             );
         }
 
+        $assertions = self::markUnknownClasses($assertions, $template_result, $stmt);
+        $if_true_assertions = self::markUnknownClasses($if_true_assertions, $template_result, $stmt);
+        $if_false_assertions = self::markUnknownClasses($if_false_assertions, $template_result, $stmt);
+
         if (!$assertions && !$if_true_assertions && !$if_false_assertions) {
             return;
         }
@@ -2006,6 +2175,100 @@ abstract class CallAnalyzer
         }
 
         return $assertions;
+    }
+
+    /**
+     * The assertions with the types naming a template that a class-string argument binds to an unknown class within
+     * its bound (the `T` of a `class-string<T>` parameter given a `class-string<Node>`) marked as such: the object
+     * may be a `Node` without being of that class, as for `$object instanceof $class`.
+     *
+     * @param array<int, Possibilities> $assertions
+     * @return array<int, Possibilities>
+     */
+    public static function markUnknownClasses(
+        array $assertions,
+        TemplateResult $template_result,
+        PhpParser\Node\Expr\CallLike $stmt,
+    ): array {
+        if ($template_result->unknown_class_bindings === []) {
+            return $assertions;
+        }
+
+        $call_id = (int) $stmt->getAttribute('startFilePos') . ':' . (int) $stmt->getAttribute('endFilePos');
+
+        foreach ($assertions as $offset => $possibilities) {
+            $rules = [];
+
+            foreach ($possibilities->rule as $rule) {
+                if (($rule instanceof IsType || $rule instanceof IsNotType)
+                    && $rule->comparand === null
+                    && self::namesUnknownClass($rule->type, $template_result, $possibilities->var_id, $stmt)
+                ) {
+                    $rules[] = $rule instanceof IsType
+                        ? new IsType($rule->type, $call_id)
+                        : new IsNotType($rule->type, $call_id);
+                } else {
+                    $rules[] = $rule;
+                }
+            }
+
+            $assertions[$offset] = new Possibilities($possibilities->var_id, $rules);
+        }
+
+        return $assertions;
+    }
+
+    /**
+     * @param int|string $var_id what the type is asserted on: the class of that variable is known for it
+     */
+    private static function namesUnknownClass(
+        Atomic $type,
+        TemplateResult $template_result,
+        int|string $var_id,
+        PhpParser\Node\Expr\CallLike $stmt,
+    ): bool {
+        // a template bounded by a marked one may still be known: `U` of `@template U of T` bound by an argument
+        $collector = new TemplateTypeCollector(true, false);
+        $collector->traverseArray([$type]);
+
+        foreach ($collector->getTemplateTypes() as $template) {
+            $unknown_class = $template_result->unknown_class_bindings[$template->param_name][$template->defining_class]
+                ?? null;
+
+            if ($unknown_class === true
+                || ($unknown_class !== null && $unknown_class !== self::getAssertedVarId($var_id, $stmt))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The variable a call asserts something on: the object it is called on, or a positional argument
+     */
+    private static function getAssertedVarId(int|string $var_id, PhpParser\Node\Expr\CallLike $stmt): ?string
+    {
+        if ($var_id === '$this') {
+            return $stmt instanceof PhpParser\Node\Expr\MethodCall
+                ? ExpressionIdentifier::getExtendedVarId($stmt->var, null)
+                : null;
+        }
+
+        if (!is_int($var_id) || $stmt->isFirstClassCallable()) {
+            return null;
+        }
+
+        $args = $stmt->getArgs();
+
+        foreach ($args as $arg) {
+            if ($arg->name !== null || $arg->unpack) {
+                return null;
+            }
+        }
+
+        return isset($args[$var_id]) ? ExpressionIdentifier::getExtendedVarId($args[$var_id]->value, null) : null;
     }
 
     /**
@@ -2893,9 +3156,10 @@ abstract class CallAnalyzer
 
     /**
      * The methods a call names with an expression (`$object->$name()`, `A::$name()`) whose value is one of known
-     * strings, as the names a call of each of them would have; null when the name isn't such an expression.
+     * strings, as the names a call of each of them would have; null when the name isn't such an expression. An empty
+     * string, which no identifier can hold, stays the expression.
      *
-     * @return non-empty-list<Identifier>|null
+     * @return non-empty-list<Identifier|PhpParser\Node\Expr>|null
      */
     public static function getLiteralMethodNames(
         StatementsAnalyzer $statements_analyzer,
@@ -2918,7 +3182,9 @@ abstract class CallAnalyzer
                 return null;
             }
 
-            $names[] = new VirtualIdentifier($atomic->value, $stmt->name->getAttributes());
+            $names[] = $atomic->value === ''
+                ? $stmt->name
+                : new VirtualIdentifier($atomic->value, $stmt->name->getAttributes());
         }
 
         return $names;

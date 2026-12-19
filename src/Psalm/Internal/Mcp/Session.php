@@ -159,7 +159,7 @@ final class Session
         $lock_file = Composer::getLockFile($base_dir);
         $providers = new Providers(
             new FileProvider,
-            new ParserCacheProvider($config, $lock_file, CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             new FileStorageCacheProvider($config, $lock_file, CacheMode::Memory),
             new ClassLikeStorageCacheProvider($config, $lock_file, CacheMode::Memory),
             new FileReferenceCacheProvider($config, $lock_file, CacheMode::Memory),
@@ -272,7 +272,21 @@ final class Session
             }
         }
 
-        return $this->recordSetupFiles();
+        if ($this->recordSetupFiles()) {
+            return true;
+        }
+
+        $missing_classes = $this->codebase->scanner->getMissingClassNames();
+        if ($missing_classes !== []) {
+            foreach ($this->config->findFilesForMissingClassLikes($missing_classes) as $file_path) {
+                $real_path = realpath($file_path);
+                if (!$this->config->isInProjectDirs($real_path === false ? $file_path : $real_path)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

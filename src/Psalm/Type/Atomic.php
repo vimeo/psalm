@@ -485,6 +485,10 @@ abstract class Atomic implements TypeNode, Stringable
             throw new TypeParseTreeException('Unrecognized type ' . $value);
         }
 
+        if ($value === '') {
+            throw new TypeParseTreeException('Type is empty');
+        }
+
         if (is_numeric($value[0])) {
             throw new TypeParseTreeException('First character of type cannot be numeric');
         }
@@ -807,10 +811,10 @@ abstract class Atomic implements TypeNode, Stringable
     }
 
     /**
-     * @return list<'as'|'as_type'|'as_unknown_type'|'callable'|'classlike_type'|'conditional_type'|'disjoint_shapes'
-     *     |'disjoint_shapes_beside_empty'|'else_type'|'extra_types'|'fallback_params'|'if_type'|'offset'|'params'
-     *     |'properties'|'purity'|'return_type'|'subject_type'|'templates'|'type'|'type_params'|'types'|'value'
-     *     |'value_param'|'values'>
+     * @return list<'array_type'|'as'|'as_type'|'as_unknown_type'|'callable'|'classlike_type'|'conditional_type'
+     *     |'constant_keys'|'disjoint_shapes'|'disjoint_shapes_beside_empty'|'else_type'|'extra_types'
+     *     |'fallback_params'|'if_type'|'offset'|'params'|'properties'|'purity'|'return_type'|'subject_type'
+     *     |'templates'|'type'|'type_params'|'types'|'value'|'value_param'|'values'>
      * @psalm-pure
      */
     protected function getChildNodeKeys(): array
