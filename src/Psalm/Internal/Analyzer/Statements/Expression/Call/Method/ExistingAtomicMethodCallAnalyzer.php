@@ -291,6 +291,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
         $is_first_class_callable = $stmt->isFirstClassCallable();
 
+        if ($is_first_class_callable) {
+            $codebase->analyzer->addMethodCallable($codebase, $method_id);
+        }
+
         $overload = null;
 
         if ($method_storage && $method_storage->overloads !== [] && !$is_first_class_callable) {

@@ -534,6 +534,8 @@ final class AtomicStaticCallAnalyzer
             // takes the call instead
             if (!$hidden_by_magic_call) {
                 if ($naive_method_exists && !$found_method_and_class_storage) {
+                    $codebase->analyzer->addMethodCallable($codebase, $method_id);
+
                     MethodVisibilityAnalyzer::analyze(
                         $method_id,
                         $context,
