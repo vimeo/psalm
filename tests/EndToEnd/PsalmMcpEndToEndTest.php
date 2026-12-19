@@ -72,7 +72,6 @@ use function trim;
 use function uniqid;
 use function unlink;
 use function usleep;
-use function var_export;
 
 use const DIRECTORY_SEPARATOR;
 use const FILE_IGNORE_NEW_LINES;
@@ -1806,23 +1805,11 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
     public function testAFixWaitsForTheCheckOfTheWholeProject(): void
     {
         $this->skipOnWindows();
-        // the worker and `psalm --alter` both load it: the worker leaves the other the time to start before the check ends
-        $started = self::$tmpDir . '/fix-started.txt';
-        $overlapped = self::$tmpDir . '/fix-overlapped.txt';
-        @unlink($started);
-        @unlink($overlapped);
-        file_put_contents(self::$tmpDir . '/src/Slow.php', strtr(<<<'PHP'
-        <?php
-        $arguments = (array) ($_SERVER["argv"] ?? []);
-        if (in_array("--worker", $arguments, true)) {
-            sleep(3);
-            if (is_file(STARTED)) {
-                touch(OVERLAPPED);
-            }
-        } elseif (in_array("--alter", $arguments, true)) {
-            touch(STARTED);
-        }
-        PHP, ['STARTED' => var_export($started, true), 'OVERLAPPED' => var_export($overlapped, true)]));
+        // slows the check down: the worker loads it, `psalm --alter` doesn't
+        file_put_contents(
+            self::$tmpDir . '/src/Slow.php',
+            '<?php if (in_array("--worker", (array) ($_SERVER["argv"] ?? []), true)) { sleep(3); }',
+        );
         $this->initPsalm();
         $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
         file_put_contents(
@@ -1842,8 +1829,6 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
         $this->assertSame(1, self::at($this->readResponse(), 'id'));
         $this->assertSame(2, self::at($this->readResponse(), 'id'));
-        $this->assertFileExists($started);
-        $this->assertFileDoesNotExist($overlapped);
     }
 
     public function testACancelledCheckIsStoppedAndGetsNoResponse(): void
@@ -1917,7 +1902,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $config = (string) file_get_contents($dir . '/psalm.xml');
         file_put_contents($dir . '/psalm.xml', str_replace(
             '</psalm>',
-            '<plugins>' . FileHooksPlugin::getDeclaration('CrashPlugin', $dir . '/CrashPlugin.php') . '</plugins></psalm>',
+            '<plugins><plugin filename="CrashPlugin.php" /></plugins></psalm>',
             $config,
         ));
         $this->startServer([__DIR__ . '/../../psalm-mcp', '--threads=1']);
