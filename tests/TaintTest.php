@@ -9316,6 +9316,17 @@ final class TaintTest extends TestCase
                     $command[] = (string) $_GET["input"];
                     proc_open($command, [], $pipes);',
             ],
+            'procOpenEscapesTheArgumentsUnpackedAfterTheProgram' => [
+                'code' => '<?php // --taint-analysis
+                    proc_open([PHP_BINARY, "artisan", ...array_values((array) $_GET["args"])], [], $pipes);',
+            ],
+            'itemsUnpackedAfterOthersAreNotUnderTheirKeys' => [
+                'code' => '<?php // --taint-analysis
+                    function run(string $program): void {
+                        $command = [$program, "-l", ...array_values((array) $_GET["args"])];
+                        shell_exec($command[0]);
+                    }',
+            ],
             'callableOfAFunctionWithAKeySinkGivenAnotherKey' => [
                 'code' => '<?php // --taint-analysis
                     /**
@@ -41983,6 +41994,38 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     proc_open(["bash", "-c", ...array_values($_GET)], [], $pipes);',
                 'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenProgramUnpackedFirst' => [
+                'code' => '<?php
+                    proc_open([...array_values((array) $_GET["args"]), "-l"], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintAnItemUnpackedAfterOthersUnderItsKey' => [
+                'code' => '<?php
+                    $command = ["ls", "-l", ...array_values((array) $_GET["args"])];
+                    shell_exec((string) $command[2]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintAnItemUnpackedAfterANegativeKeyUnderTheNextKey' => [
+                'code' => '<?php
+                    $command = [-5 => "ls", ...array_values((array) $_GET["args"])];
+                    shell_exec((string) $command[-4]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintAnItemUnpackedAfterAListOfUnknownLength' => [
+                'code' => '<?php
+                    /** @var list<string> $options */
+                    $options = [];
+                    $command = ["ls", ...$options, ...array_values((array) $_GET["args"])];
+                    shell_exec((string) $command[1]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintAnItemOfAnArrayWithStringKeysUnpackedAfterOthersUnderItsKey' => [
+                'code' => '<?php
+                    $command = ["ls", ...(array) $_GET["args"]];
+                    shell_exec((string) $command["dir"]);',
+                'error_message' => 'TaintedShell',
+                'php_version' => '8.1',
             ],
             'taintProcOpenCommandOfCmd' => [
                 'code' => '<?php

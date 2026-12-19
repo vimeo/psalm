@@ -562,6 +562,13 @@ final class ArrayAnalyzer
 
         $unpacked_array_type = self::getUnpackedType($codebase, $unpacked_array_type);
 
+        // an array with integer keys only is renumbered from the next integer key
+        $lowest_key = $array_creation_info->int_offset_bounded
+            && $array_creation_info->int_offset < PHP_INT_MAX
+            && self::hasIntegerKeysOnly($unpacked_array_type)
+                ? $array_creation_info->int_offset + 1
+                : null;
+
         $next_shape_creation_infos = self::addUnpackedArrayToShapes(
             $statements_analyzer,
             $array_creation_info,
@@ -587,6 +594,7 @@ final class ArrayAnalyzer
                 ),
                 $unpacked_array_type->parent_nodes,
                 $has_items_at_unknown_keys,
+                $lowest_key,
             ];
         }
 
@@ -863,6 +871,28 @@ final class ArrayAnalyzer
         }
 
         return [$item_key_type, $key_type, $item_key_value, $key_is_int_literal, $key_is_class_string];
+    }
+
+    /**
+     * Whether each array of the type has integer keys only (a Traversable may have other keys)
+     *
+     * @psalm-pure
+     */
+    private static function hasIntegerKeysOnly(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            $key_type = match (true) {
+                $atomic_type instanceof TKeyedArray => $atomic_type->getGenericKeyType(),
+                $atomic_type instanceof TArray => $atomic_type->type_params[0],
+                default => null,
+            };
+
+            if ($key_type === null || !$key_type->isInt(true)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -1217,7 +1247,12 @@ final class ArrayAnalyzer
             $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
             $type = new Union([$array_type]);
 
-            foreach ($array_creation_info->unpacked_nodes as [$unpacked_node, $unpacked_parent_nodes, $unknown_keys]) {
+            foreach ($array_creation_info->unpacked_nodes as [
+                $unpacked_node,
+                $unpacked_parent_nodes,
+                $unknown_keys,
+                $lowest_key,
+            ]) {
                 $location = $unpacked_node->code_location;
 
                 if (!$location) {
@@ -1248,7 +1283,11 @@ final class ArrayAnalyzer
                         $graph->addPath($unpacked_parent_node, $key_node, 'arraykey-fetch', 0, $removed_taints);
                     }
 
-                    $graph->addPath($value_node, $unpacked_node, 'arrayvalue-assignment');
+                    $graph->addPath(
+                        $value_node,
+                        $unpacked_node,
+                        'arrayvalue-assignment' . ($lowest_key === null ? '' : "-'" . $lowest_key . "'+"),
+                    );
                     $graph->addPath($key_node, $unpacked_node, 'arraykey-assignment');
                 } elseif (!$has_item_paths) {
                     continue;

@@ -301,8 +301,8 @@ abstract class DataFlowGraph
      *
      * An array key known exactly is quoted ('k'), one whose start only is known is quoted and followed by a star
      * ('k'*: any key starting with k), and one known but for its case is lowercase, quoted and followed by a tilde
-     * ('k'~: k, K, ...). INTEGER_KEY is any integer key. A property name is bare. An array key fetch fetches the
-     * key ''.
+     * ('k'~: k, K, ...). INTEGER_KEY is any integer key, and one quoted and followed by a plus any integer key from it
+     * on ('2'+: 2, 3, ...). A property name is bare. An array key fetch fetches the key ''.
      *
      * @psalm-pure
      */
@@ -316,6 +316,20 @@ abstract class DataFlowGraph
                 $assigned_caseless ?? strtolower($assigned_key),
                 $fetched_caseless ?? strtolower($fetched_key),
             );
+        }
+
+        $assigned_lowest = self::getLowestIntegerKey($assigned_key);
+        $fetched_lowest = self::getLowestIntegerKey($fetched_key);
+
+        if ($assigned_lowest !== null || $fetched_lowest !== null) {
+            $other = $assigned_lowest === null ? $assigned_key : $fetched_key;
+            $lowest = $assigned_lowest ?? $fetched_lowest;
+            $value = self::getKeyValue($other);
+
+            return $other === self::INTEGER_KEY
+                || ($assigned_lowest !== null && $fetched_lowest !== null)
+                || self::getKeyPrefix($other) !== null
+                || ((string) (int) $value === $value && (int) $value >= $lowest);
         }
 
         if ($assigned_key === self::INTEGER_KEY || $fetched_key === self::INTEGER_KEY) {
@@ -351,7 +365,10 @@ abstract class DataFlowGraph
      */
     public static function isKnownExactly(string $key): bool
     {
-        return $key !== self::INTEGER_KEY && self::getKeyPrefix($key) === null && self::getCaselessKey($key) === null;
+        return $key !== self::INTEGER_KEY
+            && self::getKeyPrefix($key) === null
+            && self::getCaselessKey($key) === null
+            && self::getLowestIntegerKey($key) === null;
     }
 
     /**
@@ -362,6 +379,22 @@ abstract class DataFlowGraph
     private static function getCaselessKey(string $key): ?string
     {
         return strlen($key) > 2 && str_starts_with($key, "'") && str_ends_with($key, "'~") ? substr($key, 0, -1) : null;
+    }
+
+    /**
+     * The lowest key of a path type whose key is any integer key from it on (see keysMayBeEqual())
+     *
+     * @psalm-pure
+     */
+    private static function getLowestIntegerKey(string $key): ?int
+    {
+        if (strlen($key) < 4 || !str_starts_with($key, "'") || !str_ends_with($key, "'+")) {
+            return null;
+        }
+
+        $value = substr($key, 1, -2);
+
+        return (string) (int) $value === $value ? (int) $value : null;
     }
 
     /**
