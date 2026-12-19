@@ -4,14 +4,19 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
+use Closure;
 use InvalidArgumentException;
+use Psalm\Aliases;
+use Psalm\Codebase;
 use Psalm\Exception\CircularReferenceException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Provider\FileStorageProvider;
+use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArrayOffsetFetch;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArraySpread;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArrayValue;
@@ -29,6 +34,7 @@ use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseXor;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedComparison;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedConcatOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedDivisionOp;
+use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedExpression;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedMultiplicationOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedShift;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedShiftLeft;
@@ -37,6 +43,7 @@ use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedTernary;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TypeCombiner;
+use Psalm\Storage\FileStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -61,15 +68,17 @@ use Psalm\Type\Union;
 use ReflectionProperty;
 use UnitEnum;
 
-use function array_unshift;
-use function array_values;
+use function array_key_exists;
 use function ctype_digit;
+use function defined;
 use function is_array;
 use function is_float;
 use function is_int;
 use function is_string;
 use function ltrim;
+use function serialize;
 use function spl_object_id;
+use function str_contains;
 use function strtolower;
 
 /**
@@ -78,80 +87,296 @@ use function strtolower;
 final class ConstantTypeResolver
 {
     /**
-     * The fully qualified names a constant may have, in the order PHP tries them: an unqualified name in a namespace
-     * is the constant of that namespace, else the global one
+     * The expressions being inferred, by object id: an expression reached again through the constants it reads is
+     * circular
+     *
+     * @var array<int, true>
+     */
+    private static array $inferring_expression_ids = [];
+
+    /**
+     * The global constants being resolved, by name: a constant reached again through the constants it reads is
+     * circular
+     *
+     * @var array<string, true>
+     */
+    private static array $resolving_constant_names = [];
+
+    /**
+     * The number of cycles found: a type resolved while one was cut may lack the definitions it skipped
+     */
+    private static int $cycles_found = 0;
+
+    /** @var array<string, ?Union>|null */
+    private static ?array $scan_time_memo = null;
+
+    /**
+     * Reuse dependencies only while evaluating one scan-time name, before storage can change.
+     *
+     * @param Closure(): ?Union $infer
+     */
+    public static function withScanTimeMemo(Closure $infer): ?Union
+    {
+        if (self::$scan_time_memo !== null) {
+            return $infer();
+        }
+
+        self::$scan_time_memo = [];
+        try {
+            return $infer();
+        } finally {
+            self::$scan_time_memo = null;
+        }
+    }
+
+    /**
+     * Replay handles the expressions the scanner can infer. Use the structural form only for unsupported shapes,
+     * so a constant read during replay does not need to be resolved again by the fallback.
+     */
+    private static function inferExpression(
+        Codebase $codebase,
+        UnresolvedExpression $c,
+        ?StatementsAnalyzer $statements_analyzer,
+        array $visited_constant_ids,
+    ): ?Union {
+        $c_id = spl_object_id($c);
+
+        if (isset(self::$inferring_expression_ids[$c_id])) {
+            self::$cycles_found++;
+            throw new CircularReferenceException('Found a circular reference');
+        }
+
+        self::$inferring_expression_ids[$c_id] = true;
+
+        try {
+            $type = SimpleTypeInferer::infer(
+                $codebase,
+                new NodeDataProvider(),
+                $c->expr,
+                new Aliases($c->namespace),
+                null,
+                null,
+                $c->fq_classlike_name,
+                replay_constants: true,
+            );
+
+            if ($type !== null || $c->fallback === null) {
+                return $type;
+            }
+
+            return self::resolveUnion(
+                $codebase->classlikes,
+                $c->fallback,
+                $statements_analyzer,
+                $visited_constant_ids,
+            );
+        } finally {
+            unset(self::$inferring_expression_ids[$c_id]);
+        }
+    }
+
+    /**
+     * The type of the global constant the names refer to, as PHP resolves them: the first name a definition has,
+     * `A\SOME` before the global `SOME`. Defined in several branches, the constant has the value of one of the
+     * definitions, known or resolved later. With an analyzer, only the definitions its code sees: global ones, and
+     * those of its file and of the files it includes.
+     *
+     * @param non-empty-list<string> $names
+     */
+    public static function resolveGlobalConstant(
+        Codebase $codebase,
+        array $names,
+        ?StatementsAnalyzer $statements_analyzer = null,
+    ): ?Union {
+        if ($codebase->scanner->is_scanning) {
+            if (self::$scan_time_memo === null) {
+                return self::findGlobalConstant($codebase, $names, $statements_analyzer);
+            }
+            $memo =& self::$scan_time_memo;
+        } else {
+            $memo =& $codebase->global_constant_types;
+        }
+
+        $key = serialize([
+            $names,
+            $statements_analyzer?->getRootFilePath(),
+            $statements_analyzer?->getFilePath(),
+        ]);
+
+        if (array_key_exists($key, $memo)) {
+            return $memo[$key];
+        }
+
+        $cycles_found = self::$cycles_found;
+        $type = self::findGlobalConstant($codebase, $names, $statements_analyzer);
+
+        if ($cycles_found === self::$cycles_found) {
+            $memo[$key] = $type;
+        }
+
+        return $type;
+    }
+
+    /**
+     * @param non-empty-list<string> $names
+     */
+    private static function findGlobalConstant(
+        Codebase $codebase,
+        array $names,
+        ?StatementsAnalyzer $statements_analyzer,
+    ): ?Union {
+        foreach ($names as $name) {
+            if (isset(self::$resolving_constant_names[$name])) {
+                self::$cycles_found++;
+                throw new CircularReferenceException('Found a circular reference');
+            }
+
+            self::$resolving_constant_names[$name] = true;
+
+            try {
+                $type = self::resolveDefinitionsOf($codebase, $name, $statements_analyzer);
+            } finally {
+                unset(self::$resolving_constant_names[$name]);
+            }
+
+            if ($type !== null) {
+                return $type;
+            }
+        }
+
+        // the constants of PHP, and of the files the autoloader included
+        foreach ($names as $name) {
+            $type = ConstFetchAnalyzer::getGlobalConstType($codebase, $name, $name);
+
+            if ($type !== null) {
+                return $type;
+            }
+        }
+
+        return null;
+    }
+
+    private static function resolveDefinitionsOf(
+        Codebase $codebase,
+        string $name,
+        ?StatementsAnalyzer $statements_analyzer,
+    ): ?Union {
+        $definitions = [];
+
+        // the registry of global constants: stubs, files the autoloader included, constants made global
+        $definitions[] = $codebase->getUnresolvedGlobalConstant($name) ?? $codebase->getStubbedConstantType($name);
+
+        $file_storages = [];
+
+        if ($statements_analyzer) {
+            foreach ([$statements_analyzer->getRootFilePath(), $statements_analyzer->getFilePath()] as $file_path) {
+                $file_storage = $codebase->file_storage_provider->get($file_path);
+                $file_storages[] = $file_storage;
+
+                if (isset($file_storage->declaring_constants[$name])) {
+                    $declaring_storage = $codebase->file_storage_provider->get(
+                        $file_storage->declaring_constants[$name],
+                    );
+                    // a define() whose value is resolved later is among the definitions resolved later
+                    $definitions[] = $declaring_storage->unresolved_constants[$name]
+                        ?? $declaring_storage->constants[$name]
+                        ?? null;
+                }
+            }
+        } elseif (!$codebase->scanner->is_scanning && $definitions === [null]) {
+            // the registry has the constants of every file where they are global; as there, a definition that doesn't
+            // tell its type doesn't replace the constant defined in this process (by the autoloader)
+            $is_defined = defined($name);
+
+            foreach (FileStorageProvider::getAll() as $file_storage) {
+                $definition = $file_storage->unresolved_constants[$name] ?? $file_storage->constants[$name] ?? null;
+
+                if ($definition !== null && !($is_defined && $definition instanceof Union && $definition->isMixed())) {
+                    $definitions[] = $definition;
+                }
+            }
+        }
+
+        foreach ($codebase->getDefinitionsResolvedLater($name) as [$declaring_file_path, $value, $global]) {
+            if ($global || (!$codebase->scanner->is_scanning
+                && (!$file_storages || self::sees($file_storages, $declaring_file_path)))
+            ) {
+                $definitions[] = $value;
+            }
+        }
+
+        $type = null;
+        $cycle = null;
+
+        foreach ($definitions as $definition) {
+            if ($definition === null) {
+                continue;
+            }
+
+            try {
+                $type = Type::combineUnionTypes(
+                    $type,
+                    $definition instanceof UnresolvedConstantComponent
+                        ? self::resolveUnion($codebase->classlikes, $definition, $statements_analyzer)
+                        : $definition,
+                );
+            } catch (CircularReferenceException $e) {
+                $cycle = $e;
+            }
+        }
+
+        if ($cycle !== null) {
+            // a constant whose every definition reads itself is circular for the expression reading it, as an enum
+            // case; one defined otherwise too may have any value
+            if ($type === null) {
+                throw $cycle;
+            }
+
+            $type = Type::getMixed();
+        }
+
+        return $type;
+    }
+
+    /**
+     * Whether the code of the files sees the constants of the declaring file: its own, or one it includes
+     *
+     * @param non-empty-list<FileStorage> $file_storages
+     * @psalm-capabilities read-props
+     */
+    private static function sees(array $file_storages, string $declaring_file_path): bool
+    {
+        $declaring_file_path_lc = strtolower($declaring_file_path);
+
+        foreach ($file_storages as $file_storage) {
+            if (strtolower($file_storage->file_path) === $declaring_file_path_lc
+                || isset($file_storage->required_file_paths[$declaring_file_path_lc])
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The names the constant may have where it was written: PHP resolves an unqualified `SOME` of namespace `A` to
+     * `A\SOME` if it exists, otherwise to the global `SOME`
      *
      * @return non-empty-list<string>
      * @psalm-pure
      */
-    private static function getConstantNames(Constant $c): array
+    private static function getNamesInItsScope(Constant $c): array
     {
-        $names = [ltrim($c->name, '\\')];
+        $name = ltrim($c->name, '\\');
 
-        if (!$c->is_fully_qualified && $c->namespace !== '') {
-            array_unshift($names, $c->namespace . '\\' . $c->name);
+        if ($c->is_fully_qualified || $c->namespace === '') {
+            return [$name];
         }
 
-        return $names;
-    }
-
-    /**
-     * The name of a constant is resolved in the namespace declaring it, not in that of the code fetching it
-     */
-    private static function resolveConstant(
-        ClassLikes $classlikes,
-        Constant $c,
-        ?StatementsAnalyzer $statements_analyzer,
-        array $visited_constant_ids,
-    ): Union {
-        if (!$statements_analyzer) {
-            return self::resolveScannedConstant($classlikes, $c, $visited_constant_ids);
-        }
-
-        foreach (self::getConstantNames($c) as $name) {
-            $found_type = ConstFetchAnalyzer::getConstType($statements_analyzer, $name, true, null);
-
-            if ($found_type) {
-                return $found_type;
-            }
-        }
-
-        // the file fetching a class constant may not see a define() of the file declaring it
-        return self::resolveScannedConstant($classlikes, $c, $visited_constant_ids);
-    }
-
-    /**
-     * Without an analyzer to resolve the name, the constant is looked up in the scanned files
-     */
-    private static function resolveScannedConstant(
-        ClassLikes $classlikes,
-        Constant $c,
-        array $visited_constant_ids,
-    ): Union {
-        // PHP resolves `A\SOME` of any file before the global `SOME`
-        foreach (self::getConstantNames($c) as $name) {
-            // files may define the constant with different values
-            $types = [];
-
-            foreach (FileStorageProvider::getAll() as $file_storage) {
-                if (isset($file_storage->unresolved_constants[$name])) {
-                    $types = [...$types, ...array_values(self::resolveUnion(
-                        $classlikes,
-                        $file_storage->unresolved_constants[$name],
-                        null,
-                        $visited_constant_ids,
-                    )->getAtomicTypes())];
-                } elseif (isset($file_storage->constants[$name])) {
-                    $types = [...$types, ...array_values($file_storage->constants[$name]->getAtomicTypes())];
-                }
-            }
-
-            if ($types !== []) {
-                return TypeCombiner::combine($types);
-            }
-        }
-
-        return Type::getMixed();
+        return str_contains($name, '\\')
+            ? [$c->namespace . '\\' . $name]
+            : [$c->namespace . '\\' . $name, $name];
     }
 
     /**
@@ -451,6 +676,7 @@ final class ConstantTypeResolver
         $c_id = spl_object_id($c);
 
         if (isset($visited_constant_ids[$c_id])) {
+            self::$cycles_found++;
             throw new CircularReferenceException('Found a circular reference');
         }
 
@@ -458,6 +684,15 @@ final class ConstantTypeResolver
 
         if ($c instanceof ScalarValue) {
             return new Union([self::getLiteralTypeFromScalarValue($c->value)]);
+        }
+
+        if ($c instanceof UnresolvedExpression) {
+            return self::inferExpression(
+                $statements_analyzer?->getCodebase() ?? ProjectAnalyzer::getInstance()->getCodebase(),
+                $c,
+                $statements_analyzer,
+                $visited_constant_ids,
+            ) ?? Type::getMixed();
         }
 
         if ($c instanceof UnresolvedBinaryOp) {
@@ -540,7 +775,22 @@ final class ConstantTypeResolver
         }
 
         if ($c instanceof Constant) {
-            return self::resolveConstant($classlikes, $c, $statements_analyzer, $visited_constant_ids);
+            $codebase = $statements_analyzer?->getCodebase() ?? ProjectAnalyzer::getInstance()->getCodebase();
+            $names = self::getNamesInItsScope($c);
+
+            if (!$statements_analyzer) {
+                return self::resolveGlobalConstant($codebase, $names) ?? Type::getMixed();
+            }
+
+            try {
+                // the file fetching a class constant may not see a define() of the file declaring it
+                return self::resolveGlobalConstant($codebase, $names, $statements_analyzer)
+                    ?? self::resolveGlobalConstant($codebase, $names)
+                    ?? Type::getMixed();
+            } catch (CircularReferenceException) {
+                // reported where the constants are declared, as for a fetch of the constant
+                return Type::getMixed();
+            }
         }
 
         if ($c instanceof EnumPropertyFetch) {

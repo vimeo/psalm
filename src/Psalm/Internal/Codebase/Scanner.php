@@ -193,6 +193,9 @@ final class Scanner
 
     private bool $is_forked = false;
 
+    /** @internal */
+    public bool $is_scanning = false;
+
     /**
      * @psalm-mutation-free
      */
@@ -415,6 +418,17 @@ final class Scanner
     }
 
     public function scanFiles(ClassLikes $classlikes, int $pool_size = 1): bool
+    {
+        $was_scanning = $this->is_scanning;
+        $this->is_scanning = true;
+        try {
+            return $this->scanQueuedFiles($classlikes, $pool_size);
+        } finally {
+            $this->is_scanning = $was_scanning;
+        }
+    }
+
+    private function scanQueuedFiles(ClassLikes $classlikes, int $pool_size): bool
     {
         $has_changes = false;
         while ($this->files_to_scan || $this->classes_to_scan) {
@@ -950,7 +964,7 @@ final class Scanner
                 // known in every file, and a declaration that doesn't tell its type doesn't replace the constant
                 // defined in this process (native, or by the autoloader)
                 if ((!$all_constants_global && !str_contains($name, '\\'))
-                    || ($type->isMixed() && defined($name))
+                    || ($type->isMixed() && defined($name) && !isset($file_storage->unresolved_constants[$name]))
                 ) {
                     continue;
                 }
@@ -963,6 +977,12 @@ final class Scanner
 
                 if (isset($file_storage->unresolved_constants[$name])) {
                     $this->codebase->addUnresolvedGlobalConstant($name, $file_storage->unresolved_constants[$name]);
+                }
+            }
+
+            foreach ($file_storage->unresolved_defined_constants as [$name, , $global]) {
+                if ($global && isset($file_storage->deprecated_constants[$name])) {
+                    $this->codebase->addDeprecatedGlobalConstant($name);
                 }
             }
 

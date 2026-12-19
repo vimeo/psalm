@@ -1881,7 +1881,16 @@ final class ClassLikeNodeScanner
                 continue;
             }
 
-            $inferred_type = SimpleTypeInferer::infer(
+            // the constants of classes it reads are left to their own resolution
+            $unresolved_expression = ExpressionResolver::getUnresolvedExpression(
+                $const->value,
+                $this->aliases,
+                $fq_classlike_name,
+                $storage->parent_class,
+                null,
+            );
+
+            $inferred_type = $unresolved_expression === null ? SimpleTypeInferer::infer(
                 $this->codebase,
                 new NodeDataProvider(),
                 $const->value,
@@ -1889,7 +1898,7 @@ final class ClassLikeNodeScanner
                 null,
                 $existing_constants,
                 $fq_classlike_name,
-            );
+            ) : null;
 
             /** @var Identifier|IntersectionType|Name|NullableType|UnionType|null $parser_const_type */
             $parser_const_type = $stmt->type;
@@ -1962,7 +1971,7 @@ final class ClassLikeNodeScanner
             ) {
                 $exists = true;
             } else {
-                $unresolved_const_expr = ExpressionResolver::getUnresolvedClassConstExpr(
+                $unresolved_const_expr = $unresolved_expression ?? ExpressionResolver::getUnresolvedClassConstExpr(
                     $const->value,
                     $this->aliases,
                     $fq_classlike_name,
@@ -2114,6 +2123,16 @@ final class ClassLikeNodeScanner
         $case_location = new CodeLocation($this->file_scanner, $stmt);
 
         if ($stmt->expr !== null) {
+            $enum_value = ExpressionResolver::getUnresolvedExpression(
+                $stmt->expr,
+                $this->aliases,
+                $fq_classlike_name,
+                $storage->parent_class,
+                $storage->constants,
+            );
+        }
+
+        if ($stmt->expr !== null && $enum_value === null) {
             $case_type = SimpleTypeInferer::infer(
                 $this->codebase,
                 new NodeDataProvider(),

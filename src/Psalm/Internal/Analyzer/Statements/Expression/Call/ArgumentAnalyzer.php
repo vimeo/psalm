@@ -25,7 +25,6 @@ use Psalm\Internal\Analyzer\Statements\TypeMismatch\ArgumentTypeMismatchReporter
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
-use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\ShellCommandTaints;
@@ -775,16 +774,10 @@ final class ArgumentAnalyzer
             return $array->fallback_params[1];
         }
 
-        if ($function_param->is_optional && $function_param->default_type) {
-            return $function_param->default_type instanceof Union
-                ? $function_param->default_type
-                : new Union([
-                    ConstantTypeResolver::resolve(
-                        $codebase->classlikes,
-                        $function_param->default_type,
-                        $statements_analyzer,
-                    ),
-                ]);
+        if ($function_param->is_optional
+            && ($default_type = $function_param->getDefaultType($codebase, $statements_analyzer))
+        ) {
+            return $default_type;
         }
 
         // the parameter has no key here: another unpacked argument can give it

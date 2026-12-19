@@ -373,6 +373,21 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '8.1',
         ];
 
+        yield 'constantPolyfilledWithAClassConstantBelowItsVersion' => [
+            'code' => '<?php
+                final class ImageTypes { public const SVG = 21; }
+
+                if (!defined("IMAGETYPE_SVG")) {
+                    define("IMAGETYPE_SVG", ImageTypes::SVG);
+                }
+
+                $type = IMAGETYPE_SVG;
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
+
         yield 'callMapSymbolsGuarded' => [
             'code' => '<?php
                 function a(float $f): float {

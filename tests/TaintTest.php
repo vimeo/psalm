@@ -6155,6 +6155,14 @@ final class TaintTest extends TestCase
                 }
                 hash_hmac("sha256", "data", GLOBAL_KEY); // TaintedHardcodedSecret
                 SecurityHelper::encryptUrl((string) $_GET["u"]);',
+            'constantDefinedWithAClassConstant' => '
+                final class Keys { public const SECRET = "0123456789abcdef"; }
+                define("DEFINED_KEY", Keys::SECRET);
+                function encryptWithDefinedKey(string $data): string {
+                    $iv = random_bytes(16);
+                    return $iv . (string) openssl_encrypt($data, "aes-128-cbc", DEFINED_KEY, 0, $iv); // TaintedHardcodedSecret
+                }
+                hash_hmac("sha256", "data", DEFINED_KEY . ":suffix"); // TaintedHardcodedSecret',
             'wrappersGivenKeysFromTheEnvironment' => '
                 final class Encrypter {
                     public static function encrypt(string $key, string $data): string {
@@ -16909,6 +16917,17 @@ final class TaintTest extends TestCase
                         /** @psalm-taint-sink ($mode is 0|1|2 ? null : \'html\') $content */
                         function (string $content, int $mode = 0): void {};
                     $closure($input, 2);',
+            ],
+            'conditionalSinkOfAnEscapingDefaultModeOfAClassDeclaredLater' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink ($mode is 0|1|2 ? null : \'html\') $content */
+                    function render(string $content, int $mode = Mode::ESCAPED): void {}
+
+                    render((string) $_GET["x"]);
+
+                    final class Mode {
+                        public const ESCAPED = 1;
+                    }',
             ],
             'lateBoundKeyedStoreKeepsTheStoresOfUnrelatedClassesApart' => [
                 'code' => '<?php
@@ -27720,6 +27739,18 @@ final class TaintTest extends TestCase
                     function render(string $content, int $mode = 3): void {}
 
                     render((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'conditionalSinkOfARawDefaultModeOfAClassDeclaredLater' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink ($mode is 0|1|2 ? null : \'html\') $content */
+                    function render(string $content, int $mode = Mode::RAW): void {}
+
+                    render((string) $_GET["x"]);
+
+                    final class Mode {
+                        public const RAW = 3;
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'conditionalSinkOfAMethod' => [

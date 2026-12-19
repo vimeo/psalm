@@ -23,7 +23,6 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
-use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Issue\DeprecatedConstant;
 use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\ReservedWord;
@@ -31,6 +30,7 @@ use Psalm\Issue\UndefinedConstant;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FileStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClassConstant;
@@ -44,6 +44,7 @@ use WeakMap;
 
 use function array_change_key_case;
 use function array_fill_keys;
+use function array_filter;
 use function array_key_exists;
 use function array_keys;
 use function array_pop;
@@ -459,19 +460,22 @@ final class ConstFetchAnalyzer
      * The constants the top-level code of the file declares (a define() in a function declares nothing until the
      * function is called), when the code is top-level code whose constants are checked and not hoisted
      *
-     * @return array<string, Union>
+     * @return array<string, string>
      */
     private static function getDeclaredConstants(StatementsAnalyzer $statements_analyzer, Context $context): array
     {
         $source = $statements_analyzer->getSource();
         $codebase = $statements_analyzer->getCodebase();
+        $file_path = $statements_analyzer->getFilePath();
 
+        // the file's own, not those of the files it includes
         return $context->check_consts
             && !$codebase->config->hoist_constants
             && ($source instanceof FileAnalyzer || $source instanceof NamespaceAnalyzer)
-            ? array_change_key_case(
-                $codebase->file_storage_provider->get($statements_analyzer->getFilePath())->constants,
-            )
+            ? array_change_key_case(array_filter(
+                $codebase->file_storage_provider->get($file_path)->declaring_constants,
+                static fn(string $declaring_file_path): bool => $declaring_file_path === $file_path,
+            ))
             : [];
     }
 
@@ -491,12 +495,23 @@ final class ConstFetchAnalyzer
         $file_path = strtolower($file_path);
 
         foreach (FileStorageProvider::getAll() as $other_file_path => $file_storage) {
-            if ($other_file_path !== $file_path && isset($file_storage->constants[$const_name])) {
+            if ($other_file_path !== $file_path && self::declares($file_storage, $const_name)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * Whether the top-level code of the file declares the constant, also with a define() whose value is resolved later
+     *
+     * @psalm-mutation-free
+     */
+    private static function declares(FileStorage $file_storage, string $const_name): bool
+    {
+        return isset($file_storage->constants[$const_name])
+            || ($file_storage->declaring_constants[$const_name] ?? null) === $file_storage->file_path;
     }
 
     /**
@@ -566,7 +581,7 @@ final class ConstFetchAnalyzer
     public static function isDeclaredInCode(Codebase $codebase, string $const_name): bool
     {
         foreach (FileStorageProvider::getAll() as $file_path => $file_storage) {
-            if (isset($file_storage->constants[$const_name]) && !$codebase->scanner->isStubFile($file_path)) {
+            if (self::declares($file_storage, $const_name) && !$codebase->scanner->isStubFile($file_path)) {
                 return true;
             }
         }
@@ -870,7 +885,8 @@ final class ConstFetchAnalyzer
     private static function getGlobalConstNames(Codebase $codebase): array
     {
         $const_names = array_fill_keys(array_keys($codebase->getAllStubbedConstants()), true)
-            + array_fill_keys(array_keys($codebase->config->getPredefinedConstants()), true);
+            + array_fill_keys(array_keys($codebase->config->getPredefinedConstants()), true)
+            + array_fill_keys(array_keys($codebase->getAllDefinitionsResolvedLater()), true);
 
         foreach ($codebase->file_storage_provider->getAll() as $file_storage) {
             foreach ($file_storage->constants as $const_name => $_) {
@@ -888,6 +904,10 @@ final class ConstFetchAnalyzer
      */
     public static function getGlobalConstTypesByWildcard(Codebase $codebase, string $pattern): array
     {
+        if ($codebase->scanner->is_scanning) {
+            return self::findGlobalConstTypesByWildcard($codebase, $pattern);
+        }
+
         return $codebase->global_constant_types_by_wildcard[$pattern]
             ??= self::findGlobalConstTypesByWildcard($codebase, $pattern);
     }
@@ -899,32 +919,27 @@ final class ConstFetchAnalyzer
     {
         // the wildcard stays within the namespace of the pattern
         $regex = '/^' . str_replace('\\*', '[^\\\\]*', preg_quote($pattern, '/')) . '$/';
-        $types = [];
+        $const_names = [];
 
         foreach ($codebase->file_storage_provider->getAll() as $file_storage) {
-            foreach ($file_storage->constants as $const_name => $const_type) {
-                if (preg_match($regex, $const_name) === 1) {
-                    $types[$const_name] = isset($file_storage->unresolved_constants[$const_name])
-                        ? self::resolveConstType($codebase, $file_storage->unresolved_constants[$const_name])
-                        : $const_type;
+            $const_names += $file_storage->constants;
+        }
+
+        $const_names += $codebase->getAllDefinitionsResolvedLater()
+            + $codebase->getAllStubbedConstants()
+            + $codebase->config->getPredefinedConstants();
+
+        $types = [];
+
+        foreach ($const_names as $const_name => $_) {
+            if (preg_match($regex, $const_name) === 1) {
+                try {
+                    $types[$const_name] = ConstantTypeResolver::resolveGlobalConstant($codebase, [$const_name])
+                        ?? Type::getMixed();
+                } catch (CircularReferenceException) {
+                    // reported where the constants are declared
+                    $types[$const_name] = Type::getMixed();
                 }
-            }
-        }
-
-        foreach ($codebase->getAllStubbedConstants() as $const_name => $const_type) {
-            if (!isset($types[$const_name]) && preg_match($regex, $const_name) === 1) {
-                $unresolved = $codebase->getUnresolvedGlobalConstant($const_name);
-
-                $types[$const_name] = $unresolved !== null
-                    ? self::resolveConstType($codebase, $unresolved)
-                    : $const_type;
-            }
-        }
-
-        foreach ($codebase->config->getPredefinedConstants() as $const_name => $_) {
-            if (!isset($types[$const_name]) && preg_match($regex, $const_name) === 1) {
-                $types[$const_name] = self::getGlobalConstType($codebase, $const_name, $const_name)
-                    ?? Type::getMixed();
             }
         }
 
@@ -1017,46 +1032,16 @@ final class ConstFetchAnalyzer
             return $context->vars_in_scope[$short_const_name];
         }
 
-        $codebase = $statements_analyzer->getCodebase();
-
-        $file_storage_provider = $codebase->file_storage_provider;
-
-        // the constants of the file of the code are known as when the file is analysed itself, also when the root file
-        // doesn't include it (a method followed into its class's file)
-        foreach ([$statements_analyzer->getRootFilePath(), $statements_analyzer->getFilePath()] as $file_path) {
-            $file_storage = $file_storage_provider->get($file_path);
-
-            foreach ($const_names as $name) {
-                if (isset($file_storage->declaring_constants[$name])) {
-                    $constant_storage = $file_storage_provider->get($file_storage->declaring_constants[$name]);
-
-                    if (isset($constant_storage->unresolved_constants[$name])) {
-                        return self::resolveConstType(
-                            $codebase,
-                            $constant_storage->unresolved_constants[$name],
-                            $statements_analyzer,
-                        );
-                    }
-
-                    return $constant_storage->constants[$name];
-                }
-            }
+        try {
+            return ConstantTypeResolver::resolveGlobalConstant(
+                $statements_analyzer->getCodebase(),
+                $const_names,
+                $statements_analyzer,
+            );
+        } catch (CircularReferenceException) {
+            // reported where the constants are declared
+            return Type::getMixed();
         }
-
-        foreach ($const_names as $name) {
-            $unresolved = $codebase->getUnresolvedGlobalConstant($name);
-
-            if ($unresolved !== null) {
-                return self::resolveConstType($codebase, $unresolved, $statements_analyzer);
-            }
-        }
-
-        if ($is_unqualified) {
-            return self::getGlobalConstType($codebase, $fq_const_name, $short_const_name)
-                ?? self::getGlobalConstType($codebase, $short_const_name, $short_const_name);
-        }
-
-        return self::getGlobalConstType($codebase, $fq_const_name, $fq_const_name);
     }
 
     /**
@@ -1138,22 +1123,6 @@ final class ConstFetchAnalyzer
             && preg_match('/^[a-zA-Z_\x80-\xff][\w\x80-\xff]*(\\\\[a-zA-Z_\x80-\xff][\w\x80-\xff]*)*$/', $var_id) === 1;
     }
 
-    /**
-     * The type of the value of a constant depending on classes, e.g. an enum case, known once they are
-     */
-    private static function resolveConstType(
-        Codebase $codebase,
-        UnresolvedConstantComponent $value,
-        ?StatementsAnalyzer $statements_analyzer = null,
-    ): Union {
-        try {
-            return ConstantTypeResolver::resolveUnion($codebase->classlikes, $value, $statements_analyzer);
-        } catch (CircularReferenceException) {
-            // reported where the class constant it refers to is declared
-            return Type::getMixed();
-        }
-    }
-
     public static function setConstType(
         StatementsAnalyzer $statements_analyzer,
         string $const_name,
@@ -1196,7 +1165,14 @@ final class ConstFetchAnalyzer
                 $const_name = $first_arg_type->getSingleStringLiteral()->value;
             }
         } else {
-            $simple_type = SimpleTypeInferer::infer($codebase, $type_provider, $first_arg_value, $aliases);
+            $simple_type = $codebase->scanner->is_scanning
+                ? ConstantTypeResolver::withScanTimeMemo(static fn(): ?Union => SimpleTypeInferer::infer(
+                    $codebase,
+                    $type_provider,
+                    $first_arg_value,
+                    $aliases,
+                ))
+                : SimpleTypeInferer::infer($codebase, $type_provider, $first_arg_value, $aliases);
 
             if ($simple_type && $simple_type->isSingleStringLiteral()) {
                 $const_name = $simple_type->getSingleStringLiteral()->value;

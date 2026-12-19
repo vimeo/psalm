@@ -15,17 +15,21 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\StatementsSource;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
@@ -35,6 +39,7 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 use ReflectionProperty;
 
+use function array_any;
 use function count;
 use function is_string;
 use function strtolower;
@@ -81,7 +86,10 @@ final class SimpleTypeInferer
     }
 
     /**
-     * @param   ?array<string, ClassConstantStorage> $existing_class_constants
+     * @param ?array<string, ClassConstantStorage> $existing_class_constants while a file is scanned, the constants
+     *        of the class it declares: the constants of other classes, and the global constants that files declare,
+     *        are left unresolved then, as the storage of the file is cached for its own contents. Null once the
+     *        codebase is scanned.
      */
     public static function infer(
         Codebase $codebase,
@@ -91,6 +99,7 @@ final class SimpleTypeInferer
         ?FileSource $file_source = null,
         ?array $existing_class_constants = null,
         ?string $fq_classlike_name = null,
+        bool $replay_constants = false,
     ): ?Union {
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp) {
             if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
@@ -102,6 +111,7 @@ final class SimpleTypeInferer
                     $file_source,
                     $existing_class_constants,
                     $fq_classlike_name,
+                    $replay_constants,
                 );
                 $right = self::infer(
                     $codebase,
@@ -111,7 +121,12 @@ final class SimpleTypeInferer
                     $file_source,
                     $existing_class_constants,
                     $fq_classlike_name,
+                    $replay_constants,
                 );
+
+                if ($replay_constants && ($left?->isNever() || $right?->isNever())) {
+                    return Type::getNever();
+                }
 
                 if ($left
                     && $right
@@ -122,6 +137,24 @@ final class SimpleTypeInferer
                         $result = $left->getSingleStringLiteral()->value . $right->getSingleStringLiteral()->value;
 
                         return Type::getString($result);
+                    }
+
+                    if ($replay_constants && $left->isSingleLiteral() && $right->isSingleLiteral()) {
+                        $left_literal = $left->getSingleAtomic();
+                        $right_literal = $right->getSingleAtomic();
+
+                        if (($left_literal instanceof TLiteralString
+                                || $left_literal instanceof TLiteralInt
+                                || $left_literal instanceof TLiteralFloat)
+                            && ($right_literal instanceof TLiteralString
+                                || $right_literal instanceof TLiteralInt
+                                || $right_literal instanceof TLiteralFloat)
+                        ) {
+                            return Type::getString(
+                                LiteralCast::toString($left_literal->value)
+                                . LiteralCast::toString($right_literal->value),
+                            );
+                        }
                     }
 
                     if ($left->isNonEmptyString()) {
@@ -155,6 +188,7 @@ final class SimpleTypeInferer
                         $file_source,
                         $existing_class_constants,
                         $fq_classlike_name,
+                        $replay_constants,
                     ),
                     self::infer(
                         $codebase,
@@ -164,6 +198,7 @@ final class SimpleTypeInferer
                         $file_source,
                         $existing_class_constants,
                         $fq_classlike_name,
+                        $replay_constants,
                     ),
                     $codebase->analysis_php_version_id,
                 );
@@ -181,6 +216,7 @@ final class SimpleTypeInferer
                 $file_source,
                 $existing_class_constants,
                 $fq_classlike_name,
+                $replay_constants,
             );
 
             if (!$stmt_left_type
@@ -202,6 +238,7 @@ final class SimpleTypeInferer
                 $file_source,
                 $existing_class_constants,
                 $fq_classlike_name,
+                $replay_constants,
             );
 
             if (!$stmt_right_type
@@ -213,6 +250,10 @@ final class SimpleTypeInferer
                     true,
                     null,
                 );
+            }
+
+            if ($replay_constants && ($stmt_left_type?->isNever() || $stmt_right_type?->isNever())) {
+                return Type::getNever();
             }
 
             if (!$stmt_left_type || !$stmt_right_type) {
@@ -260,6 +301,17 @@ final class SimpleTypeInferer
                 && ($stmt_left_type->hasInt() || $stmt_left_type->hasFloat())
                 && ($stmt_right_type->hasInt() || $stmt_right_type->hasFloat())
             ) {
+                if ($replay_constants && $stmt_left_type->isSingleLiteral() && $stmt_right_type->isSingleLiteral()) {
+                    $left = $stmt_left_type->getSingleAtomic();
+                    $right = $stmt_right_type->getSingleAtomic();
+
+                    if (($left instanceof TLiteralFloat || $left instanceof TLiteralInt)
+                        && ($right instanceof TLiteralFloat || $right instanceof TLiteralInt)
+                    ) {
+                        return ArithmeticOpAnalyzer::arithmeticOperation($stmt, $left->value, $right->value, true);
+                    }
+                }
+
                 return Type::combineUnionTypes(Type::getFloat(), Type::getInt());
             }
         }
@@ -273,10 +325,11 @@ final class SimpleTypeInferer
                 $file_source,
                 $existing_class_constants,
                 $fq_classlike_name,
+                $replay_constants,
             );
 
-            if ($stmt_expr_type === null) {
-                return null;
+            if ($stmt_expr_type === null || ($replay_constants && $stmt_expr_type->isNever())) {
+                return $stmt_expr_type;
             }
 
             $invalidTypes = $stmt_expr_type->getBuilder();
@@ -308,9 +361,14 @@ final class SimpleTypeInferer
                 $file_source,
                 $existing_class_constants,
                 $fq_classlike_name,
+                $replay_constants,
             );
 
-            return $stmt_expr_type === null ? null : CastAnalyzer::getBoolCastType($stmt_expr_type, true);
+            if ($stmt_expr_type === null || ($replay_constants && $stmt_expr_type->isNever())) {
+                return $stmt_expr_type;
+            }
+
+            return CastAnalyzer::getBoolCastType($stmt_expr_type, true);
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ConstFetch) {
@@ -332,35 +390,66 @@ final class SimpleTypeInferer
                 return Type::getString($aliases->namespace);
             }
 
-            // a relative qualified name is resolved against the current namespace, the global constants don't apply
-            if (!$stmt->name->isUnqualified() && !$stmt->name->isFullyQualified()) {
+            // an expression replayed has its names written as they resolve, but for the namespace of an unqualified one
+            if (!$replay_constants) {
+                // a relative qualified name is resolved against the current namespace, the global constants don't apply
+                if (!$stmt->name->isUnqualified() && !$stmt->name->isFullyQualified()) {
+                    return null;
+                }
+
+                // `use const A\SOME;` makes `SOME` the constant of A, not the global one of that name
+                if ($stmt->name->isUnqualified() && isset($aliases->constants[$name])) {
+                    return null;
+                }
+
+                // in a namespace, `SOME` is the constant of the namespace where there is one, as PHP resolves it, and
+                // only otherwise the global one: it is resolved once every file is scanned, see ConstantTypeResolver
+                if ($stmt->name->isUnqualified()
+                    && ($aliases->namespace ?? '') !== ''
+                    && self::isNamespaceConstantDeclared($aliases->namespace . '\\' . $name)
+                ) {
+                    return null;
+                }
+            }
+
+            // while a file is scanned, only PHP's own constants are known, unless a file gives one a value resolved
+            // later: those that files declare are read once every file is scanned, see ConstantTypeResolver
+            if ($existing_class_constants !== null) {
+                return $codebase->config->isConstantOfPhp($name)
+                    && $codebase->getUnresolvedGlobalConstant($name) === null
+                    ? ConstFetchAnalyzer::getGlobalConstType($codebase, $name, $name)
+                    : null;
+            }
+
+            if (!$replay_constants && !$codebase->scanner->is_scanning) {
+                // a constant depending on classes, e.g. an enum case, is known once they are, see ReflectorVisitor
+                return $codebase->getUnresolvedGlobalConstant($name) === null
+                    ? ConstFetchAnalyzer::getGlobalConstType($codebase, $name, $name)
+                    : null;
+            }
+
+            // the constant the name refers to where it is written
+            $const_name = $stmt->name->toString();
+
+            if (!$replay_constants) {
+                $names = [$name];
+            } elseif ($stmt->name instanceof PhpParser\Node\Name\FullyQualified) {
+                $names = [$const_name];
+            } elseif ($stmt->name->isUnqualified() && $aliases->namespace !== null && $aliases->namespace !== '') {
+                $names = [$aliases->namespace . '\\' . $const_name, $const_name];
+            } else {
+                $names = [Type::getFQCLNFromString($const_name, $aliases)];
+            }
+
+            try {
+                return ConstantTypeResolver::resolveGlobalConstant(
+                    $codebase,
+                    $names,
+                    $file_source instanceof StatementsAnalyzer ? $file_source : null,
+                );
+            } catch (CircularReferenceException) {
                 return null;
             }
-
-            // `use const A\SOME;` makes `SOME` the constant of A, not the global one of that name
-            if ($stmt->name->isUnqualified() && isset($aliases->constants[$name])) {
-                return null;
-            }
-
-            // in a namespace, `SOME` is the constant of the namespace where there is one, as PHP resolves it, and only
-            // otherwise the global one: it is resolved once every file is scanned, see ConstantTypeResolver
-            if ($stmt->name->isUnqualified()
-                && ($aliases->namespace ?? '') !== ''
-                && self::isNamespaceConstantDeclared($aliases->namespace . '\\' . $name)
-            ) {
-                return null;
-            }
-
-            // a constant depending on classes, e.g. an enum case, is known once they are, see ReflectorVisitor
-            if ($codebase->getUnresolvedGlobalConstant($name) !== null) {
-                return null;
-            }
-
-            if ($type = ConstFetchAnalyzer::getGlobalConstType($codebase, $name, $name)) {
-                return $type;
-            }
-
-            return null;
         }
 
         if ($stmt instanceof PhpParser\Node\Scalar\MagicConst\Dir
@@ -481,6 +570,7 @@ final class SimpleTypeInferer
                     $file_source,
                     $existing_class_constants,
                     $fq_classlike_name,
+                    $replay_constants,
                 );
             } finally {
                 self::$array_nesting--;
@@ -504,6 +594,7 @@ final class SimpleTypeInferer
                 $file_source,
                 $existing_class_constants,
                 $fq_classlike_name,
+                $replay_constants,
             ));
         }
 
@@ -520,7 +611,12 @@ final class SimpleTypeInferer
                 $file_source,
                 $existing_class_constants,
                 $fq_classlike_name,
+                $replay_constants,
             );
+
+            if ($replay_constants && $operand_type?->isNever()) {
+                return $operand_type;
+            }
 
             return $operand_type ? CastAnalyzer::getObjectCastType($operand_type) : Type::getObject();
         }
@@ -538,6 +634,7 @@ final class SimpleTypeInferer
                 $file_source,
                 $existing_class_constants,
                 $fq_classlike_name,
+                $replay_constants,
             );
 
             if (!$type_to_invert) {
@@ -578,6 +675,7 @@ final class SimpleTypeInferer
                     $file_source,
                     $existing_class_constants,
                     $fq_classlike_name,
+                    $replay_constants,
                 );
 
                 $dim_type = self::infer(
@@ -588,6 +686,7 @@ final class SimpleTypeInferer
                     $file_source,
                     $existing_class_constants,
                     $fq_classlike_name,
+                    $replay_constants,
                 );
 
                 if ($array_type !== null && $dim_type !== null) {
@@ -609,7 +708,12 @@ final class SimpleTypeInferer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\New_) {
-            $resolved_class_name = $stmt->class->getAttribute('resolvedName');
+            // an expression the scanner left unresolved has no attributes: its class names are qualified instead
+            // (ExpressionResolver), and `self`, `static` and `parent` are kept, as the name resolver keeps them
+            $resolved_class_name = $stmt->class instanceof PhpParser\Node\Name
+                && ($stmt->class instanceof PhpParser\Node\Name\FullyQualified || $stmt->class->isSpecialClassName())
+                ? $stmt->class->toString()
+                : $stmt->class->getAttribute('resolvedName');
 
             if (!is_string($resolved_class_name)) {
                 return null;
@@ -634,6 +738,7 @@ final class SimpleTypeInferer
         ?FileSource $file_source = null,
         ?array $existing_class_constants = null,
         ?string $fq_classlike_name = null,
+        bool $replay_constants = false,
     ): ?Union {
         if (count($stmt->items) === 0) {
             return Type::getEmptyArray();
@@ -651,6 +756,7 @@ final class SimpleTypeInferer
                 $file_source,
                 $existing_class_constants,
                 $fq_classlike_name,
+                $replay_constants,
             )) {
                 return null;
             }
@@ -715,6 +821,7 @@ final class SimpleTypeInferer
         ?FileSource $file_source = null,
         ?array $existing_class_constants = null,
         ?string $fq_classlike_name = null,
+        bool $replay_constants = false,
     ): bool {
         if ($item->unpack) {
             $unpacked_array_type = self::infer(
@@ -725,6 +832,7 @@ final class SimpleTypeInferer
                 $file_source,
                 $existing_class_constants,
                 $fq_classlike_name,
+                $replay_constants,
             );
 
             if (!$unpacked_array_type) {
@@ -749,6 +857,7 @@ final class SimpleTypeInferer
                 $file_source,
                 $existing_class_constants,
                 $fq_classlike_name,
+                $replay_constants,
             );
 
             if ($single_item_key_type) {
@@ -779,6 +888,14 @@ final class SimpleTypeInferer
                         $item_key_value,
                         $codebase->analysis_php_version_id >= 8_00_00,
                     );
+                } elseif (array_any(
+                    $key_type->getAtomicTypes(),
+                    static fn(Atomic $atomic): bool => !$atomic instanceof TLiteralString
+                        || ArrayAnalyzer::getLiteralArrayKeyInt($atomic->value) !== false,
+                )) {
+                    // a key of unknown value may be an int, which moves the next int key to an unknown one
+                    $array_creation_info->int_offset_known = false;
+                    $array_creation_info->int_offset_bounded = false;
                 }
             }
         } else {
@@ -804,6 +921,7 @@ final class SimpleTypeInferer
             $file_source,
             $existing_class_constants,
             $fq_classlike_name,
+            $replay_constants,
         );
 
         if (!$single_item_value_type) {
@@ -985,6 +1103,12 @@ final class SimpleTypeInferer
                 || isset($file_storage->unresolved_constants[$fq_const_name])
             ) {
                 return true;
+            }
+
+            foreach ($file_storage->unresolved_defined_constants as [$defined_name]) {
+                if ($defined_name === $fq_const_name) {
+                    return true;
+                }
             }
         }
 

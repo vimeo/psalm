@@ -865,6 +865,16 @@ final class DeprecatedAnnotationTest extends TestCase
                 ',
                 'error_message' => 'DeprecatedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:26 - Constant INST_PATH is deprecated',
             ],
+            'deprecatedDefinedConstantWithTheValueOfAClassConstant' => [
+                'code' => '<?php
+                    final class A { public const V = 1; }
+
+                    /** @deprecated */
+                    define("OLD", A::V);
+                    echo OLD;
+                ',
+                'error_message' => 'DeprecatedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:26 - Constant OLD is deprecated',
+            ],
             'deprecatedDefinedConstantInANamespace' => [
                 'code' => '<?php
                     namespace Foo;

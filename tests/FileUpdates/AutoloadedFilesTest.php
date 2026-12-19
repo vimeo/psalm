@@ -129,6 +129,13 @@ final class AutoloadedFilesTest extends TestCase
             'AUTOLOADED_REMOVED',
             ['MixedReturnStatement', 'UndefinedConstant'],
         ];
+        yield 'removedDefineOfAClassConstant' => [
+            ['helpers.php' => 'final class AutoloadedRemovedSource { public const V = 1; } '
+                . 'define("AUTOLOADED_REMOVED_OF_A_CLASS_CONSTANT", AutoloadedRemovedSource::V);'],
+            [['helpers.php' => '']],
+            'AUTOLOADED_REMOVED_OF_A_CLASS_CONSTANT',
+            ['MixedReturnStatement', 'UndefinedConstant'],
+        ];
         // as while the file is edited in the language server
         yield 'removedAndAddedAgain' => [
             ['helpers.php' => 'function autoloaded_again(): int { return AUTOLOADED_AGAIN; } '
@@ -264,6 +271,29 @@ final class AutoloadedFilesTest extends TestCase
             [['helpers.php' => ''], ['helpers2.php' => 'echo 1;']],
             'AUTOLOADED_REMOVED_EARLIER',
             ['MixedReturnStatement', 'UndefinedConstant'],
+        ];
+        yield 'deprecatedConstantOfAnotherConstant' => [
+            ['helpers.php' => 'define("AUTOLOADED_DOC_LENGTH", strlen(uniqid())); '
+                . '/** @deprecated */ const AUTOLOADED_DOC_OLD = AUTOLOADED_DOC_LENGTH;'],
+            [['helpers.php' => 'define("AUTOLOADED_DOC_LENGTH", strlen(uniqid("a"))); '
+                . '/** @deprecated */ const AUTOLOADED_DOC_OLD = AUTOLOADED_DOC_LENGTH;']],
+            'AUTOLOADED_DOC_OLD',
+            ['DeprecatedConstant'],
+        ];
+        yield 'constReadingADefineThatChanges' => [
+            ['helpers.php' => 'define("AUTOLOADED_CONST_BASE", 1); const AUTOLOADED_CONST_OF_A_DEFINE = AUTOLOADED_CONST_BASE;'],
+            [['helpers.php' => 'define("AUTOLOADED_CONST_BASE", "a"); '
+                . 'const AUTOLOADED_CONST_OF_A_DEFINE = AUTOLOADED_CONST_BASE;']],
+            'AUTOLOADED_CONST_OF_A_DEFINE',
+            $invalid_return,
+        ];
+        yield 'constReadingAClassConstantThatChanges' => [
+            ['helpers.php' => 'final class AutoloadedConstSource { const V = 1; } '
+                . 'const AUTOLOADED_CONST_OF_A_CLASS_CONSTANT = AutoloadedConstSource::V;'],
+            [['helpers.php' => 'final class AutoloadedConstSource { const V = "a"; } '
+                . 'const AUTOLOADED_CONST_OF_A_CLASS_CONSTANT = AutoloadedConstSource::V;']],
+            'AUTOLOADED_CONST_OF_A_CLASS_CONSTANT',
+            $invalid_return,
         ];
         // older versions can't include a file with attributes on constants
         if (PHP_VERSION_ID >= 8_05_00) {
@@ -438,6 +468,30 @@ final class AutoloadedFilesTest extends TestCase
             ['InvalidReturnStatement', 'InvalidReturnType'],
             array_column(IssueBuffer::getIssuesDataForFile($caller), 'type'),
         );
+    }
+
+    public function testIncludedDefineOfAnUnknownValueIsNotTheValueOfThisProcess(): void
+    {
+        $this->write([
+            'helpers.php' => 'define("AUTOLOADED_INCLUDED_ENV", getenv("AUTOLOADED_INCLUDED_ENV_VAR") ?: "prod");',
+            'includer.php' => 'require_once __DIR__ . "/helpers.php"; '
+                . 'function autoloaded_included_env_is_dev(): bool { return AUTOLOADED_INCLUDED_ENV === "dev"; }',
+            'autoloader.php' => "require_once __DIR__ . '/helpers.php';",
+        ]);
+
+        $this->project_analyzer = $this->createProjectAnalyzer(false);
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $this->project_analyzer->serverMode();
+        $codebase->scanFiles();
+
+        $includer = $this->dir . DIRECTORY_SEPARATOR . 'includer.php';
+        $codebase->reloadFiles($this->project_analyzer, [$includer]);
+        $codebase->analyzer->addFilesToAnalyze([$includer => $includer]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        // the value the environment of this process gives it is one of those it may have
+        $this->assertSame([], array_column(IssueBuffer::getIssuesDataForFile($includer), 'type'));
     }
 
     public function testNativeConstantDoesNotCreateUseGraphNode(): void
