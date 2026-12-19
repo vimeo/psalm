@@ -1191,8 +1191,8 @@ final class MethodCallPurityAnalyzer
             }
 
             // a read gives the type with the templates of the caller, which getDeclaredPropertyType() does not keep
-            if ($class_storage->template_types
-                && self::getPropertyStorage($codebase, $class_storage, $name)?->type?->getTemplateTypes()
+            if (($class_storage->template_types ?? []) !== []
+                && (self::getPropertyStorage($codebase, $class_storage, $name)?->type?->getTemplateTypes() ?? []) !== []
             ) {
                 if ($writes_last && $path === $name) {
                     $context->forgetAssignedProperty('$this->' . $name);
