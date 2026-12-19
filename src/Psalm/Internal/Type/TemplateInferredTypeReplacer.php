@@ -143,6 +143,33 @@ final class TemplateInferredTypeReplacer
     }
 
     /**
+     * Replaces the templates generated for the parameters that conditional types are about with their bounds
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public static function replaceGeneratedTemplates(Union $type, Codebase $codebase): Union
+    {
+        $generated_templates = [];
+
+        foreach ($type->getTemplateTypes() as $template_type) {
+            $name = $template_type->param_name;
+
+            if (str_starts_with($name, 'TGeneratedFromParam')) {
+                // a parameter narrowed in between has the same template with another bound
+                $generated_templates[$name][$template_type->defining_class] = Type::combineUnionTypes(
+                    $generated_templates[$name][$template_type->defining_class] ?? null,
+                    $template_type->as,
+                    $codebase,
+                );
+            }
+        }
+
+        return $generated_templates === []
+            ? $type
+            : self::replace($type, new TemplateResult([], $generated_templates), $codebase);
+    }
+
+    /**
      * Splits a type intersected with a template inferred as a union into one type per member of the union: `Foo&T`
      * with `T` inferred as `A|B` is `(Foo&A)|(Foo&B)`, not `Foo&A&B`
      *
