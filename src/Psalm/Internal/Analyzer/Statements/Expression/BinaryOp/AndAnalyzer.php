@@ -27,7 +27,6 @@ use function array_diff_assoc;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
-use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -211,12 +210,7 @@ final class AndAnalyzer
             [$right_context->vars_in_scope, $right_context->references_in_scope] =
                 Reconciler::reconcileKeyedTypes(
                     $left_type_assertions,
-                    self::checkLeftAssertions(
-                        $stmt,
-                        // the types of the variables the condition assigns already assume the part before it
-                        self::removeAssignedVarIds($active_left_assertions, $left_changed_var_ids),
-                        $left_referenced_var_ids,
-                    ),
+                    self::checkLeftAssertions($stmt, $active_left_assertions, $left_changed_var_ids),
                     $right_context->vars_in_scope,
                     $context->references_in_scope,
                     $changed_var_ids,
@@ -228,8 +222,6 @@ final class AndAnalyzer
                     $context->inside_negation,
                 );
         } else {
-            $stmt->setAttribute(self::CHECKED_LEFT_ASSERTIONS, []);
-
             $right_context = clone $left_context;
 
             foreach ($vars_assigned_in_left as $var_id => $type) {
@@ -556,29 +548,29 @@ final class AndAnalyzer
     }
 
     /**
-     * Records the assertions of the left operand that the `&&` checks, which the pass of the whole condition
-     * (IfAnalyzer) leaves to it, and gives those it reports: an `&&` on the left reported its own left operand already
+     * The assertions of the left operand that the `&&` checks, without those an `&&` on the left reported already.
+     * The pass of the whole condition (IfAnalyzer) leaves all of them to this `&&`.
      *
      * @param array<string, array<int, array<int, Assertion>>> $active_left_assertions
-     * @param array<string, bool> $left_referenced_var_ids
+     * @param array<string, int> $left_changed_var_ids
      * @return array<string, array<int, array<int, Assertion>>>
      */
     private static function checkLeftAssertions(
         PhpParser\Node\Expr\BinaryOp $stmt,
         array $active_left_assertions,
-        array $left_referenced_var_ids,
+        array $left_changed_var_ids,
     ): array {
-        $stmt->setAttribute(
-            self::CHECKED_LEFT_ASSERTIONS,
-            array_intersect_key($active_left_assertions, $left_referenced_var_ids),
-        );
+        // the types of the variables the condition assigns already assume the part before it
+        $checked_left_assertions = self::removeAssignedVarIds($active_left_assertions, $left_changed_var_ids);
 
-        return self::removeAssertionsCheckedByTheAnd($stmt->left, $active_left_assertions);
+        $stmt->setAttribute(self::CHECKED_LEFT_ASSERTIONS, $checked_left_assertions);
+
+        return self::removeAssertionsCheckedByTheAnd($stmt->left, $checked_left_assertions);
     }
 
     /**
      * The active assertions of a condition without those of the left operand of its `&&` that the `&&` checked
-     * already, at that operand
+     * already, at that operand. The pass of the condition, or of an outer `&&`, takes them from the `&&` this way once
      *
      * @param array<string, array<int, array<int, Assertion>>> $active_assertions
      * @return array<string, array<int, array<int, Assertion>>>
@@ -593,6 +585,8 @@ final class AndAnalyzer
 
         /** @var array<string, array<int, array<int, Assertion>>> $checked_assertions */
         $checked_assertions = $cond->getAttribute(self::CHECKED_LEFT_ASSERTIONS, []);
+        // read once, so that a later analysis of the node in which the `&&` checks nothing doesn't find it
+        $cond->setAttribute(self::CHECKED_LEFT_ASSERTIONS, []);
 
         foreach ($checked_assertions as $var_id => $checked_orred_assertions) {
             $checked_ids = array_map(self::getOrredAssertionsId(...), $checked_orred_assertions);
