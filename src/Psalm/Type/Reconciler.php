@@ -143,7 +143,7 @@ use function substr;
 /**
  * @api
  */
-class Reconciler
+abstract class Reconciler
 {
     public const RECONCILIATION_OK = 0;
     public const RECONCILIATION_REDUNDANT = 1;
