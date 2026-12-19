@@ -1950,6 +1950,155 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'mixedArrayItemCheckedInIfDoesNotNarrowAfterIf' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $config */
+                    function item(array $config): array {
+                        if (is_string($config["items"])) {
+                            echo $config["items"];
+                        }
+
+                        return $config["items"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedArrayItemNullCheckedInIfDoesNotKeepNull' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $options */
+                    function f(array $options, ?string $as): string {
+                        $options = ["as" => $options["as"] ?? $as];
+                        if ($options["as"] === null) {
+                            throw new RuntimeException("x");
+                        }
+
+                        return $options["as"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedArrayItemIssetInLoopDoesNotKeepNull' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, mixed> $data
+                     * @param list<string> $names
+                     */
+                    function f(array $data, array $names): void {
+                        foreach ($names as $name) {
+                            if (!isset($data[$name])) {
+                                continue;
+                            }
+
+                            echo $data[$name]->class;
+                            $data[$name] = rand(0, 1) ? new stdClass() : null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedPropertyFetch'],
+            ],
+            'mixedArrayItemIssetInIfDoesNotNarrowAfterIf' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $timers */
+                    function running(array $timers, string $name): int {
+                        if (isset($timers[$name]["start"])) {
+                            echo "running";
+                        }
+
+                        return count($timers[$name]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+            ],
+            'mixedArrayItemCheckedInElseifDoesNotNarrowAfterIf' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
+                            $c["i"] = 1;
+                            return [];
+                        } elseif (is_int($c["i"])) {
+                            echo 1;
+                        }
+
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedArrayItemCheckedInSwitchDoesNotNarrowAfterSwitch' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        switch (true) {
+                            case is_string($c["i"]):
+                                echo 1;
+                                break;
+                            default:
+                                echo 2;
+                        }
+
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedArrayItemAssignedInIfKeepsTheAssignedType' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function direct(array $c): void {
+                        if (is_string($c["i"])) {
+                            $c["i"] = 1;
+                        }
+
+                        $after = $c["i"];
+                        /** @psalm-check-type-exact $after = 1|mixed */
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function reference(array $c): void {
+                        if (is_string($c["i"])) {
+                            $r = &$c["i"];
+                            $r = 1;
+                        }
+
+                        $after = $c["i"];
+                        /** @psalm-check-type-exact $after = 1|mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'mixedArrayAccessItemCheckedInIfDoesNotNarrowAfterIf' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, mixed> $c */
+                    function f(ArrayAccess $c): array {
+                        if (is_string($c["i"])) {
+                            echo 1;
+                        }
+
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedArrayItemKnownNotEmptyInEveryBranchStaysNotEmpty' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $m */
+                    function needs($m): void {
+                        echo gettype($m);
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function f(array $c, string $k): void {
+                        if (is_array($c[$k]) && $c[$k]) {
+                            echo 1;
+                        } elseif (!$c[$k]) {
+                            return;
+                        }
+
+                        needs($c[$k]);
+                    }',
+                'assertions' => [],
+            ],
             'mixedArgumentTakesTheExpandedNativeParamType' => [
                 'code' => '<?php
                     class A {
@@ -10955,6 +11104,53 @@ final class ConditionalTest extends TestCase
                 'error_message' => 'PossiblyFalseArgument',
                 'error_levels' => ['MixedArgument'],
                 'php_version' => '8.0',
+            ],
+            'partlyMixedArrayItemCheckedInIfKeepsItsOtherPart' => [
+                'code' => '<?php
+                    /** @param array<string, int|mixed> $c */
+                    function f(array $c): void {
+                        if (isset($c["i"]["start"])) {
+                            echo "set";
+                        }
+
+                        count($c["i"]);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'mixedArrayItemAssignedInSwitchCaseStaysUnioned' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        switch (true) {
+                            case is_string($c["i"]):
+                                $c["i"] = 5;
+                                break;
+                            default:
+                                echo 2;
+                        }
+
+                        /** @psalm-suppress MixedReturnStatement */
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'mixedNestedArrayItemAssignedInIfConditionStaysUnioned' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c, string $k): string {
+                        /** @psalm-suppress MixedArrayAssignment */
+                        if (!isset($c[$k][$k]) && ($c[$k][$k] = 5)) {
+                            echo "set";
+                        }
+
+                        /**
+                         * @psalm-suppress MixedArrayAccess
+                         * @psalm-suppress MixedReturnStatement
+                         */
+                        return $c[$k][$k];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'mixedOffsetAssignedAsAWholeInIfStaysUnioned' => [
                 'code' => '<?php
