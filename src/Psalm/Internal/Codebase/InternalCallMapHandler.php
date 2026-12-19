@@ -247,7 +247,7 @@ final class InternalCallMapHandler
         // a list whose last items may be missing gives an argument list of each length, and the function returns
         // what the signature matching each of them returns
         foreach (self::getUnpackedValuesOfEachLength($unpacked_values) as $values_of_a_length) {
-            [$matching_callable] = self::findMatchingCallable(
+            [$matching_callable, $matching_param_count_callable] = self::findMatchingCallable(
                 $codebase,
                 $callables,
                 $args,
@@ -255,6 +255,7 @@ final class InternalCallMapHandler
                 $method_id,
                 $values_of_a_length,
             );
+            $matching_callable ??= $matching_param_count_callable;
 
             if ($matching_callable !== null
                 && $matching_callable !== $callable
