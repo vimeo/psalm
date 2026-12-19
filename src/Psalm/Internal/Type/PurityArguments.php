@@ -63,19 +63,35 @@ final class PurityArguments
     }
 
     /**
-     * Whether the type arguments and the purity arguments given to a class are no more than its
-     * type templates and its purity templates.
+     * The template each type parameter is given for, by offset: the type arguments go to the type
+     * templates and the purity arguments to the purity templates, in order. Arguments past the
+     * templates of their kind go to none.
      *
      * @param array<Union> $type_params
+     * @return array<int, string>
      * @psalm-mutation-free
      */
-    public static function fit(array $type_params, ClassLikeStorage $storage): bool
+    public static function getTemplateNames(array $type_params, ClassLikeStorage $storage): array
     {
         [$type_args, $purity_args] = self::split($type_params);
-        $type_template_count = self::countTypeTemplates($storage);
+        $type_template_names = [];
+        $purity_template_names = [];
 
-        return count($type_args) <= $type_template_count
-            && count($purity_args) <= count($storage->template_types ?? []) - $type_template_count;
+        foreach ($storage->template_types ?? [] as $template_name => $type_map) {
+            if (Capabilities::isPurityType(reset($type_map))) {
+                $purity_template_names[] = $template_name;
+            } else {
+                $type_template_names[] = $template_name;
+            }
+        }
+
+        $template_names = array_slice($type_template_names, 0, count($type_args));
+
+        foreach (array_slice($purity_template_names, 0, count($purity_args)) as $j => $template_name) {
+            $template_names[count($type_args) + $j] = $template_name;
+        }
+
+        return $template_names;
     }
 
     /**

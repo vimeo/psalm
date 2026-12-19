@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -42,7 +43,6 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 use WeakMap;
 
-use function array_change_key_case;
 use function array_fill_keys;
 use function array_key_exists;
 use function array_keys;
@@ -149,6 +149,27 @@ final class ConstFetchAnalyzer
                     && ($fq_const_name === $const_name
                         || self::getConstType($statements_analyzer, $fq_const_name, true, $context) === null);
                 $global_const_name = $falls_back ? $const_name : $fq_const_name;
+
+                $reference_location = $codebase->collect_locations
+                    ? new CodeLocation($statements_analyzer->getSource(), $stmt)
+                    : null;
+                $codebase->addReferenceToConstant(
+                    $global_const_name,
+                    $reference_location,
+                    $context,
+                    $statements_analyzer->getFilePath(),
+                );
+
+                // a namespaced constant added later shadows the global one an unqualified fetch uses now
+                if ($is_unqualified && $fq_const_name !== $global_const_name) {
+                    $codebase->addReferenceToConstant(
+                        $fq_const_name,
+                        $reference_location,
+                        $context,
+                        $statements_analyzer->getFilePath(),
+                    );
+                }
+
                 $deprecation_message = $const_type && !str_contains($global_const_name, '\\')
                     ? PhpDeprecations::getConstantMessage($global_const_name)
                     : null;
@@ -229,11 +250,12 @@ final class ConstFetchAnalyzer
 
             // an unqualified name falls back to the global constant while the namespace has none (only one the file
             // declares matters)
-            if ($fetch->name->isUnqualified() && !isset($declared[strtolower($fq_name)])) {
-                $fq_name = isset($declared[strtolower($name)]) && !self::isDeclaredInCode($codebase, $fq_name)
+            if ($fetch->name->isUnqualified() && !isset($declared[CodeUseGraph::constantMemberId($fq_name)])) {
+                $fq_name = isset($declared[CodeUseGraph::constantMemberId($name)])
+                    && !self::isDeclaredInCode($codebase, $fq_name)
                     ? $name
                     : null;
-            } elseif ($fetch->name->isUnqualified() && !isset($declared[strtolower($name)])
+            } elseif ($fetch->name->isUnqualified() && !isset($declared[CodeUseGraph::constantMemberId($name)])
                 && (self::getGlobalConstType($codebase, $name, $name) || self::isDeclaredInCode($codebase, $name))
             ) {
                 $fq_name = null;
@@ -242,12 +264,16 @@ final class ConstFetchAnalyzer
             $fq_name ??= $name;
         }
 
+        if ($fq_name === null) {
+            return;
+        }
+
         $analysed = $statements_analyzer->getFileAnalyzer()->analysed_constants;
+        $const_id = CodeUseGraph::constantMemberId($fq_name);
 
         // a declaration on some path only (a define() in a branch) counts, as it does for the rest of the analysis
-        if ($fq_name === null
-            || !isset($declared[strtolower($fq_name)])
-            || isset($analysed[strtolower($fq_name)])
+        if (!isset($declared[$const_id])
+            || isset($analysed[$const_id])
             || $context->hasVariable($fq_name)
             || self::isDeclaredElsewhere($codebase, $statements_analyzer->getFilePath(), $fq_name)
         ) {
@@ -312,7 +338,8 @@ final class ConstFetchAnalyzer
             );
 
             if ($const_name !== null) {
-                $statements_analyzer->getFileAnalyzer()->analysed_constants[strtolower($const_name)] = true;
+                $const_id = CodeUseGraph::constantMemberId($const_name);
+                $statements_analyzer->getFileAnalyzer()->analysed_constants[$const_id] = true;
             }
         }
     }
@@ -438,20 +465,32 @@ final class ConstFetchAnalyzer
      * The constants the top-level code of the file declares (a define() in a function declares nothing until the
      * function is called), when the code is top-level code whose constants are checked and not hoisted
      *
-     * @return array<string, Union>
+     * @return array<string, true>
      */
     private static function getDeclaredConstants(StatementsAnalyzer $statements_analyzer, Context $context): array
     {
         $source = $statements_analyzer->getSource();
         $codebase = $statements_analyzer->getCodebase();
 
-        return $context->check_consts
-            && !$codebase->config->hoist_constants
-            && ($source instanceof FileAnalyzer || $source instanceof NamespaceAnalyzer)
-            ? array_change_key_case(
-                $codebase->file_storage_provider->get($statements_analyzer->getFilePath())->constants,
-            )
-            : [];
+        if (!$context->check_consts
+            || $codebase->config->hoist_constants
+            || (!$source instanceof FileAnalyzer && !$source instanceof NamespaceAnalyzer)
+        ) {
+            return [];
+        }
+
+        $file_analyzer = $statements_analyzer->getFileAnalyzer();
+
+        if ($file_analyzer->declared_constants === null) {
+            $file_storage = $codebase->file_storage_provider->get($statements_analyzer->getFilePath());
+            $file_analyzer->declared_constants = [];
+
+            foreach ($file_storage->constants as $const_name => $_) {
+                $file_analyzer->declared_constants[CodeUseGraph::constantMemberId($const_name)] = true;
+            }
+        }
+
+        return $file_analyzer->declared_constants;
     }
 
     /**
@@ -876,7 +915,8 @@ final class ConstFetchAnalyzer
      */
     private static function findGlobalConstTypesByWildcard(Codebase $codebase, string $pattern): array
     {
-        $regex = '/^' . str_replace('\\*', '.*', preg_quote($pattern, '/')) . '$/';
+        // the wildcard stays within the namespace of the pattern
+        $regex = '/^' . str_replace('\\*', '[^\\\\]*', preg_quote($pattern, '/')) . '$/';
         $types = [];
 
         foreach ($codebase->file_storage_provider->getAll() as $file_storage) {
@@ -1125,9 +1165,7 @@ final class ConstFetchAnalyzer
         ?StatementsAnalyzer $statements_analyzer = null,
     ): Union {
         try {
-            return new Union([
-                ConstantTypeResolver::resolve($codebase->classlikes, $value, $statements_analyzer),
-            ]);
+            return ConstantTypeResolver::resolveUnion($codebase->classlikes, $value, $statements_analyzer);
         } catch (CircularReferenceException) {
             // reported where the class constant it refers to is declared
             return Type::getMixed();
@@ -1147,7 +1185,8 @@ final class ConstFetchAnalyzer
 
         // as a `const` or define() of top-level code runs: one in a function runs only once it is called
         if ($source instanceof FileAnalyzer || $source instanceof NamespaceAnalyzer) {
-            $statements_analyzer->getFileAnalyzer()->analysed_constants[strtolower($const_name)] = true;
+            $const_id = CodeUseGraph::constantMemberId($const_name);
+            $statements_analyzer->getFileAnalyzer()->analysed_constants[$const_id] = true;
         }
 
         if ($source instanceof NamespaceAnalyzer) {
@@ -1181,6 +1220,17 @@ final class ConstFetchAnalyzer
             if ($simple_type && $simple_type->isSingleStringLiteral()) {
                 $const_name = $simple_type->getSingleStringLiteral()->value;
             }
+        }
+
+        // define() accepts any string, but only a name a constant fetch can spell is tracked: the context keeps
+        // constants with its variables, where `''`, `'0'` or `'a->b'` would not be read as a constant
+        if ($const_name !== null
+            && preg_match(
+                '/^\\\\?[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*(?:\\\\[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)*$/D',
+                $const_name,
+            ) !== 1
+        ) {
+            return null;
         }
 
         return $const_name;
@@ -1227,7 +1277,8 @@ final class ConstFetchAnalyzer
 
         $context->vars_in_scope[$fq_const_name] = $const_type;
         $context->constants[$fq_const_name] = $const_type;
-        $statements_analyzer->getFileAnalyzer()->analysed_constants[strtolower($fq_const_name)] = true;
+        $const_id = CodeUseGraph::constantMemberId($fq_const_name);
+        $statements_analyzer->getFileAnalyzer()->analysed_constants[$const_id] = true;
 
         $source = $statements_analyzer->getSource();
 

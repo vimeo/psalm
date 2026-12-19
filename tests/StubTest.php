@@ -649,6 +649,170 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->assertStringContainsString($path, reset($stub_files));
     }
 
+    public function testStubClassConstantTakesTheTypeOfItsVarDocblock(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/class_constant_var.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                $a = BuildDependentConstants::HAS_FEATURE;
+                $b = BuildDependentConstants::VERSION;
+                $c = BuildDependentConstants::FIXED;
+                $d = ArrayObject::ARRAY_AS_PROPS;
+
+                function feature(): string {
+                    return BuildDependentConstants::HAS_FEATURE ? "yes" : "no";
+                }
+
+                function version(): bool {
+                    return BuildDependentConstants::VERSION === "2.0";
+                }',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('bool', $context->vars_in_scope['$a']->getId());
+        $this->assertSame('string', $context->vars_in_scope['$b']->getId());
+        $this->assertSame('3', $context->vars_in_scope['$c']->getId());
+        $this->assertSame('int', $context->vars_in_scope['$d']->getId());
+    }
+
+    public function testStubClassConstantWhoseDocblockNamesOtherConstantsHasTheirTypes(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $this->addStubFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'http.phpstub',
+            '<?php
+                final class Http {
+                    public const STATUS_OK = 200;
+                    public const STATUS_NOT_FOUND = 404;
+                    /** @var Http::STATUS_* */
+                    public const DEFAULT_STATUS = 200;
+                    /** @var self::STATUS_OK|Other::X */
+                    public const OK_OR_OTHER = 200;
+                    /** @var Http::LOOP */
+                    public const LOOP = 200;
+                }
+
+                class Other {
+                    /** @var self::Y */
+                    public const X = 5;
+                    /** @var 5|6 */
+                    public const Y = 5;
+                }
+
+                final class Child extends Other {}',
+        );
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                $a = Http::DEFAULT_STATUS;
+                $b = Http::OK_OR_OTHER;
+                $c = Child::X;
+                $d = Http::LOOP;
+
+                /** @param Child::X $x */
+                function takesX(int $x): int {
+                    return $x;
+                }',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('200|404', $context->vars_in_scope['$a']->getId());
+        $this->assertSame('5|6|200', $context->vars_in_scope['$b']->getId());
+        $this->assertSame('5|6', $context->vars_in_scope['$c']->getId());
+        $this->assertSame('Http::LOOP', $context->vars_in_scope['$d']->getId());
+    }
+
+    public function testStubClassConstantCopiedIntoAnotherClassKeepsTheSelfOfItsClass(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $this->addStubFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'http.phpstub',
+            '<?php
+                final class Http {
+                    public const STATUS_OK = 200;
+                    public const STATUS_NOT_FOUND = 404;
+                    /** @var self::STATUS_* */
+                    public const DEFAULT_STATUS = 200;
+                }
+
+                final class Alias {
+                    public const STATUS_X = "wrong";
+                    public const COPY = Http::DEFAULT_STATUS;
+                }',
+        );
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                $c = Alias::COPY;
+
+                /** @param Alias::COPY $x */
+                function g(int $x): int {
+                    return $x;
+                }',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('200|404', $context->vars_in_scope['$c']->getId());
+    }
+
     public function testStubFileConstant(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -3652,7 +3816,7 @@ final class StubTest extends DeferredAnalyzerTestCase
         $parser_cache_provider = new class ($stub_path) extends ParserCacheProvider {
             public function __construct(private readonly string $stub_path)
             {
-                parent::__construct(Config::getInstance(), '', CacheMode::Memory);
+                parent::__construct(Config::getInstance(), CacheMode::Memory);
             }
 
             /** @psalm-capabilities read-props */
@@ -3687,7 +3851,7 @@ final class StubTest extends DeferredAnalyzerTestCase
 
             public function __construct()
             {
-                parent::__construct(Config::getInstance(), '', CacheMode::Memory);
+                parent::__construct(Config::getInstance(), CacheMode::Memory);
             }
 
             /** @psalm-capabilities read-props|write-this-props|write-refs */

@@ -75,6 +75,7 @@ use function array_unique;
 use function count;
 use function explode;
 use function implode;
+use function in_array;
 use function ksort;
 use function sort;
 use function str_contains;
@@ -159,6 +160,10 @@ trait UnionTrait
 
         if ($this->from_calculation) {
             $properties['from_calculation'] = true;
+        }
+
+        if ($this->from_array_key) {
+            $properties['from_array_key'] = true;
         }
 
         if ($this->int_mask_bits !== null) {
@@ -484,6 +489,8 @@ trait UnionTrait
         }
 
         $php_types = [];
+        $class_types = [];
+        $iterable_types = ['array'];
 
         foreach ($types as $atomic_type) {
             $php_type = $atomic_type->toPhpString(
@@ -497,10 +504,26 @@ trait UnionTrait
                 return null;
             }
 
+            if ($atomic_type instanceof TNamedObject && $php_type !== 'object') {
+                $class_types[] = $php_type;
+
+                if ($atomic_type->value === 'Traversable' || isset($atomic_type->extra_types['Traversable'])) {
+                    $iterable_types[] = $php_type;
+                }
+            }
+
             // array-key is declared int|string
             foreach (explode('|', $php_type) as $php_member_type) {
                 $php_types[] = $php_member_type;
             }
+        }
+
+        // PHP rejects a class next to `object`, and `array` or `Traversable` next to `iterable`
+        if (in_array('object', $php_types, true)) {
+            $php_types = array_diff($php_types, $class_types);
+        }
+        if (in_array('iterable', $php_types, true)) {
+            $php_types = array_diff($php_types, $iterable_types);
         }
 
         $php_types = array_unique($php_types);
@@ -1870,6 +1893,44 @@ trait UnionTrait
             if (!$atomic_type->equals($other_atomic_types[$key], $ensure_source_equality)
                 || $atomic_type->from_type_variable !== $other_atomic_types[$key]->from_type_variable
             ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether the other union, possibly another object, has the same atomic types, flags and data-flow nodes
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isSameAs(self $other): bool
+    {
+        return $this === $other
+            || ($this->getNonDefaultProperties() === $other->getNonDefaultProperties()
+                && $this->hasSameTypesAs($other));
+    }
+
+    /**
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function hasSameTypesAs(self $other): bool
+    {
+        if ($this->types === $other->types) {
+            return true;
+        }
+
+        if (count($this->types) !== count($other->types)) {
+            return false;
+        }
+
+        foreach ($this->types as $key => $type) {
+            $other_type = $other->types[$key] ?? null;
+
+            if ($other_type === null || !$type->isSameAs($other_type)) {
                 return false;
             }
         }
