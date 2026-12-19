@@ -509,16 +509,15 @@ final class IfElseAnalyzer
         }
 
         if ($if_scope->new_vars) {
-            foreach ($if_scope->new_vars as $var_id => &$type) {
-                $type = IfAnalyzer::typeOfCheckedMixedItem(
-                    $var_id,
-                    $type,
-                    isset($if_scope->new_vars_with_assignments[$var_id])
-                        || isset($assigned_in_conditional_var_ids[$var_id])
-                        || self::isUnderAssignedVar($var_id, $assigned_in_conditional_var_ids),
-                    $pre_if_vars,
-                ) ?? $type;
+            $new_vars = IfAnalyzer::typesOfCheckedMixedItems(
+                $if_scope->new_vars,
+                static fn(string $var_id): bool => isset($if_scope->new_vars_with_assignments[$var_id])
+                    || isset($assigned_in_conditional_var_ids[$var_id])
+                    || self::isUnderAssignedVar($var_id, $assigned_in_conditional_var_ids),
+                $pre_if_vars,
+            );
 
+            foreach ($new_vars as $var_id => $type) {
                 // a variable every branch assigns no longer holds what it held before: only the use of variables
                 // is tracked through the assignments made before then (a branch defining it by narrowing, like
                 // the implicit else of `if (empty($a)) { $a = 1; }`, keeps it, and its taints). What a branch
@@ -535,7 +534,6 @@ final class IfElseAnalyzer
 
                 $context->vars_in_scope[$var_id] = $type;
             }
-            unset($type);
         }
 
         foreach ($if_scope->partial_new_vars as $var_id => $type) {
