@@ -5623,6 +5623,39 @@ final class TypeAlgebraTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'ternaryNestedManyTimesInTheConditionOfATernaryIsAnalysedQuickly' => [
+                'code' => '<?php
+                    function f(bool $a, bool $b, bool $c): int {
+                        if ((((((((((((((((((((((((($a ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c)) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }',
+            ],
+            'negatedTernaryNestedManyTimesInTheConditionOfATernaryIsAnalysedQuickly' => [
+                'code' => '<?php
+                    function f(bool $a, bool $b, bool $c): int {
+                        if ((!(!(!(!(!(!(!(!(!(!(!(!(!(!(!(!(!(!(!(!(!(!(!(!$a ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c)) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }',
+            ],
+            'ternaryWithAThrowingArmNarrowsByItsOtherArmWhateverItsConditionNests' => [
+                'code' => '<?php
+                    function f(bool $a, bool $b, bool $c, ?string $x): string {
+                        if ((((((((((($a ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $x !== null : throw new Exception()) {
+                            return $x;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assignmentInATernaryOperandOfAnAndReachesTheBody' => [
                 'code' => '<?php
                     /** @return non-empty-string|null */

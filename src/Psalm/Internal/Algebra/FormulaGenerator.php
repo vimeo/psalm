@@ -6,6 +6,7 @@ namespace Psalm\Internal\Algebra;
 
 use Override;
 use PhpParser;
+use PhpParser\NodeFinder;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Exception\ComplicatedExpressionException;
@@ -19,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\NullsafeReceiverState;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\TaintValidations;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanOr;
@@ -81,6 +83,8 @@ use const ARRAY_FILTER_USE_KEY;
  */
 final class FormulaGenerator
 {
+    private const MAX_TERNARIES_IN_AN_EXPANDED_CONDITION = 8;
+
      /**
      * @return list<Clause>
      */
@@ -1986,6 +1990,18 @@ final class FormulaGenerator
 
         if (self::neverReturns($ternary->if)) {
             return $ternary->else;
+        }
+
+        // the condition is expanded with and without its negation, so each ternary in it (`!($a ? $b : $c)`,
+        // `($a ? $b : $c) && $d`) doubles the work
+        if (count((new NodeFinder())->find(
+            $ternary->cond,
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Ternary
+                || $node instanceof PhpParser\Node\Expr\Match_,
+        )) > self::MAX_TERNARIES_IN_AN_EXPANDED_CONDITION) {
+            Perf\Collector::cap('formula.expanded_ternary.too_many_ternaries_in_condition');
+
+            return null;
         }
 
         $attributes = $conditional->getAttributes();
