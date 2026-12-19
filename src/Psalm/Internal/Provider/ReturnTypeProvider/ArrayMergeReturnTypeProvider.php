@@ -15,6 +15,7 @@ use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
@@ -206,6 +207,153 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
     }
 
     /**
+     * The values under a key several arrays have, merged as array_merge_recursive() merges them: one that isn't an
+     * array is put into a list first. The int keys of the first value are kept and the others appended after them,
+     * which equals merging only if they are surely 0, 1, 2..., as in a list
+     *
+     * @param non-empty-list<Union> $values
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function mergeSharedValues(array $values, Codebase $codebase): ?Union
+    {
+        $args = [];
+
+        foreach ($values as $i => $value) {
+            if ($value->possibly_undefined) {
+                return null;
+            }
+
+            $array = $value->isSingleAtomic() ? $value->getSingleAtomic() : null;
+
+            if ($array instanceof TArray && $array->isEmptyArray()) {
+                $args[] = [$value, false];
+
+                continue;
+            }
+
+            if ($array instanceof TKeyedArray) {
+                if ($i === 0 && !$array->is_list) {
+                    if ($array->fallback_params !== null) {
+                        return null;
+                    }
+
+                    $next_int_key = 0;
+
+                    foreach ($array->properties as $key => $item) {
+                        if (!is_int($key)) {
+                            continue;
+                        }
+
+                        if ($key !== $next_int_key || $item->possibly_undefined) {
+                            return null;
+                        }
+
+                        $next_int_key++;
+                    }
+                }
+
+                $args[] = [$value, false];
+
+                continue;
+            }
+
+            foreach ($value->getAtomicTypes() as $atomic) {
+                if (!$atomic instanceof Scalar && !$atomic instanceof TNull) {
+                    return null;
+                }
+            }
+
+            $args[] = [new Union([TKeyedArray::make([$value], is_list: true)]), false];
+        }
+
+        return self::getReturnTypeForArgs($args, 'array_merge_recursive', $codebase);
+    }
+
+    /**
+     * array_merge_recursive() merges the values of a string key that several arrays have, where the first of them has
+     * the key: a value that isn't an array goes into a list. Merging then equals merging the arrays with that merged
+     * value instead. Null when an array may have string keys not known, or when a value under a shared key may be
+     * missing, an object or an array of unknown keys, or holds an array or not. The int keys not known are appended.
+     *
+     * @param list<array{Union, bool}> $args
+     * @return list<array{Union, bool}>|null
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function mergeValuesOfSharedKeys(array $args, Codebase $codebase): ?array
+    {
+        $keyed_arrays = [];
+        $values_by_key = [];
+
+        foreach ($args as [$call_arg_type, $unpack]) {
+            $keyed_array = !$unpack && $call_arg_type->isSingleAtomic() ? $call_arg_type->getSingleAtomic() : null;
+
+            if ($keyed_array instanceof TArray && $keyed_array->isEmptyArray()) {
+                $keyed_arrays[] = null;
+
+                continue;
+            }
+
+            if (!$keyed_array instanceof TKeyedArray
+                || ($keyed_array->fallback_params !== null && !$keyed_array->fallback_params[0]->isInt())
+            ) {
+                return null;
+            }
+
+            $keyed_arrays[] = $keyed_array;
+
+            foreach ($keyed_array->properties as $key => $value) {
+                if (is_string($key)) {
+                    $values_by_key[$key][] = $value;
+                }
+            }
+        }
+
+        $merged_args = [];
+        $merged_keys = [];
+
+        foreach ($keyed_arrays as $keyed_array) {
+            if ($keyed_array === null) {
+                $merged_args[] = [Type::getEmptyArray(), false];
+
+                continue;
+            }
+
+            $properties = $keyed_array->properties;
+
+            foreach ($properties as $key => $_) {
+                if (!is_string($key) || count($values_by_key[$key]) === 1) {
+                    continue;
+                }
+
+                if (isset($merged_keys[$key])) {
+                    unset($properties[$key]);
+
+                    continue;
+                }
+
+                $merged_value = self::mergeSharedValues($values_by_key[$key], $codebase);
+
+                if ($merged_value === null) {
+                    return null;
+                }
+
+                $properties[$key] = $merged_value;
+                $merged_keys[$key] = true;
+            }
+
+            if ($properties) {
+                $merged_args[] = [new Union([$keyed_array->setProperties($properties)]), false];
+            } elseif ($keyed_array->fallback_params !== null) {
+                $merged_args[] = [new Union([new TArray($keyed_array->fallback_params)]), false];
+            } else {
+                $merged_args[] = [Type::getEmptyArray(), false];
+            }
+        }
+
+        return $merged_args;
+    }
+
+    /**
      * @param list<array{Union, bool}> $args the type of each argument, and whether it is unpacked
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
@@ -213,26 +361,11 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
     {
         $is_replace = $function_id === 'array_replace';
 
-        // merging recursively only equals merging for arrays that share no key: their keys are known
         if ($function_id === 'array_merge_recursive') {
-            $seen_keys = [];
+            $args = self::mergeValuesOfSharedKeys($args, $codebase);
 
-            foreach ($args as [$call_arg_type, $unpack]) {
-                $keyed_array = !$unpack && $call_arg_type->isSingleAtomic()
-                    ? $call_arg_type->getSingleAtomic()
-                    : null;
-
-                if (!$keyed_array instanceof TKeyedArray || $keyed_array->fallback_params !== null) {
-                    return null;
-                }
-
-                foreach ($keyed_array->properties as $key => $_) {
-                    if (!is_string($key) || isset($seen_keys[$key])) {
-                        return null;
-                    }
-
-                    $seen_keys[$key] = true;
-                }
+            if ($args === null) {
+                return null;
             }
         }
 

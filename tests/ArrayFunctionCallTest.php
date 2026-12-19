@@ -8799,14 +8799,75 @@ final class ArrayFunctionCallTest extends TestCase
                     '$merged===' => "array{age: 1, name: 'a'}",
                 ],
             ],
-            'arrayMergeRecursiveOfShapesWithSharedKeysStaysGeneric' => [
+            'arrayMergeRecursiveOfShapesWithSharedKeysListsTheirValues' => [
                 'code' => '<?php
                     $a = ["name" => "a"];
                     $b = ["name" => "b", "age" => 1];
-                    $merged = array_merge_recursive($a, $b);',
+                    $merged = array_merge_recursive($a, $b);
+                    $three = array_merge_recursive(["a" => 1], ["b" => 2], ["a" => null, "b" => 4, 0 => "x"]);
+                    $config = array_merge_recursive(
+                        ["db" => ["host" => "localhost", "port" => 3306, "options" => ["timeout" => 5]]],
+                        ["db" => ["host" => "db", "options" => ["timeout" => 10, "ssl" => true]], "debug" => false],
+                    );
+                    $scalar_and_array = array_merge_recursive(["k" => "s"], ["k" => ["a" => 1, 3 => "y"]], ["k" => []]);',
                 'assertions' => [
-                    '$merged===' => "array<'age'|'name', 'a'|'b'|1>",
+                    '$merged===' => "array{age: 1, name: list{'a', 'b'}}",
+                    '$three===' => "array{0: 'x', a: list{1, null}, b: list{2, 4}}",
+                    '$config===' => "array{db: array{host: list{'localhost', 'db'}, options: array{ssl: true, timeout: list{5, 10}}, port: 3306}, debug: false}",
+                    '$scalar_and_array===' => "array{k: array{0: 's', 1: 'y', a: 1}}",
                 ],
+            ],
+            'arrayMergeRecursiveOfArraysThatMayShareAKeyMayHaveArraysUnderIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $a
+                     * @param array<string, int> $b
+                     * @param list<string> $c
+                     * @param array{a?: int} $d
+                     */
+                    function f(array $a, array $b, array $c, array $d): void {
+                        $strings = array_merge_recursive($a, $b);
+                        /** @psalm-check-type-exact $strings = array<string, int|non-empty-array<array-key, mixed>> */;
+                        $lists = array_merge_recursive($c, $c);
+                        /** @psalm-check-type-exact $lists = list<string> */;
+                        $optional = array_merge_recursive(["a" => 1], $d);
+                        /** @psalm-check-type-exact $optional = array<"a", int|non-empty-array<array-key, mixed>> */;
+                        $int_keys_kept = array_merge_recursive(["k" => [5 => "x"]], ["k" => "t"]);
+                        /** @psalm-check-type-exact $int_keys_kept = array<"k", "t"|non-empty-array<array-key, mixed>> */;
+                    }',
+            ],
+            'arrayMergeRecursiveOfListsUnderASharedKeyAppendsThem' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $a
+                     * @param list<int> $b
+                     * @return list<int>
+                     */
+                    function lists(array $a, array $b): array {
+                        return array_merge_recursive(["k" => $a], ["k" => $b])["k"];
+                    }
+
+                    /**
+                     * @param list<int> $a
+                     * @param non-empty-list<string> $c
+                     * @param array{from: list<mixed>, where: list<mixed>} $bindings
+                     * @param array{from: list<mixed>, where: list<mixed>} $other
+                     * @param array{a: int, ...<int, string>} $int_keys
+                     */
+                    function f(array $a, array $c, array $bindings, array $other, array $int_keys): void {
+                        $non_empty = array_merge_recursive(["k" => $a], ["k" => $c]);
+                        /** @psalm-check-type-exact $non_empty = array{k: non-empty-list<int|string>} */;
+                        $scalar = array_merge_recursive(["k" => 1], ["k" => $a], ["k" => null]);
+                        /** @psalm-check-type-exact $scalar = array{k: list{1, ...<int|null>}} */;
+                        $merged_bindings = array_merge_recursive($bindings, $other);
+                        /** @psalm-check-type-exact $merged_bindings = array{from: list<mixed>, where: list<mixed>} */;
+                        $shape_and_list = array_merge_recursive(["k" => ["a" => 1]], ["k" => $a]);
+                        /** @psalm-check-type-exact $shape_and_list = array{k: array{a: 1, ...<int, int>}} */;
+                        $unknown_int_keys = array_merge_recursive(["a" => 1], $int_keys);
+                        /** @psalm-check-type-exact $unknown_int_keys = array{a: list{1, int}|string, ...<int, string>} */;
+                        $unknown_int_keys_first = array_merge_recursive(["k" => $int_keys], ["k" => $a]);
+                        /** @psalm-check-type-exact $unknown_int_keys_first = array<"k", array<array-key, mixed>> */;
+                    }',
             ],
             'writeUnderTheLastKeyOfAListKeepsAList' => [
                 'code' => '<?php
