@@ -36643,6 +36643,62 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedInputTheConditionOfADoWhileLoopAssignsReadInTheNextIteration' => [
+                'code' => '<?php
+                    function f(): void {
+                        $name = "";
+                        do {
+                            echo $name;
+                        } while (($name = (string) $_GET["name"]) !== "");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputAWhileConditionReadsBeforeAssigningIt' => [
+                'code' => '<?php
+                    /** @param list<bool> $flags */
+                    function f(array $flags): void {
+                        $depth = 0;
+                        $name = "";
+                        while (($name = trim($name)) !== "b") {
+                            echo $name;
+                            if (!array_pop($flags)) {
+                                $depth++;
+                            } elseif ($depth === 0) {
+                                echo $depth;
+                            } else {
+                                $depth--;
+                                echo $depth;
+                                $name = (string) $_GET["name"];
+                                echo strlen($name);
+                            }
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputAssignedToAForeachReferenceInALaterIteration' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, string> $names
+                     * @param list<bool> $flags
+                     */
+                    function f(array $names, array $flags): void {
+                        $depth = 0;
+                        foreach ($names as &$name) {
+                            if (!array_pop($flags)) {
+                                $depth++;
+                            } elseif ($depth === 0) {
+                                echo $depth;
+                            } else {
+                                $depth--;
+                                echo $depth;
+                                $name = (string) $_GET["name"];
+                                echo strlen($name);
+                            }
+                        }
+                        echo implode($names);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedInputOfABranchReachedInALaterIterationOfNestedLoops' => [
                 'code' => '<?php
                     /** @param list<list<bool>> $flags */
