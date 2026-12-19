@@ -1395,6 +1395,11 @@ final class SwitchCaseAnalyzer
             }
         }
 
+        // a case that jumps out of the loop doesn't go on after the switch: the loop scope keeps what its jumps did
+        if ($case_exit_type !== 'continue' && $case_exit_type !== 'leave') {
+            $context->mergeVariableChecks($case_context);
+        }
+
         if ($context->collect_exceptions) {
             $context->mergeExceptions($case_context);
         }

@@ -237,6 +237,12 @@ final class DoAnalyzer
             $is_only_left_by_break,
         );
 
+        $context->mergeVariableChecks($inner_loop_context);
+
+        if ($loop_scope->jumps_skip_variable_checks) {
+            $context->check_variables = false;
+        }
+
         // nothing after the loop runs if its body, which runs at least once, always returns or throws, or if its
         // condition is always true and nothing leaves it; a goto may leave it either way
         if ((ScopeAnalyzer::getControlActions($stmt->stmts, $statements_analyzer->node_data, []) === [
