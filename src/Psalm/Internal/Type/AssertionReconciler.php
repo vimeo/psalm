@@ -4661,18 +4661,28 @@ final class AssertionReconciler extends Reconciler
         array $template_type_map,
     ): array {
         $refined_bounds = [];
+        $all_within = true;
 
         foreach (self::getClassStringBounds($class_string, $template_type_map) as $bound) {
             if ($bound === null || AtomicTypeComparator::isContainedBy($codebase, $assertion_type, $bound)) {
                 return [$assertion_type];
             }
 
-            $refined_bounds[] = AtomicTypeComparator::isContainedBy($codebase, $bound, $assertion_type)
-                ? $bound
-                : $bound->addIntersectionType($assertion_type);
+            if (AtomicTypeComparator::isContainedBy($codebase, $bound, $assertion_type)) {
+                $refined_bounds[] = $bound;
+            } else {
+                $refined_bounds[] = $bound->addIntersectionType($assertion_type);
+                $all_within = false;
+            }
         }
 
-        return $refined_bounds;
+        if (count($refined_bounds) === 1) {
+            return $refined_bounds;
+        }
+
+        // a class-string of the template names one class: still the first bound where each bound already is of the
+        // asserted class, else the asserted class, which every bound it can name is of
+        return $all_within && $class_string->as_type !== null ? [$class_string->as_type] : [$assertion_type];
     }
 
     /**
