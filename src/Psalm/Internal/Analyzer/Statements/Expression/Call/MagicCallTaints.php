@@ -6,13 +6,20 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\TaintStore;
+use Psalm\Internal\Codebase\TaintedCall;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Union;
 
 use function array_values;
+use function count;
+use function max;
 use function strtolower;
 
 /**
@@ -112,6 +119,113 @@ final class MagicCallTaints
         }
 
         return $type;
+    }
+
+    /**
+     * The node of what the call of $method_id returns, wired as Psalm wires a call of PHP code of it (see
+     * TaintedCall::wire()), for the call of a `@method` that `__call()` or `__callStatic()` forwards to $method_id, the
+     * method of a mixin. An argument goes to the parameter of $method_id taking it if that parameter has the offset,
+     * the name and the variadic-ness of the `@method` parameter taking it; another goes nowhere, and no condition on
+     * the parameter it is given to decides a conditional sink or escape. Nothing unless the mixin declares $method_id
+     * public: the magic method forwarding the call can't call another.
+     *
+     * @return array<string, DataFlowNode>
+     */
+    public static function taintForwardedCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $stmt,
+        MethodIdentifier $method_id,
+        MethodStorage $pseudo_method_storage,
+    ): array {
+        $codebase = $statements_analyzer->getCodebase();
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+        $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
+
+        if ($graph === null || $declaring_method_id === null || $appearing_method_id === null) {
+            return [];
+        }
+
+        $storage = $codebase->methods->getStorage($declaring_method_id);
+        // the visibility a `use` adaptation gives to a trait method
+        $visibility = $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name)
+            ->trait_visibility_map[$appearing_method_id->method_name] ?? $storage->visibility;
+
+        if ($visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC) {
+            return [];
+        }
+
+        $params = $storage->params;
+        $pseudo_params = $pseudo_method_storage->params;
+        $argument_nodes = [];
+        $argument_types = [];
+        $undecided_params = [];
+        $position = 0;
+
+        foreach ($stmt->getArgs() as $arg) {
+            // it may fill any parameter from its position on
+            if ($arg->unpack) {
+                for ($offset = $position; $offset < count($params); $offset++) {
+                    $undecided_params[$offset] = true;
+                }
+
+                continue;
+            }
+
+            if ($arg->name === null) {
+                $key = $position++;
+                $pseudo_offset = TaintedCall::getParameterOffset($pseudo_method_storage, $key);
+                $offset = TaintedCall::getParameterOffset($storage, $key);
+            } else {
+                $pseudo_offset = TaintStore::getParamOffset($pseudo_method_storage, $arg->name->name);
+                $offset = TaintStore::getParamOffset($storage, $arg->name->name);
+                $key = $offset;
+
+                // the variadic parameter takes it after the arguments before it
+                if ($offset !== null && $params[$offset]->is_variadic) {
+                    $key = max($position, $offset);
+                    $position = $key + 1;
+                }
+            }
+
+            if ($offset === null || $key === null) {
+                continue;
+            }
+
+            $type = $statements_analyzer->node_data->getType($arg->value);
+            $pseudo_param = $pseudo_offset !== null ? $pseudo_params[$pseudo_offset] : null;
+
+            if ($type !== null
+                && $pseudo_param !== null
+                && $pseudo_offset === $offset
+                && $pseudo_param->name === $params[$offset]->name
+                && $pseudo_param->is_variadic === $params[$offset]->is_variadic
+            ) {
+                $argument_nodes[$key] = array_values($type->parent_nodes);
+                $argument_types[$key] = $type;
+
+                // an unpacked argument before it can't give this parameter another value
+                if (!$params[$offset]->is_variadic) {
+                    unset($undecided_params[$offset]);
+                }
+            } else {
+                $undecided_params[$offset] = true;
+            }
+        }
+
+        $node = TaintedCall::wire(
+            $codebase,
+            $graph,
+            FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $method_id),
+            $storage,
+            $argument_nodes,
+            $argument_types,
+            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            $undecided_params,
+            $method_id,
+        );
+
+        return [$node->id => $node];
     }
 
     /**

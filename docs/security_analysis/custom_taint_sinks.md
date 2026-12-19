@@ -59,6 +59,38 @@ function deploy(EscapingRunner $runner): void {
 }
 ```
 
+### Methods a `@mixin` forwards to
+
+A call of a `@method` reaches the sinks of the method of the same name that `__call()` or `__callStatic()` forwards it to
+through a `@mixin`. An argument reaches a parameter of that method when the `@method` parameter taking it has the same
+name and position, and both parameters are variadic or both are not. The call also returns what that method returns:
+its `@psalm-taint-source`, `@psalm-flow` and `@psalm-taint-escape` apply to the result of the call. If an unpacked
+argument, or an argument given to a parameter of another name, decides one of its conditional escapes, the call returns
+nothing of it.
+
+```php
+<?php
+interface Output {
+    /** @psalm-taint-sink html $message */
+    public function render(string $message): void;
+}
+
+/**
+ * @mixin Output
+ * @method static void render(string $message)
+ */
+final class View {
+    private static Output $output;
+
+    public static function __callStatic(string $name, array $arguments): mixed {
+        return self::$output->$name(...$arguments);
+    }
+}
+
+View::render((string) $_GET["message"]); // TaintedHtml
+View::render("Welcome"); // no issue
+```
+
 ### Redirects
 
 A sink taking a URL the client is redirected to needs the `url_component` and `url_path` taints as well as `redirect`,

@@ -111,6 +111,7 @@ final class ConditionalTaintSinks
      * @param array<int, list<DataFlowNode>>|null $nodes_by_param the nodes of the arguments, by the offset of the
      *                                                            parameter taking them; null if it isn't known
      * @param list<DataFlowNode> $all_nodes the nodes of all the arguments, when $nodes_by_param is null
+     * @param array<int, true> $undecided_params the parameters whose conditions decide no sink, by offset
      */
     public static function addSinks(
         Codebase $codebase,
@@ -121,8 +122,13 @@ final class ConditionalTaintSinks
         CodeLocation $call_location,
         ?array $nodes_by_param,
         array $all_nodes = [],
+        array $undecided_params = [],
     ): void {
         foreach ($storage->conditional_taint_sinks as $sink) {
+            if ($undecided_params !== [] && self::hasConditionOn($sink['type'], $undecided_params)) {
+                continue;
+            }
+
             $type = TypeExpander::expandUnion(
                 $codebase,
                 TemplateInferredTypeReplacer::replace($sink['type'], $template_result, $codebase),
@@ -196,6 +202,28 @@ final class ConditionalTaintSinks
         }
 
         return new TemplateResult([], $bounds);
+    }
+
+    /**
+     * Whether a condition of $type is on one of the parameters
+     *
+     * @param array<int, true> $params by offset
+     * @psalm-pure
+     */
+    public static function hasConditionOn(Union $type, array $params): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TConditional
+                && ((str_starts_with($atomic->param_name, self::PARAM_TEMPLATE_PREFIX)
+                        && isset($params[(int) substr($atomic->param_name, strlen(self::PARAM_TEMPLATE_PREFIX))]))
+                    || self::hasConditionOn($atomic->if_type, $params)
+                    || self::hasConditionOn($atomic->else_type, $params))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

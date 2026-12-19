@@ -6,8 +6,10 @@ namespace Psalm\Internal\Codebase;
 
 use Psalm\CodeLocation;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\AddRemoveTaints\ConstantFlags;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
@@ -16,6 +18,7 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_key_exists;
 use function array_keys;
 use function count;
@@ -47,8 +50,14 @@ final class TaintedCall
     /**
      * @param string $cased_function_id the id the body of the function-like keys the nodes of its parameters and of
      *                                  its return by (see FunctionLikeAnalyzer::getCasedBodyMethodId())
-     * @param list<list<DataFlowNode>> $argument_nodes the nodes each argument comes from, by position
+     * @param array<int, list<DataFlowNode>> $argument_nodes the nodes each argument comes from, by position; a
+     *                                                       parameter no argument is given to takes its default
      * @param array<int, Union> $argument_types the types of the arguments, by position
+     * @param array<int, true> $undecided_params the parameters the call may give something else than $argument_types
+     *     say, by offset: a conditional sink or escape with a condition on one isn't applied
+     * @param ?MethodIdentifier $called_method_id the method a call of PHP code is made on. As in that call (see
+     *     ArgumentAnalyzer::processTaintedness()), a parameter without sinks of its own has those of the methods it
+     *     implements or overrides, and the sinks of the values and keys of an array argument are on nodes of the call.
      * @return DataFlowNode the node of what the call returns
      */
     public static function wire(
@@ -59,6 +68,8 @@ final class TaintedCall
         array $argument_nodes,
         array $argument_types,
         CodeLocation $call_location,
+        array $undecided_params = [],
+        ?MethodIdentifier $called_method_id = null,
     ): DataFlowNode {
         $input_taints = $codebase->getInputTaints();
         $event_dispatcher = $codebase->config->eventDispatcher;
@@ -112,11 +123,37 @@ final class TaintedCall
                 $graph->addSink($param_node);
             }
 
+            // a call of PHP code has the sinks of the values and keys of an array argument on nodes of its own
+            [$array_node, $array_added_taints, $array_removed_taints] = $called_method_id === null
+                ? [$param_node, 0, 0]
+                : [$argument_node, $added_taints, $removed_taints];
+
             if ($param->value_sinks !== 0) {
-                $graph->addArgumentValuesSink($param_node, $param->value_sinks);
+                $graph->addArgumentValuesSink(
+                    $array_node,
+                    $param->value_sinks,
+                    $array_added_taints,
+                    $array_removed_taints,
+                );
             }
 
-            $graph->addArgumentKeySinks($param_node, $param->key_sinks);
+            $graph->addArgumentKeySinks($array_node, $param->key_sinks, $array_added_taints, $array_removed_taints);
+
+            if ($called_method_id !== null) {
+                ArgumentAnalyzer::addInheritedParamSinks(
+                    $codebase,
+                    $graph,
+                    $called_method_id,
+                    $storage,
+                    $param,
+                    $offset,
+                    $cased_function_id,
+                    $call_location,
+                    $argument_node,
+                    $added_taints,
+                    $removed_taints,
+                );
+            }
 
             ShellCommandTaints::addArgumentSink(
                 $graph,
@@ -150,6 +187,8 @@ final class TaintedCall
             $cased_function_id,
             $call_location,
             $nodes_by_param,
+            [],
+            $undecided_params,
         );
 
         $return_node = DataFlowNode::getForMethodReturn($cased_function_id, $storage, $specialization_location);
@@ -204,7 +243,14 @@ final class TaintedCall
                 $argument_types,
             );
         }
-        $graph->addPath($return_node, $call_node, 'arg', $added_taints, $removed_taints);
+
+        // what an escape with a condition on an undecided parameter removes isn't known: the call returns nothing
+        if ($undecided_params === [] || !array_any(
+            $storage->conditionally_removed_taints,
+            static fn(Union $escape): bool => ConditionalTaintSinks::hasConditionOn($escape, $undecided_params),
+        )) {
+            $graph->addPath($return_node, $call_node, 'arg', $added_taints, $removed_taints);
+        }
 
         // what a handler adds to the call is there whatever the call is given
         if (($added_taints & ~$removed_taints) !== 0) {
@@ -220,7 +266,7 @@ final class TaintedCall
      *
      * @psalm-mutation-free
      */
-    private static function getParameterOffset(FunctionLikeStorage $storage, int $offset): ?int
+    public static function getParameterOffset(FunctionLikeStorage $storage, int $offset): ?int
     {
         if (isset($storage->params[$offset])) {
             return $offset;
