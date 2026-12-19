@@ -26,6 +26,7 @@ use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\VirtualArg;
 use Psalm\Type;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -44,7 +45,9 @@ use function count;
 use function in_array;
 use function preg_match;
 use function spl_object_id;
+use function str_contains;
 use function str_ends_with;
+use function str_starts_with;
 
 /**
  * @internal
@@ -572,6 +575,14 @@ final class IfAnalyzer
         }
 
         foreach (array_diff_key($if_context->vars_in_scope, $outer_context->vars_in_scope) as $new_var => $type) {
+            self::recordNewVarAssignment(
+                $statements_analyzer,
+                $if_scope,
+                $new_var,
+                $assigned_in_conditional_var_ids,
+                $branch_nodes,
+            );
+
             // only variables the branch defines: `$a->b` and `$a['b']` are narrowings of an expression, `isset($a)`
             // doesn't define `$a`, and the type of a variable possibly defined before the branch (by an earlier
             // iteration) or by its condition (which the paths skipping the branch evaluate too) isn't all in it
@@ -724,20 +735,102 @@ final class IfAnalyzer
     }
 
     /**
+     * The type of an item first read in the statement when its branches only checked part of its mixed type: what
+     * the mixed itself narrows to, plus what its type already held beside mixed before the statement
+     *
+     * @param array<string, Union> $pre_if_vars
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function typeOfCheckedMixedItem(
+        string $var_id,
+        Union $type,
+        bool $assigned_as_a_whole,
+        array $pre_if_vars,
+    ): ?Union {
+        if (!str_contains($var_id, '[')
+            || !$type->hasMixed()
+            || $type->isMixed()
+            || $assigned_as_a_whole
+        ) {
+            return null;
+        }
+
+        $type_before = Reconciler::getPathType($var_id, $pre_if_vars) ?? Type::getMixed();
+
+        if (!$type_before->hasMixed()) {
+            return null;
+        }
+
+        $types = [];
+
+        foreach ($type->getAtomicTypes() as $key => $atomic) {
+            if ($atomic instanceof TMixed) {
+                $types[$key] = $atomic;
+            }
+        }
+
+        foreach ($type_before->getAtomicTypes() as $key => $atomic) {
+            if (!$atomic instanceof TMixed) {
+                $types[$key] = $atomic;
+            }
+        }
+
+        if ($types === []) {
+            return null;
+        }
+
+        return $type->setTypes($types);
+    }
+
+    /**
+     * Records whether the branch assigns a new array item as a whole, in its condition or its statements
+     *
+     * @param array<string, int> $assigned_in_conditional_var_ids
+     * @param array<PhpParser\Node> $branch_nodes
+     */
+    private static function recordNewVarAssignment(
+        StatementsAnalyzer $statements_analyzer,
+        IfScope $if_scope,
+        string $var_id,
+        array $assigned_in_conditional_var_ids,
+        array $branch_nodes,
+    ): void {
+        if (!str_contains($var_id, '[')) {
+            return;
+        }
+
+        foreach ($assigned_in_conditional_var_ids as $assigned_var_id => $_) {
+            if ($assigned_var_id === $var_id
+                || str_starts_with($var_id, $assigned_var_id . '[')
+                || str_starts_with($var_id, $assigned_var_id . '->')
+            ) {
+                $if_scope->new_vars_assigned_as_a_whole[$var_id] = true;
+                return;
+            }
+        }
+
+        if (self::mayAssignAsAWhole($branch_nodes, $var_id, $statements_analyzer, true)) {
+            $if_scope->new_vars_assigned_as_a_whole[$var_id] = true;
+        }
+    }
+
+    /**
      * Whether the statements may assign the variable as a whole, in nested blocks too: an assignment to it
      * (`$a = `, `$a .= `, `[$a] = `, `$a = &$b`, `$b = &$a`, `$a++`), a foreach, static or global declaration of
      * it, `unset($a)`, or passing it by reference to a call or a closure. The condition of the branch itself is
-     * left out, as the assignments the condition records are
+     * left out when only the statements of the branch are given, as the assignments the condition records are
      *
      * @param array<PhpParser\Node> $nodes
+     * @param bool $or_holder whether assigning what holds the variable (`$a` for `$a['k']`) counts too
      */
     public static function mayAssignAsAWhole(
         array $nodes,
         string $var_id,
         StatementsAnalyzer $statements_analyzer,
+        bool $or_holder = false,
     ): bool {
         $is_target = static fn(?PhpParser\Node\Expr $expr): bool
-            => self::isTarget($expr, $var_id, $statements_analyzer);
+            => self::isTarget($expr, $var_id, $statements_analyzer, $or_holder);
 
         return (new PhpParser\NodeFinder())->findFirst(
             array_filter($nodes, static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt),
@@ -780,10 +873,11 @@ final class IfAnalyzer
         ?PhpParser\Node\Expr $expr,
         string $var_id,
         StatementsAnalyzer $statements_analyzer,
+        bool $or_holder,
     ): bool {
         if ($expr instanceof PhpParser\Node\Expr\List_ || $expr instanceof PhpParser\Node\Expr\Array_) {
             foreach ($expr->items as $item) {
-                if ($item && self::isTarget($item->value, $var_id, $statements_analyzer)) {
+                if ($item && self::isTarget($item->value, $var_id, $statements_analyzer, $or_holder)) {
                     return true;
                 }
             }
@@ -791,11 +885,17 @@ final class IfAnalyzer
             return false;
         }
 
-        return $expr !== null
-            && ExpressionIdentifier::getExtendedVarId(
+        $target_id = $expr !== null
+            ? ExpressionIdentifier::getExtendedVarId(
                 $expr,
                 $statements_analyzer->getFQCLN(),
                 $statements_analyzer,
-            ) === $var_id;
+            )
+            : null;
+
+        return $target_id === $var_id
+            || ($or_holder
+                && $target_id !== null
+                && (str_starts_with($var_id, $target_id . '[') || str_starts_with($var_id, $target_id . '->')));
     }
 }
