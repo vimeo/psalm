@@ -894,6 +894,17 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidArrayAccess'],
             ],
+            'offsetOfAStringAssertedSetIsReadAgainFromTheString' => [
+                'code' => '<?php
+                    function ofAString(string $s): void {
+                        if (!isset($s[0])) {
+                            return;
+                        }
+
+                        $c = $s[0];
+                        /** @psalm-check-type $c = non-empty-string */
+                    }',
+            ],
             'negatedIssetAlternativeOnPropertyOffset' => [
                 'code' => '<?php
                     final class C {
