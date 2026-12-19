@@ -45,6 +45,10 @@ final class Protocol
             throw new OverlayFailure(OverlayFailure::INVALID_REQUEST, 'Expected a non-empty list of "overlays"');
         }
 
+        // the person running Psalm names the files and sends their contents; decoded, as decoding gives escaped
+        // taints back
+        $params = CliUtils::chosenByOperator($params);
+
         $whole_project = $params['whole_project'] ?? false;
         if (!is_bool($whole_project)) {
             throw new OverlayFailure(OverlayFailure::INVALID_REQUEST, '"whole_project" must be a boolean');
@@ -148,7 +152,7 @@ final class Protocol
             throw new OverlayFailure(OverlayFailure::INVALID_OVERLAY, 'Cannot read the replacement ' . $replacement);
         }
 
-        return CliUtils::sentByOperator($contents);
+        return CliUtils::chosenByOperator($contents);
     }
 
     /**
