@@ -720,6 +720,177 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['LessSpecificReturnType'],
                 'safe_types' => true,
             ],
+            'dontReplaceConditionalReturnTypeWithTheBoundOfItsParameter' => [
+                'input' => '<?php
+                    /**
+                     * @param list<int> $values
+                     * @return ($values is non-empty-list ? non-empty-list<int> : list<int>)
+                     */
+                    function fill(array $values): array
+                    {
+                        if (rand(0, 1)) {
+                            return $values;
+                        }
+
+                        return [1, 2];
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param list<int> $values
+                     * @return ($values is non-empty-list ? non-empty-list<int> : list<int>)
+                     */
+                    function fill(array $values): array
+                    {
+                        if (rand(0, 1)) {
+                            return $values;
+                        }
+
+                        return [1, 2];
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'fixLessSpecificConditionalReturnTypeWithTheBoundOfItsParameter' => [
+                'input' => '<?php
+                    /**
+                     * @param list<int> $values
+                     * @return ($values is non-empty-list ? array<int> : array<string>)
+                     */
+                    function fill(array $values): array
+                    {
+                        return $values;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param list<int> $values
+                     *
+                     * @return int[]
+                     *
+                     * @psalm-return list<int>
+                     */
+                    function fill(array $values): array
+                    {
+                        return $values;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'fixLessSpecificReturnTypeKeepsNativeTypeOfTemplate' => [
+                'input' => '<?php
+                    class A {}
+                    class B extends A {}
+
+                    /**
+                     * @template T of B
+                     * @param T $b
+                     * @return A
+                     */
+                    function foo(A $b): A {
+                        return $b;
+                    }',
+                'output' => '<?php
+                    class A {}
+                    class B extends A {}
+
+                    /**
+                     * @template T of B
+                     *
+                     * @param T $b
+                     *
+                     * @return B
+                     *
+                     * @psalm-return T
+                     */
+                    function foo(A $b): A {
+                        return $b;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'fixLessSpecificReturnTypeKeepsNativeTypeOfUnion74' => [
+                'input' => '<?php
+                    interface I {}
+                    class A implements I {}
+                    class B implements I {}
+
+                    function foo(bool $a): I {
+                        return $a ? new A() : new B();
+                    }',
+                'output' => '<?php
+                    interface I {}
+                    class A implements I {}
+                    class B implements I {}
+
+                    /**
+                     * @return A|B
+                     */
+                    function foo(bool $a): I {
+                        return $a ? new A() : new B();
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'fixLessSpecificReturnTypeKeepsNativeSelfOfTemplate' => [
+                'input' => '<?php
+                    class A {
+                        /**
+                         * @template T of self
+                         * @param T $a
+                         * @return self
+                         */
+                        public static function foo(self $a): self {
+                            return $a;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /**
+                         * @template T of self
+                         *
+                         * @param T $a
+                         *
+                         * @return self
+                         *
+                         * @psalm-return T
+                         */
+                        public static function foo(self $a): self {
+                            return $a;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'fixInvalidReturnTypeRemovesNativeTypeThatRejectsTemplate' => [
+                'input' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $i
+                     */
+                    function foo(int $i): array {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @template T of int
+                     *
+                     * @param T $i
+                     *
+                     * @return int
+                     *
+                     * @psalm-return T
+                     */
+                    function foo(int $i) {
+                        return $i;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
             'fixInvalidIntReturnTypeJustInPhpDoc' => [
                 'input' => '<?php
                     class A {
