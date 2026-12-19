@@ -185,7 +185,7 @@ final class TemplateInferredTypeReplacer
 
         if ($writable_type === $resolved_type) {
             $writable_type = $type;
-        } elseif (!UnionTypeComparator::isContainedBy($codebase, $resolved_type, $writable_type)) {
+        } elseif (!UnionTypeComparator::isContainedBy($codebase, $type, $writable_type)) {
             return null;
         }
 
