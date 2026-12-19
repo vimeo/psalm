@@ -457,7 +457,7 @@ final class IfAnalyzer
 
         // if there was no assignment in the first expression it's safe to proceed
         $statements_analyzer->node_data->startTrial();
-        IssueBuffer::startRecording(is_trial: true);
+        $edits_before = IssueBuffer::startDiscardedRecording(is_trial: true);
 
         try {
             foreach ($exprs as $expr) {
@@ -493,8 +493,7 @@ final class IfAnalyzer
                 $post_leaving_if_context->inside_negation = !$post_leaving_if_context->inside_negation;
             }
         } finally {
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopDiscardedRecording($edits_before);
             $statements_analyzer->node_data->rollbackTrial();
         }
 
