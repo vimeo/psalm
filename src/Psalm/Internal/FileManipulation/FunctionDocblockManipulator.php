@@ -314,7 +314,6 @@ final class FunctionDocblockManipulator
         $this->return_type_is_php_compatible = $is_php_compatible;
         $this->return_type_description = $description;
         $this->keep_php_return_type = $php_type !== null
-            && $php_type !== ''
             && $old_php_type !== null
             && self::normalizePhpType($php_type) === self::normalizePhpType($old_php_type);
     }
