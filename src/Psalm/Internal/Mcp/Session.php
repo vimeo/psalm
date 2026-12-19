@@ -272,7 +272,21 @@ final class Session
             }
         }
 
-        return $this->recordSetupFiles();
+        if ($this->recordSetupFiles()) {
+            return true;
+        }
+
+        $missing_classes = $this->codebase->scanner->getMissingClassNames();
+        if ($missing_classes !== []) {
+            foreach ($this->config->findFilesForMissingClassLikes($missing_classes) as $file_path) {
+                $real_path = realpath($file_path);
+                if (!$this->config->isInProjectDirs($real_path === false ? $file_path : $real_path)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

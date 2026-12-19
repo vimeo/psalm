@@ -649,6 +649,17 @@ final class AssertionFinder
             return $prefix_assertions;
         }
 
+        if ($source instanceof StatementsAnalyzer
+            && ($coalesce_assertions = self::getCoalescedLiteralComparisonAssertions(
+                $conditional,
+                $this_class_name,
+                $source,
+                $negated,
+            )) !== []
+        ) {
+            return $coalesce_assertions;
+        }
+
         $null_position = self::hasNullVariable($conditional, $source);
 
         if ($null_position !== null) {
@@ -821,6 +832,88 @@ final class AssertionFinder
         }
 
         return self::getOperandTypeComparisonAssertions($conditional, $this_class_name, $source, $codebase);
+    }
+
+    /**
+     * `($a ?? D) === V` with literals `D` and `V`: where `V` is not `D` it holds only if `$a` is set and `V`, and
+     * `($a ?? D) === D` holds if `$a` is not set or is `D`. A comparison that fails says the opposite.
+     *
+     * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getCoalescedLiteralComparisonAssertions(
+        PhpParser\Node\Expr\BinaryOp $conditional,
+        ?string $this_class_name,
+        StatementsAnalyzer $source,
+        bool $negated,
+    ): array {
+        if (!self::isStrictComparison($conditional)) {
+            return [];
+        }
+
+        $coalesce = $conditional->left instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+            ? $conditional->left
+            : $conditional->right;
+        $value_expr = $coalesce === $conditional->left ? $conditional->right : $conditional->left;
+
+        if (!$coalesce instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+            || ($var_id = ExpressionIdentifier::getExtendedVarId($coalesce->left, $this_class_name, $source)) === null
+            || !($default_type = $source->node_data->getType($coalesce->right))
+            || !($value_type = $source->node_data->getType($value_expr))
+            || !self::isSingleScalarLiteral($default_type)
+            || !self::isSingleScalarLiteral($value_type)
+        ) {
+            return [];
+        }
+
+        $literal = $value_type->getSingleAtomic();
+        $value = $literal instanceof Atomic\TTrue || $literal instanceof Atomic\TFalse
+            ? new IsType($literal)
+            : new IsIdentical($literal);
+        $not_value = $value->getNegation();
+
+        if ($default_type->getId() === $value_type->getId()) {
+            // after `$a ?? ($a = D)`, `$a` is set on both branches, and may be `D` whatever its type was
+            if (FormulaGenerator::isChangedByAnyAssigned(
+                $var_id,
+                FormulaGenerator::getAssignedVarIds($coalesce->right, $this_class_name, $source->node_data),
+            )) {
+                return [[$var_id => $negated
+                    ? [[new IsEqualIsset()], [$not_value]]
+                    : [[new IsNotIsset(), $value]],
+                ]];
+            }
+
+            $set_type = $source->node_data->getType($coalesce->left);
+
+            // where no value of `$a` is `D`, the comparison only checks that `$a` is set
+            if ($set_type !== null
+                && !UnionTypeComparator::canExpressionTypesBeIdentical($source->getCodebase(), $set_type, $value_type)
+            ) {
+                return [[$var_id => [[$negated ? new IsIsset() : new IsNotIsset()]]]];
+            }
+
+            return [[$var_id => $negated ? [[new IsIsset()], [$not_value]] : [[new IsNotIsset(), $value]]]];
+        }
+
+        return [[$var_id => $negated ? [[new IsNotIsset(), $not_value]] : [[new IsEqualIsset()], [$value]]]];
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isSingleScalarLiteral(Union $type): bool
+    {
+        if (!$type->isSingleAtomic()) {
+            return false;
+        }
+
+        $atomic = $type->getSingleAtomic();
+
+        return $atomic instanceof Atomic\TLiteralString
+            || $atomic instanceof Atomic\TLiteralInt
+            || $atomic instanceof Atomic\TTrue
+            || $atomic instanceof Atomic\TFalse;
     }
 
     /**
@@ -1495,12 +1588,11 @@ final class AssertionFinder
                 $guarded_function_id = strtolower($guarded_function_name);
 
                 if ($codebase->functions->functionExists($source, $guarded_function_id)) {
-                    try {
-                        $since_php_version_id = $codebase->functions
-                            ->getStorage($source, $guarded_function_id)
-                            ->since_php_version_id
+                    $guarded_function_storage = $codebase->functions->findStorage($source, $guarded_function_id);
+
+                    if ($guarded_function_storage !== null) {
+                        $since_php_version_id = $guarded_function_storage->since_php_version_id
                             ?? InternalCallMapHandler::getIntroducingPhpVersionId($guarded_function_id);
-                    } catch (UnexpectedValueException) {
                     }
                 }
             }
@@ -2317,11 +2409,7 @@ final class AssertionFinder
                             : new IsIdentical($named_object);
                     } elseif ($atomic_type instanceof TTemplateParamClass) {
                         $literal_class_strings[] = new IsIdentical(
-                            new TTemplateParam(
-                                $atomic_type->param_name,
-                                new Union([$atomic_type->as_type ?: new TObject()]),
-                                $atomic_type->defining_class,
-                            ),
+                            $atomic_type->getTemplateParam(),
                         );
                     } elseif ($atomic_type instanceof TClassString && $atomic_type->as !== 'object') {
                         $literal_class_strings[] = new IsIdentical(
@@ -2561,12 +2649,11 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
-     * @return false|int
      */
     private static function hasGetTypeCheck(
         PhpParser\Node\Expr\BinaryOp $conditional,
         FileSource $source,
-    ): bool|int {
+    ): false|int {
         if (self::isFunctionCallToOneOf($conditional->right, $source, ['gettype'], 1)
             && $conditional->left instanceof PhpParser\Node\Scalar\String_
         ) {
@@ -2584,12 +2671,11 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
-     * @return false|int
      */
     private static function hasGetDebugTypeCheck(
         PhpParser\Node\Expr\BinaryOp $conditional,
         FileSource $source,
-    ): bool|int {
+    ): false|int {
         if (self::isFunctionCallToOneOf($conditional->right, $source, ['get_debug_type'], 1)
             && ($conditional->left instanceof PhpParser\Node\Scalar\String_
                 || $conditional->left instanceof PhpParser\Node\Expr\ClassConstFetch)
@@ -2609,12 +2695,11 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
-     * @return false|int
      */
     private static function hasGetClassCheck(
         PhpParser\Node\Expr\BinaryOp $conditional,
         FileSource $source,
-    ): bool|int {
+    ): false|int {
         if (!$source instanceof StatementsAnalyzer) {
             return false;
         }
@@ -2706,13 +2791,12 @@ final class AssertionFinder
 
     /**
      * @param Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
-     * @return false|int
      */
     private static function hasNonEmptyCountEqualityCheck(
         PhpParser\Node\Expr\BinaryOp $conditional,
         FileSource $source,
         ?int &$min_count,
-    ): bool|int {
+    ): false|int {
         if (self::isFunctionCallToOneOf($conditional->left, $source, ['count', 'sizeof'], 1)
             && ($conditional instanceof BinaryOp\Greater || $conditional instanceof BinaryOp\GreaterOrEqual)
         ) {
@@ -2744,13 +2828,12 @@ final class AssertionFinder
 
     /**
      * @param Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
-     * @return false|int
      */
     private static function hasLessThanCountEqualityCheck(
         PhpParser\Node\Expr\BinaryOp $conditional,
         FileSource $source,
         ?int &$max_count,
-    ): bool|int {
+    ): false|int {
         $left_count = self::isFunctionCallToOneOf($conditional->left, $source, ['count', 'sizeof'], 1);
 
         $operator_less_than_or_equal =
@@ -2795,13 +2878,12 @@ final class AssertionFinder
 
     /**
      * @param Equal|Identical|NotEqual|NotIdentical $conditional
-     * @return false|int
      */
     private static function hasCountEqualityCheck(
         PhpParser\Node\Expr\BinaryOp $conditional,
         FileSource $source,
         ?int &$count,
-    ): bool|int {
+    ): false|int {
         $left_count = self::isFunctionCallToOneOf($conditional->left, $source, ['count', 'sizeof'], 1);
 
         $right_value = $left_count ? self::getIntLiteralValue($source, $conditional->right) : null;
@@ -2832,14 +2914,13 @@ final class AssertionFinder
 
     /**
      * @param Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
-     * @return false|int
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function hasIntLiteralComparison(
         FileSource $source,
         PhpParser\Node\Expr\BinaryOp $conditional,
         ?int &$literal_value_comparison,
-    ): bool|int {
+    ): false|int {
         $value_right = self::getIntLiteralValue($source, $conditional->right)
             ?? self::getIntExtremeValue($source, $conditional->right);
 
@@ -3015,13 +3096,12 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
-     * @return false|int
      * @psalm-capabilities read-props
      */
     private static function hasTypedValueComparison(
         PhpParser\Node\Expr\BinaryOp $conditional,
         FileSource $source,
-    ): bool|int {
+    ): false|int {
         if (!$source instanceof StatementsAnalyzer) {
             return false;
         }
@@ -4263,11 +4343,7 @@ final class AssertionFinder
                         // compared with the class the operand holds: `!==` being false makes the object of it
                         $if_types[$var_name] = [[self::withPolarity(
                             new IsIdentical(
-                                new TTemplateParam(
-                                    $type_part->param_name,
-                                    new Union([$type_part->as_type ?: new TObject()]),
-                                    $type_part->defining_class,
-                                ),
+                                $type_part->getTemplateParam(),
                                 self::getOperandId($whichclass_expr, $this_class_name, $source),
                             ),
                             $negated,

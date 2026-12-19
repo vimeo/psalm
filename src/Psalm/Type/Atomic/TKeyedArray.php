@@ -1222,13 +1222,14 @@ final class TKeyedArray extends Atomic
      */
     public function getKeyId(string|int $name): string
     {
-        return $this->escapeAndQuote($name) . (isset($this->class_strings[$name]) ? '::class' : '');
+        return self::escapeAndQuote($name) . (isset($this->class_strings[$name]) ? '::class' : '');
     }
 
     /**
+     * @internal
      * @psalm-pure
      */
-    private function escapeAndQuote(string|int $name): string|int
+    public static function escapeAndQuote(string|int $name): string|int
     {
         if (is_string($name)) {
             $quote = false;
