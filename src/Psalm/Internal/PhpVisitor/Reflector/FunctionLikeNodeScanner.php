@@ -1672,6 +1672,10 @@ final class FunctionLikeNodeScanner
 
             $storage->is_static = $stmt->static;
 
+            if (!$stmt->static) {
+                $storage->captured_vars['this'] = true;
+            }
+
             if ($stmt instanceof PhpParser\Node\Expr\Closure) {
                 foreach ($stmt->uses as $closure_use) {
                     if (is_string($closure_use->var->name)) {

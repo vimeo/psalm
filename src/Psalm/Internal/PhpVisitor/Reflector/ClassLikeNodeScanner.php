@@ -1983,7 +1983,7 @@ final class ClassLikeNodeScanner
                     $exists = true;
                 } else {
                     $exists = false;
-                    $const_type = Type::getMixed();
+                    $const_type ??= $signature_type ?? Type::getMixed();
                 }
             }
             $storage->constants[$const->name->name] = $constant_storage = new ClassConstantStorage(

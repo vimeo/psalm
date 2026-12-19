@@ -859,13 +859,14 @@ final class TypeParser
                 }
 
                 return new TTemplateParamClass(
-                    $t->param_name,
+                    $param_name,
                     $t_atomic_type->value ?? 'object',
                     $t_atomic_type,
-                    $t->defining_class,
+                    $defining_class,
                     $from_docblock,
                     $is_interface,
                     $is_enum,
+                    $t,
                 );
             }
 
