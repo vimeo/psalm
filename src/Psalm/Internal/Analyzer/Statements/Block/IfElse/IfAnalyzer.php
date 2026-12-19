@@ -831,7 +831,7 @@ final class IfAnalyzer
      * Whether the statements may assign the variable as a whole, in nested blocks too: an assignment to it
      * (`$a = `, `$a .= `, `[$a] = `, `$a = &$b`, `$b = &$a`, `$a++`), a foreach, static or global declaration of
      * it, `unset($a)`, or passing it by reference to a call or a closure. The condition of the branch itself is
-     * left out when only the statements of the branch are given, as the assignments the condition records are
+     * left out when only the statements of the branch are given
      *
      * @param array<PhpParser\Node> $nodes
      * @param bool $or_an_offset whether any of these to an offset of the variable (`$a['k'] = `) counts too
@@ -925,13 +925,6 @@ final class IfAnalyzer
             if ($or_holder
                 && (str_starts_with($var_id, $target_id . '[')
                     || str_starts_with($var_id, $target_id . '->'))
-            ) {
-                return true;
-            }
-
-            if ($or_an_offset
-                && (str_starts_with($target_id, $var_id . '[')
-                    || str_starts_with($target_id, $var_id . '->'))
             ) {
                 return true;
             }
