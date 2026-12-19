@@ -764,7 +764,7 @@ final class MemoizedStubScanner extends FileScanner
 
     /**
      * Takes the locations out of the storages of a scan reused for the first time, and keeps both: the later test cases
-     * share the locations, which are a fifth of the objects to unserialize. Most scans are never reused.
+     * share the locations, which are a fifth of the objects to unserialize. A scan never reused doesn't pay for it.
      *
      * @param array{FileStorage, array<string, ClassLikeStorage>} $storages
      * @param list<object> $holders

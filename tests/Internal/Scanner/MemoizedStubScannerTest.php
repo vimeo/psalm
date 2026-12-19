@@ -307,6 +307,30 @@ final class MemoizedStubScannerTest extends TestCase
         );
     }
 
+    public function testTheReusedScansShareTheirLocationsOnly(): void
+    {
+        $methods = [];
+
+        // scanned, then reused twice
+        foreach ([1, 2, 3] as $_) {
+            $this->getScannedStub('SPL.phpstub', '<?php echo 1;', null, true);
+            $methods[] = ClassLikeStorageProvider::getAll()['splobjectstorage']->methods['offsetexists'];
+        }
+
+        [, $method, $other_method] = $methods;
+
+        self::assertNotNull($method->location);
+        self::assertSame($method->location, $other_method->location);
+        self::assertNotNull($method->params[0]->location);
+        self::assertSame($method->params[0]->location, $other_method->params[0]->location);
+
+        self::assertNotSame($method, $other_method);
+        self::assertNotSame($method->params[0], $other_method->params[0]);
+        // the analysis remembers on a type that it checked it
+        self::assertNotNull($method->return_type);
+        self::assertNotSame($method->return_type, $other_method->return_type);
+    }
+
     public function testEveryStubCanBeRead(): void
     {
         $directory = dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'stubs';
