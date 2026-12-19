@@ -4773,6 +4773,100 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'itemsOfAPropertyOfAGenericParentWrittenByItsMethodKeepTheTemplateOfTheGenericChild' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var list<T> */
+                        protected array $all = [];
+
+                        /** @param T $value */
+                        protected function add(mixed $value): void {
+                            $this->all[] = $value;
+                        }
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Box<U>
+                     */
+                    class ObjectBox extends Box {
+                        /**
+                         * @param U $value
+                         * @return list<U>
+                         */
+                        public function fill(object $value): array {
+                            $this->add($value);
+
+                            return $this->all;
+                        }
+
+                        /** @param U $value */
+                        protected function push(object $value): void {
+                            $this->all[] = $value;
+                        }
+                    }
+
+                    /**
+                     * @template W of object
+                     * @extends ObjectBox<W>
+                     */
+                    final class NamedBox extends ObjectBox {
+                        /**
+                         * @param W $value
+                         * @return list<W>
+                         */
+                        public function fillNamed(object $value): array {
+                            $this->push($value);
+
+                            return $this->all;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'itemsOfAPropertyOfAGenericParentWrittenByItsMethodHaveTheTypeTheReceiverBinds' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var list<T> */
+                        public array $all = [];
+
+                        /** @param T $value */
+                        public function add(mixed $value): void {
+                            $this->all[] = $value;
+                        }
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Box<U>
+                     */
+                    final class ObjectBox extends Box {}
+
+                    /** @return ObjectBox<stdClass> */
+                    function bound(): ObjectBox {
+                        return new ObjectBox();
+                    }
+
+                    function unbound(): ObjectBox {
+                        return new ObjectBox();
+                    }
+
+                    $bound = bound();
+                    $bound->add(new stdClass());
+                    $bound_items = $bound->all;
+                    $unbound = unbound();
+                    $unbound->add(new stdClass());
+                    $unbound_items = $unbound->all;',
+                'assertions' => [
+                    '$bound_items===' => 'list<stdClass>',
+                    '$unbound_items===' => 'list<object>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'privatePropertyWithTheNameOfAPrivateOneAssignedByAParentMethodIsKept' => [
                 'code' => '<?php
                     class Form {

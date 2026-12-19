@@ -37,6 +37,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeCombiner;
@@ -2382,11 +2383,17 @@ final class InstancePropertyAssignmentAnalyzer
         return [$other_types, $floats];
     }
 
+    /**
+     * @param array<string, array<string, Union>> $receiver_template_params the template types of the receiver of a
+     *     call (`T` of a `Box<int>` is `int`, of `$this` in a class extending `Box<U>` is `U`), as the call has them;
+     *     without them the templates of the class are replaced by their bounds
+     */
     public static function getExpandedPropertyType(
         Codebase $codebase,
         string $fq_class_name,
         string $property_name,
         ClassLikeStorage $storage,
+        array $receiver_template_params = [],
     ): ?Union {
         $property_class_name = $codebase->properties->getDeclaringClassForProperty(
             $fq_class_name . '::$' . $property_name,
@@ -2428,6 +2435,32 @@ final class InstancePropertyAssignmentAnalyzer
             new TNamedObject($fq_class_name),
             true,
         );
+
+        if ($receiver_template_params) {
+            $receiver_template_result = new TemplateResult([], $receiver_template_params);
+
+            // the receiver's types of the templates of the class declaring the property, then of those of the class
+            // that the class passes to it (`@extends Box<V>`)
+            $fleshed_out_type = TemplateInferredTypeReplacer::replace(
+                $fleshed_out_type,
+                $receiver_template_result,
+                $codebase,
+            );
+
+            if ($class_template_params !== null && $class_template_params !== []) {
+                $fleshed_out_type = TemplateInferredTypeReplacer::replace(
+                    TemplateInferredTypeReplacer::replace(
+                        $fleshed_out_type,
+                        new TemplateResult([], $class_template_params),
+                        $codebase,
+                    ),
+                    $receiver_template_result,
+                    $codebase,
+                );
+            }
+
+            return $fleshed_out_type;
+        }
 
         if ($class_template_params) {
             $fleshed_out_type = TemplateStandinTypeReplacer::replace(
