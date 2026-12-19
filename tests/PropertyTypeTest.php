@@ -86,6 +86,97 @@ final class PropertyTypeTest extends TestCase
         );
     }
 
+    public function testStaticPropertyFetchOnAPossiblyNullTemplateIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class K {
+                    public static int $k = 1;
+                }
+
+                final class B {
+                    public static int $k = 2;
+                }
+
+                /**
+                 * @template T of ?K
+                 * @param T $x
+                 */
+                function alone($x): void {
+                    echo $x::$k;
+                }
+
+                /**
+                 * @template T of ?K
+                 * @param T|B $x
+                 */
+                function withAClass($x): void {
+                    echo $x::$k;
+                }
+
+                /**
+                 * @template T of ?K
+                 * @param T|null $x
+                 */
+                function withNull($x): void {
+                    echo $x::$k;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['PossiblyNullPropertyFetch:15', 'PossiblyNullPropertyFetch:23', 'PossiblyNullPropertyFetch:31'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testStaticPropertyFetchOfAMixedPropertyOnANullsafeChainIsNullable(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class K {
+                    public static mixed $m = 1;
+                }
+
+                final class N {
+                    public K $nb;
+
+                    public function __construct() {
+                        $this->nb = new K();
+                    }
+                }
+
+                function f(?N $a): int {
+                    return $a?->nb::$m;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertContains(
+            'NullableReturnStatement',
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testForgetPropertyAssignments(): void
     {
         $this->expectExceptionMessage('NullableReturnStatement');
@@ -1473,6 +1564,64 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'staticPropertyFetchOnANullsafeChainKeepsItsNull' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    final class N {
+                        public K $nb;
+
+                        public function __construct() {
+                            $this->nb = new K();
+                        }
+
+                        public function nm(): K {
+                            return new K();
+                        }
+                    }
+
+                    function f(?N $a): void {
+                        $property = $a?->nb::$k;
+                        /** @psalm-check-type-exact $property = int|null */;
+                        $call = $a?->nm()::$k;
+                        /** @psalm-check-type-exact $call = int|null */;
+                        $coalesced = $a?->nb::$k ?? 0;
+                        /** @psalm-check-type-exact $coalesced = int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticPropertyFetchOnAPossiblyNullObjectHasThePropertyType' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(?K $x): void {
+                        /** @psalm-suppress PossiblyNullPropertyFetch */
+                        $r = $x::$k;
+                        /** @psalm-check-type-exact $r = int */;
+                    }',
+            ],
+            'staticPropertyFetchOnAPossiblyNullTemplateHasThePropertyType' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    /**
+                     * @template T of ?K
+                     * @param T $x
+                     */
+                    function f($x): void {
+                        /** @psalm-suppress PossiblyNullPropertyFetch */
+                        $r = $x::$k;
+                        /** @psalm-check-type-exact $r = int */;
+                    }',
             ],
             'declaredPropertiesOfDomAndDateIntervalAreWritableAndStdClassTakesAnyProperty' => [
                 'code' => '<?php
@@ -10709,6 +10858,88 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'RedundantPropertyInitializationCheck',
             ],
+            'issetOfAStaticPropertyOnAPossiblyNullObjectIsPossiblyNull' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(?K $x): void {
+                        if (isset($x::$k)) {
+                            echo "set";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
+            ],
+            'issetOfAStaticPropertyOnAPossiblyNullTemplateIsPossiblyNull' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    /**
+                     * @template T of ?K
+                     * @param T $x
+                     */
+                    function f($x): void {
+                        if (isset($x::$k)) {
+                            echo "set";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:35',
+            ],
+            'staticPropertyFetchOnAPossiblyNullObjectIsPossiblyNull' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(?K $x): int {
+                        return $x::$k;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Cannot get property on possibly null variable $x of type K|null',
+                'error_levels' => ['MixedReturnStatement', 'MixedInferredReturnType'],
+                'php_version' => '8.2',
+            ],
+            'staticPropertyFetchOnNullNamesTheExpression' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(null $x): int {
+                        return $x::$k;
+                    }',
+                'error_message' => 'NullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Cannot get property on null variable $x',
+                'error_levels' => ['MixedReturnStatement', 'MixedInferredReturnType'],
+                'php_version' => '8.2',
+            ],
+            'staticPropertyFetchOnMixedNamesTheVariable' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(mixed $x): int {
+                        return $x::$k;
+                    }',
+                'error_message' => 'MixedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Cannot fetch property on mixed var $x',
+                'error_levels' => ['MixedReturnStatement', 'MixedInferredReturnType'],
+                'php_version' => '8.2',
+            ],
+            'staticPropertyFetchOnAnIntNamesTheVariable' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(int $x): int {
+                        return $x::$k;
+                    }',
+                'error_message' => 'InvalidPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Cannot fetch property on non-object $x of type int',
+                'error_levels' => ['MixedReturnStatement', 'MixedInferredReturnType'],
+                'php_version' => '8.2',
+            ],
             'daysOfDateIntervalAreNotWritable' => [
                 'code' => '<?php
                     function f(DateInterval $o): void {
@@ -13116,7 +13347,7 @@ final class PropertyTypeTest extends TestCase
                     function f(?A $m): void {
                         echo $m::$foo;
                     }',
-                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Cannot get property on possibly null variable $m of type null',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Cannot get property on possibly null variable $m of type A|null',
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
