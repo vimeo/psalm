@@ -28,6 +28,7 @@ use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
@@ -3914,6 +3915,24 @@ final class TypeParseTest extends TestCase
         self::assertSame('Foo&\Countable', $same_native_intersection->toPhpString('Ns', [], null, 8_02_00));
         self::assertSame('Foo', $class_and_its_intersection->toPhpString('Ns', [], null, 8_02_00));
         self::assertSame('Foo&\Countable', $same_classes->toPhpString('Ns', [], null, 8_02_00));
+    }
+
+    public function testUnionWithIterableDeclaresNoTraversable(): void
+    {
+        $countable = ['Countable' => new TNamedObject('Countable')];
+        $traversable = ['Traversable' => new TNamedObject('Traversable')];
+        $iterable = new TIterable([Type::getMixed(), Type::getInt()]);
+
+        foreach ([
+            new TNamedObject('Traversable', false, false, $countable),
+            new TNamedObject('Countable', false, false, $traversable),
+        ] as $intersection) {
+            $type = new Union([$intersection, $iterable]);
+            self::assertSame('iterable', $type->toPhpString(null, [], null, 8_02_00));
+        }
+
+        $iterator = new Union([new TNamedObject('Iterator', false, false, $countable), $iterable]);
+        self::assertSame('(\Iterator&\Countable)|iterable', $iterator->toPhpString('Ns', [], null, 8_02_00));
     }
 
     public function testStaticGenericObjectIsDeclaredSelfBeforePhp8(): void
