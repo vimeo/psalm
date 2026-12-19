@@ -115,10 +115,6 @@ final class ExtensionRequirementAnalyzer
      */
     public static function getAssertedExtensions(Codebase $codebase, array $assertions, string $file_path): array
     {
-        if ($codebase->config->getDeclaredExtensionsOf($file_path) === null) {
-            return [];
-        }
-
         $extensions_by_alternative = [];
         foreach ($assertions as $assertion) {
             $type = $assertion->isNegation() ? null : $assertion->getAtomicType();
