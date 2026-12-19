@@ -13,6 +13,8 @@ use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\ExecutionEnvironment\BuildInfoCollector;
 use Psalm\Internal\ExecutionEnvironment\GitInfoCollector;
+use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\FileManipulation\UnusedSuppressionRemover;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Perf\DumpWriter;
 use Psalm\Internal\Provider\FileProvider;
@@ -48,6 +50,7 @@ use RuntimeException;
 use UnexpectedValueException;
 use WeakMap;
 
+use function array_diff_key;
 use function array_filter;
 use function array_keys;
 use function array_merge;
@@ -824,11 +827,24 @@ final class IssueBuffer
 
             $file_contents = $file_provider->getContents($file_path);
 
-            foreach ($offsets as $start => $end) {
-                if (isset(self::$used_suppressions[$file_path][$start])) {
-                    continue;
-                }
+            $unused_offsets = array_diff_key($offsets, self::$used_suppressions[$file_path] ?? []);
 
+            if ($unused_offsets
+                && ProjectAnalyzer::getInstance()->getCodebase()->shouldFixIssueType(
+                    'UnusedPsalmSuppress',
+                    $file_path,
+                    [],
+                )
+            ) {
+                FileManipulationBuffer::add(
+                    $file_path,
+                    UnusedSuppressionRemover::getManipulations($file_contents, $unused_offsets),
+                );
+
+                continue;
+            }
+
+            foreach ($unused_offsets as $start => $end) {
                 self::add(
                     new UnusedPsalmSuppress(
                         'This suppression is never used',
