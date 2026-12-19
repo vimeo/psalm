@@ -1497,8 +1497,12 @@ final class AtomicTypeComparator
         }
 
         $has_template = false;
-        // a template that is an argument stands for one type: what it is compared with in each position
+        // a template that is an argument stands for one type: what it is compared with in each invariant position (a
+        // covariant one may hold a subtype of it). Only a bare template is tracked, not one in a union (`T|null`)
         $types_of_templates = [];
+        $template_covariants = $codebase->classlike_storage_provider->has($type1_part->value)
+            ? $codebase->classlike_storage_provider->get($type1_part->value)->template_covariants ?? []
+            : [];
 
         foreach ($type1_part->type_params as $i => $param) {
             $other_param = $type2_part->type_params[$i];
@@ -1508,6 +1512,10 @@ final class AtomicTypeComparator
 
             if (!UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $param, $other_param)) {
                 return false;
+            }
+
+            if ($template_covariants[$i] ?? false) {
+                continue;
             }
 
             foreach ([[$param, $other_param], [$other_param, $param]] as [$template, $type]) {
