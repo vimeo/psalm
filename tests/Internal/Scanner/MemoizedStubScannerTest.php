@@ -8,6 +8,7 @@ use Closure;
 use FilesystemIterator;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Codebase;
+use Psalm\Context;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Scanner\FileScanner;
@@ -263,6 +264,33 @@ final class MemoizedStubScannerTest extends TestCase
             self::assertSame($other_scanned, $this->getScannedStub($stub, $other_code, $prepare_other, true));
             self::assertSame($scanned, $this->getScannedStub($stub, $code, $prepare, true));
         }
+    }
+
+    /**
+     * The descriptions of the stubs hold the word "a"
+     */
+    public function testAClassNamedLikeAWordOfTheDescriptionsChangesNoScan(): void
+    {
+        $count_restored_scans = function (string $code): int {
+            $this->tearDown();
+            $this->setUp();
+            $restored_scans = MemoizedStubScanner::$restored_scans;
+            $this->addFile('somefile.php', $code);
+            $this->analyzeFile('somefile.php', new Context());
+
+            return MemoizedStubScanner::$restored_scans - $restored_scans;
+        };
+        $code = '<?php class A {}';
+        $other_code = '<?php class A { public int $property = 1; }';
+
+        $count_restored_scans($code);
+        $restored_scans = $count_restored_scans($code);
+        self::assertGreaterThan(0, $restored_scans);
+        self::assertSame($restored_scans, $count_restored_scans($other_code));
+        self::assertSame(
+            $this->getScannedStub('SPL.phpstub', $other_code, null, false),
+            $this->getScannedStub('SPL.phpstub', $other_code, null, true),
+        );
     }
 
     public function testEveryStubCanBeRead(): void
