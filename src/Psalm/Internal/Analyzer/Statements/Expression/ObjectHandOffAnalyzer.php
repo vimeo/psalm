@@ -24,7 +24,6 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 use WeakMap;
 
 use function in_array;
@@ -150,11 +149,7 @@ final class ObjectHandOffAnalyzer
         }
 
         if (!str_contains($callable_id, '::')) {
-            try {
-                return $codebase->functions->getStorage($statements_analyzer, strtolower($callable_id));
-            } catch (UnexpectedValueException) {
-                return null;
-            }
+            return $codebase->functions->findStorage($statements_analyzer, strtolower($callable_id));
         }
 
         $method_id = MethodIdentifier::wrap($callable_id);
