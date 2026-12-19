@@ -4591,6 +4591,39 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'propertyOfAGenericParentAssignedByItsMethodHasTheTemplateOfTheGenericChild' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var list<T> */
+                        protected array $all = [];
+
+                        /** @param T $value */
+                        protected function add(mixed $value): void {
+                            $this->all[] = $value;
+                        }
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Box<U>
+                     */
+                    final class ObjectBox extends Box {
+                        /**
+                         * @param U $value
+                         * @return list<U>
+                         */
+                        public function fill(object $value): array {
+                            $this->all = [];
+                            parent::add($value);
+
+                            return $this->all === [] ? [$value] : $this->all;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'privatePropertyWithTheNameOfAPrivateOneAssignedByAParentMethodIsKept' => [
                 'code' => '<?php
                     class Form {
@@ -4611,6 +4644,68 @@ final class PropertyTypeTest extends TestCase
                         public function submit(): string {
                             $this->name = "signup";
                             parent::rename(null);
+
+                            return $this->name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'privatePropertyWithTheNameOfAPrivateOneOfTheGrandparentAssignedByAParentMethodIsKept' => [
+                'code' => '<?php
+                    class Form {
+                        private ?string $name = null;
+
+                        protected function rename(?string $name): void {
+                            $this->name = $name;
+                        }
+
+                        public function name(): ?string {
+                            return $this->name;
+                        }
+                    }
+
+                    class NamedForm extends Form {
+                        protected function clear(): void {
+                            $this->rename(null);
+                        }
+                    }
+
+                    final class SignupForm extends NamedForm {
+                        private ?string $name = null;
+
+                        public function submit(): string {
+                            $this->name = "signup";
+                            parent::clear();
+
+                            return $this->name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'privatePropertyOfATraitTheParentUsesTooIsKeptAfterTheParentCall' => [
+                'code' => '<?php
+                    trait Named {
+                        private ?string $name = null;
+                    }
+
+                    class Form {
+                        use Named;
+
+                        protected function clear(): void {
+                            $this->name = null;
+                        }
+                    }
+
+                    final class SignupForm extends Form {
+                        use Named;
+
+                        public function submit(): string {
+                            $this->name = "signup";
+                            parent::clear();
 
                             return $this->name;
                         }
@@ -12020,6 +12115,42 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedThisPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:36',
+            ],
+            'propertySetWhenAGetterIsNotNullAfterAParentCallInTheConstructor' => [
+                'code' => '<?php
+                    class Form {
+                        private ?string $error = "a";
+
+                        protected function clear(): void {
+                            $this->error = null;
+                        }
+
+                        /** @psalm-mutation-free */
+                        final public function getError(): ?string {
+                            return $this->error;
+                        }
+                    }
+
+                    final class SignupForm extends Form {
+                        private int $status;
+
+                        public function __construct() {
+                            if ($this->getError() !== null) {
+                                parent::clear();
+
+                                if ($this->getError() !== null) {
+                                    $this->status = 1;
+                                }
+                            } else {
+                                $this->status = 0;
+                            }
+                        }
+
+                        public function status(): int {
+                            return $this->status;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
             ],
             'privateTraitPropertyNotInitializedIsStillReportedInTheUsingClass' => [
                 'code' => '<?php

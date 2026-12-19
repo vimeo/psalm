@@ -337,7 +337,6 @@ final class ExistingAtomicStaticCallAnalyzer
             if (!$declaring_method_storage->is_static
                 && isset($context->vars_in_scope['$this'])
                 && $context->self !== null
-                && !$context->collect_initializations
             ) {
                 MethodCallPurityAnalyzer::forgetWhatAncestorMethodWrites(
                     $statements_analyzer,
@@ -346,7 +345,6 @@ final class ExistingAtomicStaticCallAnalyzer
                     $method_id,
                     $declaring_method_storage,
                     $codebase->classlike_storage_provider->get($context->self),
-                    $found_generic_params ?? [],
                 );
             }
         }
