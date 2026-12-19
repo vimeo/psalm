@@ -166,6 +166,38 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => false,
             ],
+            'addMissingTypeWithTheBoundOfTheUnderscorePurity80' => [
+                'input' => '<?php
+                    class A {
+                        public $f;
+
+                        /**
+                         * @param Closure[_](): int $f
+                         */
+                        public function __construct(Closure $f) {
+                            $this->f = $f;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /**
+                         * @var Closure
+                         *
+                         * @psalm-var Closure[impure]():int
+                         */
+                        public $f;
+
+                        /**
+                         * @param Closure[_](): int $f
+                         */
+                        public function __construct(Closure $f) {
+                            $this->f = $f;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => false,
+            ],
             'dontAddMixedTypeOfAConditionalParam80' => [
                 'input' => '<?php
                     class A {
