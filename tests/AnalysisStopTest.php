@@ -204,31 +204,40 @@ final class AnalysisStopTest extends TestCase
             ],
             'valueTheAnalysisStopsForReplacedAfterTheStopInALoop' => [
                 '<?php
-                    function mk(): object { return new ArrayObject(); }
-                    function f(object $o): void {
-                        if ($o instanceof Missing) {
-                            while (rand(0, 1)) {
-                                $o->x();
+                    final class A {
+                        public function __construct(private object $o) {}
+                        private function set(): void { $this->o = new ArrayObject(); }
+                        public function f(): void {
+                            $n = 0;
+                            if ($this->o instanceof Missing) {
+                                while ($n < 5) {
+                                    $n = $n + 1;
+                                    $this->o->x();
+                                    $this->set();
+                                }
                                 echo strlen([]);
-                                $o = mk();
                             }
-                            echo strlen([]);
                         }
                     }',
-                ['UndefinedClass 4', 'UndefinedClass 6', 'UnanalyzedCode 7'],
+                ['UndefinedClass 7', 'UndefinedClass 10', 'UnanalyzedCode 11'],
             ],
-            'conditionTheAnalysisStopsForReplacedInALoop' => [
+            'valueTheConditionStopsForReplacedInALoop' => [
                 '<?php
-                    function mk(): object { return new ArrayObject(); }
-                    function f(object $o): void {
-                        if ($o instanceof Missing) {
-                            while ($o->x()) {
-                                $o = mk();
+                    final class A {
+                        public function __construct(private object $o) {}
+                        private function set(): void { $this->o = new ArrayObject(); }
+                        public function f(): void {
+                            $n = 0;
+                            if ($this->o instanceof Missing) {
+                                do {
+                                    $n = $n + 1;
+                                    if ($n > 3) { $this->set(); }
+                                } while ($this->o->x());
+                                echo strlen([]);
                             }
-                            echo strlen([]);
                         }
                     }',
-                ['UndefinedClass 4', 'UndefinedClass 5', 'UnanalyzedCode 8'],
+                ['UndefinedClass 7', 'UndefinedClass 11', 'MixedMethodCall 11', 'UnanalyzedCode 12'],
             ],
             'globalWrittenByACallAfterAStopInALoop' => [
                 '<?php
