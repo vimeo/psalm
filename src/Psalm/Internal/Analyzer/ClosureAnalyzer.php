@@ -654,12 +654,15 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             return $type;
         }
 
-        // nor when the closure gives it a value itself: its body is analysed with it
+        // its body is analysed with what it writes, which an unknown value would hide
+        $closure_fills_it = false;
+
         foreach (SharedVariableVisitor::getWrites($stmt->stmts, $var_name, $stmt) as $write) {
             if (!$write instanceof PhpParser\Node\Expr\CallLike
                 && !self::getWrittenType($statements_analyzer, $write, $context)->isNull()
             ) {
-                return $type;
+                $closure_fills_it = true;
+                break;
             }
         }
 
@@ -692,15 +695,15 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 continue;
             }
 
-            $type = Type::combineUnionTypes(
-                $type,
-                self::getWrittenType($statements_analyzer, $write, $context),
-                $statements_analyzer->getCodebase(),
-            );
+            $written_type = self::getWrittenType($statements_analyzer, $write, $context);
+
+            if (!$closure_fills_it || !$written_type->isMixed()) {
+                $type = Type::combineUnionTypes($type, $written_type, $statements_analyzer->getCodebase());
+            }
         }
 
         // the call may take it by reference, which only matters when nothing else writes it
-        return $is_passed_to_call && $type->isNull() ? Type::getMixed() : $type;
+        return $is_passed_to_call && !$closure_fills_it && $type->isNull() ? Type::getMixed() : $type;
     }
 
     /**

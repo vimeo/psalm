@@ -2488,6 +2488,35 @@ final class ClosureTest extends TestCase
                         return $get();
                     }',
             ],
+            'nullCapturedByRefThatTheClosureAlsoGivesAnotherType' => [
+                'code' => '<?php
+                    function direct(): void {
+                        $value = null;
+                        $show = function () use (&$value): void {
+                            if (is_int($value)) {
+                                echo "int";
+                            }
+                            $value = "a";
+                        };
+                        $value = 5;
+                        $show();
+                    }
+
+                    function nested(): void {
+                        $value = null;
+                        $show = function () use (&$value): void {
+                            if (is_int($value)) {
+                                echo "int";
+                            }
+                            $fill = function () use (&$value): void {
+                                $value = "a";
+                            };
+                            $fill();
+                        };
+                        $value = 5;
+                        $show();
+                    }',
+            ],
             'nullCapturedByRefThatTheClosureOnlyResetsToNull' => [
                 'code' => '<?php
                     function load(): string {
