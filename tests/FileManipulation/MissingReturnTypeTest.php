@@ -457,6 +457,81 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
             ],
+            'dontAddTheReturnTypeOfAClosureOnlyTheFirstLoopPassInfers' => [
+                'input' => '<?php
+                    function f(mixed $next): void {
+                        $x = 1;
+                        foreach ([1, 2] as $_) {
+                            $f = function () use ($x) { return $x; };
+                            var_dump($f());
+                            $x = $next;
+                        }
+                    }',
+                'output' => '<?php
+                    function f(mixed $next): void {
+                        $x = 1;
+                        foreach ([1, 2] as $_) {
+                            $f = function () use ($x) { return $x; };
+                            var_dump($f());
+                            $x = $next;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingClosureReturnType'],
+                'safe_types' => true,
+            ],
+            'addTheReturnTypeOfAClosureOfAFinallyWithTheTypesOfAnException' => [
+                'input' => '<?php
+                    function g(): void {}
+                    function f(): void {
+                        $x = 1;
+                        try {
+                            g();
+                            $x = "a";
+                        } finally {
+                            $f = function () use ($x) { return $x; };
+                            var_dump($f());
+                        }
+                    }',
+                'output' => '<?php
+                    function g(): void {}
+                    function f(): void {
+                        $x = 1;
+                        try {
+                            g();
+                            $x = "a";
+                        } finally {
+                            $f = function () use ($x): string|int { return $x; };
+                            var_dump($f());
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingClosureReturnType'],
+                'safe_types' => true,
+            ],
+            'addTheReturnTypeOfAClosureTheLastLoopPassInfers' => [
+                'input' => '<?php
+                    function f(): void {
+                        $x = 1;
+                        foreach ([1, 2] as $_) {
+                            $f = function () use ($x) { return $x; };
+                            var_dump($f());
+                            $x = "a";
+                        }
+                    }',
+                'output' => '<?php
+                    function f(): void {
+                        $x = 1;
+                        foreach ([1, 2] as $_) {
+                            $f = function () use ($x): string|int { return $x; };
+                            var_dump($f());
+                            $x = "a";
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingClosureReturnType'],
+                'safe_types' => true,
+            ],
             'addMissingReturnTypeWritesTheClosureClassOfANamespace' => [
                 'input' => '<?php
                     namespace Foo;
