@@ -1775,6 +1775,39 @@ final class IssetTest extends TestCase
                     '$true===' => 'array{k: true}|null',
                 ],
             ],
+            'boolCoalescedWithTrueAsAConditionNarrowsTheOffset' => [
+                'code' => '<?php
+                    /** @return array{k?: bool} */
+                    function shape(): array {
+                        return [];
+                    }
+
+                    /** @return array{k?: bool|null} */
+                    function nullableShape(): array {
+                        return [];
+                    }
+
+                    /** @return array{k?: int} */
+                    function intShape(): array {
+                        return [];
+                    }
+
+                    $o = shape();
+                    $unsetOrTrue = ($o["k"] ?? true) ? $o : null;
+                    $false = !($o["k"] ?? true) ? $o : null;
+
+                    $n = nullableShape();
+                    $nullableFalse = ($n["k"] ?? true) ? null : $n;
+
+                    $i = intShape();
+                    $int = ($i["k"] ?? 1) ? $i : null;',
+                'assertions' => [
+                    '$unsetOrTrue===' => 'array{k?: true}|null',
+                    '$false===' => 'array{k: false}|null',
+                    '$nullableFalse===' => 'array{k: false}|null',
+                    '$int===' => 'array{k?: int}|null',
+                ],
+            ],
             'isTypeCheckOfACoalesceToADefaultThatMayPassItDoesNotNarrow' => [
                 'code' => '<?php
                     /** @return array{k?: int|string} */
