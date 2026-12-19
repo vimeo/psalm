@@ -11,6 +11,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\Populator;
 use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
@@ -793,6 +794,20 @@ final class MethodComparator
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
+        // the Stringable purity a class binds from its own __toString() is that method's cost to someone converting
+        // the object (Populator::bindConversionPurity()), which the method fits by construction
+        if (strtolower($guide_classlike_storage->name) === 'stringable'
+            && strtolower($implementer_method_storage->cased_name ?? '') === '__tostring'
+            && strtolower($binding_classlike_storage->declaring_method_ids['__tostring']->fq_class_name ?? '')
+                === strtolower($implementer_classlike_storage->name)
+            && !Populator::bindsConversionPurityExplicitly(
+                $codebase->classlike_storage_provider,
+                $binding_classlike_storage,
+            )
+        ) {
+            return;
+        }
+
         // an override may need fewer capabilities than the overridden method, never more. For a
         // method with `@psalm-purity-from-template`, the capabilities it needs unconditionally
         // must fit those the overridden method needs unconditionally (a caller passing pure

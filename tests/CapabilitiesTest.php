@@ -2218,6 +2218,174 @@ final class CapabilitiesTest extends TestCase
                     '$call===' => 'Closure[write-props|read-globals|write-globals|write-refs|io|time](Name):string',
                 ],
             ],
+            'stringablePurityTemplateIsBoundFromToString' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-pure */
+                        public function __toString(): string {
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @param Stringable[pure] $s
+                     * @psalm-pure
+                     */
+                    function render(Stringable $s): string {
+                        return (string) $s . "$s";
+                    }
+
+                    /** @psalm-pure */
+                    function renderName(Name $n): string {
+                        return render($n);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unannotatedToStringFitsStringable' => [
+                'code' => '<?php
+                    final class Plain {
+                        public function __toString(): string {
+                            return "x";
+                        }
+                    }
+
+                    class Open {
+                        public function __toString(): string {
+                            return "x";
+                        }
+                    }
+
+                    final class Counted {
+                        private int $n = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props|write-refs */
+                        public function __toString(): string {
+                            $this->n++;
+                            return "x";
+                        }
+                    }
+
+                    interface Named extends Stringable {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'stringablePurityForwardedToAClassPurityTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-purity-template P
+                     * @implements Stringable[P]
+                     */
+                    final class Lazy implements Stringable {
+                        /**
+                         * @param Closure[P](): string $f
+                         * @psalm-pure
+                         */
+                        public function __construct(private Closure $f) {}
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-purity-from-template P
+                         */
+                        public function __toString(): string {
+                            return ($this->f)();
+                        }
+                    }
+
+                    /**
+                     * @param Stringable[pure] $s
+                     * @psalm-pure
+                     */
+                    function render(Stringable $s): string {
+                        return (string) $s;
+                    }
+
+                    /** @psalm-pure */
+                    function lazily(): string {
+                        return render(new Lazy(fn(): string => "x"));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'stringablePurityOfAnInterfaceExtendingStringable' => [
+                'code' => '<?php
+                    interface Name extends Stringable {
+                        /** @psalm-pure */
+                        public function __toString(): string;
+                    }
+
+                    /**
+                     * @param Stringable[pure] $s
+                     * @psalm-pure
+                     */
+                    function render(Stringable $s): string {
+                        return (string) $s;
+                    }
+
+                    /** @psalm-pure */
+                    function renderName(Name $n): string {
+                        return render($n);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'stringableWildcardChargesWhatTheCastCosts' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $n = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->n++;
+                            return "x";
+                        }
+                    }
+
+                    final class Echoing {
+                        /** @psalm-capabilities write-this-props|write-props|read-globals|write-globals|write-refs|io|time */
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }
+
+                    final class Uuid {
+                        /** @psalm-pure */
+                        public function __toString(): string {
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param string|Stringable[_] $s
+                     */
+                    function shout(string|Stringable $s): string {
+                        return (string) $s;
+                    }
+
+                    /** @psalm-capabilities read-props|write-props */
+                    function counted(Counter $c): string {
+                        return (string) $c . shout($c);
+                    }
+
+                    /** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time */
+                    function echoes(Echoing $e): string {
+                        return (string) $e . shout($e);
+                    }
+
+                    /** @psalm-pure */
+                    function uuidOrString(Uuid|string $m): string {
+                        return shout($m);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'comparisonInfersPurityInAnArrowFunction' => [
                 'code' => '<?php
                     final class Name {
@@ -9274,6 +9442,45 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImmutableDependency',
             ],
+            'annotatedOverrideMayNotAddWriteRefs' => [
+                'code' => '<?php
+                    interface Outlet {
+                        /** @psalm-capabilities read-props */
+                        public function put(string $line): void;
+                    }
+
+                    final class RefOutlet implements Outlet {
+                        /** @psalm-capabilities read-props|write-refs */
+                        #[Override]
+                        public function put(string $line): void {}
+                    }',
+                'error_message' => 'ImmutableDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Outlet::put is read-props, but RefOutlet::put additionally requires write-refs',
+            ],
+            'overrideWritingItsOwnPropertiesDoesNotFitAWritePropsBinding' => [
+                'code' => '<?php
+                    /** @psalm-purity-template P */
+                    interface Receiver {
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-purity-from-template P
+                         */
+                        public function bump(): void;
+                    }
+
+                    /** @implements Receiver[write-props] */
+                    abstract class Base implements Receiver {}
+
+                    final class Counter extends Base {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        #[Override]
+                        public function bump(): void {
+                            ++$this->n;
+                        }
+                    }',
+                'error_message' => 'ImmutableDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:33 - Receiver::bump is read-props|write-props, but Counter::bump additionally requires write-this-props',
+            ],
             'cloneWhoseCloneMethodStoresTheCopyIsNotFresh' => [
                 'code' => '<?php
                     final class Registered {
@@ -9553,6 +9760,94 @@ final class CapabilitiesTest extends TestCase
                         return (string) $it;
                     }',
                 'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:41 - The context is pure but possibly-mutating method CachingIterator::__toString requires io',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'stringablePurityBoundFromToStringIsUsedForSubtyping' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $n = 0;
+
+                        public function __toString(): string {
+                            $this->n++;
+                            return "x";
+                        }
+                    }
+
+                    /** @param Stringable[pure] $s */
+                    function render(Stringable $s): string {
+                        return (string) $s;
+                    }
+
+                    render(new Counter());',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:28 - Argument 1 of render expects Stringable[pure], but Counter provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'stringableWildcardBindsEveryObjectOfAUnion' => [
+                'code' => '<?php
+                    final class Uuid {
+                        /** @psalm-pure */
+                        public function __toString(): string {
+                            return "x";
+                        }
+                    }
+
+                    final class Unannotated {
+                        public function __toString(): string {
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param string|Stringable[_] $s
+                     */
+                    function shout(string|Stringable $s): string {
+                        return (string) $s;
+                    }
+
+                    /** @psalm-pure */
+                    function page(Uuid|Unannotated $s): string {
+                        return shout($s);
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:25:32 - The context is pure but function call on shout requires impure',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'stringableWildcardBindsTheFirstMemberOfAnIntersection' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    /**
+                     * @psalm-pure
+                     * @param string|Stringable[_] $s
+                     */
+                    function shout(string|Stringable $s): string {
+                        return (string) $s;
+                    }
+
+                    /** @psalm-pure */
+                    function marked(Stringable&Marker $m): string {
+                        return shout($m);
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:32 - The context is pure but function call on shout requires impure',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'toStringMustFitAStringablePurityAnAncestorBinds' => [
+                'code' => '<?php
+                    /** @implements Stringable[pure] */
+                    abstract class PureMessage implements Stringable {}
+
+                    final class Message extends PureMessage {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }',
+                'error_message' => 'ImmutableDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33 - Stringable::__toString is read-props, but Message::__toString additionally requires io',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

@@ -352,7 +352,14 @@ final class TemplateStandinTypeReplacer
                     ...self::getClassStringsOfTemplateParamClass($original_atomic_type, $template_result),
                 ];
             } elseif (!$original_atomic_type instanceof TTemplateParam) {
-                $templated_atomic_types[] = $original_atomic_type;
+                $templated_atomic_types = [
+                    ...$templated_atomic_types,
+                    ...self::withPurityTemplatesAtTheirBounds(
+                        $codebase,
+                        $original_atomic_type,
+                        $template_collector->getTemplateTypes(),
+                    ),
+                ];
             }
         }
 
@@ -365,6 +372,37 @@ final class TemplateStandinTypeReplacer
         }
 
         return $template_free_input_type->isUnionEmpty() ? $other_input_type : $template_free_input_type->freeze();
+    }
+
+    /**
+     * An atom binds its purity templates to whatever it is given (`Stringable[P]` beside `string`): it takes what it
+     * would with them at their bounds
+     *
+     * @param list<TTemplateParam> $template_types the templates the atom holds
+     * @return list<Atomic>
+     */
+    private static function withPurityTemplatesAtTheirBounds(
+        Codebase $codebase,
+        Atomic $atomic_type,
+        array $template_types,
+    ): array {
+        $purity_bounds = [];
+
+        foreach ($template_types as $template_type) {
+            if (Capabilities::isPurityType($template_type->as)) {
+                $purity_bounds[$template_type->param_name][$template_type->defining_class] = $template_type->as;
+            }
+        }
+
+        if ($purity_bounds === []) {
+            return [$atomic_type];
+        }
+
+        return array_values(TemplateInferredTypeReplacer::replace(
+            new Union([$atomic_type]),
+            new TemplateResult([], $purity_bounds),
+            $codebase,
+        )->getAtomicTypes());
     }
 
     /**
@@ -1744,6 +1782,23 @@ final class TemplateStandinTypeReplacer
         $part_key = substr($part_key, 0, strcspn($part_key, '<['));
 
         if ($part_key === $key) {
+            // the first member of an intersection is left without arguments (`Stringable&Marker`), unlike the others:
+            // it stands for its templates' bounds, so that it binds the purity templates as in any order
+            if ($atomic_input_type::class === TNamedObject::class
+                && $base_type instanceof TGenericObject
+                && $codebase->classlike_storage_provider->has($atomic_input_type->value)
+                && $codebase->classlike_storage_provider->get($atomic_input_type->value)->purity_templates !== []
+            ) {
+                $atomic_input_type = TypeExpander::expandAtomic(
+                    $codebase,
+                    $atomic_input_type,
+                    null,
+                    null,
+                    null,
+                    expand_generic: true,
+                )[0];
+            }
+
             $matching_atomic_types[self::getMatchKey($atomic_input_type)] = $atomic_input_type;
             return;
         }

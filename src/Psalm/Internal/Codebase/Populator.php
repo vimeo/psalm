@@ -58,6 +58,7 @@ use function array_merge;
 use function array_pop;
 use function array_search;
 use function array_splice;
+use function array_values;
 use function assert;
 use function count;
 use function explode;
@@ -172,6 +173,7 @@ final class Populator
 
         foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
             $this->bindIterationPurity($class_storage);
+            $this->bindConversionPurity($class_storage);
         }
 
         // the overridden methods are populated now, whatever the order the classes were populated in
@@ -534,6 +536,76 @@ final class Populator
                     = new Union([new TCapabilities($purity)]);
             }
         }
+    }
+
+    /**
+     * Binds the purity template of Stringable for a class or interface with a __toString() that neither it nor an
+     * ancestor binds in `@implements`/`@extends`, to what converting an object of it to a string costs whoever
+     * converts it, as `(string) $object` does: the capabilities of its __toString() but reading its own properties,
+     * a write to its own properties being a write to another object, without write-refs unless it is impure. The
+     * subtyping `Name <: Stringable[pure]` relies on it; an inherited binding is the guide of the override check of
+     * __toString() instead.
+     */
+    private function bindConversionPurity(ClassLikeStorage $storage): void
+    {
+        if ($storage->is_trait
+            || strtolower($storage->name) === 'stringable'
+            || (!isset($storage->class_implements['stringable']) && !isset($storage->parent_interfaces['stringable']))
+            || !$this->classlike_storage_provider->has('stringable')
+            || !isset($this->classlike_storage_provider->get('stringable')->template_types['TPurity'])
+        ) {
+            return;
+        }
+
+        if (self::bindsConversionPurityExplicitly($this->classlike_storage_provider, $storage)) {
+            return;
+        }
+
+        $declaring_method_id = $storage->declaring_method_ids['__tostring'] ?? null;
+        $method_storage = $this->getDeclaringMethodStorage($storage, '__tostring');
+
+        // the __toString() of Stringable itself says nothing of the class
+        $capabilities = $declaring_method_id === null
+            || $method_storage === null
+            || strtolower($declaring_method_id->fq_class_name) === 'stringable'
+            ? Capabilities::ALL
+            : $method_storage->getWorstCaseCapabilities(
+                $this->classlike_storage_provider->get($declaring_method_id->fq_class_name)->template_types ?? [],
+            );
+
+        if ($capabilities !== Capabilities::ALL) {
+            $capabilities &= ~(Capabilities::READ_PROPS | Capabilities::WRITE_REFS);
+
+            if (($capabilities & Capabilities::WRITE_THIS_PROPS) !== 0) {
+                $capabilities = $capabilities & ~Capabilities::WRITE_THIS_PROPS | Capabilities::WRITE_PROPS;
+            }
+        }
+
+        $storage->template_extended_params ??= [];
+        $storage->template_extended_params['Stringable']['TPurity'] = new Union([new TCapabilities($capabilities)]);
+    }
+
+    /**
+     * Whether the class or an ancestor binds the purity template of Stringable in `@implements`/`@extends`
+     *
+     * @psalm-mutation-free
+     */
+    public static function bindsConversionPurityExplicitly(
+        ClassLikeStorageProvider $classlike_storage_provider,
+        ClassLikeStorage $storage,
+    ): bool {
+        $class_names = [
+            $storage->name,
+            ...array_values($storage->parent_classes),
+            ...array_values($storage->class_implements),
+            ...array_values($storage->parent_interfaces),
+        ];
+
+        return array_any(
+            $class_names,
+            static fn(string $class_name): bool => $classlike_storage_provider->has($class_name)
+                && isset($classlike_storage_provider->get($class_name)->template_extended_offsets['stringable']),
+        );
     }
 
     /**

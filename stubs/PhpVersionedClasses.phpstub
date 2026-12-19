@@ -12,10 +12,22 @@
 // `readonly` in particular is spelled `@readonly` (immutable classes are readonly already).
 
 namespace {
-    /** @since 8.0 */
+    /**
+     * TPurity is what converting the object to a string may do (the capabilities of its __toString()):
+     * a pure function may convert a `Stringable[pure]`. Classes that do not bind it get it from their own
+     * __toString().
+     *
+     * @psalm-purity-template TPurity
+     *
+     * @since 8.0
+     */
     interface Stringable
     {
-        /** @return string */
+        /**
+         * @return string
+         * @psalm-capabilities read-props
+         * @psalm-purity-from-template TPurity
+         */
         function __toString();
     }
 
