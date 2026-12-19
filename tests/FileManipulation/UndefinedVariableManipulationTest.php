@@ -239,6 +239,44 @@ final class UndefinedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['PossiblyUndefinedVariable'],
                 'safe_types' => true,
             ],
+            'dropThePluginFixOnlyTheFirstLoopPassMakes' => [
+                'input' => '<?php
+                    class A { public function m(): void {} public function modern(): void {} }
+                    final class B extends A {}
+
+                    /** @param list<B> $bs */
+                    function f(array $bs): void {
+                        $x = new A();
+                        $y = new A();
+                        foreach ($bs as $b) {
+                            $x->m();
+                            $y->m();
+                            $x = $b;
+                        }
+                    }',
+                'output' => '<?php
+                    class A { public function m(): void {} public function modern(): void {} }
+                    final class B extends A {}
+
+                    /** @param list<B> $bs */
+                    function f(array $bs): void {
+                        $x = new A();
+                        $y = new A();
+                        foreach ($bs as $b) {
+                            $x->m();
+                            $y->modern();
+                            $x = $b;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->eventDispatcher->registerClass(ExactReceiverFixer::class);
+                },
+            ],
             'initializeAVariableEveryLoopPassFindsPossiblyUndefined' => [
                 'input' => '<?php
                     /** @param list<string> $xs */
@@ -386,44 +424,6 @@ final class UndefinedVariableManipulationTest extends FileManipulationTestCase
                 'php_version' => '7.4',
                 'issues_to_fix' => [],
                 'safe_types' => true,
-            ],
-            'dropThePluginFixOnlyTheFirstLoopPassMakes' => [
-                'input' => '<?php
-                    class A { public function m(): void {} public function modern(): void {} }
-                    final class B extends A {}
-
-                    /** @param list<B> $bs */
-                    function f(array $bs): void {
-                        $x = new A();
-                        $y = new A();
-                        foreach ($bs as $b) {
-                            $x->m();
-                            $y->m();
-                            $x = $b;
-                        }
-                    }',
-                'output' => '<?php
-                    class A { public function m(): void {} public function modern(): void {} }
-                    final class B extends A {}
-
-                    /** @param list<B> $bs */
-                    function f(array $bs): void {
-                        $x = new A();
-                        $y = new A();
-                        foreach ($bs as $b) {
-                            $x->m();
-                            $y->modern();
-                            $x = $b;
-                        }
-                    }',
-                'php_version' => '8.0',
-                'issues_to_fix' => ['PossiblyUndefinedVariable'],
-                'safe_types' => true,
-                'allow_backwards_incompatible_changes' => true,
-                'other_files' => [],
-                'configure' => static function (TestConfig $config): void {
-                    $config->eventDispatcher->registerClass(ExactReceiverFixer::class);
-                },
             ],
         ];
     }

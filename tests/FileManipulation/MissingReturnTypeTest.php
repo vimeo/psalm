@@ -509,6 +509,25 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingClosureReturnType'],
                 'safe_types' => true,
             ],
+            'dontAddTheReturnTypeOfAClosureOfALoopThatIteratesNothing' => [
+                'input' => '<?php
+                    function f(): void {
+                        foreach ([] as $x) {
+                            $f = function () use ($x) { return $x; };
+                            echo $f();
+                        }
+                    }',
+                'output' => '<?php
+                    function f(): void {
+                        foreach ([] as $x) {
+                            $f = function () use ($x) { return $x; };
+                            echo $f();
+                        }
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingClosureReturnType'],
+                'safe_types' => true,
+            ],
             'addTheReturnTypeOfAClosureTheLastLoopPassInfers' => [
                 'input' => '<?php
                     function f(): void {
