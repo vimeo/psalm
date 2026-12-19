@@ -1757,7 +1757,7 @@ final class ProjectAnalyzer
     public function getFunctionLikeAnalyzer(
         MethodIdentifier $method_id,
         string $file_path,
-    ): ?FunctionLikeAnalyzer {
+    ): ?MethodAnalyzer {
         $file_analyzer = new FileAnalyzer(
             $this,
             $file_path,

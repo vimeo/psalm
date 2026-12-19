@@ -238,10 +238,9 @@ final class RekeyedArrayTaints
             || $expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
         ) {
             // the call reports what is wrong with the property
-            IssueBuffer::startRecording();
+            $edits_before = IssueBuffer::startDiscardedRecording();
             AssignmentAnalyzer::assignByRefParam($statements_analyzer, $expr, $type, $type, $context);
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopDiscardedRecording($edits_before);
         }
     }
 
