@@ -204,6 +204,43 @@ final class FileReferenceTest extends TestCase
         );
     }
 
+    public function testFunctionNamedByACallableStringIsUsedWhenLocationsAreNotCollected(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->collect_locations = false;
+        $codebase->code_use_graph->collect_locations = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function helper(int $i): int {
+                    return $i;
+                }
+
+                function apply(callable $f): void {
+                    $f(1);
+                }
+
+                final class U {
+                    public function a(): void {
+                        apply("helper");
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $graph = $codebase->code_use_graph;
+
+        $this->assertArrayHasKey(
+            CodeUseGraph::functionLikeNode('u::a'),
+            $graph->getReferencingNodes(CodeUseGraph::functionLikeNode('helper'))
+                + $graph->getReferencingNodes(CodeUseGraph::functionLikeReturnNode('helper')),
+        );
+    }
+
     /**
      * @param array<string,array<string,bool>> $expected_references
      */

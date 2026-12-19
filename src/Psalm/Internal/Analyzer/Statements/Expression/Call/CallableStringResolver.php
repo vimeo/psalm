@@ -77,10 +77,7 @@ final class CallableStringResolver
             return $id;
         }
 
-        if ($id === null
-            || !$codebase->collect_locations
-            || !$codebase->functions->functionExists($statements_analyzer, $id)
-        ) {
+        if ($id === null || !$codebase->functions->functionExists($statements_analyzer, $id)) {
             return $id;
         }
 
@@ -90,7 +87,8 @@ final class CallableStringResolver
             return $id;
         }
 
-        // only the functions of the code are referenced, as for direct calls
+        // only the functions of the code are referenced. As for methods, the use is recorded whether or not locations
+        // are collected: the language server re-analyses the users of a function whose signature changed
         if ($function_storage->location !== null) {
             $codebase->addReferenceToFunctionLike(
                 $id,
