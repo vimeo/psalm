@@ -199,6 +199,47 @@ final class PropertiesOfTemplateTest extends TestCase
                     $b = $objAsArray["c"];
                 ',
             ],
+            'propertiesOfTemplateParamWithNativeArrayReturn' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $obj
+                     * @return properties-of<T>
+                     */
+                    function asArray(object $obj): array {
+                        /** @var properties-of<T> */
+                        $properties = [];
+                        return $properties;
+                    }
+                ',
+            ],
+            'propertiesOfTemplateParamWithNativeArrayParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $obj
+                     * @param properties-of<T> $props
+                     * @return properties-of<T>
+                     */
+                    function passThrough(object $obj, array $props): array {
+                        return $props;
+                    }
+                ',
+            ],
+            'publicPropertiesOfTemplateParamWithNativeIterableReturn' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $obj
+                     * @return public-properties-of<T>
+                     */
+                    function asIterable(object $obj): iterable {
+                        /** @var public-properties-of<T> */
+                        $properties = [];
+                        return $properties;
+                    }
+                ',
+            ],
         ];
     }
 
@@ -433,6 +474,19 @@ final class PropertiesOfTemplateTest extends TestCase
                     $b = $objAsArray["d"];
                 ',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'propertiesOfTemplateParamWithNativeStringReturn' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $obj
+                     * @return properties-of<T>
+                     */
+                    function asString(object $obj): string {
+                        return "";
+                    }
+                ',
+                'error_message' => 'MismatchingDocblockReturnType',
             ],
         ];
     }

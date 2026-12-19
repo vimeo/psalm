@@ -51,6 +51,7 @@ use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
+use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TValueOf;
@@ -754,6 +755,27 @@ final class AtomicTypeComparator
             }
 
             return true;
+        }
+
+        if ($container_type_part instanceof TTemplatePropertiesOf) {
+            if (!$input_type_part instanceof TTemplatePropertiesOf) {
+                return false;
+            }
+
+            return $input_type_part->param_name === $container_type_part->param_name
+                && $input_type_part->defining_class === $container_type_part->defining_class
+                && $input_type_part->visibility_filter === $container_type_part->visibility_filter;
+        }
+
+        if ($input_type_part instanceof TTemplatePropertiesOf) {
+            return self::isContainedBy(
+                $codebase,
+                new TArray([Type::getString(), Type::getMixed()]),
+                $container_type_part,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+                $atomic_comparison_result?->stopRecordingReasons(),
+            );
         }
 
         if ($container_type_part instanceof TTemplateParam && $input_type_part instanceof TTemplateParam) {
