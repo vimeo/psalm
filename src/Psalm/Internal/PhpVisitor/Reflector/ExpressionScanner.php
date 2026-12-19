@@ -75,18 +75,20 @@ final class ExpressionScanner
     public static function markDefaultDefines(PhpParser\Node $node): void
     {
         if ($node instanceof PhpParser\Node\Stmt\If_) {
+            // a branch is taken where the conditions before it are false: `else` after `if (defined('X'))` too
+            $undefined_before = [];
+
             foreach ([$node, ...$node->elseifs] as $branch) {
-                $undefined_names = self::getUndefinedConstantNames($branch->cond);
+                self::markDefaultDefinesOfBranch(
+                    $branch->stmts,
+                    [...$undefined_before, ...self::getUndefinedConstantNames($branch->cond)],
+                );
 
-                if ($undefined_names === []) {
-                    continue;
-                }
+                $undefined_before = [...$undefined_before, ...self::getConstantNamesUndefinedWhenFalse($branch->cond)];
+            }
 
-                foreach ($branch->stmts as $stmt) {
-                    if ($stmt instanceof PhpParser\Node\Stmt\Expression) {
-                        self::markDefaultDefine($stmt->expr, $undefined_names);
-                    }
-                }
+            if ($node->else !== null) {
+                self::markDefaultDefinesOfBranch($node->else->stmts, $undefined_before);
             }
         } elseif ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
             || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
@@ -164,6 +166,44 @@ final class ExpressionScanner
         }
 
         return [];
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @param list<string> $undefined_names
+     */
+    private static function markDefaultDefinesOfBranch(array $stmts, array $undefined_names): void
+    {
+        if ($undefined_names === []) {
+            return;
+        }
+
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Expression) {
+                self::markDefaultDefine($stmt->expr, $undefined_names);
+            }
+        }
+    }
+
+    /**
+     * The constants that are not defined where $cond is false: `defined('X')`, `defined('X') || defined('Y')`
+     *
+     * @return list<string>
+     */
+    private static function getConstantNamesUndefinedWhenFalse(PhpParser\Node\Expr $cond): array
+    {
+        if ($cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
+        ) {
+            return [
+                ...self::getConstantNamesUndefinedWhenFalse($cond->left),
+                ...self::getConstantNamesUndefinedWhenFalse($cond->right),
+            ];
+        }
+
+        $name = self::getDefinedConstantName($cond);
+
+        return $name === null ? [] : [$name];
     }
 
     /**

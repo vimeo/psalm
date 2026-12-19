@@ -2036,6 +2036,29 @@ final class ConstantTest extends TestCase
                     '$mode===' => 'non-falsy-string',
                 ],
             ],
+            'defineInABranchAfterADefinedCheckGivesTheConstantTheTypeOfItsValue' => [
+                'code' => '<?php
+                    if (defined("DEBUG")) {
+                        echo "set";
+                    } else {
+                        define("DEBUG", false);
+                    }
+
+                    if (defined("MODE") || defined("ENV")) {
+                        echo "set";
+                    } elseif (PHP_SAPI === "cli") {
+                        define("MODE", "cli");
+                    } else {
+                        define("MODE", "web");
+                    }
+
+                    $debug = DEBUG;
+                    $mode = MODE;',
+                'assertions' => [
+                    '$debug===' => 'bool',
+                    '$mode===' => 'non-falsy-string',
+                ],
+            ],
             'defineIfUndefinedOfAConstantTheLoadedCodeDefinesIsNotNative' => [
                 'code' => '<?php
                     if (!defined("PSALM_VERSION")) {
