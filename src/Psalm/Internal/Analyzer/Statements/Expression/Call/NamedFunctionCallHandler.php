@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\TimingComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -396,9 +397,10 @@ final class NamedFunctionCallHandler
                             $context->check_consts = false;
                         }
                     } elseif (isset($codebase->file_storage_provider->get($statements_analyzer->getFilePath())
-                            ->declared_constants[strtolower($fq_const_name = ltrim($fq_const_name, '\\'))])
-                        && !$context->hasVariable($fq_const_name)
+                            ->declared_constants[CodeUseGraph::constantMemberId($fq_const_name)])
+                        && !$context->hasVariable(ltrim($fq_const_name, '\\'))
                     ) {
+                        $fq_const_name = ltrim($fq_const_name, '\\');
                         // a constant the file declares further down is known with its type once it is checked,
                         // in this context only: setConstType() would count it as declared for the whole file
                         $context->vars_in_scope[$fq_const_name] = $const_type;
