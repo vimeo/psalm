@@ -125,7 +125,7 @@ final class ByRefArgumentAnalyzer
      * @param array<int, FunctionLikeParameter> $params
      * @psalm-mutation-free
      */
-    private static function getParam(array $params, Arg $arg, int $index): ?FunctionLikeParameter
+    public static function getParam(array $params, Arg $arg, int $index): ?FunctionLikeParameter
     {
         if ($arg->name !== null) {
             $name = $arg->name->toString();
@@ -166,6 +166,10 @@ final class ByRefArgumentAnalyzer
 
         while ($root instanceof Expr\ArrayDimFetch) {
             $root = $root->var;
+        }
+
+        if ($root instanceof Expr\Variable) {
+            AssignmentAnalyzer::markCapturedByRefWrite($statements_analyzer, $context, $root);
         }
 
         if ($root instanceof Expr\Variable && is_string($root->name)) {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Scope;
 
 use Psalm\Context;
+use Psalm\Internal\Algebra;
 use Psalm\Internal\Clause;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Storage\Assertion;
@@ -21,6 +22,13 @@ final class IfScope
      * @var array<string, Union>|null
      */
     public ?array $new_vars = null;
+
+    /**
+     * Array items a branch reaching the end assigns, directly or through what holds them or part of them
+     *
+     * @var array<string, true>
+     */
+    public array $new_vars_with_assignments = [];
 
     /**
      * Offsets some branches reaching the end know to be set and others not (e.g. by `isset()`): the type of the
@@ -127,6 +135,31 @@ final class IfScope
     public array $negated_clauses = [];
 
     /**
+     * The last clauses the negated clauses were added to, and the simplified result
+     *
+     * @var array{list<Clause>, list<Clause>}|null
+     */
+    private ?array $clauses_with_negated_clauses = null;
+
+    /**
+     * The negated types reconciled into the context after the condition, before the if is analysed: those types, the
+     * variables, references, inside_loop and check_variables of that context, then the reconciled variables,
+     * references and changed var ids
+     *
+     * @var array{
+     *     array<string, list<array<int, Assertion>>>,
+     *     array<string, Union>,
+     *     array<string, string>,
+     *     bool,
+     *     bool,
+     *     array<string, Union>,
+     *     array<string, string>,
+     *     array<string, bool>,
+     * }|null
+     */
+    public ?array $negated_types_reconciliation = null;
+
+    /**
      * These are the set of clauses that could be applied after the `if`
      * statement, if the `if` statement contains branches with leaving statements,
      * and the else leaves too
@@ -168,11 +201,38 @@ final class IfScope
     public ?array $null_array_offsets_read = null;
 
     /**
+     * The references released in every branch so far, null before there is one. Those of a branch that breaks,
+     * continues or may be caught count too: the context after the if keeps what it binds for where it goes on
+     *
+     * @var array<string, array{string, string}>|null
+     */
+    public ?array $released_references = null;
+
+    /**
      * The contexts of the branches that reach the end of the if
      *
      * @var list<Context>
      */
     public array $end_contexts = [];
+
+    /**
+     * The clauses with the negated clauses, simplified: the condition and the else of an if usually ask it of the
+     * same clauses
+     *
+     * @param list<Clause> $clauses
+     * @return list<Clause>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function addNegatedClauses(array $clauses): array
+    {
+        $input = [...$clauses, ...$this->negated_clauses];
+
+        if ($this->clauses_with_negated_clauses === null || $this->clauses_with_negated_clauses[0] !== $input) {
+            $this->clauses_with_negated_clauses = [$input, Algebra::simplifyCNF($input)];
+        }
+
+        return $this->clauses_with_negated_clauses[1];
+    }
 
     /**
      * @psalm-external-mutation-free
@@ -183,5 +243,16 @@ final class IfScope
         $this->null_array_offsets_read = $this->null_array_offsets_read === null
             ? $branch_context->null_array_offsets_read
             : array_intersect_key($this->null_array_offsets_read, $branch_context->null_array_offsets_read);
+        $this->keepReferencesReleasedIn($branch_context);
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function keepReferencesReleasedIn(Context $branch_context): void
+    {
+        $this->released_references = $this->released_references === null
+            ? $branch_context->released_references
+            : array_intersect_key($this->released_references, $branch_context->released_references);
     }
 }

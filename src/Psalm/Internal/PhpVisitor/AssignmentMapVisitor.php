@@ -44,8 +44,9 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     private array $defined_var_ids = [];
 
     /**
-     * The variables whose value goes into another one (by an assignment, a foreach or a reference) where they may
-     * still hold what the previous iteration left in them: read before the loop assigns them, or through a reference
+     * The variables whose value goes into another one (by an assignment, a foreach or a reference) or that a
+     * condition reads, where they may still hold what the previous iteration left in them: read before the loop
+     * assigns them, or through a reference
      *
      * @var array<string, true>
      */
@@ -60,6 +61,13 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     private array $written_var_ids = [];
 
     /**
+     * The variables assigned the result of `|`, `&` or `^` (`$a |= $b`, `$a = $a | $b`)
+     *
+     * @var array<string, true>
+     */
+    private array $bitwise_var_ids = [];
+
+    /**
      * The variables given to a call, which may write them through a by-reference parameter
      *
      * @var array<string, true>
@@ -72,6 +80,13 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
      * @var array<int, true>
      */
     private array $statement_expr_ids = [];
+
+    /**
+     * The conditions of the loop itself, evaluated before its body
+     *
+     * @var array<int, true>
+     */
+    private array $loop_condition_ids = [];
 
     /**
      * The variables an expression statement of the loop body has overwritten so far
@@ -110,9 +125,18 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     public function beforeTraverse(array $nodes): ?array
     {
         if ($this->outer_visitor === null) {
+            $before_body = true;
+
             foreach ($nodes as $node) {
                 if ($node instanceof PhpParser\Node\Stmt\Expression) {
                     $this->statement_expr_ids[spl_object_id($node->expr)] = true;
+                }
+
+                // the loop gives its conditions first, then its statements, then what `for` evaluates after them
+                if ($node instanceof PhpParser\Node\Stmt) {
+                    $before_body = false;
+                } elseif ($before_body) {
+                    $this->loop_condition_ids[spl_object_id($node)] = true;
                 }
             }
         }
@@ -133,6 +157,20 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
             }
 
             return null;
+        }
+
+        // a condition is checked with what the variables it reads hold: when the last pass changes one the previous
+        // iteration left in it (`if ($previous === 'body')`, `$previous === 'body' && print($line)`), the condition
+        // is checked again with it
+        // (an assignment as a condition of the loop reads its right side only, which the assignment adds below)
+        $conditions = $node instanceof PhpParser\Node\Expr
+            && !$node instanceof PhpParser\Node\Expr\Assign
+            && isset($this->loop_condition_ids[spl_object_id($node)])
+                ? [$node]
+                : self::getConditions($node);
+
+        if ($conditions) {
+            $this->addFeedingVarIds($this->getReadVarIds($conditions));
         }
 
         if ($node instanceof PhpParser\Node\Expr\AssignRef) {
@@ -173,6 +211,13 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
             foreach ($left_var_ids as $left_var_id) {
                 $this->assignment_map[$left_var_id][$right_var_id ?? 'isset'] = true;
                 $this->addWrittenVarId($left_var_id);
+
+                if ($node->expr instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
+                    || $node->expr instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
+                    || $node->expr instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
+                ) {
+                    $this->bitwise_var_ids[$left_var_id] = true;
+                }
             }
 
             // what the sides change themselves (`$x = $counts['one']++`, `$a[$i++] = 1`) is in the map too
@@ -217,6 +262,13 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
             if ($var_id !== null) {
                 $this->assignment_map[$var_id][$var_id] = true;
                 $this->addWrittenVarId($var_id);
+
+                if ($node instanceof PhpParser\Node\Expr\AssignOp\BitwiseOr
+                    || $node instanceof PhpParser\Node\Expr\AssignOp\BitwiseAnd
+                    || $node instanceof PhpParser\Node\Expr\AssignOp\BitwiseXor
+                ) {
+                    $this->bitwise_var_ids[$var_id] = true;
+                }
             }
 
             return PhpParser\NodeVisitor::DONT_TRAVERSE_CHILDREN;
@@ -252,6 +304,17 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
                     static fn(PhpParser\Node\Arg $arg): PhpParser\Node\Expr => $arg->value,
                     $args,
                 )));
+            }
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\Yield_ || $node instanceof PhpParser\Node\Expr\YieldFrom) {
+            // the next iteration finds objects in them that something else holds too
+            $yielded = $node instanceof PhpParser\Node\Expr\Yield_ ? [$node->key, $node->value] : [$node->expr];
+
+            foreach ($yielded as $yielded_expr) {
+                foreach ($yielded_expr !== null ? $this->getReadVarIds([$yielded_expr]) : [] as $var_id => $_) {
+                    $this->assignment_map[$var_id][$var_id] = true;
+                }
             }
         }
 
@@ -309,6 +372,55 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     }
 
     /**
+     * The conditions a node checks: those of a statement, a `case` or a ternary, the subject and the conditions of a
+     * match, and the operands of a logical operator
+     *
+     * @return list<PhpParser\Node\Expr>
+     * @psalm-capabilities read-props
+     */
+    private static function getConditions(PhpParser\Node $node): array
+    {
+        if ($node instanceof PhpParser\Node\Stmt\If_
+            || $node instanceof PhpParser\Node\Stmt\ElseIf_
+            || $node instanceof PhpParser\Node\Stmt\Switch_
+            || $node instanceof PhpParser\Node\Stmt\While_
+            || $node instanceof PhpParser\Node\Stmt\Do_
+            || $node instanceof PhpParser\Node\Expr\Ternary
+        ) {
+            return [$node->cond];
+        }
+
+        if ($node instanceof PhpParser\Node\Stmt\For_) {
+            return $node->cond;
+        }
+
+        if ($node instanceof PhpParser\Node\Stmt\Case_) {
+            return $node->cond !== null ? [$node->cond] : [];
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\Match_) {
+            $conditions = [$node->cond];
+
+            foreach ($node->arms as $arm) {
+                $conditions = [...$conditions, ...$arm->conds ?? []];
+            }
+
+            return $conditions;
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+            || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
+            || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalXor
+        ) {
+            return [$node->left, $node->right];
+        }
+
+        return [];
+    }
+
+    /**
      * Adds what the sides of a write change themselves, which aren't traversed as children of the write
      *
      * @param list<PhpParser\Node\Expr> $sides
@@ -327,6 +439,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
         $this->defined_var_ids += $inner_visitor->defined_var_ids;
         $this->feeding_var_ids += $inner_visitor->feeding_var_ids;
         $this->written_var_ids += $inner_visitor->written_var_ids;
+        $this->bitwise_var_ids += $inner_visitor->bitwise_var_ids;
         $this->loop_written_var_ids += $inner_visitor->loop_written_var_ids;
         $this->by_ref_arg_var_ids += $inner_visitor->by_ref_arg_var_ids;
     }
@@ -477,6 +590,15 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     public function getWrittenVarIds(): array
     {
         return $this->loop_written_var_ids;
+    }
+
+    /**
+     * @return array<string, true>
+     * @psalm-mutation-free
+     */
+    public function getBitwiseVarIds(): array
+    {
+        return $this->bitwise_var_ids;
     }
 
     /**

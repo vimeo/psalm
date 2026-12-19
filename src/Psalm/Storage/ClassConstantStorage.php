@@ -8,10 +8,14 @@ use Override;
 use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
+use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TLiteralFloat;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
 use function array_values;
-use function property_exists;
 
 /**
  * @psalm-immutable
@@ -59,7 +63,42 @@ final class ClassConstantStorage implements HasAttributesInterface
          * The type the constant declares natively (PHP 8.3)
          */
         public readonly ?Union $signature_type = null,
+        /**
+         * The taints of its value (`@psalm-taint-source`), such as a secret key hardcoded in the class
+         */
+        public readonly int $taint_source_types = 0,
+        /**
+         * The class constants its value is made of, as classes and names
+         *
+         * @var list<array{string, string}>
+         */
+        public readonly array $value_constants = [],
     ) {
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function withTaintSources(int $taints): self
+    {
+        return new self(
+            $this->type,
+            $this->inferred_type,
+            $this->visibility,
+            $this->location,
+            $this->type_location,
+            $this->stmt_location,
+            $this->deprecated,
+            $this->final,
+            $this->unresolved_node,
+            $this->attributes,
+            $this->suppressed_issues,
+            $this->description,
+            $this->since_php_version_id,
+            $this->signature_type,
+            $taints,
+            $this->value_constants,
+        );
     }
 
     /**
@@ -79,9 +118,12 @@ final class ClassConstantStorage implements HasAttributesInterface
         if ($this->type) {
             $types = $this->type->getAtomicTypes();
             $type = array_values($types)[0];
-            if (property_exists($type, 'value')) {
-                /** @psalm-suppress UndefinedPropertyFetch */
+            if ($type instanceof TLiteralInt || $type instanceof TLiteralFloat || $type instanceof TLiteralString) {
                 $value = " = {$type->value};";
+            } elseif ($type instanceof TTrue) {
+                $value = ' = true;';
+            } elseif ($type instanceof TFalse) {
+                $value = ' = false;';
             }
         }
 

@@ -5,8 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -15,6 +20,58 @@ final class ReadonlyPropertyTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testReadonlyPropertyWithoutANativeTypeIsReportedOnce(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final readonly class InAReadonlyClass {
+                    /** @var string */
+                    public $foo;
+
+                    public function __construct() {
+                        $this->foo = "";
+                    }
+                }
+
+                final class Documented {
+                    /** @var string */
+                    public readonly $foo;
+
+                    public function __construct() {
+                        $this->foo = "";
+                    }
+                }
+
+                final class Undocumented {
+                    public readonly $foo;
+
+                    public function __construct() {
+                        $this->foo = "";
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                'Properties of readonly classes must have a type',
+                'Readonly property Documented::$foo must have a type',
+                'Property Undocumented::$foo does not have a declared type - consider string',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -22,6 +79,108 @@ final class ReadonlyPropertyTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'mutablePropertyReferencedInAnArrayLiteral' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct(public int $x, public readonly int $y) {}
+                    }
+
+                    function f(A $a): void {
+                        $r = [&$a->x, $a->y];
+                        $r[0] = 2;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'mutablePropertyOfAnotherClassReferencedInAnArrayLiteralOfAClassWithAReadonlyOneOfTheSameName' => [
+                'code' => '<?php
+                    final class B {
+                        public int $y = 0;
+                    }
+
+                    final class C {
+                        public function __construct(public readonly int $y = 1) {}
+
+                        public function run(B $b): array {
+                            return [&$b->y];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'mutablePropertyOfAnotherClassPassedByReferenceInAClassWithAReadonlyOneOfTheSameName' => [
+                'code' => '<?php
+                    final class B {
+                        public int $y = 0;
+                    }
+
+                    function change(int &$i): void {
+                        $i = 2;
+                    }
+
+                    final class C {
+                        public function __construct(public readonly int $y = 1) {}
+
+                        public function run(B $b): void {
+                            change($b->y);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyRedeclaredWhereItIsAllowed' => [ // #7767
+                'code' => '<?php
+                    class A {
+                        private int $private = 1;
+                        /** @readonly */
+                        public int $documented = 1;
+
+                        public function __construct(private readonly int $privateReadonly) {}
+
+                        public function sum(): int {
+                            return $this->private + $this->privateReadonly;
+                        }
+                    }
+
+                    final class B extends A {
+                        public int $privateReadonly = 1;
+                        public int $documented = 2;
+
+                        public function __construct(public readonly int $private) {
+                            parent::__construct(1);
+                        }
+                    }
+
+                    class P {
+                        public function __construct(public readonly int $both) {}
+                    }
+
+                    final class Q extends P {
+                        public function __construct(public readonly int $both) {}
+                    }
+
+                    abstract class AbstractHooked {
+                        abstract public int $x { get; }
+                    }
+
+                    final class ReadonlyImpl extends AbstractHooked {
+                        public function __construct(public readonly int $x) {}
+                    }
+
+                    interface HasY {
+                        public int $y { get; }
+                    }
+
+                    final class ReadonlyInterfaceImpl implements HasY {
+                        public function __construct(public readonly int $y) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'promotedPropertyOfReadonlyClassSetInConstructorAndNormalClassUntouched' => [
                 'code' => '<?php
                     readonly class Service
@@ -61,6 +220,49 @@ final class ReadonlyPropertyTest extends TestCase
                     }
 
                     echo (new A)->bar;',
+            ],
+            'readonlyTagOnAnInstancePropertyNextToAStaticOne' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @psalm-readonly */
+                        public array $items;
+
+                        /** @psalm-allow-private-mutation */
+                        public static int $count = 0;
+
+                        public function __construct() {
+                            $this->items = [];
+                            self::$count++;
+                        }
+                    }
+
+                    echo count((new Registry)->items) + Registry::$count;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nativeReadonlyStaticPropertyOnPhp86WithADocblockTag' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @psalm-readonly */
+                        public static readonly array $items;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
+            ],
+            'readonlyTagOnAStaticPropertyWithTheIssueSuppressedOnTheProperty' => [
+                'code' => '<?php
+                    final class Registry {
+                        /**
+                         * @psalm-suppress InvalidDocblock
+                         * @psalm-readonly
+                         */
+                        public static array $map = [];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'readonlyPropertySetInConstructor' => [
                 'code' => '<?php
@@ -260,6 +462,105 @@ final class ReadonlyPropertyTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'readonlyPropertyRedeclaresANonReadonlyOne' => [ // #7767
+                'code' => '<?php
+                    class A {
+                        public int $prop = 1;
+                    }
+
+                    final class B extends A {
+                        public readonly int $prop;
+
+                        public function __construct() {
+                            $this->prop = 2;
+                        }
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:45'
+                    . ' - Property B::$prop cannot redeclare the non-readonly property A::$prop as readonly',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nonReadonlyPropertyRedeclaresAReadonlyOne' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public readonly int $prop) {}
+                    }
+
+                    final class B extends A {
+                        public function __construct(public int $prop) {}
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:64'
+                    . ' - Property B::$prop cannot redeclare the readonly property A::$prop as non-readonly',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyWithOnlyADocblockType' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public readonly $foo;
+
+                        public function __construct() {
+                            $this->foo = "";
+                        }
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:41'
+                    . ' - Readonly property A::$foo must have a type',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'docblockReadonlyOnAStaticProperty' => [
+                'code' => '<?php
+                    final class Writer {
+                        /** @psalm-readonly */
+                        public static array $map = [];
+                    }
+
+                    Writer::$map = ["x"];',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25'
+                    . ' - A static property cannot be readonly',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'plainReadonlyTagOnAStaticProperty' => [
+                'code' => '<?php
+                    final class Writer {
+                        /** @readonly */
+                        public static array $map = [];
+                    }
+
+                    Writer::$map = ["x"];',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25'
+                    . ' - A static property cannot be readonly',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'readonlyWithPrivateMutationAllowedOnAStaticProperty' => [
+                'code' => '<?php
+                    final class Writer {
+                        /** @psalm-readonly-allow-private-mutation */
+                        public static array $map = [];
+                    }
+
+                    Writer::$map = ["x"];',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25'
+                    . ' - A static property cannot be readonly',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'readonlyAttributeOnAStaticProperty' => [
+                'code' => '<?php
+                    final class Writer {
+                        #[\\Psalm\\Readonly]
+                        public static array $map = [];
+                    }
+
+                    Writer::$map = ["x"];',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25'
+                    . ' - A static property cannot be readonly',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'readonlyAttributeOnAPromotedProperty' => [
                 'code' => '<?php
                     final class C {
@@ -646,6 +947,89 @@ final class ReadonlyPropertyTest extends TestCase
                         }
                     }',
                 'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - A::$x is marked readonly',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyReferencedInAnArrayLiteral' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct(public readonly int $x) {}
+                    }
+
+                    function f(A $a): void {
+                        $r = [&$a->x];
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - A::$x is marked readonly',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyReferencedWithAKeyInAnArrayLiteral' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct(public readonly int $x) {}
+                    }
+
+                    function f(A $a): void {
+                        $r = ["k" => &$a->x];
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:39 - A::$x is marked readonly',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyNamedByALiteralReferencedInAnArrayLiteral' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct(public readonly int $x) {}
+
+                        public function run(): void {
+                            $r = [&$this->{"x"}];
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36 - A::$x is marked readonly',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyOfAnotherClassReferencedInAnArrayLiteralInsideAClass' => [
+                'code' => '<?php
+                    final class D {
+                        public function __construct(public readonly int $x = 1) {}
+                    }
+
+                    final class C {
+                        public function run(D $d): array {
+                            return [&$d->x];
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:38 - D::$x is marked readonly',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'mutablePropertyReferencedInAnArrayLiteralInAMutationFreeMethod' => [
+                'code' => '<?php
+                    final class A {
+                        public int $x = 0;
+
+                        /**
+                         * @psalm-mutation-free
+                         */
+                        public function run(): array {
+                            return [&$this->x];
+                        }
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:38 - The context is read-props but property assignment to A::$x requires write-this-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyReferencedInAnArrayLiteralOfItsClass' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct(public readonly int $x) {}
+
+                        public function run(): void {
+                            $r = [&$this->x];
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36 - A::$x is marked readonly',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

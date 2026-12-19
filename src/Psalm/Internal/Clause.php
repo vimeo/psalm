@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Psalm\Internal;
 
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\ArrayKeyExists;
+use Psalm\Storage\Assertion\HasExactCount;
 use Psalm\Storage\Assertion\InArray;
 use Psalm\Storage\Assertion\IsClassEqual;
 use Psalm\Storage\Assertion\IsEqualIsset;
@@ -16,8 +19,10 @@ use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
+use Psalm\Storage\Assertion\NestedAssertions;
 use Psalm\Storage\Assertion\NonEmpty;
 use Psalm\Storage\Assertion\NotInArray;
+use Psalm\Storage\Assertion\NotNestedAssertions;
 use Psalm\Storage\ImmutableNonCloneableTrait;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TEnumCase;
@@ -188,7 +193,7 @@ final class Clause implements Stringable
             return '!~' . $assertion->type->getAssertionString();
         }
 
-        if (($assertion instanceof InArray || $assertion instanceof NotInArray) && $assertion->haystack !== null) {
+        if ($assertion instanceof InArray || $assertion instanceof NotInArray) {
             return (string) new ($assertion::class)($assertion->type);
         }
 
@@ -204,8 +209,8 @@ final class Clause implements Stringable
     }
 
     /**
-     * Whether an assertion of the clause compares with the variable or something under it: a change of the variable
-     * leaves the comparison unknown
+     * Whether an assertion of the clause compares with the variable or something under it, or has a nested assertion of
+     * it: a change of the variable leaves the comparison unknown
      *
      * @psalm-mutation-free
      */
@@ -221,6 +226,15 @@ final class Clause implements Stringable
                     $comparand = $assertion->comparand;
                 } elseif ($assertion instanceof InArray || $assertion instanceof NotInArray) {
                     $comparand = $assertion->haystack;
+
+                    // `$a[$k]` is another array once `$k` changes (see Algebra::getTruthsFromFormula())
+                    if ($comparand !== null && ExpressionIdentifier::dependsOnVar($comparand, $var_id)) {
+                        return true;
+                    }
+                } elseif (($assertion instanceof NestedAssertions || $assertion instanceof NotNestedAssertions)
+                    && self::nestedAssertionsMention($assertion->assertions, $var_id)
+                ) {
+                    return true;
                 } else {
                     continue;
                 }
@@ -228,9 +242,39 @@ final class Clause implements Stringable
                 if ($comparand !== null
                     && ($comparand === $var_id
                         || str_starts_with($comparand, $var_id . '[')
-                        || str_starts_with($comparand, $var_id . '->'))
+                        || str_starts_with($comparand, $var_id . '->')
+                        || (str_starts_with($comparand, '#')
+                            && ExpressionIdentifier::dependsOnVar($comparand, $var_id)))
                 ) {
                     return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether nested assertions (what `$a = $b` in a condition says of `$b`, and of `$c` in `$a = ($b = $c)`) are
+     * about the variable or something under it
+     *
+     * @param array<string, list<list<Assertion>>> $assertions
+     * @psalm-pure
+     */
+    private static function nestedAssertionsMention(array $assertions, string $var_id): bool
+    {
+        foreach ($assertions as $nested_var_id => $anded_assertions) {
+            if ($nested_var_id === $var_id || ExpressionIdentifier::dependsOnVar($nested_var_id, $var_id)) {
+                return true;
+            }
+
+            foreach ($anded_assertions as $orred_assertions) {
+                foreach ($orred_assertions as $assertion) {
+                    if (($assertion instanceof NestedAssertions || $assertion instanceof NotNestedAssertions)
+                        && self::nestedAssertionsMention($assertion->assertions, $var_id)
+                    ) {
+                        return true;
+                    }
                 }
             }
         }
@@ -247,7 +291,7 @@ final class Clause implements Stringable
         $clause_strings = [];
 
         foreach ($this->possibilities as $var_id => $values) {
-            if ($var_id[0] === '*') {
+            if (str_starts_with($var_id, '*')) {
                 $var_id = '<expr>';
             }
 
@@ -266,12 +310,12 @@ final class Clause implements Stringable
 
                 $negate = false;
 
-                if ($value[0] === '!') {
+                if (str_starts_with($value, '!')) {
                     $negate = true;
                     $value  = substr($value, 1);
                 }
 
-                if ($value[0] === '=') {
+                if (str_starts_with($value, '=')) {
                     $value = substr($value, 1);
                 }
 
@@ -304,12 +348,26 @@ final class Clause implements Stringable
      * of it. Where the variable may be unset and the clause only holds if it is set, it says that instead.
      *
      * @param array<string, bool> $mixed_vars whether each mixed variable may be unset
+     * @param array<string, mixed> $tracked_var_ids the variables in scope before the condition: an item of a mixed
+     *                                              variable held there is tracked, as an earlier narrowing of it
+     *                                              (`isset($a[$k])`) is, and its clause is kept. So is the clause of
+     *                                              an item the condition checks where it is set (see
+     *                                              FormulaGenerator::getItemsCheckedWhereSet()). `[]` forgets them all
      */
-    public function forgetItemsOfMixedVars(array $mixed_vars, int $cond_object_id): self
-    {
+    public function forgetItemsOfMixedVars(
+        array $mixed_vars,
+        int $cond_object_id,
+        array $tracked_var_ids,
+    ): self {
         $possibilities = [];
 
         foreach ($this->possibilities as $key => $assertions) {
+            if (isset($tracked_var_ids[$key])) {
+                $possibilities[$key] = $assertions;
+
+                continue;
+            }
+
             foreach ($mixed_vars as $mixed_var_id => $may_be_unset) {
                 if (!preg_match('/^' . preg_quote($mixed_var_id, '/') . '(\[|-)/', $key)) {
                     continue;
@@ -323,6 +381,7 @@ final class Clause implements Stringable
                     if (!$assertion instanceof IsIsset
                         && !$assertion instanceof IsEqualIsset
                         && !$assertion instanceof NonEmpty
+                        && !$assertion instanceof ArrayKeyExists
                     ) {
                         return new self([], $cond_object_id, $cond_object_id, true);
                     }
@@ -348,6 +407,31 @@ final class Clause implements Stringable
             $this->wedge,
             $this->reconcilable,
             true,
+            $this->redefined_vars,
+        );
+    }
+
+    /**
+     * The clause with the ids of conditional $from_conditional_id replaced by $to_conditional_id, for a formula
+     * reused for another conditional
+     */
+    public function withConditionalId(int $from_conditional_id, int $to_conditional_id): self
+    {
+        if ($this->creating_conditional_id !== $from_conditional_id
+            && $this->creating_object_id !== $from_conditional_id
+        ) {
+            return $this;
+        }
+
+        return new self(
+            $this->possibilities,
+            $this->creating_conditional_id === $from_conditional_id
+                ? $to_conditional_id
+                : $this->creating_conditional_id,
+            $this->creating_object_id === $from_conditional_id ? $to_conditional_id : $this->creating_object_id,
+            $this->wedge,
+            $this->reconcilable,
+            $this->generated,
             $this->redefined_vars,
         );
     }
@@ -407,9 +491,12 @@ final class Clause implements Stringable
                 // `$a !== $b` being false makes the two identical, so `$a` has the type of `$b`: this is so for a
                 // comparison with an operand, not for `$a === $b` being false, nor for an assertion of a docblock
                 if (!$type->hasEquality()
+                    || $type instanceof IsNotType
                     || ($type instanceof IsNotIdentical && $type->comparand !== null)
                     // an object whose class is not the one compared with: only a final class is then excluded
                     || $type instanceof IsClassEqual
+                    // a count is an integer: it is not the one compared with where the comparison fails
+                    || $type instanceof HasExactCount
                     || (($inner_type = $type->getAtomicType())
                         && ($inner_type instanceof TLiteralInt
                             || $inner_type instanceof TLiteralFloat

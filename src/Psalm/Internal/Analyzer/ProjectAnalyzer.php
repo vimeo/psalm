@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer;
 
 use InvalidArgumentException;
 use PhpParser\Node\Stmt;
+use PhpParser\Node\Stmt\Namespace_;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
@@ -17,6 +18,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\LanguageServer\LanguageServer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
@@ -29,7 +31,9 @@ use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidFalsableReturnType;
 use Psalm\Issue\InvalidNullableReturnType;
 use Psalm\Issue\InvalidReturnType;
+use Psalm\Issue\LegacySyntax;
 use Psalm\Issue\LessSpecificReturnType;
+use Psalm\Issue\LooseEqualityComparison;
 use Psalm\Issue\MismatchingDocblockParamType;
 use Psalm\Issue\MismatchingDocblockReturnType;
 use Psalm\Issue\MissingClosureReturnType;
@@ -38,6 +42,7 @@ use Psalm\Issue\MissingParamType;
 use Psalm\Issue\MissingPropertyType;
 use Psalm\Issue\MissingReturnType;
 use Psalm\Issue\ParamNameMismatch;
+use Psalm\Issue\PluginIssue;
 use Psalm\Issue\PossiblyUndefinedGlobalVariable;
 use Psalm\Issue\PossiblyUndefinedVariable;
 use Psalm\Issue\PossiblyUnusedMethod;
@@ -54,8 +59,8 @@ use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
-use ReflectionProperty;
 use UnexpectedValueException;
 
 use function array_combine;
@@ -66,6 +71,7 @@ use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_pop;
 use function array_shift;
 use function array_unique;
 use function array_values;
@@ -75,6 +81,7 @@ use function end;
 use function explode;
 use function file_exists;
 use function fwrite;
+use function hash;
 use function implode;
 use function in_array;
 use function max;
@@ -84,6 +91,7 @@ use function mkdir;
 use function number_format;
 use function preg_match;
 use function rename;
+use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
@@ -132,13 +140,14 @@ final class ProjectAnalyzer
 
     public bool $show_diff = false;
 
+    /**
+     * Whether the run analysed every project file. A diff run and a run of some paths do not.
+     */
     public bool $full_run = false;
 
     public bool $only_replace_php_types_with_non_docblock_types = false;
 
     public ?int $onchange_line_limit = null;
-
-    public bool $provide_completion = false;
 
     /**
      * @var list<string>
@@ -172,7 +181,9 @@ final class ProjectAnalyzer
         InvalidFalsableReturnType::class,
         InvalidNullableReturnType::class,
         InvalidReturnType::class,
+        LegacySyntax::class,
         LessSpecificReturnType::class,
+        LooseEqualityComparison::class,
         MismatchingDocblockParamType::class,
         MismatchingDocblockReturnType::class,
         MissingClosureReturnType::class,
@@ -260,7 +271,7 @@ final class ProjectAnalyzer
 
         $this->config->processPluginFileExtensions($this);
 
-        if ($this->config::INIT_PROJECT_FILES_NOW) {
+        if ($this->config->initProjectFilesNow()) {
             $this->initExtraFiles();
             $this->initProjectFiles();
         }
@@ -359,6 +370,18 @@ final class ProjectAnalyzer
         return $report_options;
     }
 
+    /**
+     * Preloads before the plugins and the autoloader of the project run: they can register another version of a
+     * package Psalm uses, which its workers must not load.
+     */
+    private function preloadForAnalysisWorkers(int $file_count): void
+    {
+        if ($this->threads > 1 && $file_count > $this->threads) {
+            Perf\Collector::step('preload');
+            Preloader::preload($this->progress);
+        }
+    }
+
     private function visitAutoloadFiles(): void
     {
         $start_time = microtime(true);
@@ -372,18 +395,18 @@ final class ProjectAnalyzer
         );
     }
 
-    public function serverMode(LanguageServer $server): void
+    public function serverMode(?LanguageServer $server = null): void
     {
         $this->initExtraFiles();
         $this->initProjectFiles();
 
-        $server->logInfo("Initializing: Initialize Plugins...");
+        $server?->logInfo("Initializing: Initialize Plugins...");
         $this->config->initializePlugins($this);
 
-        $server->logInfo("Initializing: Visiting Autoload Files...");
+        $server?->logInfo("Initializing: Visiting Autoload Files...");
         $this->visitAutoloadFiles();
         $this->codebase->diff_methods = true;
-        $server->logInfo("Initializing: Loading Reference Cache...");
+        $server?->logInfo("Initializing: Loading Reference Cache...");
         $this->file_reference_provider->loadReferenceCache();
         $this->codebase->enterServerMode();
 
@@ -475,6 +498,10 @@ final class ProjectAnalyzer
         if (!$base_dir) {
             throw new InvalidArgumentException('Cannot work with empty base_dir');
         }
+
+        // in diff mode, the files that didn't change keep their results instead of being analysed
+        $this->codebase->analyzer->analyzes_part_of_the_project = $is_diff;
+
         $this->progress->write($this->generateAnalysisSetupMessage());
         $this->progress->startPhase(Phase::SCAN, $this->scanThreads);
         Perf\Collector::stage('scan.setup');
@@ -486,15 +513,15 @@ final class ProjectAnalyzer
         $diff_files = null;
         $deleted_files = null;
 
-        $this->full_run = true;
-
-        // only `--diff`, unused code detection and reference lookups read the code use graph edges
+        // only `--diff`, unused code detection, reference lookups and the taint analysis of what methods print (see
+        // Analyzer::analyzeFiles()) read the code use graph edges
         $this->codebase->code_use_graph->record_edges = $is_diff
             || $this->codebase->find_unused_code !== null
             || $this->codebase->collect_locations;
 
         Perf\Collector::step('reference_cache.load');
-        $reference_cache = $this->file_reference_provider->loadReferenceCache(true);
+        // without a diff, every file is analysed again, which replaces what the cache holds about the previous run
+        $reference_cache = $is_diff && $this->file_reference_provider->loadReferenceCache(true);
 
         $this->codebase->diff_methods = $is_diff;
 
@@ -509,10 +536,18 @@ final class ProjectAnalyzer
 
         $diff_no_files = false;
 
+        if ($diff_files !== null && count($diff_files) > 200) {
+            Perf\Collector::cap('diff.too_many_files');
+        }
+
         if ($diff_files === null
             || $deleted_files === null
             || count($diff_files) > 200
         ) {
+            $this->full_run = true;
+
+            $this->preloadForAnalysisWorkers(count($project_files));
+
             Perf\Collector::step('stubs.preloaded');
             $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
             Perf\Collector::step('plugins.init');
@@ -534,20 +569,84 @@ final class ProjectAnalyzer
 
             $this->codebase->analyzer->addFilesToShowResults($project_files);
 
+            $changed_files = [];
+            foreach (array_diff($diff_files, $deleted_files) as $file_path) {
+                // the statements in the parser cache tell which members changed only if they are of the contents the
+                // previous run scanned, and a run with another composer.lock, or one before the file was deleted and
+                // added again, can have parsed other contents
+                $previous_contents = $this->parser_cache_provider?->getHash($file_path);
+                $changed_files[$file_path] = $previous_contents !== null
+                    && hash('xxh128', $previous_contents)
+                        === $this->file_reference_provider->getScannedFileHash($file_path);
+            }
+            $this->codebase->analyzer->setFilesChangedSincePreviousRun($changed_files);
+
             if ($diff_files) {
+                // read before a scan replaces them
+                $previous_classlikes = $this->file_reference_provider->getClassLikesOfFiles(
+                    array_diff($diff_files, $deleted_files),
+                );
+
                 $file_list = $this->getReferencedFilesFromDiff($diff_files);
+
+                // the code using a class_alias() name a deleted file gave is in no file that references a changed file
+                $deleted_file_referencing_nodes = $this->file_reference_provider
+                    ->getNodesReferencingRedeclaredClassLikes(
+                        $this->codebase,
+                        $this->file_reference_provider->getClassLikesOfFiles($deleted_files),
+                    );
+
+                if ($deleted_file_referencing_nodes) {
+                    $this->codebase->analyzer->invalidateNodes($deleted_file_referencing_nodes);
+
+                    $file_list += $this->file_reference_provider->getFilesOfNodes(
+                        $this->codebase,
+                        $deleted_file_referencing_nodes,
+                    );
+                }
 
                 // strip out deleted files
                 $file_list = array_diff($file_list, $deleted_files);
 
                 if ($file_list) {
+                    $this->preloadForAnalysisWorkers(count($file_list));
+
+                    Perf\Collector::step('stubs.preloaded');
                     $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
+                    Perf\Collector::step('plugins.init');
                     $this->config->initializePlugins($this);
+                    Perf\Collector::step('autoload');
                     $this->visitAutoloadFiles();
 
+                    // like a full run: the files analysed may use what they declare, and the scan of a changed one
+                    // tells which of its members changed
+                    $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
                     $this->checkDiffFilesWithConfig($this->config, $file_list);
 
                     $this->codebase->scanFiles($this->scanThreads, 'scan.project');
+
+                    $redeclared_referencing_nodes = $this->file_reference_provider
+                        ->getNodesReferencingRedeclaredClassLikes($this->codebase, $previous_classlikes);
+
+                    if ($redeclared_referencing_nodes) {
+                        $this->codebase->analyzer->invalidateNodes($redeclared_referencing_nodes);
+
+                        // the code referencing a class-like missing in the previous run is in no file that references
+                        // a changed file
+                        $more_files = array_diff(
+                            $this->file_reference_provider->getFilesOfNodes(
+                                $this->codebase,
+                                $redeclared_referencing_nodes,
+                            ),
+                            $file_list,
+                        );
+
+                        if ($more_files) {
+                            $this->checkDiffFilesWithConfig($this->config, $more_files);
+
+                            $this->codebase->scanFiles($this->scanThreads, 'scan.project');
+                        }
+                    }
                 } else {
                     $diff_no_files = true;
                 }
@@ -588,6 +687,13 @@ final class ProjectAnalyzer
     public function trackTaintedInputs(): void
     {
         $this->codebase->taint_flow_graph = new TaintFlowGraph();
+
+        if (!$this->config->run_taint_analysis) {
+            // keyed on the config, the storage caches hold storages scanned without the string starts of the taint
+            // analysis
+            $this->codebase->file_storage_provider->cache = null;
+            $this->codebase->classlike_storage_provider->cache = null;
+        }
     }
 
     public function trackUnusedSuppressions(): void
@@ -609,7 +715,9 @@ final class ProjectAnalyzer
                 && $destination_pos === (strlen($destination) - 1)
             ) {
                 foreach ($this->codebase->classlike_storage_provider->getAll() as $class_storage) {
-                    if (str_starts_with($source, substr($class_storage->name, 0, $source_pos))) {
+                    if (str_starts_with($source, substr($class_storage->name, 0, $source_pos))
+                        && $this->isProjectClass($class_storage)
+                    ) {
                         $this->to_refactor[$class_storage->name]
                             = substr($destination, 0, -1) . substr($class_storage->name, $source_pos);
                     }
@@ -623,10 +731,21 @@ final class ProjectAnalyzer
             $source_parts = explode('::', $source);
             $destination_parts = explode('::', $destination);
 
-            if (!$this->codebase->classlikes->hasFullyQualifiedClassName($source_parts[0])) {
+            if (count($source_parts) === 1
+                ? !$this->codebase->classlikes->hasFullyQualifiedClassName($source_parts[0])
+                : !$this->codebase->classlike_storage_provider->has($source_parts[0])
+            ) {
                 throw new RefactorException(
                     'Source class ' . $source_parts[0] . ' doesn’t exist',
                 );
+            }
+
+            $this->requireProjectClass($source_parts[0]);
+
+            if (str_contains($destination, '::')
+                && $this->codebase->classlike_storage_provider->has($destination_parts[0])
+            ) {
+                $this->requireProjectClass($destination_parts[0]);
             }
 
             if (count($source_parts) === 1 && count($destination_parts) === 1) {
@@ -640,6 +759,23 @@ final class ProjectAnalyzer
 
                 $destination_parts = explode('\\', $destination, -1);
                 $destination_ns = implode('\\', $destination_parts);
+
+                if ($destination_ns === '' && $source_class_storage->namespace_name_location) {
+                    $semicolon_namespaces = array_filter(
+                        $this->codebase->getStatementsForFile(
+                            $source_class_storage->namespace_name_location->file_path,
+                        ),
+                        static fn(Stmt $stmt): bool => $stmt instanceof Namespace_
+                            && $stmt->getAttribute('kind') === Namespace_::KIND_SEMICOLON,
+                    );
+
+                    if (count($semicolon_namespaces) > 1) {
+                        throw new RefactorException(
+                            'Cannot rename ' . $source . ' into the global namespace:'
+                            . ' its file declares several namespaces',
+                        );
+                    }
+                }
 
                 $this->codebase->classes_to_move[strtolower($source)] = $destination;
 
@@ -667,6 +803,12 @@ final class ProjectAnalyzer
             );
 
             if ($this->codebase->methodExists($source_method_id)) {
+                $declaring_method_id = $this->codebase->methods->getDeclaringMethodId($source_method_id);
+
+                if ($declaring_method_id !== null) {
+                    self::requireDeclaringClass($source, $source_parts[0], $declaring_method_id->fq_class_name);
+                }
+
                 if ($this->codebase->methodExists(
                     new MethodIdentifier(
                         $destination_parts[0],
@@ -678,7 +820,9 @@ final class ProjectAnalyzer
                     );
                 }
 
-                if (!$this->codebase->classlikes->classExists($destination_parts[0])) {
+                if (strtolower($source_parts[0]) !== strtolower($destination_parts[0])
+                    && !$this->codebase->classlikes->classExists($destination_parts[0])
+                ) {
                     throw new RefactorException(
                         'Destination class ' . $destination_parts[0] . ' doesn’t exist',
                     );
@@ -703,15 +847,20 @@ final class ProjectAnalyzer
 
                     $this->codebase->methods_to_move[$source_lc]= $destination;
                 } else {
-                    $this->codebase->methods_to_rename[$source_lc] = $destination_parts[1];
+                    foreach ($this->getMethodsToRenameWith($source_method_id, $destination_parts[1]) as $method_id) {
+                        $method_id_lc = strtolower((string) $method_id);
+                        $this->codebase->methods_to_rename[$method_id_lc] = $destination_parts[1];
+                        $this->codebase->call_transforms[$method_id_lc . '\((.*\))']
+                            = $method_id->fq_class_name . '::' . $destination_parts[1] . '($1)';
+                    }
                 }
 
                 $this->codebase->call_transforms[$source_lc . '\((.*\))'] = $destination . '($1)';
                 continue;
             }
 
-            if ($source_parts[1][0] === '$') {
-                if ($destination_parts[1][0] !== '$') {
+            if (str_starts_with($source_parts[1], '$')) {
+                if (!str_starts_with($destination_parts[1], '$')) {
                     throw new RefactorException(
                         'Destination property must be of the form Foo::$bar',
                     );
@@ -721,6 +870,12 @@ final class ProjectAnalyzer
                     throw new RefactorException(
                         'Property ' . $source . ' does not exist',
                     );
+                }
+
+                $declaring_class = $this->codebase->properties->getDeclaringClassForProperty($source, true);
+
+                if ($declaring_class !== null) {
+                    self::requireDeclaringClass($source, $source_parts[0], $declaring_class);
                 }
 
                 if ($this->codebase->propertyExists($destination, true)) {
@@ -755,19 +910,37 @@ final class ProjectAnalyzer
                 continue;
             }
 
-            $source_class_constants = $this->codebase->classlikes->getConstantsForClass(
-                $source_parts[0],
-                ReflectionProperty::IS_PRIVATE,
-            );
+            $source_class_constants = $this->codebase->classlikes->getConstantsForClass($source_parts[0]);
 
             if (isset($source_class_constants[$source_parts[1]])) {
+                $source_storage = $this->codebase->classlike_storage_provider->get($source_parts[0]);
+
+                foreach ([
+                    ...$source_storage->parent_classes,
+                    ...$source_storage->parent_interfaces,
+                    ...$source_storage->class_implements,
+                    ...$source_storage->used_traits,
+                ] as $parent_class) {
+                    $parent_storage = $this->codebase->classlike_storage_provider->get($parent_class);
+
+                    // a class shares the constants it inherits
+                    if (isset($parent_storage->constants[$source_parts[1]])
+                        && $parent_storage->constants[$source_parts[1]]
+                            === ($source_storage->constants[$source_parts[1]] ?? null)
+                    ) {
+                        self::requireDeclaringClass($source, $source_parts[0], $parent_storage->name);
+                    }
+                }
+
                 if (strtolower($destination_parts[1]) === 'class') {
                     throw new RefactorException(
                         'A class constant must not be called class, it is reserved for class name fetching',
                     );
                 }
 
-                if (!$this->codebase->classlikes->hasFullyQualifiedClassName($destination_parts[0])) {
+                if (strtolower($source_parts[0]) !== strtolower($destination_parts[0])
+                    && !$this->codebase->classlikes->hasFullyQualifiedClassName($destination_parts[0])
+                ) {
                     throw new RefactorException(
                         'Destination class ' . $destination_parts[0] . ' doesn’t exist',
                     );
@@ -775,7 +948,6 @@ final class ProjectAnalyzer
 
                 $destination_class_constants = $this->codebase->classlikes->getConstantsForClass(
                     $destination_parts[0],
-                    ReflectionProperty::IS_PRIVATE,
                 );
 
                 if (isset($destination_class_constants[$destination_parts[1]])) {
@@ -802,6 +974,102 @@ final class ProjectAnalyzer
         }
     }
 
+    /** @psalm-capabilities read-props */
+    private function isProjectClass(ClassLikeStorage $class_storage): bool
+    {
+        return $class_storage->location !== null
+            && $this->config->isInProjectDirs($class_storage->location->file_path);
+    }
+
+    /**
+     * A refactoring changes the files of the project only
+     *
+     * @throws RefactorException
+     * @psalm-capabilities read-props
+     */
+    private function requireProjectClass(string $fq_class_name): void
+    {
+        $class_storage = $this->codebase->classlike_storage_provider->get($fq_class_name);
+
+        if (!$this->isProjectClass($class_storage)) {
+            throw new RefactorException('Class ' . $class_storage->name . ' is not in the project files');
+        }
+    }
+
+    /**
+     * @throws RefactorException
+     * @psalm-pure
+     */
+    private static function requireDeclaringClass(string $source, string $fq_class_name, string $declaring_class): void
+    {
+        if (strtolower($fq_class_name) !== strtolower($declaring_class)) {
+            throw new RefactorException($source . ' is declared in ' . $declaring_class . ': refactor it there');
+        }
+    }
+
+    /**
+     * The methods that the method overrides, and those that override one of them: renaming only one would leave
+     * methods that no longer override or implement it
+     *
+     * @return array<lowercase-string, MethodIdentifier>
+     */
+    private function getMethodsToRenameWith(MethodIdentifier $method_id, string $new_name): array
+    {
+        $method_name = $method_id->method_name;
+
+        /** @var array<lowercase-string, array<lowercase-string, MethodIdentifier>> $related */
+        $related = [];
+
+        foreach ($this->codebase->classlike_storage_provider->getAll() as $class_storage) {
+            $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
+
+            if ($declaring_method_id === null) {
+                continue;
+            }
+
+            $declaring_class = strtolower($declaring_method_id->fq_class_name);
+
+            foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
+                $overridden_class = strtolower($overridden_method_id->fq_class_name);
+                $related[$declaring_class][$overridden_class] = $overridden_method_id;
+                $related[$overridden_class][$declaring_class] = $declaring_method_id;
+            }
+        }
+
+        $method_ids = [strtolower($method_id->fq_class_name) => $method_id];
+        $pending = [strtolower($method_id->fq_class_name)];
+
+        while ($pending) {
+            $class_name = array_pop($pending);
+
+            foreach ($related[$class_name] ?? [] as $related_class => $related_method_id) {
+                if (isset($method_ids[$related_class])) {
+                    continue;
+                }
+
+                $class_storage = $this->codebase->classlike_storage_provider->get($related_class);
+
+                if (!$this->isProjectClass($class_storage)) {
+                    throw new RefactorException(
+                        'Cannot rename ' . (string) $method_id . ': ' . $class_storage->name . '::' . $method_name
+                            . ', which is not in the project files, has to be renamed with it',
+                    );
+                }
+
+                if (isset($class_storage->methods[strtolower($new_name)])) {
+                    throw new RefactorException(
+                        'Destination method ' . $class_storage->name . '::' . $new_name . ' already exists',
+                    );
+                }
+
+                $method_ids[$related_class] = $related_method_id;
+                $pending[] = $related_class;
+            }
+        }
+
+        return $method_ids;
+    }
+
     public function prepareMigration(): void
     {
         if (!$this->codebase->alter_code) {
@@ -823,7 +1091,10 @@ final class ProjectAnalyzer
         );
     }
 
-    public function migrateCode(): void
+    /**
+     * @return array<string, string> the new paths of the files it moves
+     */
+    public function migrateCode(): array
     {
         if (!$this->codebase->alter_code) {
             throw new UnexpectedValueException('Should not be checking references');
@@ -858,12 +1129,17 @@ final class ProjectAnalyzer
                 }
 
                 if ($existing_contents !== $original_contents) {
-                    $this->codebase->analyzer->markFileChanged($file_path);
+                    $this->codebase->analyzer->setChangedContents(
+                        $file_path,
+                        $original_contents,
+                        $existing_contents,
+                        $this->dry_run,
+                    );
                 }
-
-                $this->codebase->file_provider->setContents($file_path, $existing_contents);
             }
         }
+
+        $moved_files = [];
 
         if ($this->codebase->classes_to_move) {
             foreach ($this->codebase->classes_to_move as $source => $destination) {
@@ -876,6 +1152,12 @@ final class ProjectAnalyzer
                 $potential_file_path = $this->config->getPotentialComposerFilePathForClassLike($destination);
 
                 if ($potential_file_path && !file_exists($potential_file_path)) {
+                    $moved_files[$source_class_storage->location->file_path] = $potential_file_path;
+
+                    if ($this->dry_run) {
+                        continue;
+                    }
+
                     $containing_dir = dirname($potential_file_path);
 
                     if (!file_exists($containing_dir)) {
@@ -886,6 +1168,8 @@ final class ProjectAnalyzer
                 }
             }
         }
+
+        return $moved_files;
     }
 
     public function findReferencesTo(string $symbol): void
@@ -946,16 +1230,14 @@ final class ProjectAnalyzer
      */
     private function getDiffFiles(): array
     {
-        if (!$this->parser_cache_provider || !$this->project_cache_provider) {
-            throw new UnexpectedValueException('Parser cache provider cannot be null here');
-        }
         $diff_files = [];
 
-        foreach ($this->initProjectFiles() as $file_path) {
-            if ($this->parser_cache_provider->hasChanged(
-                $file_path,
-                $this->file_provider->getContents($file_path),
-            )) {
+        // the hash of the contents the previous run scanned, which a file added since, or added again after its
+        // deletion, has none of. The parser cache is no reference: runs with another composer.lock share it.
+        foreach ($this->initProjectFiles() + $this->extra_files as $file_path) {
+            if ($this->file_reference_provider->getScannedFileHash($file_path)
+                !== $this->file_provider->getContentsHash($file_path)
+            ) {
                 $diff_files[] = $file_path;
             }
         }
@@ -997,6 +1279,8 @@ final class ProjectAnalyzer
      */
     public function checkPaths(array $paths_to_check): void
     {
+        $this->codebase->analyzer->analyzes_part_of_the_project = true;
+
         $this->progress->write($this->generateAnalysisSetupMessage());
         $this->progress->startPhase(Phase::SCAN, $this->scanThreads);
         Perf\Collector::stage('scan.setup');
@@ -1019,6 +1303,8 @@ final class ProjectAnalyzer
             }
         }
         $this->initExtraFiles();
+
+        $this->preloadForAnalysisWorkers(count($this->project_files ?? []));
 
         Perf\Collector::step('stubs.preloaded');
         $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
@@ -1069,6 +1355,7 @@ final class ProjectAnalyzer
             && in_array(
                 $this->stdout_report_options->format,
                 [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM],
+                true,
             )
             && $this->codebase->collect_references
         ) {
@@ -1098,9 +1385,7 @@ final class ProjectAnalyzer
      */
     public function persistCustomTaints(): void
     {
-        if ($this->project_cache_provider) {
-            $this->project_cache_provider->saveCustomTaints($this->codebase->exportCustomTaints());
-        }
+        $this->codebase->persistCustomTaints();
     }
 
     public function getConfig(): Config
@@ -1403,8 +1688,6 @@ final class ProjectAnalyzer
         string $root_file_name,
         ?FileAnalyzer $calling_file_analyzer = null,
     ): void {
-        $fq_class_name = $original_method_id->fq_class_name;
-
         $appearing_method_id = $this->codebase->methods->getAppearingMethodId($original_method_id);
 
         if (!$appearing_method_id) {
@@ -1421,6 +1704,7 @@ final class ProjectAnalyzer
         }
 
         if (!$this_context->self) {
+            $fq_class_name = $original_method_id->fq_class_name;
             $this_context->self = $fq_class_name;
             $this_context->vars_in_scope['$this'] = Type::parseString($fq_class_name);
         }
@@ -1463,6 +1747,7 @@ final class ProjectAnalyzer
         } finally {
             $file_analyzer->class_analyzers_to_analyze = [];
             $file_analyzer->interface_analyzers_to_analyze = [];
+            $file_analyzer->conditional_class_analyzers = [];
             $file_analyzer->clearSourceBeforeDestruction();
         }
     }
@@ -1470,7 +1755,7 @@ final class ProjectAnalyzer
     public function getFunctionLikeAnalyzer(
         MethodIdentifier $method_id,
         string $file_path,
-    ): ?FunctionLikeAnalyzer {
+    ): ?MethodAnalyzer {
         $file_analyzer = new FileAnalyzer(
             $this,
             $file_path,
@@ -1487,8 +1772,25 @@ final class ProjectAnalyzer
 
         $file_analyzer->class_analyzers_to_analyze = [];
         $file_analyzer->interface_analyzers_to_analyze = [];
+        $file_analyzer->conditional_class_analyzers = [];
 
         return $function_analyzer;
+    }
+
+    /**
+     * Whether psalter can fix the issue: a plugin knows whether it fixes its own
+     *
+     * @psalm-pure
+     */
+    public static function canFixIssue(CodeIssue $issue): bool
+    {
+        return $issue instanceof PluginIssue
+            || !str_starts_with($issue::class, 'Psalm\\Issue\\')
+            || in_array(
+                $issue::getIssueType(),
+                [...self::getSupportedIssuesToFix(), ...self::NAMED_ISSUES_TO_FIX],
+                true,
+            );
     }
 
     /**

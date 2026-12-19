@@ -9,12 +9,14 @@ use LogicException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IntMask;
 use Psalm\Internal\Type\StringRefinement;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
@@ -72,12 +74,15 @@ use function array_merge;
 use function array_pop;
 use function array_shift;
 use function array_values;
+use function count;
 use function explode;
 use function implode;
 use function is_int;
+use function ksort;
 use function preg_quote;
 use function preg_replace;
 use function str_contains;
+use function strcasecmp;
 use function stripos;
 use function strlen;
 use function strpos;
@@ -176,10 +181,12 @@ abstract class Type
 
             $candidate_parts = explode('\\', $candidate);
 
-            if (!isset($aliased_classes[strtolower($candidate_parts[0])])) {
+            if (!isset($aliased_classes[strtolower($candidate_parts[0])])
+                && !self::isAnAlias($candidate_parts[0], $aliased_classes)
+            ) {
                 return $candidate;
             }
-        } elseif (!$namespace && !str_contains($value, '\\')) {
+        } elseif (!$namespace && !str_contains($value, '\\') && !self::isAnAlias($value, $aliased_classes)) {
             return $value;
         }
 
@@ -200,6 +207,23 @@ abstract class Type
         }
 
         return '\\' . $value;
+    }
+
+    /**
+     * Whether an import gives $name to a class
+     *
+     * @param array<lowercase-string, string> $aliased_classes
+     * @psalm-pure
+     */
+    private static function isAnAlias(string $name, array $aliased_classes): bool
+    {
+        foreach ($aliased_classes as $alias) {
+            if (strcasecmp($alias, $name) === 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -318,9 +342,11 @@ abstract class Type
     {
         $config = Config::getInstance();
 
-        $event = new StringInterpreterEvent($value, ProjectAnalyzer::getInstance()->getCodebase());
-
-        $type = $config->eventDispatcher->dispatchStringInterpreter($event);
+        $type = $config->eventDispatcher->string_interpreters !== []
+            ? $config->eventDispatcher->dispatchStringInterpreter(
+                new StringInterpreterEvent($value, ProjectAnalyzer::getInstance()->getCodebase()),
+            )
+            : null;
 
         if (!$type) {
             if ($value === '' || strlen($value) < $config->max_string_length) {
@@ -328,6 +354,7 @@ abstract class Type
             } elseif ($value === '0') {
                 $type = new TNonEmptyString($from_docblock);
             } else {
+                Perf\Collector::cap('literal_string.length');
                 $type = new TNonFalsyString($from_docblock);
             }
         }
@@ -538,7 +565,7 @@ abstract class Type
      */
     public static function getList(?Union $of = null, bool $from_docblock = false): Union
     {
-        return new Union([self::getListAtomic($of ?? self::getMixed($from_docblock), $from_docblock)]);
+        return new Union([self::getListAtomic($of ?? self::getMixed(false, $from_docblock), $from_docblock)]);
     }
 
     /**
@@ -546,7 +573,7 @@ abstract class Type
      */
     public static function getNonEmptyList(?Union $of = null, bool $from_docblock = false): Union
     {
-        return new Union([self::getNonEmptyListAtomic($of ?? self::getMixed($from_docblock), $from_docblock)]);
+        return new Union([self::getNonEmptyListAtomic($of ?? self::getMixed(false, $from_docblock), $from_docblock)]);
     }
 
     /**
@@ -658,7 +685,7 @@ abstract class Type
         ?Codebase $codebase = null,
         bool $overwrite_empty_array = false,
         bool $allow_mixed_union = true,
-        int $literal_limit = 500,
+        int $literal_limit = TypeCombiner::LITERAL_LIMIT,
         ?bool $possibly_undefined = null,
     ): Union {
         return self::combineUnions(
@@ -677,14 +704,13 @@ abstract class Type
      * Combines an array with the array a write into it makes, which holds the written value
      *
      * @internal
-     * @param  bool   $overwrite_array_values whether the written value overwrites the values of the other keys too,
-     *                               and not only an empty array
+     * @param  bool   $overwrite_array_values whether the written value overwrites the values of the other keys too
      * @psalm-external-mutation-free
      */
     public static function combineArrayWithWrite(
         Union $array_type,
         Union $written_array_type,
-        Codebase $codebase,
+        ?Codebase $codebase,
         bool $overwrite_array_values,
     ): Union {
         return self::combineUnions(
@@ -693,7 +719,7 @@ abstract class Type
             $codebase,
             true,
             true,
-            500,
+            TypeCombiner::LITERAL_LIMIT,
             null,
             $overwrite_array_values,
         );
@@ -740,7 +766,9 @@ abstract class Type
         }
 
         if ($type_1->isVanillaMixed() && $type_2->isVanillaMixed()) {
-            $combined_type = self::getMixed();
+            $combined_type = $type_1->had_template && $type_2->had_template
+                ? self::getMixed()->setProperties(['had_template' => true])
+                : self::getMixed();
         } else {
             $both_failed_reconciliation = false;
 
@@ -748,29 +776,40 @@ abstract class Type
                 if ($type_2->failed_reconciliation) {
                     $both_failed_reconciliation = true;
                 } else {
+                    if ($type_1->isFromTypeVariable()) {
+                        $type_2 = $type_2->setFromTypeVariable(true);
+                    }
+
                     return $type_2->setProperties([
                         'parent_nodes' => [...$type_2->parent_nodes, ...$type_1->parent_nodes],
                         'possibly_undefined' => $possibly_undefined ?? $type_2->possibly_undefined,
                     ]);
                 }
             } elseif ($type_2->failed_reconciliation) {
+                if ($type_2->isFromTypeVariable()) {
+                    $type_1 = $type_1->setFromTypeVariable(true);
+                }
+
                 return $type_1->setProperties([
                     'parent_nodes' => [...$type_1->parent_nodes, ...$type_2->parent_nodes],
                     'possibly_undefined' => $possibly_undefined ?? $type_1->possibly_undefined,
                 ]);
             }
 
-            $combined_type = TypeCombiner::combine(
-                array_merge(
-                    array_values($type_1->getAtomicTypes()),
-                    array_values($type_2->getAtomicTypes()),
-                ),
-                $codebase,
-                $overwrite_empty_array,
-                $allow_mixed_union,
-                $literal_limit,
-                $overwrite_array_values,
-            );
+            $combined_type = self::holdsLiteral($type_1, $type_2, $literal_limit)
+                // combining keeps the last of equal literals, in the place of the first
+                ? new Union([...$type_1->getAtomicTypes(), ...$type_2->getAtomicTypes()])
+                : TypeCombiner::combine(
+                    array_merge(
+                        array_values($type_1->getAtomicTypes()),
+                        array_values($type_2->getAtomicTypes()),
+                    ),
+                    $codebase,
+                    $overwrite_empty_array,
+                    $allow_mixed_union,
+                    $literal_limit,
+                    $overwrite_array_values,
+                );
 
             if (!$type_1->initialized || !$type_2->initialized) {
                 $combined_type->initialized = false;
@@ -782,6 +821,10 @@ abstract class Type
 
             if ($type_1->from_calculation || $type_2->from_calculation) {
                 $combined_type->from_calculation = true;
+            }
+
+            if ($type_1->from_array_key || $type_2->from_array_key) {
+                $combined_type->from_array_key = true;
             }
 
             if ($type_1->ignore_nullable_issues || $type_2->ignore_nullable_issues) {
@@ -804,16 +847,29 @@ abstract class Type
                 $combined_type->possibly_filled_by_include = true;
             }
 
+            if ($type_1->possibly_missing_offset || $type_2->possibly_missing_offset) {
+                $combined_type->possibly_missing_offset = true;
+            }
+
             if ($type_1->had_template && $type_2->had_template) {
                 $combined_type->had_template = true;
             }
 
-            if ($type_1->reference_free && $type_2->reference_free) {
+            // a value holding no object, like the `null` of `$c ? new A() : null`, leaves the other one fresh
+            if ($type_1->reference_free
+                ? $type_2->reference_free || $type_2->holdsNoObject()
+                : $type_2->reference_free && $type_1->holdsNoObject()
+            ) {
                 $combined_type->reference_free = true;
             }
 
             if ($type_1->closure_state && $type_2->closure_state) {
                 $combined_type->closure_state = true;
+            }
+
+            // `$this` of a mutation-free method stays immutable in every branch
+            if (!$type_1->allow_mutations || !$type_2->allow_mutations) {
+                $combined_type->allow_mutations = false;
             }
 
             $combined_type->int_mask_bits = IntMask::combineBits($type_1, $type_2);
@@ -848,6 +904,54 @@ abstract class Type
     }
 
     /**
+     * Whether $type_2 is a literal string or int that $type_1, a union of such literals, already holds, so that
+     * combining them gives the types of $type_1: combining many literals one at a time would otherwise recombine
+     * every literal held
+     *
+     * @psalm-mutation-free
+     */
+    private static function holdsLiteral(Union $type_1, Union $type_2, int $literal_limit): bool
+    {
+        if (count($type_2->getAtomicTypes()) !== 1) {
+            return false;
+        }
+
+        $literal = $type_2->getSingleAtomic();
+        if (($literal::class !== TLiteralString::class && $literal::class !== TLiteralInt::class)
+            || $literal->from_type_variable
+        ) {
+            return false;
+        }
+
+        $types = $type_1->getAtomicTypes();
+        $held = $types[$literal->getKey()] ?? null;
+
+        if ($held === null
+            || $held::class !== $literal::class
+            || $held->from_docblock !== $literal->from_docblock
+            || count($types) >= $literal_limit
+        ) {
+            return false;
+        }
+
+        // other types may absorb a literal combined after them, and combining puts the strings before the ints
+        $has_int = false;
+        foreach ($types as $type) {
+            if ($type->from_type_variable) {
+                return false;
+            }
+
+            if ($type::class === TLiteralInt::class) {
+                $has_int = true;
+            } elseif ($type::class !== TLiteralString::class || $has_int) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Combines two union types into one via an intersection
      */
     public static function intersectUnionTypes(
@@ -869,6 +973,26 @@ abstract class Type
             return $type_1;
         }
 
+        $intersection = self::intersectUnions(
+            $type_1,
+            $type_2,
+            $codebase,
+            $allow_interface_equality,
+            $allow_float_int_equality,
+        );
+
+        return $type_1->isFromTypeVariable() || $type_2->isFromTypeVariable()
+            ? $intersection?->setFromTypeVariable(true)
+            : $intersection;
+    }
+
+    private static function intersectUnions(
+        Union $type_1,
+        Union $type_2,
+        Codebase $codebase,
+        bool $allow_interface_equality,
+        bool $allow_float_int_equality,
+    ): ?Union {
         if ($type_1 === $type_2) {
             return $type_1;
         }
@@ -911,8 +1035,34 @@ abstract class Type
                 $intersection_performed = true;
             } else {
                 $combined_type = null;
+
+                // a literal only intersects the same literal and the types that aren't literals
+                $type_2_atomics = array_values($type_2->getAtomicTypes());
+                $type_2_non_literals = [];
+                $type_2_literal_offsets = [];
+
+                foreach ($type_2_atomics as $offset => $type_2_atomic) {
+                    if (self::isExactLiteral($type_2_atomic)) {
+                        $type_2_literal_offsets[$type_2_atomic->getKey()] = $offset;
+                    } else {
+                        $type_2_non_literals[$offset] = $type_2_atomic;
+                    }
+                }
+
                 foreach ($type_1->getAtomicTypes() as $type_1_atomic) {
-                    foreach ($type_2->getAtomicTypes() as $type_2_atomic) {
+                    if (!self::isExactLiteral($type_1_atomic)) {
+                        $type_2_candidates = $type_2_atomics;
+                    } else {
+                        $type_2_candidates = $type_2_non_literals;
+                        $same_literal_offset = $type_2_literal_offsets[$type_1_atomic->getKey()] ?? null;
+
+                        if ($same_literal_offset !== null) {
+                            $type_2_candidates[$same_literal_offset] = $type_2_atomics[$same_literal_offset];
+                            ksort($type_2_candidates);
+                        }
+                    }
+
+                    foreach ($type_2_candidates as $type_2_atomic) {
                         foreach (self::intersectAtomicTypesOrParts(
                             $type_1_atomic,
                             $type_2_atomic,
@@ -981,6 +1131,10 @@ abstract class Type
                     $combined_type->from_calculation = true;
                 }
 
+                if ($type_1->from_array_key && $type_2->from_array_key) {
+                    $combined_type->from_array_key = true;
+                }
+
                 if ($type_1->ignore_nullable_issues && $type_2->ignore_nullable_issues) {
                     $combined_type->ignore_nullable_issues = true;
                 }
@@ -1004,6 +1158,19 @@ abstract class Type
         }
 
         return $combined_type;
+    }
+
+    /**
+     * A literal int, float or string, which has no value in common with another literal
+     *
+     * @psalm-assert-if-true TLiteralInt|TLiteralFloat|TLiteralString $type
+     * @psalm-pure
+     */
+    private static function isExactLiteral(Atomic $type): bool
+    {
+        return $type::class === TLiteralInt::class
+            || $type::class === TLiteralFloat::class
+            || $type::class === TLiteralString::class;
     }
 
     /**
@@ -1105,10 +1272,10 @@ abstract class Type
         bool $allow_interface_equality,
         bool $allow_float_int_equality,
     ): TTemplateKeyOf|TTemplateValueOf|null {
-        if ($type_1->isSingleAtomic() && !self::hasTemplateKeyOrValueOf($type_2)) {
+        if ($type_1->isSingleAtomic() && !UnionTypeComparator::hasTemplateKeyOrValueOf($type_2)) {
             $template_of = $type_1->getSingleAtomic();
             $other_type = $type_2;
-        } elseif ($type_2->isSingleAtomic() && !self::hasTemplateKeyOrValueOf($type_1)) {
+        } elseif ($type_2->isSingleAtomic() && !UnionTypeComparator::hasTemplateKeyOrValueOf($type_1)) {
             $template_of = $type_2->getSingleAtomic();
             $other_type = $type_1;
         } else {
@@ -1148,37 +1315,7 @@ abstract class Type
             return $template_of;
         }
 
-        $narrowed_template = new Union([$template->replaceAs(new Union([new TArray(
-            $template_of instanceof TTemplateKeyOf ? [$narrowed_type, $value_type] : [$key_type, $narrowed_type],
-        )]))]);
-
-        return $template_of instanceof TTemplateKeyOf
-            ? new TTemplateKeyOf(
-                $template_of->param_name,
-                $template_of->defining_class,
-                $narrowed_template,
-                $template_of->from_docblock,
-            )
-            : new TTemplateValueOf(
-                $template_of->param_name,
-                $template_of->defining_class,
-                $narrowed_template,
-                $template_of->from_docblock,
-            );
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function hasTemplateKeyOrValueOf(Union $type): bool
-    {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateKeyOf || $atomic_type instanceof TTemplateValueOf) {
-                return true;
-            }
-        }
-
-        return false;
+        return TemplateKeyOrValueOf::narrow($template_of, $template, $narrowed_type, $key_type, $value_type);
     }
 
     /**
@@ -1355,6 +1492,17 @@ abstract class Type
 
         if ($array_iterable_intersection !== null) {
             return $array_iterable_intersection;
+        }
+
+        if ($type_1_atomic instanceof TString
+            && $type_2_atomic instanceof TString
+            && StringRefinement::get($type_1_atomic) !== null
+            && StringRefinement::get($type_2_atomic) !== null
+        ) {
+            // e.g. literal-string and lowercase-string are literal-string, as Psalm has no type for both
+            return $type_2_atomic instanceof TNonspecificLiteralString
+                ? StringRefinement::intersectAsserted($type_2_atomic, $type_1_atomic)
+                : StringRefinement::intersectAsserted($type_1_atomic, $type_2_atomic);
         }
 
         if (($type_1_atomic instanceof TNonspecificLiteralString
@@ -1624,7 +1772,7 @@ abstract class Type
         // the class is already the intersection's own type
         if ($intersection_atomic instanceof TNamedObject
             && $wider_type instanceof TNamedObject
-            && self::areSameClassWithObjectShapes($intersection_atomic, $wider_type)
+            && self::isSameNamedObject($intersection_atomic, $wider_type)
         ) {
             unset($final_intersection[$wider_type_clone->getKey()]);
         }
@@ -1633,15 +1781,25 @@ abstract class Type
     }
 
     /**
+     * Whether both are the same class with the same type arguments, whatever they are intersected with
+     *
      * @psalm-pure
      */
-    private static function areSameClassWithObjectShapes(TNamedObject $type_1, TNamedObject $type_2): bool
+    private static function isSameNamedObject(TNamedObject $type_1, TNamedObject $type_2): bool
     {
         // class names are case-insensitive, type arguments are not
         return $type_1::class === $type_2::class
             && strtolower($type_1->value) === strtolower($type_2->value)
             && substr($type_1->getKey(false), strlen($type_1->value))
-                === substr($type_2->getKey(false), strlen($type_2->value))
+                === substr($type_2->getKey(false), strlen($type_2->value));
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function areSameClassWithObjectShapes(TNamedObject $type_1, TNamedObject $type_2): bool
+    {
+        return self::isSameNamedObject($type_1, $type_2)
             && ($type_1->extra_types['object'] ?? null) instanceof TObjectWithProperties
             && ($type_2->extra_types['object'] ?? null) instanceof TObjectWithProperties;
     }

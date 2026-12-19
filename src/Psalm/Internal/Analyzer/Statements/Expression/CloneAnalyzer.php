@@ -13,11 +13,15 @@ use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InvalidArgument;
@@ -35,12 +39,15 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -67,10 +74,10 @@ final class CloneAnalyzer
             return false;
         }
 
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
         $stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr);
 
         if ($stmt_expr_type) {
+            $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
             $stmt_expr_type = TypeVariableResolver::resolveTopLevel(
                 $stmt_expr_type,
                 $statements_analyzer->getCodebase(),
@@ -258,6 +265,7 @@ final class CloneAnalyzer
 
             if ($clone_type_part instanceof TMixed) {
                 $mixed_clone = true;
+                $possibly_valid = true;
             } elseif ($clone_type_part instanceof TObject) {
                 $possibly_valid = true;
             } elseif ($clone_type_part instanceof TNamedObject) {
@@ -329,6 +337,9 @@ final class CloneAnalyzer
                 }
             } elseif ($clone_type_part instanceof TTemplateParam) {
                 $atomic_types = array_merge($atomic_types, $clone_type_part->as->getAtomicTypes());
+            } elseif ($clone_type_part instanceof TCallable) {
+                // only the object a callable may be is cloned, not the string or the array
+                $atomic_types = array_merge($atomic_types, AtomicParts::splitCallable($clone_type_part));
             } else {
                 if ($clone_type_part instanceof TFalse
                     && $clone_type->ignore_falsable_issues
@@ -385,7 +396,48 @@ final class CloneAnalyzer
             ]);
         }
 
-        return $clone_type;
+        return self::withOwnTypeVariables($statements_analyzer, $clone_type);
+    }
+
+    /**
+     * What an object built empty is filled with or assigned to says nothing about the type of its copy
+     */
+    private static function withOwnTypeVariables(StatementsAnalyzer $statements_analyzer, Union $clone_type): Union
+    {
+        $atomic_types = $clone_type->getAtomicTypes();
+
+        foreach ($atomic_types as $key => $atomic_type) {
+            if (!$atomic_type instanceof TGenericObject) {
+                continue;
+            }
+
+            $type_params = $atomic_type->type_params;
+
+            foreach ($type_params as $i => $type_param) {
+                $variable = $type_param->isSingleAtomic() ? $type_param->getSingleAtomic() : null;
+
+                if ($variable instanceof TTypeVariable
+                    && $variable->bounds
+                    && ($variable->bounds->lower_bounds === [] || $variable->isNeverBound())
+                ) {
+                    $bounds = new TypeVariableBounds(
+                        $variable->bounds->lower_bounds,
+                        $variable->bounds->upper_bounds,
+                        $variable->bounds->from_call,
+                    );
+                    $name = $statements_analyzer->type_variable_tracker->addVariable($bounds);
+                    $type_params[$i] = new Union([new TTypeVariable($name, $bounds)]);
+                }
+            }
+
+            if ($type_params !== $atomic_type->type_params) {
+                unset($atomic_types[$key]);
+                $atomic_type = $atomic_type->setTypeParams($type_params);
+                $atomic_types[$atomic_type->getKey()] = $atomic_type;
+            }
+        }
+
+        return $clone_type->setTypes($atomic_types);
     }
 
     /** Skips InstancePropertyAssignmentAnalyzer: its readonly guard would reject clone-with. */
@@ -578,34 +630,24 @@ final class CloneAnalyzer
             return;
         }
 
-        if (UnionTypeComparator::canBeContainedBy(
+        $possibly = UnionTypeComparator::canBeContainedBy(
             $codebase,
             $value_type,
             $declared_type,
             true,
             true,
             coerced_parts_match: true,
-        )) {
-            IssueBuffer::maybeAdd(
-                new PossiblyInvalidPropertyAssignmentValue(
-                    $property_id . ' with declared type \'' . $declared_type->getId()
-                        . '\' cannot be assigned possibly different type \'' . $value_type->getId() . '\'',
-                    $location,
-                    $property_id,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-
-            return;
-        }
+        );
+        $before = $property_id . ' with declared type \'' . $declared_type->getId()
+            . ($possibly ? '\' cannot be assigned possibly different type \'' : '\' cannot be assigned type \'');
+        $explanation = MismatchReasonPrinter::explain($codebase, $value_type, $declared_type);
+        $message = $before . $value_type->getId() . '\'' . $explanation->lines;
+        $issue = $possibly
+            ? new PossiblyInvalidPropertyAssignmentValue($message, $location, $property_id)
+            : new InvalidPropertyAssignmentValue($message, $location, $property_id);
 
         IssueBuffer::maybeAdd(
-            new InvalidPropertyAssignmentValue(
-                $property_id . ' with declared type \'' . $declared_type->getId()
-                    . '\' cannot be assigned type \'' . $value_type->getId() . '\'',
-                $location,
-                $property_id,
-            ),
+            TypeMismatchReporter::explained($issue, $explanation, $before, '\''),
             $statements_analyzer->getSuppressedIssues(),
         );
     }

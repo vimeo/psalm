@@ -17,7 +17,7 @@ use const JSON_PRETTY_PRINT;
 
 /**
  * The taints json_encode() removes with the flags it is called with: the html one for the HEX flags, the header one
- * unless it pretty prints. And those json_decode() gives back.
+ * unless it pretty prints.
  *
  * @internal
  */
@@ -32,28 +32,6 @@ final class JsonFunctionTainter implements RemoveTaintsInterface
      * what the string holds part of the markup, whatever the flags.
      */
     private const HTML_FLAGS = JSON_HEX_TAG | JSON_HEX_AMP;
-
-    /** What json_decode() gives back (see getGivenBackTaints()) */
-    public const GIVEN_BACK_TAINTS = TaintKind::INPUT_HTML | TaintKind::INPUT_HAS_QUOTES | TaintKind::INPUT_HEADER;
-
-    /**
-     * A JSON string can hold any character as an escape sequence, which the escapes of the text before do not see:
-     * what json_decode() gives has the taints they removed back, as `json_decode(json_encode($_GET['a'],
-     * JSON_HEX_TAG | JSON_HEX_AMP))` has its <, > and &.
-     */
-    public static function getGivenBackTaints(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\FuncCall $item,
-    ): int {
-        if ($item->isFirstClassCallable()
-            || !$item->name instanceof PhpParser\Node\Name
-            || !ConstantFlags::isBuiltin($statements_analyzer, $item->name, 'json_decode')
-        ) {
-            return 0;
-        }
-
-        return self::GIVEN_BACK_TAINTS;
-    }
 
     #[Override]
     public static function removeTaints(AddRemoveTaintsEvent $event): int

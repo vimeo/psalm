@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Report\ReportOptions;
+use Psalm\Tests\Config\InitializesFilePluginsTrait;
 use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
@@ -30,6 +31,8 @@ use const DIRECTORY_SEPARATOR;
  */
 final class TaintedCallTest extends DeferredAnalyzerTestCase
 {
+    use InitializesFilePluginsTrait;
+
     private const DECLARATIONS = '<?php // --taint-analysis
         /** @param mixed ...$args */
         function call_through(string $function, ...$args): string {
@@ -38,6 +41,12 @@ final class TaintedCallTest extends DeferredAnalyzerTestCase
 
         /** @psalm-taint-sink html $s */
         function sink(string $s): void {}
+
+        /**
+         * @param array<string, string> $options
+         * @psalm-taint-sink html $options[\'x\']
+         */
+        function sink_under_key(array $options): void {}
 
         function show(string $s): void {
             echo $s;
@@ -211,6 +220,10 @@ final class TaintedCallTest extends DeferredAnalyzerTestCase
     public static function providerInvalidCalls(): iterable
     {
         yield 'parameter sink' => ['call_through("sink", (string) $_GET["x"]);', 'TaintedHtml'];
+        yield 'sink of the value under a key' => [
+            'call_through("sink_under_key", ["x" => (string) $_GET["x"]]);',
+            'TaintedHtml',
+        ];
         yield 'body' => ['call_through("show", (string) $_GET["x"]);', 'TaintedHtml'];
         yield 'return' => ['echo call_through("same", (string) $_GET["x"]);', 'TaintedHtml'];
         yield 'flow' => ['echo call_through("flowing", (string) $_GET["x"]);', 'TaintedHtml'];
@@ -226,6 +239,7 @@ final class TaintedCallTest extends DeferredAnalyzerTestCase
         yield 'source' => ['echo call_through("input");', 'TaintedHtml'];
         yield 'static method' => ['call_through("Page::show", (string) $_GET["x"]);', 'TaintedHtml'];
         yield 'builtin without a stub' => ['call_through("shell_exec", (string) $_GET["x"]);', 'TaintedShell'];
+        yield 'command' => ['call_through("proc_open", (string) $_GET["x"]);', 'TaintedShell'];
         yield 'call event adding to the return of a PHP function call' => ['echo dirty("safe");', 'TaintedHtml'];
         yield 'call event adding to the return of a static call' => ['echo Handled::dirty("safe");', 'TaintedHtml'];
         yield 'decoder giving back what was escaped' => [
@@ -259,6 +273,9 @@ final class TaintedCallTest extends DeferredAnalyzerTestCase
     public static function providerValidCalls(): iterable
     {
         yield 'escape' => ['echo call_through("escape", (string) $_GET["x"]);'];
+        yield 'value under a key other than the one of the sink' => [
+            'call_through("sink_under_key", ["y" => (string) $_GET["x"]]);',
+        ];
         yield 'conditional escape taken' => ['echo call_through("maybe_escape", (string) $_GET["x"], true);'];
         yield 'conditional sink not resolved to the taint' => [
             'call_through("query", "other", (string) $_GET["x"]);',
@@ -277,6 +294,9 @@ final class TaintedCallTest extends DeferredAnalyzerTestCase
         yield 'builtin escaping by its flags' => [
             'echo call_through("htmlspecialchars", (string) $_GET["x"], ENT_QUOTES);
             echo call_through("json_encode", $_GET["y"], JSON_HEX_TAG | JSON_HEX_AMP);',
+        ];
+        yield 'escaped argument of a command list' => [
+            'call_through("proc_open", ["ls", (string) $_GET["x"]]);',
         ];
         yield 'builtin given flags that always escape' => [
             'echo call_through("json_encode", $_GET["y"], rand(0, 1) ? JSON_HEX_TAG | JSON_HEX_AMP : JSON_HEX_TAG | JSON_HEX_AMP | JSON_PRETTY_PRINT);',
@@ -319,7 +339,7 @@ final class TaintedCallTest extends DeferredAnalyzerTestCase
         );
         $this->project_analyzer->initExtraFiles();
         $this->project_analyzer->initProjectFiles();
-        $config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
         $config->eventDispatcher->registerClass(CallTaintsRecorder::class);
         $this->project_analyzer->trackTaintedInputs();
 

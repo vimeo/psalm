@@ -8,10 +8,13 @@ use Override;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function dirname;
 use function getcwd;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -38,6 +41,32 @@ final class MissingExtensionRequirementTest extends TestCase
             function length(string $s): int {
                 return mb_strlen($s);
             }');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testExtensionTheComposerJsonOfThePackageDeclares(): void
+    {
+        // the project declares ext-pdo and ext-sodium, not ext-mbstring
+        $file_path = (string) getcwd() . '/tests/fixtures/MonorepoPackages/declaring/src/somefile.php';
+        $this->addFile($file_path, '<?php
+            function length(string $s): int {
+                return mb_strlen($s);
+            }');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testExtensionTheProjectDeclaresButNotThePackage(): void
+    {
+        $file_path = (string) getcwd() . '/tests/fixtures/MonorepoPackages/undeclaring/src/somefile.php';
+        $this->addFile($file_path, '<?php
+            function connect(): PDO {
+                return new PDO("sqlite::memory:");
+            }');
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PDO is part of the ext-pdo extension');
 
         $this->analyzeFile($file_path, new Context());
     }
@@ -309,6 +338,80 @@ final class MissingExtensionRequirementTest extends TestCase
     }
 
     /**
+     * Run bin/stubs/extension-symbols.php after changing a stub of stubs/extensions
+     */
+    public function testSymbolsOfTheExtensionStubs(): void
+    {
+        $symbols = ExtensionStubSymbols::readFromStubs(dirname(__DIR__) . '/stubs/extensions');
+
+        $this->assertNotEmpty($symbols);
+        $this->assertSame($symbols, require dirname(__DIR__) . '/dictionaries/ExtensionStubSymbols.php');
+    }
+
+    public function testExtensionsOfAString(): void
+    {
+        $this->assertSame(['pdo'], ExtensionStubSymbols::getExtensionsOfString('\\PDO'));
+        $this->assertSame(['pdo'], ExtensionStubSymbols::getExtensionsOfString('PDO::query'));
+        $this->assertSame(['pdo'], ExtensionStubSymbols::getExtensionsOfString('Pdo'));
+        $this->assertSame(['pdo'], ExtensionStubSymbols::getExtensionsOfString('pdo'));
+        $this->assertSame(['mysqli'], ExtensionStubSymbols::getExtensionsOfString('mysqli'));
+        $this->assertSame([], ExtensionStubSymbols::getExtensionsOfString('a PDO query'));
+        $this->assertSame([], ExtensionStubSymbols::getExtensionsOfString(''));
+        $this->assertSame([], ExtensionStubSymbols::getExtensionsOfString(str_repeat('PDO', 100)));
+    }
+
+    /**
+     * The stub of the extension refines the class of a library implementing it, which still doesn't make the extension
+     * optional
+     */
+    public function testClassOfAStubALibraryDeclares(): void
+    {
+        $this->addLibraryOfProtobufStubClass();
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile($file_path, '<?php
+            function f(): Google\\Protobuf\\Internal\\Message {
+                return new Google\\Protobuf\\Internal\\Message();
+            }');
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('Google\\Protobuf\\Internal\\Message is part of the ext-protobuf extension');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testClassOfAStubALibraryDeclaresWithItsExtension(): void
+    {
+        $this->project_analyzer->getConfig()->declared_extensions = ['protobuf' => true];
+        $this->addLibraryOfProtobufStubClass();
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile($file_path, '<?php
+            function f(): int {
+                $message = new Google\\Protobuf\\Internal\\Message();
+                $message->clear();
+                return $message->libraryOnly();
+            }');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    private function addLibraryOfProtobufStubClass(): void
+    {
+        // outside the project directories, as libraries are: a stub doesn't refine the classes of those
+        $this->addFile((string) getcwd() . '/vendor/protobuf.php', '<?php
+            namespace Google\\Protobuf\\Internal;
+
+            class Message {
+                public function clear(): void {}
+
+                public function libraryOnly(): int {
+                    return 1;
+                }
+            }');
+    }
+
+    /**
      * @psalm-pure
      */
     #[Override]
@@ -412,6 +515,44 @@ final class MissingExtensionRequirementTest extends TestCase
                         return class_exists(ZipArchive::class) ? new ZipArchive() : null;
                     }',
             ],
+            'extensionOfAStubLoaded' => [
+                'code' => '<?php
+                    function f(): ?Decimal\\Decimal {
+                        return extension_loaded("decimal") ? new Decimal\\Decimal("1") : null;
+                    }',
+            ],
+            'classOfAStubExists' => [
+                'code' => '<?php
+                    function f(): ?Decimal\\Decimal {
+                        return class_exists(Decimal\\Decimal::class) ? new Decimal\\Decimal("1") : null;
+                    }',
+            ],
+            'functionOfAStubExists' => [
+                'code' => '<?php
+                    function f(): array {
+                        return function_exists("xdebug_get_code_coverage") ? xdebug_get_code_coverage() : [];
+                    }',
+            ],
+            'classOfAStubTheProjectDeclares' => [
+                'code' => '<?php
+                    final class Redis {
+                        public function get(string $key): string {
+                            return $key;
+                        }
+                    }
+                    echo (new Redis())->get("k");',
+            ],
+            'functionsOfAStubTheProjectDeclares' => [
+                'code' => '<?php
+                    if (!function_exists("zstd_compress")) {
+                        function zstd_compress(string $data, int $level = 3): string {
+                            return $data . $level;
+                        }
+                    }
+                    function xdebug_get_code_coverage(): array {
+                        return [];
+                    }',
+            ],
             'classConstantOfTheExtensionIsDefined' => [
                 'code' => '<?php
                     function f(): int {
@@ -423,6 +564,214 @@ final class MissingExtensionRequirementTest extends TestCase
                             return 0;
                         }
                         return ZipArchive::CREATE;
+                    }',
+            ],
+            'objectIsAnInstanceOfAClassOfTheExtension' => [
+                'code' => '<?php
+                    function inIf(object $o): int {
+                        if ($o instanceof ZipArchive) {
+                            return ZipArchive::CREATE;
+                        }
+                        return 0;
+                    }
+
+                    function afterEarlyReturn(object $o): int {
+                        if (!$o instanceof ZipArchive) {
+                            return 0;
+                        }
+                        return ZipArchive::CREATE;
+                    }
+
+                    function inTernary(object $o): int {
+                        return $o instanceof ZipArchive ? ZipArchive::CREATE : 0;
+                    }
+
+                    function inTheCondition(object $o, int $i): bool {
+                        return $o instanceof ZipArchive && $i === ZipArchive::CREATE;
+                    }
+
+                    function inMatch(object $o): int {
+                        return match (true) {
+                            $o instanceof ZipArchive => ZipArchive::CREATE,
+                            default => 0,
+                        };
+                    }
+
+                    function afterAssert(object $o): int {
+                        assert($o instanceof ZipArchive);
+                        return ZipArchive::CREATE;
+                    }
+
+                    function afterReassignment(object $o): int {
+                        if (!$o instanceof ZipArchive) {
+                            return 0;
+                        }
+                        $o = new stdClass();
+                        return ZipArchive::CREATE;
+                    }
+
+                    /** @param list<object> $objects */
+                    function inLoop(array $objects): int {
+                        $sum = 0;
+                        foreach ($objects as $o) {
+                            if (!$o instanceof ZipArchive) {
+                                continue;
+                            }
+                            $sum += ZipArchive::CREATE;
+                        }
+                        return $sum;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'objectIsAnInstanceOfOneOfTwoClassesOfTheExtension' => [
+                'code' => '<?php
+                    function f(object $o): ?DOMDocument {
+                        if ($o instanceof DOMText || $o instanceof DOMElement) {
+                            return new DOMDocument();
+                        }
+                        return null;
+                    }',
+            ],
+            'classOfTheObjectIsAClassOfTheExtension' => [
+                'code' => '<?php
+                    function isA(object $o): int {
+                        return is_a($o, ZipArchive::class) ? ZipArchive::CREATE : 0;
+                    }
+
+                    function getClass(object $o): int {
+                        return get_class($o) === ZipArchive::class ? ZipArchive::CREATE : 0;
+                    }
+
+                    /** @param class-string<ZipArchive> $class */
+                    function instanceOfAClassString(object $o, string $class): int {
+                        return $o instanceof $class ? ZipArchive::CREATE : 0;
+                    }',
+            ],
+            'objectIsNotAnInstanceOfAClassOfTheExtension' => [
+                'code' => '<?php
+                    /** @param ZipArchive|stdClass $o */
+                    function f(object $o): stdClass {
+                        if ($o instanceof ZipArchive) {
+                            return new stdClass();
+                        }
+                        return $o;
+                    }
+
+                    function g(ZipArchive|stdClass $o): stdClass {
+                        return !$o instanceof ZipArchive ? $o : new stdClass();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'objectIsAnInstanceOfAClassOfTheExtensionAfterATryWhoseCatchLeaves' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        try {
+                            if (!$o instanceof ZipArchive) {
+                                throw new Exception("not an archive");
+                            }
+                        } catch (Exception $_) {
+                            return 0;
+                        }
+                        return ZipArchive::CREATE;
+                    }
+
+                    /** @return never */
+                    function fail(): void {
+                        throw new LogicException("not an archive");
+                    }
+
+                    function g(object $o): int {
+                        try {
+                            if (!$o instanceof ZipArchive) {
+                                throw new Exception("not an archive");
+                            }
+                        } catch (Exception $_) {
+                            fail();
+                        }
+                        return ZipArchive::CREATE;
+                    }
+
+                    function h(object $o): int {
+                        try {
+                            if (!$o instanceof ZipArchive) {
+                                throw new Exception("not an archive");
+                            }
+                        } catch (Exception $_) {
+                            if (!extension_loaded("zip")) {
+                                return 0;
+                            }
+                        }
+                        return ZipArchive::CREATE;
+                    }',
+            ],
+            'objectIsAnInstanceOfAClassOfTheExtensionInATry' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        try {
+                            if (!$o instanceof ZipArchive) {
+                                return 0;
+                            }
+                            echo random_int(0, 1);
+                        } catch (Exception $_) {
+                            return ZipArchive::CREATE;
+                        }
+                        return ZipArchive::CREATE;
+                    }
+
+                    function g(object $o): int {
+                        if (!$o instanceof ZipArchive) {
+                            return 0;
+                        }
+                        try {
+                            echo random_int(0, 1);
+                        } catch (Exception $_) {
+                            return ZipArchive::CREATE;
+                        } finally {
+                            echo ZipArchive::CREATE;
+                        }
+                        return 0;
+                    }',
+            ],
+            'objectIsNotAnInstanceOfAClassOfACheckedExtension' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        if (!extension_loaded("zip")) {
+                            return 0;
+                        }
+                        if (!$o instanceof ZipArchive) {
+                            return ZipArchive::CREATE;
+                        }
+                        return 0;
+                    }',
+            ],
+            'extensionCheckedAgainAfterATry' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        try {
+                            if (!$o instanceof ZipArchive) {
+                                throw new Exception("not an archive");
+                            }
+                        } catch (Exception $e) {
+                            echo $e->getMessage();
+                        }
+                        return extension_loaded("zip") ? ZipArchive::CREATE : 0;
+                    }
+
+                    function g(object $o): int {
+                        try {
+                            if (!$o instanceof ZipArchive) {
+                                throw new Exception("not an archive");
+                            }
+                        } catch (Exception $_) {
+                            if (extension_loaded("zip")) {
+                                return ZipArchive::CREATE;
+                            }
+                        }
+                        return 0;
                     }',
             ],
             'closureOfAGuardedBranch' => [
@@ -472,6 +821,113 @@ final class MissingExtensionRequirementTest extends TestCase
                         return defined("ZipArchive::CREATE") ? 0 : ZipArchive::CREATE;
                     }',
                 'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:68'
+                    . ' - ZipArchive is part of the ext-zip extension',
+            ],
+            'classOfTheExtensionUsedWhereTheObjectIsNotAnInstanceOfIt' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        return $o instanceof ZipArchive ? 0 : ZipArchive::CREATE;
+                    }',
+                'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:63'
+                    . ' - ZipArchive is part of the ext-zip extension',
+            ],
+            'objectIsAnInstanceOfAClassOfTheExtensionOrNot' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        if ($o instanceof ZipArchive || $o instanceof stdClass) {
+                            return ZipArchive::CREATE;
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36'
+                    . ' - ZipArchive is part of the ext-zip extension',
+            ],
+            'afterTheBranchWhereTheObjectIsAnInstanceOfAClassOfTheExtension' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        if ($o instanceof ZipArchive) {
+                            echo "reader";
+                        }
+                        return ZipArchive::CREATE;
+                    }',
+                'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32'
+                    . ' - ZipArchive is part of the ext-zip extension',
+            ],
+            'objectIsAnInstanceOfAClassOfTheExtensionInALoopLeftBeforeTheCheck' => [
+                'code' => '<?php
+                    /** @param list<object> $objects */
+                    function f(array $objects): int {
+                        foreach ($objects as $o) {
+                            if ($o instanceof ZipArchive) {
+                                break;
+                            }
+                        }
+                        return ZipArchive::CREATE;
+                    }',
+                'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32'
+                    . ' - ZipArchive is part of the ext-zip extension',
+            ],
+            'objectIsNotAnInstanceOfAClassOfTheExtensionInTheCatch' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        try {
+                            if (!$o instanceof ZipArchive) {
+                                throw new Exception("not an archive");
+                            }
+                        } catch (Exception $_) {
+                            return ZipArchive::CREATE;
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36'
+                    . ' - ZipArchive is part of the ext-zip extension',
+            ],
+            'objectMayNotBeAnInstanceOfAClassOfTheExtensionAfterTheTry' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        try {
+                            if (!$o instanceof ZipArchive) {
+                                throw new Exception("not an archive");
+                            }
+                        } catch (Exception $e) {
+                            echo $e->getMessage();
+                        }
+                        return ZipArchive::CREATE;
+                    }',
+                'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32'
+                    . ' - ZipArchive is part of the ext-zip extension',
+            ],
+            'extensionCheckedOnlyInAnIfAfterTheTry' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        try {
+                            if (!$o instanceof ZipArchive) {
+                                throw new Exception("not an archive");
+                            }
+                        } catch (Exception $e) {
+                            echo $e->getMessage();
+                        }
+                        if (extension_loaded("zip")) {
+                            echo "zip";
+                        }
+                        return ZipArchive::CREATE;
+                    }',
+                'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32'
+                    . ' - ZipArchive is part of the ext-zip extension',
+            ],
+            'objectMayNotBeAnInstanceOfAClassOfTheExtensionInTheFinally' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        try {
+                            if (!$o instanceof ZipArchive) {
+                                throw new Exception("not an archive");
+                            }
+                        } finally {
+                            echo ZipArchive::CREATE;
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:34'
                     . ' - ZipArchive is part of the ext-zip extension',
             ],
             'extensionCheckedOnlyInAnIf' => [
@@ -602,6 +1058,20 @@ final class MissingExtensionRequirementTest extends TestCase
                 'error_message' => 'socket_create is part of the ext-sockets extension',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'classOfAnExtensionOnlyItsStubDeclares' => [
+                'code' => '<?php
+                    function f(): Decimal\\Decimal {
+                        return new Decimal\\Decimal("1");
+                    }',
+                'error_message' => 'Decimal\\Decimal is part of the ext-decimal extension',
+            ],
+            'functionOfAnExtensionOnlyItsStubDeclares' => [
+                'code' => '<?php
+                    function f(): array {
+                        return xdebug_get_code_coverage();
+                    }',
+                'error_message' => 'xdebug_get_code_coverage is part of the ext-xdebug extension',
             ],
             'composerNameOfOpcache' => [
                 'code' => '<?php

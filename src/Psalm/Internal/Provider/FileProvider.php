@@ -9,6 +9,7 @@ use RecursiveCallbackFilterIterator;
 use RecursiveDirectoryIterator;
 use RecursiveIterator;
 use RecursiveIteratorIterator;
+use SplFileInfo;
 use UnexpectedValueException;
 
 use function file_exists;
@@ -18,6 +19,7 @@ use function hash;
 use function hash_file;
 use function in_array;
 use function is_dir;
+use function is_file;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -42,16 +44,20 @@ class FileProvider
     protected array $open_files_paths = [];
 
     /**
+     * The contents that an editor has for the file, or with $go_to_source those on disk
+     *
      * @psalm-external-mutation-free
      */
     public function getContents(string $file_path, bool $go_to_source = false): string
     {
-        if (!$go_to_source && isset($this->temp_files[$file_path])) {
-            return $this->temp_files[$file_path]['content'];
-        }
+        if (!$go_to_source) {
+            if (isset($this->temp_files[$file_path])) {
+                return $this->temp_files[$file_path]['content'];
+            }
 
-        if (isset(self::$open_files[$file_path])) {
-            return self::$open_files[$file_path];
+            if (isset(self::$open_files[$file_path])) {
+                return self::$open_files[$file_path];
+            }
         }
 
         /** @psalm-suppress ImpureFunctionCall */
@@ -67,7 +73,9 @@ class FileProvider
         /** @psalm-suppress ImpureFunctionCall */
         $file_contents = (string) file_get_contents($file_path);
 
-        self::$open_files[$file_path] = $file_contents;
+        if (!isset($this->open_files_paths[$file_path])) {
+            self::$open_files[$file_path] = $file_contents;
+        }
 
         return $file_contents;
     }
@@ -172,6 +180,45 @@ class FileProvider
     }
 
     /**
+     * Replaces the text that an editor has for its open files by the one on disk, where they differ
+     *
+     * @return list<string> the files that differ
+     */
+    public function useDiskContents(): array
+    {
+        $replaced = [];
+
+        foreach ($this->open_files_paths as $file_path) {
+            if (!is_file($file_path)) {
+                continue;
+            }
+
+            $contents = (string) file_get_contents($file_path);
+
+            if ($contents !== $this->getContents($file_path)) {
+                $replaced[] = $file_path;
+                self::$open_files[$file_path] = $contents;
+                unset($this->temp_files[$file_path]);
+            }
+        }
+
+        return $replaced;
+    }
+
+    /**
+     * Drops the contents read from disk, so that the next read gets what the file holds now. A file open in the editor
+     * keeps the contents of the editor.
+     *
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    public function forgetContents(string $file_path): void
+    {
+        if (!isset($this->open_files_paths[$file_path])) {
+            unset(self::$open_files[$file_path]);
+        }
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function isOpen(string $file_path): bool
@@ -219,11 +266,15 @@ class FileProvider
             $iterator = new RecursiveCallbackFilterIterator(
                 $iterator,
                 /** @param mixed $_ */
-                static function (string $current, mixed $_, RecursiveIterator $iterator) use ($filter): bool {
+                static function (
+                    SplFileInfo|string $current,
+                    mixed $_,
+                    RecursiveIterator $iterator,
+                ) use ($filter): bool {
+                    $path = (string) $current;
+
                     if ($iterator->hasChildren()) {
-                        $path = $current . DIRECTORY_SEPARATOR;
-                    } else {
-                        $path = $current;
+                        $path .= DIRECTORY_SEPARATOR;
                     }
 
                     return $filter($path);

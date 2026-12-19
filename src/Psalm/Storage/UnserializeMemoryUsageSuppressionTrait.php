@@ -22,11 +22,26 @@ use function is_string;
 trait UnserializeMemoryUsageSuppressionTrait
 {
     /**
+     * The initialized properties that don't hold their default value
+     *
      * @psalm-mutation-free
      */
     public function __serialize(): array
     {
-        return (array) $this;
+        $properties = (array) $this;
+
+        /** @psalm-suppress ImpureStaticProperty Used for caching */
+        $defaults = SerializedProperties::$defaults[static::class]
+            ??= SerializedProperties::findDefaults(static::class);
+
+        /** @psalm-suppress MixedAssignment */
+        foreach ($defaults as $key => $default) {
+            if (($properties[$key] ?? null) === $default) {
+                unset($properties[$key]);
+            }
+        }
+
+        return $properties;
     }
 
     /**
@@ -41,8 +56,16 @@ trait UnserializeMemoryUsageSuppressionTrait
         $special_keys = SerializedProperties::$special_keys[static::class]
             ??= SerializedProperties::findSpecialKeys(static::class, self::class);
 
+        /** @psalm-suppress ImpureStaticProperty Used for caching */
+        $shared_string_keys = SerializedProperties::$shared_string_keys[self::class]
+            ??= SerializedProperties::findSharedStringKeys(self::class);
+
+        if ($shared_string_keys !== []) {
+            $properties = SerializedProperties::shareStrings($properties, $shared_string_keys);
+        }
+
         if ($special_keys === []) {
-            /** @psalm-suppress MixedAssignment */
+            /** @psalm-suppress MixedAssignment, DynamicPropertyAssignment */
             foreach ($properties as $key => $value) {
                 $this->$key = $value;
             }
@@ -50,7 +73,7 @@ trait UnserializeMemoryUsageSuppressionTrait
             return;
         }
 
-        /** @psalm-suppress MixedAssignment */
+        /** @psalm-suppress MixedAssignment, DynamicPropertyAssignment */
         foreach ($properties as $key => $value) {
             $special_key = $special_keys[$key] ?? $key;
 

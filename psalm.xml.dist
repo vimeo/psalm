@@ -8,6 +8,7 @@
     findUnusedCode="true"
     ensureArrayStringOffsetsExist="true"
     ensureArrayIntOffsetsExist="true"
+    ensureStringOffsetsExist="true"
     xsi:schemaLocation="https://getpsalm.org/schema/config config.xsd"
     limitMethodComplexity="true"
     errorBaseline="psalm-baseline.xml"
@@ -32,6 +33,7 @@
         <directory name="examples"/>
         <file name="psalm"/>
         <file name="psalm-language-server"/>
+        <file name="psalm-mcp"/>
         <file name="psalm-plugin"/>
         <file name="psalm-refactor"/>
         <file name="psalm-review"/>

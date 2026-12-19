@@ -6,8 +6,6 @@ namespace Psalm\Internal\Provider\ParamsProvider;
 
 use Override;
 use PhpParser\Node\Arg;
-use PhpParser\Node\Expr\ConstFetch;
-use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\FunctionParamsProviderEvent;
@@ -125,22 +123,11 @@ final class PregReplaceCallbackParamsProvider implements FunctionParamsProviderI
         StatementsAnalyzer $statements_source,
         Arg $flags_arg,
     ): ?int {
-        $flags_type = SimpleTypeInferer::infer(
-            $statements_source->getCodebase(),
-            $statements_source->node_data,
-            $flags_arg->value,
-            $statements_source->getAliases(),
+        $flags_type = SimpleTypeInferer::inferWithConstFallback(
             $statements_source,
+            $flags_arg->value,
+            $event->getContext(),
         );
-
-        if (!$flags_type && $flags_arg->value instanceof ConstFetch) {
-            $flags_type = ConstFetchAnalyzer::getConstType(
-                $statements_source,
-                $flags_arg->value->name->toString(),
-                true,
-                $event->getContext(),
-            );
-        }
 
         return $flags_type !== null && $flags_type->isSingleIntLiteral()
             ? $flags_type->getSingleIntLiteral()->value

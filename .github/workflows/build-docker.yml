@@ -32,13 +32,13 @@ jobs:
       should_skip: ${{ steps.skip_check.outputs.should_skip }}
     steps:
       - id: skip_check
-        uses: fkirc/skip-duplicate-actions@b974a9395958c231af965b70070979a577efa578 # v5.3.2
+        uses: fkirc/skip-duplicate-actions@68d9818f695f5790eaca026a4c1531c4985ccc4b # v5.3.3
         with:
           cancel_others: true
           skip_after_successful_duplicate: false
           do_not_skip: '["release", "workflow_dispatch"]'
           # list files that may affect or are included into the built phar
-          paths: '[".github/**", "bin/**", "assets/**", "build/**", "dictionaries/**", "resources/**", "src/**", "stubs/**", "psalm", "psalm-language-server", "psalm-plugin", "psalm-refactor", "psalm-review", "psalter", "box.json.dist", "composer.json", "config.xsd", "keys.asc.gpg", "scoper.inc.php"]'
+          paths: '[".github/**", "bin/**", "assets/**", "build/**", "dictionaries/**", "resources/**", "src/**", "stubs/**", "psalm", "psalm-language-server", "psalm-plugin", "psalm-refactor", "psalm-review", "psalter", "box.json.dist", "composer.json", "config.xsd", "keys.asc.gpg", "scoper.inc.php", "vendor-bin/**"]'
 
   build-docker:
     permissions:

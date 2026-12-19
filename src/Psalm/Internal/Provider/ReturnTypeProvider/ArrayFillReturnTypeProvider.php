@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use PhpParser\Node\Arg;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -13,6 +14,10 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
+
+use function array_any;
+
+use const PHP_INT_MAX;
 
 /**
  * @internal
@@ -33,10 +38,14 @@ final class ArrayFillReturnTypeProvider implements FunctionReturnTypeProviderInt
      * @psalm-capabilities read-props
      */
     #[Override]
-    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
+    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
         $statements_source = $event->getStatementsSource();
         $call_args = $event->getCallArgs();
+        // an unpacked argument may give several
+        if (array_any($call_args, static fn(Arg $arg): bool => $arg->unpack)) {
+            return null;
+        }
         if (!$statements_source instanceof StatementsAnalyzer) {
             return Type::getMixed();
         }
@@ -51,6 +60,9 @@ final class ArrayFillReturnTypeProvider implements FunctionReturnTypeProviderInt
         if ($first_arg_type && $second_arg_type && $third_arg_type
             && $first_arg_type->isSingleIntLiteral()
             && $second_arg_type->isSingleIntLiteral()
+            && $second_arg_type->getSingleIntLiteral()->value <= $codebase->config->max_shaped_array_size
+            && $first_arg_type->getSingleIntLiteral()->value
+                <= PHP_INT_MAX - $second_arg_type->getSingleIntLiteral()->value
         ) {
             $first_arg_type = $first_arg_type->getSingleIntLiteral()->value;
             $second_arg_type = $second_arg_type->getSingleIntLiteral()->value;
@@ -104,12 +116,17 @@ final class ArrayFillReturnTypeProvider implements FunctionReturnTypeProviderInt
             if ($first_arg_type
                 && $first_arg_type->isSingleIntLiteral()
                 && $second_arg_type->isSingleIntLiteral()
+                && ($first_arg_type->getSingleIntLiteral()->value >= 0
+                    || $codebase->analysis_php_version_id >= 8_00_00)
+                && $first_arg_type->getSingleIntLiteral()->value
+                    <= PHP_INT_MAX - $second_arg_type->getSingleIntLiteral()->value + 1
             ) {
                 return new Union([
                     new TNonEmptyArray([
                         Type::getIntRange(
                             $first_arg_type->getSingleIntLiteral()->value,
-                            $second_arg_type->getSingleIntLiteral()->value,
+                            $first_arg_type->getSingleIntLiteral()->value
+                                + ($second_arg_type->getSingleIntLiteral()->value - 1),
                         ),
                         $value_type_from_third_arg,
                     ]),

@@ -27,7 +27,9 @@ use function max;
 use function memory_get_peak_usage;
 use function memory_get_usage;
 use function memory_reset_peak_usage;
+use function microtime;
 use function preg_match;
+use function round;
 use function str_contains;
 use function str_replace;
 use function str_starts_with;
@@ -75,6 +77,7 @@ use const PHP_OS_FAMILY;
  * }
  * @psalm-type HookRecord = array{handler: string, hook: string, calls: int, wall_ns: int}
  * @psalm-type ParserCounts = array{parses: int, cache_hits: int}
+ * @psalm-type CapRecord = array{name: string, count: int, places: list<array{path: string, count: int}>}
  * @psalm-type WorkerPerf = array{
  *     pid: int,
  *     role: string,
@@ -90,6 +93,7 @@ use const PHP_OS_FAMILY;
  *     functions: list<FunctionRecord>,
  *     hooks: list<HookRecord>,
  *     parser: ParserCounts,
+ *     caps: array<string, array<string, int>>,
  * }
  * @psalm-type StageRecord = array{
  *     name: string,
@@ -160,6 +164,7 @@ use const PHP_OS_FAMILY;
  *     hooks: list<array{handler: string, hook: string, origin: string, calls: int, wall_us: int}>,
  *     plugins: list<array{class: string, init_us: int}>,
  *     parser: ParserCounts,
+ *     caps: list<CapRecord>,
  * }
  */
 final class Collector
@@ -183,6 +188,9 @@ final class Collector
 
     private const HOT_COUNT = 50;
 
+    /** The files where a cap was hit most that are kept for each */
+    private const CAP_PLACES = 5;
+
     /** Statements and function-likes that take less than this are not recorded */
     private const MIN_RECORD_US = 1_000;
 
@@ -200,6 +208,9 @@ final class Collector
     private static string $stage = '';
 
     private static int $t0 = 0;
+
+    /** The wall-clock time of $t0, in nanoseconds since the Unix epoch (with the precision of microseconds) */
+    private static int $start_unix_ns = 0;
 
     private static int $pid = 0;
 
@@ -236,6 +247,12 @@ final class Collector
 
     private static int $cache_hits = 0;
 
+    /** The file being scanned or analysed, as the dump shows it; '' outside of one */
+    private static string $place = '';
+
+    /** @var array<string, array<string, int>> times each cap was hit, by name and by file ('' outside of one) */
+    private static array $caps = [];
+
     /** @var list<PoolRecord> */
     private static array $pools = [];
 
@@ -246,6 +263,9 @@ final class Collector
     private static ?array $pool = null;
 
     private static int $pool_mark_ns = 0;
+
+    /** When the last step of the pool ended */
+    private static int $pool_step_ns = 0;
 
     /** The CPU time of the terminated children of the main process when the pool started */
     private static int $pool_cpu_us = 0;
@@ -272,6 +292,7 @@ final class Collector
         self::$dump_path = $dump_path === null ? null : self::absolutePath($dump_path, (string) getcwd());
         self::$option_names = $option_names;
         self::$t0 = self::nowNs();
+        self::$start_unix_ns = (int) round(microtime(true) * 1e6) * 1_000;
         self::$pid = (int) getmypid();
         self::$start_sys_us = self::sysUs();
         self::$marks[] = self::mark('bootstrap');
@@ -311,6 +332,8 @@ final class Collector
         self::$hook_ns = [];
         self::$parses = 0;
         self::$cache_hits = 0;
+        self::$place = '';
+        self::$caps = [];
     }
 
     public static function dumpPath(): ?string
@@ -322,6 +345,12 @@ final class Collector
     public static function optionNames(): array
     {
         return self::$option_names;
+    }
+
+    /** When the collection started: the time every `start_us` counts from, in nanoseconds since the Unix epoch */
+    public static function startUnixNs(): int
+    {
+        return self::$start_unix_ns;
     }
 
     /**
@@ -365,16 +394,23 @@ final class Collector
         self::$scan_bytes = $bytes;
     }
 
-    /** @return array{int, int, int} */
-    public static function fileStart(): array
+    /**
+     * @param string $file_path the path of the file, as it is on disk
+     * @param string $file_name the path of the file as Psalm prints it (see Config::shortenFileName())
+     * @return array{int, int, int, string} the last item is the file that was being scanned or analysed before
+     */
+    public static function fileStart(string $file_path, string $file_name): array
     {
-        return [self::nowNs(), self::cpuUs(0), memory_get_peak_usage()];
+        $outer_place = self::$place;
+        self::$place = self::displayPath($file_path, $file_name);
+
+        return [self::nowNs(), self::cpuUs(0), memory_get_peak_usage(), $outer_place];
     }
 
     /**
      * @param string $file_path the path of the file, as it is on disk
      * @param string $file_name the path of the file as Psalm prints it (see Config::shortenFileName())
-     * @param array{int, int, int} $start
+     * @param array{int, int, int, string} $start
      */
     public static function scanEnd(
         string $file_path,
@@ -386,7 +422,7 @@ final class Collector
             + ['deep' => $deep, 'storage' => self::$scan_storage, 'size_bytes' => self::$scan_bytes];
     }
 
-    /** @param array{int, int, int} $start */
+    /** @param array{int, int, int, string} $start */
     public static function analysisEnd(string $file_path, string $file_name, array $start, int $issues): void
     {
         self::$files[] = self::fileRecord('analysis', $file_path, $file_name, $start) + ['issues' => $issues];
@@ -529,6 +565,7 @@ final class Collector
             'functions' => array_values(self::$functions),
             'hooks' => array_values(self::hookTotals()),
             'parser' => self::parserCounts(),
+            'caps' => self::$caps,
         ];
     }
 
@@ -551,7 +588,7 @@ final class Collector
             'workers' => [],
         ];
         self::$pool_cpu_us = self::cpuUs(1);
-        self::$pool_mark_ns = self::nowNs();
+        self::$pool_mark_ns = self::$pool_step_ns = self::nowNs();
         self::$payload_sum = null;
         self::$payload_max = 0;
     }
@@ -560,7 +597,18 @@ final class Collector
     public static function poolStep(string $step): void
     {
         if (self::$pool !== null) {
-            self::$pool[$step] = self::sincePoolMark();
+            // the results of the workers that are done can be merged meanwhile, which moves the pool mark
+            $now_ns = self::nowNs();
+            self::$pool[$step] = intdiv($now_ns - self::$pool_step_ns, 1_000);
+            self::$pool_step_ns = self::$pool_mark_ns = $now_ns;
+        }
+    }
+
+    /** Called when the parent starts to read the result of a worker that is done, while others may still run */
+    public static function collectStart(): void
+    {
+        if (self::$pool !== null) {
+            self::$pool_mark_ns = self::nowNs();
         }
     }
 
@@ -627,6 +675,12 @@ final class Collector
 
         self::$parses += $data['parser']['parses'];
         self::$cache_hits += $data['parser']['cache_hits'];
+
+        foreach ($data['caps'] as $name => $places) {
+            foreach ($places as $place => $count) {
+                self::$caps[$name][$place] = (self::$caps[$name][$place] ?? 0) + $count;
+            }
+        }
 
         if (self::$pool === null) {
             return;
@@ -703,7 +757,7 @@ final class Collector
     public static function wrap(Closure $handler, string $hook): Closure
     {
         // the class the closure was made for, not the one that declares its method
-        $class = (new ReflectionFunction($handler))->getClosureCalledClass()?->name ?? '{closure}';
+        $class = (new ReflectionFunction($handler))->getClosureCalledClass()->name ?? '{closure}';
 
         return static fn(object $event): mixed => self::timed($handler, $event, $class, $hook);
     }
@@ -724,6 +778,21 @@ final class Collector
     public static function parserCacheHit(): void
     {
         ++self::$cache_hits;
+    }
+
+    /**
+     * A threshold that bounds the work of an analysis was reached: $name tells which (see
+     * docs/running_psalm/performance.md). Counting it changes no result, so it is typed as writing no more than
+     * references, which code of any purity may call.
+     *
+     * @psalm-capabilities write-refs
+     * @psalm-suppress ImpureStaticProperty
+     */
+    public static function cap(string $name): void
+    {
+        if (self::$enabled) {
+            self::$caps[$name][self::$place] = (self::$caps[$name][self::$place] ?? 0) + 1;
+        }
     }
 
     public static function taint(int $nodes, int $sources, int $sinks, int $specializations): void
@@ -837,6 +906,7 @@ final class Collector
             ],
             'hooks' => self::hookRecords(),
             'parser' => self::parserCounts(),
+            'caps' => self::capRecords(),
         ];
     }
 
@@ -863,7 +933,7 @@ final class Collector
             }
 
             // the phar and the path in it
-            return preg_match('~([^/]+\.phar)(/.*)?$~', $path, $phar) === 1 && isset($phar[1])
+            return preg_match('~([^/]+\.phar)(/.*)?$~', $path, $phar) === 1
                 ? '<external>/' . $phar[1] . ($phar[2] ?? '')
                 : '<external>/' . basename($path);
         }
@@ -965,6 +1035,37 @@ final class Collector
         return $records;
     }
 
+    /** @return list<CapRecord> by name, each with the files where it was hit most */
+    private static function capRecords(): array
+    {
+        $records = [];
+        foreach (self::$caps as $name => $places) {
+            $count = 0;
+            $files = [];
+            foreach ($places as $place => $place_count) {
+                $count += $place_count;
+
+                if ($place !== '') {
+                    $files[] = ['path' => $place, 'count' => $place_count];
+                }
+            }
+
+            usort(
+                $files,
+                static fn(array $a, array $b): int => [$b['count'], $a['path']] <=> [$a['count'], $b['path']],
+            );
+            $records[] = [
+                'name' => $name,
+                'count' => $count,
+                'places' => array_slice($files, 0, self::CAP_PLACES),
+            ];
+        }
+
+        usort($records, static fn(array $a, array $b): int => $a['name'] <=> $b['name']);
+
+        return $records;
+    }
+
     /** @return ParserCounts */
     private static function parserCounts(): array
     {
@@ -981,13 +1082,14 @@ final class Collector
     }
 
     /**
-     * @param array{int, int, int} $start
+     * @param array{int, int, int, string} $start
      * @return FileRecord
      */
     private static function fileRecord(string $op, string $file_path, string $file_name, array $start): array
     {
         $end_ns = self::nowNs();
         $start_us = intdiv($start[0] - self::$t0, 1_000);
+        self::$place = $start[3];
         $end_us = intdiv($end_ns - self::$t0, 1_000);
 
         if (self::$worker) {
@@ -1092,11 +1194,11 @@ final class Collector
     }
 
     /**
-     * @param array<array-key, mixed> $usage
+     * @param array<array-key, mixed>|false $usage
      * @param 'ru_utime'|'ru_stime' $kind
      * @psalm-pure
      */
-    private static function usageUs(array $usage, string $kind): int
+    private static function usageUs(array|false $usage, string $kind): int
     {
         return (int) ($usage[$kind . '.tv_sec'] ?? 0) * 1_000_000 + (int) ($usage[$kind . '.tv_usec'] ?? 0);
     }

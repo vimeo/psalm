@@ -14,6 +14,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
+use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Internal\TypeVisitor\ClasslikeReplacer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
@@ -31,6 +32,8 @@ use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TDecimalIntString;
 use Psalm\Type\Atomic\TDependentGetClass;
+use Psalm\Type\Atomic\TDependentGetDebugType;
+use Psalm\Type\Atomic\TDependentGetType;
 use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TEmptyNumeric;
 use Psalm\Type\Atomic\TEmptyScalar;
@@ -56,6 +59,7 @@ use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyScalar;
 use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonFalsyNumericString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
@@ -80,8 +84,6 @@ use function array_keys;
 use function count;
 use function is_array;
 use function is_numeric;
-use function str_starts_with;
-use function strpos;
 use function strtolower;
 
 /**
@@ -119,6 +121,40 @@ abstract class Atomic implements TypeNode, Stringable
     public ?int $offset_end = null;
 
     public ?string $text = null;
+
+    /**
+     * Whether the type is only what is known to have reached a type variable of a constructed object (see
+     * TTypeVariable), or comes from such a type: what else its constraint allows may reach it where that can't be seen,
+     * such as in a function the object is passed to
+     *
+     * @internal
+     */
+    public bool $from_type_variable = false;
+
+    /**
+     * Whether the value may be something else than the type says
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isFromTypeVariable(): bool
+    {
+        return $this->from_type_variable;
+    }
+
+    /**
+     * @internal
+     * @return static
+     */
+    public function setFromTypeVariable(bool $from_type_variable): self
+    {
+        if ($from_type_variable === $this->from_type_variable) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->from_type_variable = $from_type_variable;
+        return $cloned;
+    }
 
     /**
      * @return static
@@ -329,6 +365,9 @@ abstract class Atomic implements TypeNode, Stringable
             case 'resource':
                 return $analysis_php_version_id !== null ? new TNamedObject($value) : new TResource();
 
+            case 'open-resource':
+                return new TResource();
+
             case 'resource (closed)':
             case 'closed-resource':
                 return new TClosedResource();
@@ -442,8 +481,12 @@ abstract class Atomic implements TypeNode, Stringable
                 return new TClosure();
         }
 
-        if (strpos($value, '-') && !str_starts_with($value, 'OCI-')) {
+        if (TypeTokenizer::hasInvalidHyphen($value)) {
             throw new TypeParseTreeException('Unrecognized type ' . $value);
+        }
+
+        if ($value === '') {
+            throw new TypeParseTreeException('Type is empty');
         }
 
         if (is_numeric($value[0])) {
@@ -579,7 +622,7 @@ abstract class Atomic implements TypeNode, Stringable
             }
 
             if (count($traversable_params) > 3
-                || !isset($traversable_params[0], $traversable_params[1])
+                || !isset($traversable_params[1])
             ) {
                 throw new InvalidArgumentException('Wrong number of templates!');
             }
@@ -768,7 +811,10 @@ abstract class Atomic implements TypeNode, Stringable
     }
 
     /**
-     * @return list<string>
+     * @return list<'array_type'|'as'|'as_type'|'as_unknown_type'|'callable'|'classlike_type'|'conditional_type'
+     *     |'constant_keys'|'disjoint_shapes'|'disjoint_shapes_beside_empty'|'else_type'|'extra_types'
+     *     |'fallback_params'|'if_type'|'offset'|'params'|'properties'|'purity'|'return_type'|'subject_type'
+     *     |'templates'|'type'|'type_params'|'types'|'value'|'value_param'|'values'>
      * @psalm-pure
      */
     protected function getChildNodeKeys(): array
@@ -919,7 +965,10 @@ abstract class Atomic implements TypeNode, Stringable
             return true;
         }
 
-        if ($this instanceof TNonFalsyString || $this instanceof TNonFalsyNumericString) {
+        if ($this instanceof TNonFalsyString
+            || $this instanceof TNonFalsyNumericString
+            || $this instanceof TNonFalsyNonspecificLiteralString
+        ) {
             return true;
         }
 
@@ -939,9 +988,7 @@ abstract class Atomic implements TypeNode, Stringable
             return true;
         }
 
-        if ($this instanceof TNamedObject
-            && $this->value !== 'SimpleXMLElement'
-            && $this->value !== 'SimpleXMLIterator') {
+        if ($this instanceof TNamedObject && !$this->isObjectThatMayBeFalsy()) {
             return true;
         }
 
@@ -957,7 +1004,10 @@ abstract class Atomic implements TypeNode, Stringable
             return true;
         }
 
-        if ($this instanceof TDependentGetClass) {
+        if ($this instanceof TDependentGetClass
+            || $this instanceof TDependentGetType
+            || $this instanceof TDependentGetDebugType
+        ) {
             return true;
         }
 
@@ -979,11 +1029,45 @@ abstract class Atomic implements TypeNode, Stringable
         }
 
         if ($this instanceof TTemplateParam && $this->as->isAlwaysTruthy()) {
+            // An always-truthy mixed bound is non-empty-mixed, which explicitly excludes falsy objects.
+            return $this->as->isMixed() || !$this->isObjectThatMayBeFalsy();
+        }
+
+        // `T&Foo` and `iterable&Countable` are objects
+        if (($this instanceof TTemplateParam || $this instanceof TIterable)
+            && array_any($this->extra_types, static fn(Atomic $type): bool => $type->isTruthy())
+            && !$this->isObjectThatMayBeFalsy()
+        ) {
             return true;
         }
 
         //we can't be sure the type is always truthy
         return false;
+    }
+
+    /**
+     * Whether the type is, or is intersected with, one of the classes whose objects may be cast to false
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isObjectThatMayBeFalsy(): bool
+    {
+        if ($this instanceof TNamedObject
+            && ($this->value === 'SimpleXMLElement'
+                || $this->value === 'SimpleXMLIterator'
+                // false when the number is 0
+                || $this->value === 'BcMath\\Number'
+                || $this->value === 'GMP')
+        ) {
+            return true;
+        }
+
+        $may_be_falsy = static fn(Atomic $type): bool => $type->isObjectThatMayBeFalsy();
+
+        return (($this instanceof TNamedObject || $this instanceof TTemplateParam || $this instanceof TIterable)
+                && array_any($this->extra_types, $may_be_falsy))
+            || ($this instanceof TTemplateParam && array_any($this->as->getAtomicTypes(), $may_be_falsy));
     }
 
     /**

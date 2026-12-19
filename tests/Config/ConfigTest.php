@@ -15,6 +15,8 @@ use PHPUnit\Framework\Attributes\RequiresOperatingSystem;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\Test;
 use PhpParser;
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Name;
 use Psalm\CodeLocation\Raw;
 use Psalm\Config;
 use Psalm\Config\IssueHandler;
@@ -22,8 +24,10 @@ use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Exception\ConfigException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\ErrorHandler;
+use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Issue\ArgumentIssue;
@@ -38,6 +42,10 @@ use Psalm\Issue\UndefinedFunction;
 use Psalm\Issue\UnusedBaselineEntry;
 use Psalm\Issue\VariableIssue;
 use Psalm\Issue\WeakHash;
+use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
+use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
+use Psalm\PluginRegistrationSocket;
 use Psalm\Tests\Config\Plugin\FileTypeSelfRegisteringPlugin;
 use Psalm\Tests\Config\Plugin\TestPluginIssue;
 use Psalm\Tests\Config\Plugin\TestPluginIssueDefaultLevel;
@@ -48,11 +56,13 @@ use RuntimeException;
 use Throwable;
 use UnexpectedValueException;
 
+use function array_filter;
 use function array_flip;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_pop;
+use function array_values;
 use function basename;
 use function chmod;
 use function class_exists;
@@ -87,6 +97,7 @@ use function set_exception_handler;
 use function sort;
 use function sprintf;
 use function str_replace;
+use function str_starts_with;
 use function substr;
 use function symlink;
 use function sys_get_temp_dir;
@@ -101,7 +112,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
 {
     protected ProjectAnalyzer $project_analyzer;
 
-    /** @var callable(int, string, string=, int=, array=):bool|null */
+    /** @var callable|null */
     protected $original_error_handler = null;
 
     /** @var callable(Throwable):void|null */
@@ -142,11 +153,91 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $p->initExtraFiles();
         $p->initProjectFiles();
 
-        $p->setPhpVersion('7.3', 'tests');
+        $p->setPhpVersion('7.4', 'tests');
         $p->initExtraFiles();
         $p->initProjectFiles();
 
         return $p;
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, string}>
+     */
+    public static function providerUnusedIssueHandlerSuppressionMessage(): iterable
+    {
+        return [
+            'only missing paths' => [
+                '<InvalidGlobal><errorLevel type="suppress" allowMissingFiles="true">'
+                    . '<directory name="does-not-exist"/></errorLevel></InvalidGlobal>',
+                'Suppressed issue type "InvalidGlobal" for paths that do not exist was not thrown.',
+            ],
+            'no selector' => [
+                '<InvalidGlobal><errorLevel type="suppress"/></InvalidGlobal>',
+                'Suppressed issue type "InvalidGlobal" for an errorLevel without paths or references was not thrown.',
+            ],
+            'referenced class' => [
+                '<UndefinedClass><errorLevel type="suppress"><referencedClass name="Foo\\Bar"/></errorLevel>'
+                    . '</UndefinedClass>',
+                'Suppressed issue type "UndefinedClass" for foo\\bar was not thrown.',
+            ],
+            'referenced class wildcard' => [
+                '<UndefinedClass><errorLevel type="suppress"><referencedClass name="App\\*"/></errorLevel>'
+                    . '</UndefinedClass>',
+                'Suppressed issue type "UndefinedClass" for app\\* was not thrown.',
+            ],
+            'referenced class without a name' => [
+                '<UndefinedClass><errorLevel type="suppress"><referencedClass name=""/></errorLevel>'
+                    . '</UndefinedClass>',
+                'Suppressed issue type "UndefinedClass" for an errorLevel without paths or references was not thrown.',
+            ],
+            'referenced property without a name' => [
+                '<UndefinedPropertyFetch><errorLevel type="suppress"><referencedProperty name=""/></errorLevel>'
+                    . '</UndefinedPropertyFetch>',
+                'Suppressed issue type "UndefinedPropertyFetch" for an errorLevel without paths or references was'
+                    . ' not thrown.',
+            ],
+            'referenced variable without a name' => [
+                '<UndefinedGlobalVariable><errorLevel type="suppress"><referencedVariable name=""/></errorLevel>'
+                    . '</UndefinedGlobalVariable>',
+                'Suppressed issue type "UndefinedGlobalVariable" for an errorLevel without paths or references was'
+                    . ' not thrown.',
+            ],
+            'referenced class beside one without a name' => [
+                '<UndefinedClass><errorLevel type="suppress"><referencedClass name=""/>'
+                    . '<referencedClass name="Foo\\Bar"/></errorLevel></UndefinedClass>',
+                'Suppressed issue type "UndefinedClass" for foo\\bar was not thrown.',
+            ],
+            'existing directory' => [
+                '<InvalidGlobal><errorLevel type="suppress"><directory name="src"/></errorLevel></InvalidGlobal>',
+                'Suppressed issue type "InvalidGlobal" for ' . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR
+                    . ' was not thrown.',
+            ],
+        ];
+    }
+
+    #[DataProvider('providerUnusedIssueHandlerSuppressionMessage')]
+    public function testUnusedIssueHandlerSuppressionNamesWhatTheFilterSelects(
+        string $issue_handlers,
+        string $expected_message,
+    ): void {
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<?xml version="1.0"?>
+            <psalm>
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+                <issueHandlers>' . $issue_handlers . '</issueHandlers>
+            </psalm>',
+        );
+
+        $messages = array_map(
+            static fn(IssueData $issue): string => $issue->message,
+            IssueBuffer::getUnusedIssueHandlerSuppressions($config),
+        );
+
+        $this->assertSame([$expected_message], $messages);
     }
 
     /**
@@ -358,14 +449,14 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $last_error = error_get_last();
         $check_symlink_error =
             !is_array($last_error) ||
-            !in_array($last_error['message'], $no_symlinking_error);
+            !in_array($last_error['message'], $no_symlinking_error, true);
 
         @symlink(dirname(__DIR__, 1) . '/fixtures/symlinktest/a', dirname(__DIR__, 1) . '/fixtures/symlinktest/ignored/b');
 
         if ($check_symlink_error) {
             $last_error = error_get_last();
 
-            if (is_array($last_error) && in_array($last_error['message'], $no_symlinking_error)) {
+            if (is_array($last_error) && in_array($last_error['message'], $no_symlinking_error, true)) {
                 $this->markTestSkipped($last_error['message']);
             }
         }
@@ -413,6 +504,93 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 );
             }
         }
+    }
+
+    public function testASearchOfTheProjectDirectoriesSkipsTheCacheDirectory(): void
+    {
+        $root = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . 'psalm_cache_in_project_' . uniqid();
+        $paths = self::createDirectoriesWithAFile($root, ['src', 'cache', 'lib']);
+
+        try {
+            $config = Config::loadFromXML(
+                $root,
+                '<?xml version="1.0"?>
+                <psalm cacheDirectory="cache">
+                    <projectFiles>
+                        <directory name="." />
+                    </projectFiles>
+                    <extraFiles>
+                        <directory name="." />
+                    </extraFiles>
+                </psalm>',
+            );
+            $file_provider = new FileProvider();
+
+            $project_files = $file_provider->getFilesInDir($root, ['php'], $config->isInProjectDirs(...));
+            $extra_files = $file_provider->getFilesInDir($root, ['php'], $config->isInExtraDirs(...));
+            sort($project_files);
+            sort($extra_files);
+
+            $this->assertSame([$paths['lib'], $paths['src']], $project_files);
+            $this->assertSame([$paths['lib'], $paths['src']], $extra_files);
+        } finally {
+            self::removeDirectoriesWithAFile($root, $paths);
+        }
+    }
+
+    public function testASearchOfTheProjectDirectoriesInTheCacheDirectoryFindsTheirFiles(): void
+    {
+        $root = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . 'psalm_project_in_cache_' . uniqid();
+        $paths = self::createDirectoriesWithAFile($root, ['src', 'lib']);
+
+        try {
+            $config = Config::loadFromXML(
+                $root,
+                '<?xml version="1.0"?>
+                <psalm cacheDirectory=".">
+                    <projectFiles>
+                        <directory name="." />
+                    </projectFiles>
+                </psalm>',
+            );
+
+            $project_files = (new FileProvider())->getFilesInDir($root, ['php'], $config->isInProjectDirs(...));
+            sort($project_files);
+
+            $this->assertSame([$paths['lib'], $paths['src']], $project_files);
+        } finally {
+            self::removeDirectoriesWithAFile($root, $paths);
+        }
+    }
+
+    /**
+     * @param list<string> $directories
+     * @return array<string, string> the path of the file in each directory
+     */
+    private static function createDirectoriesWithAFile(string $root, array $directories): array
+    {
+        $paths = [];
+
+        foreach ($directories as $directory) {
+            mkdir($root . DIRECTORY_SEPARATOR . $directory, 0777, true);
+            $paths[$directory] = $root . DIRECTORY_SEPARATOR . $directory . DIRECTORY_SEPARATOR . 'a.php';
+            file_put_contents($paths[$directory], '<?php');
+        }
+
+        return $paths;
+    }
+
+    /**
+     * @param array<string, string> $paths
+     */
+    private static function removeDirectoriesWithAFile(string $root, array $paths): void
+    {
+        foreach ($paths as $directory => $path) {
+            unlink($path);
+            rmdir($root . DIRECTORY_SEPARATOR . $directory);
+        }
+
+        rmdir($root);
     }
 
     #[RequiresOperatingSystem('^(?!WIN)')]
@@ -1793,6 +1971,172 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testArgumentsOfAMethodCallOnAMockClassAreEvaluatedOnce(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <mockClasses>
+                        <class name="MyMockClass" />
+                    </mockClasses>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class MyMockClass {}
+
+                $a = new MyMockClass();
+                $i = 0;
+                $a->foo($i++);',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('1', $context->vars_in_scope['$i']->getId());
+    }
+
+    public function testArgumentsThatFailAnalysisOfAMethodCallOnAMockClassStillEndTheAnalysis(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <mockClasses>
+                        <class name="MyMockClass" />
+                    </mockClasses>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class MyMockClass {}
+
+                function f(MyMockClass $a): void {
+                    $a->foo($this->bar());
+                    echo $undefined;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            ['InvalidScope'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testPropertyFetchOnAMockClassOrFalseIsPossiblyInvalid(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <mockClasses>
+                        <class name="MyMockClass" />
+                    </mockClasses>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class MyMockClass {}
+
+                /** @param MyMockClass|false $a */
+                function f($a): void {
+                    $a->foo;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            ['PossiblyInvalidPropertyFetch'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testAnyPropertyOfAnIntersectionWithAMockClassCanBeFetched(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <mockClasses>
+                        <class name="MyMockClass" />
+                    </mockClasses>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class A {}
+                interface MyMockClass {}
+
+                /** @param A&MyMockClass $a */
+                function f($a): void {
+                    $a->foo;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            [],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testProtobufExtensionStubIsLoadedWhenEnabled(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -2096,10 +2440,35 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 echo PGSQL_CONNECT_FORCE_NEW, PGSQL_ASSOC, PGSQL_DIAG_SQLSTATE, PGSQL_LIBPQ_VERSION;',
         ];
 
+        yield 'amqp version of another build' => [
+            'amqp',
+            '<?php
+                echo AMQP_EXTENSION_VERSION === "2.1.2" ? "2.1.2" : "other";
+                echo AMQP_EXTENSION_VERSION_MAJOR === 2 ? "2" : "other";
+                echo AMQP_EXTENSION_VERSION_MINOR === 2 ? "2" : "other";
+                echo AMQP_EXTENSION_VERSION_PATCH === 2 ? "2" : "other";
+                echo AMQP_EXTENSION_VERSION_EXTRA === "" ? "stable" : "unstable";
+                echo AMQP_EXTENSION_VERSION_ID === "20102" ? "2.1.2" : "other";',
+        ];
+
+        yield 'rdkafka version of another build' => [
+            'rdkafka',
+            '<?php
+                echo RD_KAFKA_VERSION === 0x020300ff ? "2.3.0" : "other";
+                echo RD_KAFKA_BUILD_VERSION === 0x020300ff ? "2.3.0" : "other";',
+        ];
+
+        yield 'zstd version of another build' => [
+            'zstd',
+            '<?php
+                echo ZSTD_VERSION_NUMBER === 10400 ? "1.4.0" : "other";
+                echo ZSTD_VERSION_TEXT === "1.4.0" ? "1.4.0" : "other";',
+        ];
+
         yield 'intl' => [
             'intl',
             '<?php
-                echo INTL_MAX_LOCALE_LEN, IDNA_DEFAULT, NumberFormatter::DECIMAL;',
+                echo INTL_MAX_LOCALE_LEN, IDNA_DEFAULT, NumberFormatter::DECIMAL, IntlDateFormatter::FULL, Collator::PRIMARY, Locale::ACTUAL_LOCALE, IntlDateFormatter::formatObject(new DateTime(), "yyyy");',
         ];
 
         yield 'memcached' => [
@@ -2141,6 +2510,48 @@ final class ConfigTest extends DeferredAnalyzerTestCase
 
         $file_path = (string) getcwd() . '/src/somefile.php';
         $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    /**
+     * The polyfill of an extension is scanned before the stub of the extension, whose methods override the polyfill ones
+     */
+    public function testExtensionStubMethodsOverrideThoseOfAPolyfillScannedBeforeIt(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <extraFiles>
+                        <directory name="tests/fixtures/IntlPolyfill" />
+                    </extraFiles>
+                    <enableExtensions>
+                        <extension name="intl"/>
+                    </enableExtensions>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+        $codebase = $this->project_analyzer->getCodebase();
+        foreach (['IntlDateFormatter.php', 'Stub.php'] as $fixture) {
+            $codebase->scanner->addFileToShallowScan(dirname(__DIR__) . '/fixtures/IntlPolyfill/' . $fixture);
+        }
+
+        $codebase->scanner->scanFiles($codebase->classlikes);
+        $this->project_analyzer->getConfig()->visitStubFiles($codebase);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                $formatter = new IntlDateFormatter("de-DE", 1, 1);
+                echo $formatter->format(0);',
+        );
         $this->analyzeFile($file_path, new Context());
     }
 
@@ -2196,6 +2607,94 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         foreach ($stubs as $stub) {
             $this->assertStringContainsString('<xs:enumeration value="' . $stub . '"/>', (string) $schema, $stub);
         }
+    }
+
+    public function testPropertyNotSetInConstructorSuppressedForThePropertyOfTheClassTheMessageNames(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <issueHandlers>
+                        <PropertyNotSetInConstructor>
+                            <errorLevel type="suppress">
+                                <referencedProperty name="Child::$inherited" />
+                                <referencedProperty name="UsesTrait::$fromTrait" />
+                            </errorLevel>
+                        </PropertyNotSetInConstructor>
+                    </issueHandlers>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class Base {
+                    protected string $inherited;
+                }
+
+                final class Child extends Base {
+                    public function __construct() {}
+                }
+
+                trait HasProperty {
+                    protected string $fromTrait;
+                }
+
+                final class UsesTrait {
+                    use HasProperty;
+
+                    public function __construct() {}
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testPropertyNotSetInConstructorSuppressedForOneClassIsReportedForAnother(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <issueHandlers>
+                        <PropertyNotSetInConstructor>
+                            <errorLevel type="suppress">
+                                <referencedProperty name="Child::$inherited" />
+                            </errorLevel>
+                        </PropertyNotSetInConstructor>
+                    </issueHandlers>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class Base {
+                    protected string $inherited;
+                }
+
+                final class Child extends Base {
+                    public function __construct() {}
+                }
+
+                final class OtherChild extends Base {
+                    public function __construct() {}
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('somefile.php:10:29 - Property OtherChild::$inherited');
+
+        $this->analyzeFile($file_path, new Context());
     }
 
     public function testMutableDependencySuppressedForAReferencedClass(): void
@@ -2348,6 +2847,99 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->addToAssertionCount(1);
     }
 
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{bool, bool}>
+     */
+    public static function providerFalseReturnOfDateIntervalCreateFromDateString(): iterable
+    {
+        yield 'ignored' => [true, false];
+        yield 'reported' => [false, true];
+    }
+
+    #[DataProvider('providerFalseReturnOfDateIntervalCreateFromDateString')]
+    public function testDateIntervalCreateFromDateStringReturnsFalseOnAnInvalidString(
+        bool $ignore_false_return,
+        bool $is_reported,
+    ): void {
+        if ($is_reported) {
+            $this->expectException(CodeException::class);
+            $this->expectExceptionMessage('FalsableReturnStatement');
+        }
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm ignoreInternalFunctionFalseReturn="' . ($ignore_false_return ? 'true' : 'false') . '">
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function interval(string $s): DateInterval {
+                    return date_interval_create_from_date_string($s);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        // an ignored issue: the analysis went through without an exception
+        $this->addToAssertionCount(1);
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function providerUncheckedFalseOfCallMapFunctions(): iterable
+    {
+        yield 'a file that may be missing' => ['hash_hmac_file("sha256", $value, "key")', true];
+        yield 'a protocol that may not exist' => ['getprotobynumber((int) $value)', true];
+        yield 'an unknown image type' => ['image_type_to_extension((int) $value)', false];
+        yield 'an unknown format' => ['(string) (idate($value) - idate("Z"))', false];
+        yield 'a name in another case' => ['(string) (IDate($value) - IDate("Z"))', false];
+        yield 'the usage of the process' => ['(string) count(getrusage())', false];
+    }
+
+    #[DataProvider('providerUncheckedFalseOfCallMapFunctions')]
+    public function testUncheckedFalseOfCallMapFunctionsIsReportedUnlessItIsRare(string $call, bool $is_reported): void
+    {
+        if ($is_reported) {
+            $this->expectException(CodeException::class);
+            $this->expectExceptionMessage('FalsableReturnStatement');
+        }
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm ignoreInternalFunctionFalseReturn="false">
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(string $value): string {
+                    return ' . $call . ';
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        // an ignored issue: the analysis went through without an exception
+        $this->addToAssertionCount(1);
+    }
 
     public function testValidThrowInvalidCatch(): void
     {
@@ -2687,48 +3279,8 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
-    /**
-     * @return array<string, array{0: string, 1: string, 2: string, 3?: string}>
-     * @psalm-pure
-     */
-    public static function providerSinksOfExtensionsWithoutTheirStubs(): array
+    public function testACallFromAFileTheTaintAnalysisIgnoresDoesntAnalyzeTheInheritedMethodAgain(): void
     {
-        return [
-            'PDO::query' => ['PDO', 'query', 'TaintedSql'],
-            'PDO::exec' => ['PDO', 'exec', 'TaintedSql'],
-            'PDO::prepare' => ['PDO', 'prepare', 'TaintedSql'],
-            'PDOStatement::fetchObject' => ['PDOStatement', 'fetchObject', 'TaintedCallable'],
-            'mysqli::execute_query' => ['mysqli', 'execute_query', 'TaintedSql'],
-            'mysqli_result::fetch_object' => ['mysqli_result', 'fetch_object', 'TaintedCallable'],
-            'DOMXPath::query' => ['DOMXPath', 'query', 'TaintedXpath'],
-            'DOMXPath::evaluate' => ['DOMXPath', 'evaluate', 'TaintedXpath'],
-            'SimpleXMLElement::xpath' => ['SimpleXMLElement', 'xpath', 'TaintedXpath'],
-            // a value in a string literal of the query keeps the taint of what can end it
-            'DOMXPath::query in a string literal' => ['DOMXPath', 'query', 'TaintedXpath', '"//u[@id=\'" . $input . "\']"'],
-            'DOMXPath::evaluate in a string literal'
-                => ['DOMXPath', 'evaluate', 'TaintedXpath', '"//u[@id=\'" . $input . "\']"'],
-            'SimpleXMLElement::xpath in a string literal'
-                => ['SimpleXMLElement', 'xpath', 'TaintedXpath', '"//u[@id=\'" . $input . "\']"'],
-            'SoapClient::__setLocation' => ['SoapClient', '__setLocation', 'TaintedSSRF'],
-        ];
-    }
-
-    /**
-     * The extension stubs are only loaded when composer.json requires their extension, which projects often leave
-     * out for the bundled ones: the sinks of their functions still apply
-     */
-    #[DataProvider('providerSinksOfExtensionsWithoutTheirStubs')]
-    public function testSinksOfExtensionsWithoutTheirStubs(
-        string $class,
-        string $method,
-        string $error,
-        string $argument = '$input',
-    ): void {
-        if (!class_exists($class)) {
-            // without its stub, Psalm only knows the class of an extension that PHP loads
-            $this->markTestSkipped('The extension of ' . $class . ' is not loaded');
-        }
-
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(
                 dirname(__DIR__, 2),
@@ -2736,38 +3288,410 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 <psalm>
                     <projectFiles>
                         <directory name="src" />
+                        <directory name="tests" />
+                    </projectFiles>
+                    <taintAnalysis>
+                        <ignoreFiles>
+                            <directory name="tests" />
+                        </ignoreFiles>
+                    </taintAnalysis>
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->reportUnusedVariables();
+
+        $handler = new class implements AfterExpressionAnalysisInterface {
+            public static int $analyses_of_the_body = 0;
+
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+
+                if ($expr instanceof FuncCall && $expr->name instanceof Name
+                    && $expr->name->toLowerString() === 'strtolower'
+                ) {
+                    self::$analyses_of_the_body++;
+                }
+
+                return null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($handler::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        // the separator the project directories use, so the paths match them on Windows too
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $tests = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR;
+        $this->addFile($src . 'Base.php', '<?php
+            class Base {
+                public string $name = "";
+
+                public function setName(string $name): string {
+                    $this->name = strtolower($name);
+
+                    return $this->name;
+                }
+            }
+        ');
+        $this->addFile($tests . 'ChildInATest.php', '<?php
+            class ChildInATest extends Base {
+                public function rename(string $name): string {
+                    return $this->setName($name);
+                }
+            }
+        ');
+        $this->addFile($src . 'ChildInTheProject.php', '<?php
+            class ChildInTheProject extends Base {
+                public function rename(string $name): string {
+                    return $this->setName($name);
+                }
+            }
+        ');
+
+        $this->analyzeFile($tests . 'ChildInATest.php', new Context());
+        self::assertSame(0, $handler::$analyses_of_the_body);
+
+        $this->analyzeFile($src . 'ChildInTheProject.php', new Context());
+        self::assertSame(1, $handler::$analyses_of_the_body);
+    }
+
+    /**
+     * A config of the project of this repository, which tests often use, without TestConfig loading only the
+     * extension stubs a test uses
+     */
+    private function getProjectAnalyzerWithAConfigOfThisRepository(string $php_version): ProjectAnalyzer
+    {
+        $config = Config::loadFromXML(
+            dirname(__DIR__, 2),
+            '<?xml version="1.0"?>
+            <psalm errorLevel="1">
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+            </psalm>',
+        );
+        $config->throw_exception = true;
+
+        $project_analyzer = $this->getProjectAnalyzerWithConfig($config);
+        $project_analyzer->setPhpVersion($php_version, 'tests');
+
+        return $project_analyzer;
+    }
+
+    /**
+     * @return array<string, array{string, list<string>, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerStubsOfTheExtensionsTheCodeUses(): array
+    {
+        return [
+            'class' => ['function f(Redis $r): void {}', ['redis'], ['mongodb']],
+            'class of a docblock' => ['/** @param Redis $r */ function f($r): void {}', ['redis'], []],
+            'function' => ['xdebug_get_code_coverage();', ['xdebug'], ['redis']],
+            'function from a namespace' => ['namespace A; xdebug_get_code_coverage();', ['xdebug'], []],
+            'constant' => ['echo ZSTD_COMPRESS_LEVEL_DEFAULT;', ['zstd'], ['redis']],
+            'imported constant' => [
+                'namespace A; use const ZSTD_COMPRESS_LEVEL_DEFAULT as LEVEL; echo LEVEL;',
+                ['zstd'],
+                [],
+            ],
+            'constant of a define()' => ['echo PGSQL_CONNECT_FORCE_NEW;', ['pgsql'], []],
+            'class a builtin function returns' => ['$db = mysqli_connect("localhost");', ['mysqli'], []],
+            'parent class' => ['final class Db extends PDO {}', ['pdo'], []],
+            'class named as its extension in a string' => ['$class = "mysqli"; new $class();', ['mysqli'], []],
+            'lowercase class in a string' => ['$class = "redis"; new $class();', ['redis'], []],
+            'class in a string' => ['$class = "Redis"; new $class();', ['redis'], ['mongodb']],
+            'qualified class in a string' => ['$class = "\\\\MongoDB\\\\Driver\\\\Query";', ['mongodb'], ['redis']],
+            'method in a string' => ['$method = "PDO::connect";', ['pdo'], ['redis']],
+            'function in a string' => ['call_user_func("xdebug_get_code_coverage");', ['xdebug'], []],
+            'text naming a class' => ['echo "use Redis here";', [], ['redis']],
+            'interface' => ['abstract class Key implements Ds\\Hashable {}', ['ds'], []],
+            'parent interface' => ['interface Key extends Ds\\Hashable {}', ['ds'], []],
+            'nothing' => ['echo 1;', [], ['redis', 'mongodb', 'xdebug', 'zstd', 'mysqli', 'pgsql']],
+        ];
+    }
+
+    /**
+     * @param list<string> $loaded
+     * @param list<string> $not_loaded
+     */
+    #[DataProvider('providerStubsOfTheExtensionsTheCodeUses')]
+    public function testStubsOfTheExtensionsTheCodeUses(string $code, array $loaded, array $not_loaded): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithAConfigOfThisRepository('8.4');
+        $config = $this->project_analyzer->getConfig();
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, '<?php ' . $code);
+        $codebase->addFilesToAnalyze([$file_path => $file_path]);
+        $codebase->scanFiles();
+        $config->visitStubFiles($codebase);
+
+        foreach ($loaded as $extension) {
+            $this->assertContains(self::getExtensionStubPath($extension), $config->internal_stubs);
+        }
+        foreach ($not_loaded as $extension) {
+            $this->assertNotContains(self::getExtensionStubPath($extension), $config->internal_stubs);
+        }
+    }
+
+    /**
+     * @return array<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function providerStubsOfTheExtensionsADependencyUses(): array
+    {
+        return [
+            'constant' => ['final class Dependency { const CLASSES = ["Redis"]; }', true],
+            'none' => ['final class Dependency {}', false],
+            'body of a trait' => [
+                'trait Dependency { public function connect(): void { $class = "Redis"; new $class(); } }',
+                true,
+            ],
+            'signature' => ['final class Dependency { public function get(): Redis { return new Redis(); } }', true],
+        ];
+    }
+
+    #[DataProvider('providerStubsOfTheExtensionsADependencyUses')]
+    public function testStubsOfTheExtensionsADependencyUses(string $code, bool $loaded): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithAConfigOfThisRepository('8.4');
+        $config = $this->project_analyzer->getConfig();
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $file_path = implode(DIRECTORY_SEPARATOR, [(string) getcwd(), 'vendor', 'acme', 'dependency.php']);
+        $this->addFile($file_path, '<?php ' . $code);
+        $codebase->scanner->addFilesToDeepScan([$file_path => $file_path]);
+        $codebase->scanFiles();
+        $config->visitStubFiles($codebase);
+
+        $this->assertSame($loaded, in_array(self::getExtensionStubPath('redis'), $config->internal_stubs, true));
+    }
+
+    /**
+     * The language server visits the stubs once, before the code it sees changing uses an extension
+     */
+    public function testLanguageServerLoadsTheStubOfEveryExtension(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithAConfigOfThisRepository('8.4');
+        $config = $this->project_analyzer->getConfig();
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->language_server = true;
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, '<?php echo 1;');
+        $codebase->addFilesToAnalyze([$file_path => $file_path]);
+        $codebase->scanFiles();
+        $config->visitStubFiles($codebase);
+
+        $this->assertContains(self::getExtensionStubPath('redis'), $config->internal_stubs);
+        $this->assertContains(self::getExtensionStubPath('mongodb'), $config->internal_stubs);
+    }
+
+    /**
+     * disableExtensions is deprecated: the stub of an extension the code uses is loaded
+     */
+    public function testStubOfADisabledExtensionIsLoaded(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            Config::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
                     </projectFiles>
                     <disableExtensions>
-                        <extension name="pdo" />
-                        <extension name="mysqli" />
-                        <extension name="dom" />
-                        <extension name="simplexml" />
-                        <extension name="soap" />
+                        <extension name="redis" />
                     </disableExtensions>
                 </psalm>',
             ),
         );
-        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+        $config = $this->project_analyzer->getConfig();
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, '<?php function f(Redis $r, Decimal\\Decimal $d): void {}');
+        $codebase->addFilesToAnalyze([$file_path => $file_path]);
+        $codebase->scanFiles();
+        $config->visitStubFiles($codebase);
+
+        $this->assertContains(self::getExtensionStubPath('redis'), $config->internal_stubs);
+        $this->assertContains(self::getExtensionStubPath('decimal'), $config->internal_stubs);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getExtensionStubPath(string $extension): string
+    {
+        return dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'extensions'
+            . DIRECTORY_SEPARATOR . $extension . '.phpstub';
+    }
+
+    /**
+     * @return array<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function providerSinksOfExtensionsComposerJsonDoesntRequire(): array
+    {
+        return [
+            'PDO::query' => ['PDO $pdo', '$pdo->query($input)', 'TaintedSql'],
+            'PDO::exec' => ['PDO $pdo', '$pdo->exec($input)', 'TaintedSql'],
+            'PDO::prepare' => ['PDO $pdo', '$pdo->prepare($input)', 'TaintedSql'],
+            'PDOStatement::fetchObject' => ['PDOStatement $s', '$s->fetchObject($input)', 'TaintedCallable'],
+            'mysqli::execute_query' => ['mysqli $db', '$db->execute_query($input)', 'TaintedSql'],
+            'mysqli_execute_query' => ['mysqli $db', 'mysqli_execute_query($db, $input)', 'TaintedSql'],
+            'mysqli_result::fetch_object' => ['mysqli_result $r', '$r->fetch_object($input)', 'TaintedCallable'],
+            'mysqli_fetch_object' => ['mysqli_result $r', 'mysqli_fetch_object($r, $input)', 'TaintedCallable'],
+            // a value in a string literal of the query keeps the taint of what can end it
+            'DOMXPath::query in a string literal'
+                => ['DOMXPath $x', '$x->query("//u[@id=\'" . $input . "\']")', 'TaintedXpath'],
+            'DOMXPath::evaluate in a string literal'
+                => ['DOMXPath $x', '$x->evaluate("//u[@id=\'" . $input . "\']")', 'TaintedXpath'],
+            'SimpleXMLElement::xpath in a string literal'
+                => ['SimpleXMLElement $x', '$x->xpath("//u[@id=\'" . $input . "\']")', 'TaintedXpath'],
+            'SoapClient::__setLocation' => ['SoapClient $c', '$c->__setLocation($input)', 'TaintedSSRF'],
+            'MongoDB\\Driver\\Query::__construct'
+                => ['', 'new MongoDB\\Driver\\Query(json_decode($input, true))', 'TaintedNosql'],
+            'MongoDB\\Driver\\Command::__construct'
+                => ['', 'new MongoDB\\Driver\\Command(json_decode($input, true))', 'TaintedNosql'],
+            'MongoDB\\Driver\\BulkWrite::insert'
+                => ['MongoDB\\Driver\\BulkWrite $w', '$w->insert(json_decode($input, true))', 'TaintedNosql'],
+            'MongoDB\\Driver\\BulkWrite::update'
+                => ['MongoDB\\Driver\\BulkWrite $w', '$w->update([], json_decode($input, true))', 'TaintedNosql'],
+            'MongoDB\\Driver\\BulkWrite::delete'
+                => ['MongoDB\\Driver\\BulkWrite $w', '$w->delete(json_decode($input, true))', 'TaintedNosql'],
+        ];
+    }
+
+    /**
+     * The extensions of these sinks, which the composer.json of this repository doesn't require, may also be missing
+     * from the PHP running the tests
+     */
+    #[DataProvider('providerSinksOfExtensionsComposerJsonDoesntRequire')]
+    public function testSinksOfExtensionsComposerJsonDoesntRequire(string $param, string $call, string $error): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithAConfigOfThisRepository('8.4');
+        $this->project_analyzer->getConfig()->declared_extensions = null;
         $this->project_analyzer->trackTaintedInputs();
 
         $file_path = (string) getcwd() . '/src/somefile.php';
         $this->addFile(
             $file_path,
             '<?php
-                /** @psalm-suppress ArgumentTypeCoercion, PossiblyUnusedReturnValue, UnusedFunctionCall */
-                function run(' . $class . ' $object): void {
+                /** @psalm-suppress ArgumentTypeCoercion, MixedArgument, PossiblyUnusedReturnValue, UnusedFunctionCall */
+                function run(' . $param . '): void {
                     $input = $_GET["input"] ?? "";
                     if (!is_string($input)) {
                         return;
                     }
-                    $object->' . $method . '(' . $argument . ');
+                    ' . $call . ';
                 }',
         );
 
         $this->expectException(CodeException::class);
-        $this->expectExceptionMessageMatches('/\b' . $error . '\b/');
+        $this->expectExceptionMessageMatches('/^' . $error . '\b/');
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    /**
+     * The code names only its own class, whose parent is the one of the extension
+     */
+    public function testSinkOfTheParentOfAClass(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithAConfigOfThisRepository('8.4');
+        $this->project_analyzer->getConfig()->declared_extensions = null;
+        $this->project_analyzer->trackTaintedInputs();
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Db extends PDO {}
+
+                /** @psalm-suppress PossiblyUnusedReturnValue, UnusedMethodCall */
+                function run(Db $db): void {
+                    $input = $_GET["input"] ?? "";
+                    if (is_string($input)) {
+                        $db->query($input);
+                    }
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/^TaintedSql\b/');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testClassOfAnExtensionComposerJsonDoesntRequire(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithAConfigOfThisRepository('8.4');
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function connect(): Redis {
+                    return new Redis();
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage(
+            'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32'
+                . ' - Redis is part of the ext-redis extension',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testClassOfAnExtensionComposerJsonDoesntRequireBeforeItsPhpVersion(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithAConfigOfThisRepository('8.1');
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function connect(): object {
+                    return Pdo\\Sqlite::connect("sqlite::memory:");
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage(
+            'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:28 - Pdo\\Sqlite is not defined for the'
+                . ' analysed PHP version 8.1 (it was introduced in PHP 8.4)',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testFetchOfAPdoStatementComposerJsonDoesntRequire(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithAConfigOfThisRepository('8.4');
+        $this->project_analyzer->getConfig()->declared_extensions = null;
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                $statement = (new PDO("sqlite::memory:"))->query("SELECT 1");
+                $row = $statement === false ? false : $statement->fetch(PDO::FETCH_ASSOC);',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('array<string, null|resource|scalar>|false', $context->vars_in_scope['$row']->getId());
     }
 
     /**
@@ -2778,6 +3702,10 @@ final class ConfigTest extends DeferredAnalyzerTestCase
     {
         return [
             'the name of a built-in taint' => ['<taint name="html" />', 'has the name of a built-in taint'],
+            'pii added to an alias' => [
+                '<taint name="pii"><alias name="input" /></taint>',
+                'has the name of a built-in taint',
+            ],
             'no taint' => ['<taint name="none" />', 'can\'t be named "none"'],
             'not a word' => ['<taint name="~html" />', 'Invalid custom taint name'],
             'declared twice' => ['<taint name="a" /><taint name="a" />', 'is declared twice'],
@@ -2805,6 +3733,38 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                     <taints>' . $taints . '</taints>
                 </taintAnalysis>
             </psalm>',
+        );
+    }
+
+    public function testCustomTaintsOfTheConfigThatBecameBuiltInGiveWarnings(): void
+    {
+        $config = Config::loadFromXML(
+            dirname(__DIR__, 2),
+            '<?xml version="1.0"?>
+            <psalm>
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+                <taintAnalysis>
+                    <taints>
+                        <taint name="pii" />
+                        <taint name="log" />
+                        <taint name="tenant_id" />
+                    </taints>
+                </taintAnalysis>
+            </psalm>',
+        );
+
+        $this->assertSame(['tenant_id' => []], $config->custom_taints);
+        $this->assertSame(
+            [
+                'The taint "pii" is built-in: remove its declaration from <taintAnalysis><taints> in the config',
+                'The taint "log" is built-in: remove its declaration from <taintAnalysis><taints> in the config',
+            ],
+            array_values(array_filter(
+                $config->config_warnings,
+                static fn(string $warning): bool => str_starts_with($warning, 'The taint '),
+            )),
         );
     }
 
@@ -3764,6 +4724,196 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         ];
     }
 
+    /**
+     * @param array<string, string> $files
+     * @param list<string>|null $expected_extensions
+     */
+    #[DataProvider('providerExtensionsOfAPackage')]
+    public function testCollectsTheExtensionsThePackageOfAFileDeclares(
+        array $files,
+        string $config_xml,
+        string $file,
+        ?array $expected_extensions,
+        ?int $expected_lowest_php_version_id,
+    ): void {
+        $root = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-package-extensions-');
+        mkdir($root);
+        $dirs = [$root];
+        $paths = [];
+        foreach ($files as $path => $contents) {
+            $path = $root . DIRECTORY_SEPARATOR . $path;
+            for ($dir = dirname($path); !is_dir($dir); $dir = dirname($dir)) {
+                $dirs[] = $dir;
+            }
+            if (!is_dir(dirname($path))) {
+                mkdir(dirname($path), 0777, true);
+            }
+            file_put_contents($path, $contents);
+            $paths[] = $path;
+        }
+
+        try {
+            $config = Config::loadFromXML($root, '<?xml version="1.0"?>' . $config_xml);
+            $file_path = $root . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $file);
+
+            $declared = $config->getDeclaredExtensionsOf($file_path);
+            $lowest_php_version_id = $config->getLowestComposerPhpVersionIdOf($file_path);
+        } finally {
+            foreach ($paths as $path) {
+                unlink($path);
+            }
+            rsort($dirs);
+            foreach ($dirs as $dir) {
+                rmdir($dir);
+            }
+        }
+
+        // the composer.json files are gone: the second lookup comes from the cache
+        $this->assertSame($declared, $config->getDeclaredExtensionsOf($file_path));
+
+        $declared = $declared === null ? null : array_keys($declared);
+        if ($declared !== null) {
+            sort($declared);
+        }
+
+        $this->assertSame($expected_extensions, $declared);
+        $this->assertSame($expected_lowest_php_version_id, $lowest_php_version_id);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>, string, string, list<string>|null, int|null}>
+     * @psalm-pure
+     */
+    public static function providerExtensionsOfAPackage(): iterable
+    {
+        $root = '{"require": {"php": "^7.4", "ext-mbstring": "*"}}';
+
+        yield 'file of the project' => [
+            ['composer.json' => $root, 'packages/a/composer.json' => '{"require": {"ext-pdo": "*"}}'],
+            '<psalm/>',
+            'src/Foo.php',
+            ['mbstring'],
+            7_04_00,
+        ];
+
+        yield 'file of a package' => [
+            [
+                'composer.json' => $root,
+                'packages/a/composer.json' => '{"require": {"php": "^8.1", "ext-pdo": "*"},'
+                    . ' "require-dev": {"ext-curl": "*"}, "suggest": {"ext-igbinary": "faster cache"}}',
+            ],
+            '<psalm/>',
+            'packages/a/src/Deep/Foo.php',
+            ['curl', 'igbinary', 'pdo'],
+            8_01_00,
+        ];
+
+        yield 'package without a php requirement' => [
+            ['composer.json' => $root, 'packages/a/composer.json' => '{"require": {"ext-pdo": "*"}}'],
+            '<psalm/>',
+            'packages/a/Foo.php',
+            ['pdo'],
+            7_04_00,
+        ];
+
+        yield 'nearest package' => [
+            [
+                'composer.json' => $root,
+                'packages/a/composer.json' => '{"require": {"ext-pdo": "*"}}',
+                'packages/a/bridge/composer.json' => '{"require": {"ext-redis": "*"}}',
+            ],
+            '<psalm/>',
+            'packages/a/bridge/src/Foo.php',
+            ['redis'],
+            7_04_00,
+        ];
+
+        yield 'polyfill the package requires, directly or not' => [
+            [
+                'composer.json' => '{"require": {}}',
+                'vendor/composer/installed.json' => '{"packages": ['
+                    . '{"name": "acme/lib", "require": {"symfony/polyfill-mbstring": "^1"}},'
+                    . '{"name": "symfony/polyfill-mbstring", "provide": {"ext-mbstring": "*"}},'
+                    . '{"name": "acme/polyfills", "replace": {"acme/polyfill-ctype": "*", "ext-ctype": "*"}},'
+                    . '{"name": "acme/other", "provide": {"ext-iconv": "*"}}]}',
+                'packages/a/composer.json' => '{"require": {"acme/lib": "^1"},'
+                    . ' "require-dev": {"acme/polyfill-ctype": "^1"}}',
+            ],
+            '<psalm/>',
+            'packages/a/src/Foo.php',
+            ['ctype', 'mbstring'],
+            null,
+        ];
+
+        yield 'enableExtensions' => [
+            ['composer.json' => $root, 'packages/a/composer.json' => '{"require": {}}'],
+            '<psalm><enableExtensions><extension name="redis"/></enableExtensions></psalm>',
+            'packages/a/src/Foo.php',
+            ['redis'],
+            7_04_00,
+        ];
+
+        yield 'polyfill installed in the package' => [
+            [
+                'composer.json' => $root,
+                'packages/a/composer.json' => '{"require": {"symfony/polyfill-ctype": "^1"}}',
+                'packages/a/vendor/composer/installed.json' => '{"packages": ['
+                    . '{"name": "symfony/polyfill-ctype", "provide": {"ext-ctype": "*"}},'
+                    . '{"name": "acme/other", "provide": {"ext-iconv": "*"}}]}',
+            ],
+            '<psalm/>',
+            'packages/a/src/Foo.php',
+            ['ctype'],
+            7_04_00,
+        ];
+
+        yield 'invalid php requirement of a package' => [
+            [
+                'composer.json' => $root,
+                'packages/a/composer.json' => '{"require": {"php": "not a version", "ext-pdo": "*"}}',
+            ],
+            '<psalm/>',
+            'packages/a/src/Foo.php',
+            ['pdo'],
+            7_04_00,
+        ];
+
+        yield 'file in the vendor directory of another name' => [
+            [
+                'composer.json' => '{"require": {"ext-mbstring": "*"}, "config": {"vendor-dir": "./lib/../deps/"}}',
+                'deps/acme/lib/composer.json' => '{"require": {"ext-zip": "*"}}',
+            ],
+            '<psalm/>',
+            'deps/acme/lib/src/Foo.php',
+            ['mbstring'],
+            null,
+        ];
+
+        yield 'file in the vendor directory' => [
+            ['composer.json' => $root, 'vendor/acme/lib/composer.json' => '{"require": {"ext-zip": "*"}}'],
+            '<psalm/>',
+            'vendor/acme/lib/src/Foo.php',
+            ['mbstring'],
+            7_04_00,
+        ];
+
+        yield 'unreadable composer.json of a package' => [
+            ['composer.json' => $root, 'packages/a/composer.json' => '{'],
+            '<psalm/>',
+            'packages/a/src/Foo.php',
+            ['mbstring'],
+            7_04_00,
+        ];
+
+        yield 'no composer.json in the project' => [
+            ['packages/a/composer.json' => '{"require": {"ext-pdo": "*"}}'],
+            '<psalm/>',
+            'packages/a/src/Foo.php',
+            null,
+            null,
+        ];
+    }
+
     public function testDisablesArrayCache(): void
     {
         $config = Config::loadFromXML(dirname(__DIR__, 2), '<?xml version="1.0"?><psalm arrayCache="false"></psalm>');
@@ -3833,6 +4983,79 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 </universalObjectCrates>
             </psalm>',
         );
+    }
+
+    public function testClassesComparedByValueAreComparedWithoutAnIssue(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <classesComparedByValue>
+                        <class name="\App\Money" />
+                        <class name="App\NotAutoloadable" />
+                    </classesComparedByValue>
+                    <issueHandlers>
+                        <LooseEqualityComparison errorLevel="error" />
+                    </issueHandlers>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace App;
+                class Money {}
+                final class Euro extends Money {}
+                function f(Money $a, Euro $b): bool { return $a == $b; }
+                function g(Euro $a): bool { return $a == null; }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/^LooseEqualityComparison - .*somefile\.php:6:/');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testUnsuppressibleLooseEqualityComparisonIsReportedWhateverItsHandler(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <issueHandlers>
+                        <LooseEqualityComparison errorLevel="suppress" />
+                    </issueHandlers>
+                    <unsuppressibleIssues>
+                        <issue name="LooseEqualityComparison" />
+                    </unsuppressibleIssues>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(int $a): bool { return $a == 1; }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/^LooseEqualityComparison - .*somefile\.php:2:/');
+
+        $this->analyzeFile($file_path, new Context());
     }
 
     public function testInferPropertyTypesFromConstructorIsRead(): void
@@ -4270,6 +5493,93 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->assertFalse($config->isSuppressible('TaintedInput'));
         $this->assertFalse($config->isSuppressible('TaintedSql'));
         $this->assertTrue($config->isSuppressible('InvalidArgument'));
+    }
+
+    public function testUnsuppressibleIssuesTheBaselineCanHold(): void
+    {
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            <<<XML
+            <?xml version="1.0"?>
+            <psalm errorLevel="8">
+                <issueHandlers>
+                    <WeakHash errorLevel="suppress" />
+                </issueHandlers>
+                <unsuppressibleIssues>
+                    <issue name="SecurityIssue" allowBaseline="true" />
+                    <issue name="PossiblyNullReference" />
+                </unsuppressibleIssues>
+            </psalm>
+            XML,
+        );
+
+        $this->assertSame(
+            Config::REPORT_ERROR,
+            $config->getReportingLevelForIssue(
+                new WeakHash(
+                    'md5 is a weak hash',
+                    new Raw('aaa', 'aaa.php', 'aaa.php', 1, 2),
+                ),
+            ),
+        );
+        $this->assertFalse($config->isSuppressible('WeakHash'));
+        $this->assertFalse($config->isSuppressible('TaintedInput'));
+        $this->assertTrue($config->isBaselinable('WeakHash'));
+        $this->assertTrue($config->isBaselinable('TaintedSql'));
+        $this->assertFalse($config->isSuppressible('PossiblyNullReference'));
+        $this->assertFalse($config->isBaselinable('PossiblyNullReference'));
+        $this->assertTrue($config->isSuppressible('InvalidArgument'));
+        $this->assertTrue($config->isBaselinable('InvalidArgument'));
+    }
+
+    public function testUnsuppressibleIssuesTheBaselineCantHoldOnly(): void
+    {
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            <<<XML
+            <?xml version="1.0"?>
+            <psalm errorLevel="8">
+                <issueHandlers>
+                    <WeakHash errorLevel="suppress" />
+                </issueHandlers>
+                <unsuppressibleIssues>
+                    <issue name="SecurityIssue" allowSuppressions="true" />
+                </unsuppressibleIssues>
+            </psalm>
+            XML,
+        );
+
+        $this->assertSame(
+            Config::REPORT_SUPPRESS,
+            $config->getReportingLevelForIssue(
+                new WeakHash(
+                    'md5 is a weak hash',
+                    new Raw('aaa', 'aaa.php', 'aaa.php', 1, 2),
+                ),
+            ),
+        );
+        $this->assertTrue($config->isSuppressible('WeakHash'));
+        $this->assertFalse($config->isBaselinable('WeakHash'));
+        $this->assertFalse($config->isBaselinable('TaintedInput'));
+        $this->assertTrue($config->isBaselinable('InvalidArgument'));
+    }
+
+    public function testAnUnsuppressibleIssueCantAllowBothSuppressionsAndTheBaseline(): void
+    {
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage('allows both suppressions and the baseline');
+
+        Config::loadFromXML(
+            (string) getcwd(),
+            <<<XML
+            <?xml version="1.0"?>
+            <psalm>
+                <unsuppressibleIssues>
+                    <issue name="WeakHash" allowSuppressions="true" allowBaseline="true" />
+                </unsuppressibleIssues>
+            </psalm>
+            XML,
+        );
     }
 
     public function testIssuesOfAClassCantAllBeSuppressedIfOneIsUnsuppressible(): void

@@ -13,7 +13,6 @@ use Psalm\Context;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Type;
 use Psalm\Type\Union;
-use ReflectionProperty;
 use UnexpectedValueException;
 
 use function assert;
@@ -49,6 +48,8 @@ final class NamespaceAnalyzer extends SourceAnalyzer
          */
         protected SourceAnalyzer $source,
     ) {
+        $this->file_path = $source->getFilePath();
+        $this->file_name = $source->getFileName();
         $this->namespace_name = $this->namespace->name ? $this->namespace->name->toString() : '';
     }
 
@@ -56,11 +57,9 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     {
         $leftover_stmts = [];
 
-        if (!isset(self::$public_namespace_constants[$this->namespace_name])) {
-            self::$public_namespace_constants[$this->namespace_name] = [];
+        if (!isset(self::$public_namespace_constants[strtolower($this->namespace_name)])) {
+            self::$public_namespace_constants[strtolower($this->namespace_name)] = [];
         }
-
-        $codebase = $this->getCodebase();
 
         foreach ($this->namespace->stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Trait_) {
@@ -84,17 +83,38 @@ final class NamespaceAnalyzer extends SourceAnalyzer
                 // type the file's own analysis found
                 if ($analyze_statements) {
                     foreach ($stmt->consts as $const) {
-                        self::$public_namespace_constants[$this->namespace_name][$const->name->name] = Type::getMixed();
+                        self::$public_namespace_constants[strtolower($this->namespace_name)][$const->name->name]
+                            = Type::getMixed();
                     }
                 }
 
                 $leftover_stmts[] = $stmt;
             } else {
+                // so that FileAnalyzer::getMethodMutations() finds the methods of a class declared in an `if`, e.g. a
+                // parent constructor, as for an `if` outside a namespace (see FileAnalyzer::populateCheckers())
+                foreach (FileAnalyzer::getClassLikesDeclaredInBlocks($stmt) as $conditional_stmt) {
+                    if (($conditional_stmt instanceof PhpParser\Node\Stmt\Class_
+                            || $conditional_stmt instanceof PhpParser\Node\Stmt\Enum_)
+                        && $conditional_stmt->name
+                        && $this->isScannedDeclaration($conditional_stmt)
+                    ) {
+                        $fq_class_name = Type::getFQCLNFromString(
+                            $conditional_stmt->name->name,
+                            $this->getAliases(),
+                        );
+                        $this->source->addConditionalClassAnalyzer(
+                            $fq_class_name,
+                            new ClassAnalyzer($conditional_stmt, $this, $fq_class_name),
+                        );
+                    }
+                }
+
                 $leftover_stmts[] = $stmt;
             }
         }
 
         if ($leftover_stmts && $analyze_statements) {
+            $codebase = $this->getCodebase();
             $statements_analyzer = new StatementsAnalyzer($this, new NodeDataProvider(), true);
             $file_context = $this->source->context;
 
@@ -116,6 +136,27 @@ final class NamespaceAnalyzer extends SourceAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * The scanner skips the declarations in a branch of an `if` it knows is not taken, so the class-like may have no
+     * storage, or the storage of a declaration in another branch
+     */
+    private function isScannedDeclaration(PhpParser\Node\Stmt\ClassLike $stmt): bool
+    {
+        if (!$stmt->name) {
+            return false;
+        }
+
+        $fq_class_name_lc = strtolower(Type::getFQCLNFromString($stmt->name->name, $this->getAliases()));
+        $classlike_storage_provider = $this->getCodebase()->classlike_storage_provider;
+
+        return $classlike_storage_provider->has($fq_class_name_lc)
+            && ClassLikeAnalyzer::isStorageDeclaration(
+                $classlike_storage_provider->get($fq_class_name_lc),
+                $stmt,
+                $this->getFilePath(),
+            );
     }
 
     public function collectAnalyzableClassLike(PhpParser\Node\Stmt\ClassLike $stmt): void
@@ -150,25 +191,24 @@ final class NamespaceAnalyzer extends SourceAnalyzer
      */
     public function setConstType(string $const_name, Union $const_type): void
     {
-        self::$public_namespace_constants[$this->namespace_name][$const_name] = $const_type;
+        self::$public_namespace_constants[strtolower($this->namespace_name)][$const_name] = $const_type;
     }
 
     /**
      * @return array<string, Union>
      * @psalm-external-mutation-free
      */
-    public static function getConstantsForNamespace(string $namespace_name, int $visibility): array
+    public static function getConstantsForNamespace(string $namespace_name): array
     {
         // @todo this does not allow for loading in namespace constants not already defined in the current sweep
+        // namespace names are case-insensitive
+        $namespace_name = strtolower($namespace_name);
+
         if (!isset(self::$public_namespace_constants[$namespace_name])) {
             self::$public_namespace_constants[$namespace_name] = [];
         }
 
-        if ($visibility === ReflectionProperty::IS_PUBLIC) {
-            return self::$public_namespace_constants[$namespace_name];
-        }
-
-        throw new InvalidArgumentException('Given $visibility not supported');
+        return self::$public_namespace_constants[$namespace_name];
     }
 
     /**
@@ -256,17 +296,17 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @return ($lowercase is true ? lowercase-string : string)
+     * @return lowercase-string
      * @psalm-pure
      */
-    public static function normalizeIdentifier(string $identifier, bool $lowercase = true): string
+    public static function normalizeIdentifier(string $identifier): string
     {
         if ($identifier === "") {
             return "";
         }
 
         $identifier = $identifier[0] === "\\" ? substr($identifier, 1) : $identifier;
-        return $lowercase ? strtolower($identifier) : $identifier;
+        return strtolower($identifier);
     }
 
     /**

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
@@ -207,6 +209,150 @@ final class Php84Test extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'backedPropertyWithSetHookIsReadable' => [
+                'code' => '<?php
+                    final class Box {
+                        public mixed $value = null {
+                            set(mixed $v) { $this->value = $v; }
+                        }
+                    }
+
+                    function readIt(Box $b): mixed {
+                        return $b->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'backedPropertySetHookCanReadTheBackingValue' => [
+                'code' => '<?php
+                    final class Box {
+                        public string $value = "" {
+                            set(string $v) { $this->value = trim($this->value . $v); }
+                        }
+                    }
+
+                    function writeIt(Box $b): void {
+                        $b->value = "a";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'overriddenGetHookIsReadableInsideSubclass' => [
+                'code' => '<?php
+                    class Box {
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    final class ReadableBox extends Box {
+                        public mixed $value {
+                            get => $this->stored;
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+
+                        public function inside(): mixed {
+                            return $this->value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyWithGetHookIsReadable' => [
+                'code' => '<?php
+                    final class Box {
+                        public mixed $value {
+                            get => $this->stored;
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    function readIt(Box $b): mixed {
+                        return $b->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyHookIgnoringFalseAndNullInTheReadValue' => [
+                'code' => '<?php
+                    final class Name {
+                        public string|false $first = "" {
+                            /** @psalm-ignore-falsable-return */
+                            get => $this->first;
+                        }
+
+                        public ?string $last = null {
+                            /** @psalm-ignore-nullable-return */
+                            get => $this->last;
+                        }
+
+                        public function length(): int {
+                            return strlen($this->first) + strlen($this->last);
+                        }
+                    }
+
+                    echo strlen((new Name())->first) + strlen((new Name())->last);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualSetOnlyPropertyIsWritable' => [
+                'code' => '<?php
+                    final class Box {
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    function writeIt(Box $b): void {
+                        $b->value = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'propertiesThatCanBeWrittenDespiteHooks' => [
+                'code' => '<?php
+                    interface HasLen {
+                        public int $len { get; }
+                    }
+
+                    abstract class Base {
+                        abstract public int $n { get; }
+                    }
+
+                    final class Impl extends Base implements HasLen {
+                        public int $backed { get => $this->backed * 2; }
+                        public int $both { get => 1; set { echo $value; } }
+                        public int $setOnly { set { echo $value; } }
+                        public int $len { get => 1; set { echo $value; } }
+                        public int $n { get => 3; set { echo $value; } }
+                    }
+
+                    function write(Impl $i, Base $b): void {
+                        $i->backed = 1;
+                        $i->backed++;
+                        $i->both = 2;
+                        $i->setOnly = 3;
+                        $i->len = 4;
+                        $i->n = 5;
+                        $b->n = 6;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'magicMethodConstantsInAPropertyHook' => [
                 'code' => '<?php
                     namespace N;
@@ -347,7 +493,8 @@ final class Php84Test extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.4',
+                // before 8.5, PHP refuses a trait redeclaring a property of the parent with hooks
+                'php_version' => '8.5',
             ],
             'propertyHookWithMethodAttribute' => [
                 'code' => '<?php
@@ -466,6 +613,185 @@ final class Php84Test extends TestCase
                         $tags->value = 5;
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualSetOnlyPropertyIsNotReadable' => [
+                'code' => '<?php
+                    final class Box {
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    function readIt(Box $b): mixed {
+                        return $b->value;
+                    }',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualSetOnlyPropertyIsNotReadableInsideClass' => [
+                'code' => '<?php
+                    final class Box {
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+
+                        public function inside(): mixed {
+                            return $this->value;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyIsNotWritable' => [
+                'code' => '<?php
+                    final class Box {
+                        private string $name = "x";
+
+                        public int $len { get => strlen($this->name); }
+                    }
+
+                    function writeIt(Box $b): void {
+                        $b->len = 3;
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25 - Cannot modify read-only virtual property Box::$len',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyIsNotIncrementable' => [
+                'code' => '<?php
+                    final class Box {
+                        private string $name = "x";
+
+                        public int $len { get => strlen($this->name); }
+                    }
+
+                    function writeIt(Box $b): void {
+                        $b->len++;
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25 - Cannot modify read-only virtual property Box::$len',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyIsNotWritableByACompoundAssignment' => [
+                'code' => '<?php
+                    final class Box {
+                        private string $name = "x";
+
+                        public int $len { get => strlen($this->name); }
+                    }
+
+                    function writeIt(Box $b): void {
+                        $b->len += 2;
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25 - Cannot modify read-only virtual property Box::$len',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyIsNotUnsettable' => [
+                'code' => '<?php
+                    final class Box {
+                        private string $name = "x";
+
+                        public int $len { get => strlen($this->name); }
+                    }
+
+                    function writeIt(Box $b): void {
+                        unset($b->len);
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:31 - Cannot modify read-only virtual property Box::$len',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyIsNotWritableInsideClass' => [
+                'code' => '<?php
+                    final class Box {
+                        private string $name = "x";
+
+                        public int $len { get => strlen($this->name); }
+
+                        public function reset(): void {
+                            $this->len = 0;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - Cannot modify read-only virtual property Box::$len',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyOfAnImplementationIsNotWritable' => [
+                'code' => '<?php
+                    abstract class Base {
+                        abstract public int $n { get; }
+                    }
+
+                    final class Impl extends Base {
+                        public int $n { get => 3; }
+                    }
+
+                    function writeIt(Impl $i): void {
+                        $i->n = 1;
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:25 - Cannot modify read-only virtual property Impl::$n',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualSetOnlyPropertyIsNotReadableInsideSubclass' => [
+                'code' => '<?php
+                    class Box {
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    final class ChildBox extends Box {
+                        public function inside(): mixed {
+                            return $this->value;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualSetOnlyPropertyIsNotReadableInIsset' => [
+                'code' => '<?php
+                    final class Box {
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    function issetIt(Box $b): bool {
+                        return isset($b->value);
+                    }',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'writingInsideVirtualSetOnlyPropertyReadsIt' => [
+                'code' => '<?php
+                    final class Box {
+                        public array $value {
+                            set(array $v) { $this->stored = $v; }
+                        }
+
+                        private array $stored = [];
+                    }
+
+                    function appendIt(Box $b): void {
+                        $b->value[] = 1;
+                    }',
+                'error_message' => 'InaccessibleProperty',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
@@ -680,6 +1006,71 @@ final class Php84Test extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'propertyHookIgnoringFalseInTheReadValueKeepsNull' => [
+                'code' => '<?php
+                    final class Name {
+                        public string|false|null $value = "" {
+                            /** @psalm-ignore-falsable-return */
+                            get => $this->value;
+                        }
+                    }
+
+                    echo strlen((new Name())->value);',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyHookIgnoringFalseInTheReadValueKeepsItInAPropertyOfTheSameType' => [
+                'code' => '<?php
+                    final class Name {
+                        public string|false $value = "" {
+                            /** @psalm-ignore-falsable-return */
+                            get => $this->value;
+                        }
+
+                        public string|false $other = "";
+                    }
+
+                    echo strlen((new Name())->other);',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyHookIgnoringFalseInTheReadValueKeepsItInTheSetValueOfAPromotedProperty' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __construct(
+                            public string|false $value {
+                                /** @psalm-ignore-falsable-return */
+                                get => $this->value;
+                                set {
+                                    echo strlen($value);
+                                    $this->value = $value;
+                                }
+                            },
+                        ) {
+                        }
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyHookIgnoringFalseInTheReadValueKeepsItInTheSetValue' => [
+                'code' => '<?php
+                    final class Name {
+                        public string|false $value = "" {
+                            /** @psalm-ignore-falsable-return */
+                            get => $this->value;
+                            set {
+                                echo strlen($value);
+                                $this->value = $value;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'propertyHookShortSetAssignsTheProperty' => [
                 'code' => '<?php
                     final class Foo {
@@ -838,5 +1229,32 @@ final class Php84Test extends TestCase
                 'php_version' => '8.4',
             ],
         ];
+    }
+
+    public function testTheGetHookOfAnInternalStubIgnoresFalseOnlyIfTheConfigSaysSo(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        $config = $this->project_analyzer->getCodebase()->config;
+        $config->internal_stubs = ['somefile.php'];
+        $config->ignore_internal_falsable_issues = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Name {
+                    public string|false $value = "" {
+                        /** @psalm-ignore-falsable-return */
+                        get => $this->value;
+                    }
+                }
+
+                echo strlen((new Name())->value);',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyFalseArgument');
+
+        $this->analyzeFile('somefile.php', new Context());
     }
 }

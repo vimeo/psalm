@@ -397,6 +397,7 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      * @psalm-purity-from-template P, TStorage
      *
      * @since 5.2.0
+     * @psalm-flow ($this) -(arrayvalue-fetch)-> $callback()
      */
     public function uasort($callback) { }
 
@@ -419,6 +420,7 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      * @psalm-purity-from-template P, TStorage
      *
      * @since 5.2.0
+     * @psalm-flow ($this) -(arraykey-fetch)-> $callback()
      */
     public function uksort($callback) { }
 
@@ -662,6 +664,8 @@ class mysqli
     /**
      * Escapes the string and puts it in quotes
      *
+     * @param string $string
+     * @return non-empty-string
      * @psalm-pure
      *
      * @psalm-taint-escape sql
@@ -693,42 +697,36 @@ class DateInterval
     /**
      * Number of years
      * @var int
-     * @readonly
      */
     public $y;
 
     /**
      * Number of months
      * @var int
-     * @readonly
      */
     public $m;
 
     /**
      * Number of days
      * @var int
-     * @readonly
      */
     public $d;
 
     /**
      * Number of hours
      * @var int
-     * @readonly
      */
     public $h;
 
     /**
      * Number of minutes
      * @var int
-     * @readonly
      */
     public $i;
 
     /**
      * Number of seconds
      * @var int
-     * @readonly
      */
     public $s;
 
@@ -736,7 +734,6 @@ class DateInterval
      * Number of microseconds
      * @since 7.1.0
      * @var float
-     * @readonly
      */
     public $f;
 

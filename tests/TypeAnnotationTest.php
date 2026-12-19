@@ -6,9 +6,12 @@ namespace Psalm\Tests;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_map;
 use function getcwd;
 
 use const DIRECTORY_SEPARATOR;
@@ -111,6 +114,35 @@ final class TypeAnnotationTest extends TestCase
         $this->analyzeFile($stage_path, $context);
 
         $this->assertSame('array<string, mixed>|null', $context->vars_in_scope['$x']->getId());
+    }
+
+    public function testTypeAliasImportedFromReservedNamesIsReported(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $path = self::$src_dir_path . 'Product.php';
+
+        $this->addFile(
+            $path,
+            '<?php
+                namespace Shop;
+
+                /** @psalm-import-type Price from string */
+                final class Product {}
+
+                /** @psalm-import-type Quantity from \int */
+                final class Order {}',
+        );
+
+        $this->analyzeFile($path, new Context());
+
+        $this->assertSame(
+            ['ReservedWord: string is a reserved word', 'ReservedWord: int is a reserved word'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($path),
+            ),
+        );
     }
 
     /**
@@ -404,6 +436,21 @@ final class TypeAnnotationTest extends TestCase
                     function bar ($a) : void { }
 
                     bar(foo());',
+            ],
+            'typeAliasInTheTypeArgumentsOfAPurity' => [
+                'code' => '<?php
+                    /** @psalm-type KeyAndValue = int */
+                    final class AliasOwner {
+                        /** @return iterable[impure]<KeyAndValue, KeyAndValue> */
+                        public static function items(): iterable {
+                            return [];
+                        }
+                    }
+
+                    $items = AliasOwner::items();',
+                'assertions' => [
+                    '$items===' => 'iterable<int, int>',
+                ],
             ],
             'typeAliasUsedTwice' => [
                 'code' => '<?php
@@ -956,6 +1003,130 @@ final class TypeAnnotationTest extends TestCase
                     '$output===' => 'list<1|2>',
                 ],
             ],
+            'offsetAccessOfATypeAlias' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type Shape = array{a: string}
+                     * @psalm-type ConstantArray = array{a: int, b: string}
+                     */
+                    final class Constants {
+                        public const A = "a";
+                        public const B = "b";
+
+                        /**
+                         * @param Shape["a"] $x
+                         * @return Shape["a"]
+                         */
+                        public static function shape($x) {
+                            return $x;
+                        }
+
+                        /**
+                         * @template T of self::*
+                         * @param T $name
+                         * @return ConstantArray[T]
+                         */
+                        public static function get(string $name) {
+                            return $name === "a" ? 1 : $name;
+                        }
+                    }
+
+                    /** @psalm-import-type ConstantArray from Constants */
+                    final class Importer {
+                        /**
+                         * @template T of Constants::*
+                         * @param T $name
+                         * @return ConstantArray[T]
+                         */
+                        public function get(string $name) {
+                            return Constants::get($name);
+                        }
+
+                        /** @return ConstantArray["b"] */
+                        public function b() {
+                            return "b";
+                        }
+                    }
+
+                    $s = Constants::shape("x");
+                    $a = Constants::get(Constants::A);
+                    $b = (new Importer())->get("b");
+                    $c = (new Importer())->b();',
+                'assertions' => [
+                    '$s===' => 'string',
+                    '$a===' => 'int',
+                    '$b===' => 'string',
+                    '$c===' => 'string',
+                ],
+            ],
+            'offsetAccessOfATypeAliasInAPseudoMethod' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /** @psalm-type Index = 0 */
+                    final class Schema {}
+
+                    /**
+                     * @template T
+                     * @psalm-type Row = array{id: int, name: string}
+                     * @psalm-import-type Index from Schema
+                     * @method void set(Row["id"] $v)
+                     * @method Row["name"] get()
+                     * @method void put(Row $r)
+                     * @method list<string>[Index] first()
+                     */
+                    final class Magic {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+
+                        /**
+                         * @psalm-overload (Row["id"] $v): Row["name"]
+                         * @psalm-overload (string $v): int
+                         */
+                        public function pick(int|string $v): int|string {
+                            return is_int($v) ? "n" : 1;
+                        }
+                    }
+
+                    $m = new Magic();
+                    $m->set(1);
+                    $m->put(["id" => 1, "name" => "n"]);
+                    $g = $m->get();
+                    $f = $m->first();
+                    $p = $m->pick(1);',
+                'assertions' => [
+                    '$g===' => 'string',
+                    '$f===' => 'string',
+                    '$p===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetAccessOfAnImportedTypeAliasAsTheSubjectOfAConditional' => [
+                'code' => '<?php
+                    /** @psalm-type Row = array{id: int, name: string} */
+                    final class Schema {}
+
+                    /** @psalm-import-type Row from Schema */
+                    final class Repo {
+                        /**
+                         * @template K of "id"|"name"
+                         * @param K $k
+                         * @return (Row[K] is int ? "i" : "s")
+                         */
+                        public function kind(string $k): string {
+                            return $k === "id" ? "i" : "s";
+                        }
+                    }
+
+                    $i = (new Repo())->kind("id");',
+                'assertions' => [
+                    '$i===' => "'i'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableWithReturnTypeTypeAliasWithinBrackets' => [
                 'code' => '<?php
                     /** @psalm-type TCallback (callable():int) */
@@ -1178,7 +1349,7 @@ final class TypeAnnotationTest extends TestCase
                          * @param D<array{b: bool}>|D<C> $_doesNotWork
                          */
                         public function doesNotWork($_doesNotWork): void {
-                            /** @psalm-check-type-exact $_doesNotWork = D<array{b?: bool, c?: string}> */;
+                            /** @psalm-check-type-exact $_doesNotWork = D<array{b: bool}|array{c: string}> */;
                         }
                     }',
                 'assertions' => [],
@@ -1340,6 +1511,30 @@ final class TypeAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'importFromAnUndefinedClassWithTheIssueSuppressed' => [
+                'code' => <<<'PHP'
+                <?php
+                /** @psalm-import-type Price from Prices */
+                final class Product {
+                    /** @param Price $price */
+                    public function setPrice($price): void {}
+                }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedDocblockClass'],
+            ],
+            'importFromAReservedNameWithTheIssueSuppressed' => [
+                'code' => <<<'PHP'
+                <?php
+                /** @psalm-import-type Price from string */
+                final class Product {
+                    /** @param Price $price */
+                    public function setPrice($price): void {}
+                }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => ['ReservedWord'],
             ],
             'importFromTrait' => [
                 'code' => <<<'PHP'
@@ -1590,6 +1785,49 @@ final class TypeAnnotationTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'offsetAccessOfATypeAliasInAPseudoMethodParamIsChecked' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type Row = array{id: int, name: string}
+                     * @method void set(Row["id"] $v)
+                     */
+                    final class Magic {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    (new Magic())->set("x");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:40 - Argument 1 of set expects int, but \'x\' provided',
+            ],
+            'offsetAccessOfAnImportedTypeAliasWithoutTheOffset' => [
+                'code' => '<?php
+                    /** @psalm-type Row = array{id: int} */
+                    final class Schema {}
+
+                    /** @psalm-import-type Row from Schema */
+                    final class Repo {
+                        /** @return Row["name"] */
+                        public function name() {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37 - array{id: int} has no offset \'name',
+            ],
+            'offsetAccessOfATypeAliasTakesOneOffset' => [
+                'code' => '<?php
+                    /** @psalm-type Row = array{id: int} */
+                    final class Schema {}
+
+                    /** @psalm-import-type Row from Schema */
+                    final class Repo {
+                        /** @return Row["id", "name"] */
+                        public function name() {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25 - A type alias takes one offset in brackets, as Row[K] in docblock for Repo::name',
+            ],
             'classTypeInvalidAliasImport' => [
                 'code' => '<?php
                     namespace Barrr;
@@ -1616,6 +1854,24 @@ final class TypeAnnotationTest extends TestCase
                     class User {}',
                 'error_message' => 'UndefinedDocblockClass',
             ],
+            'typeAliasImportedFromSelfWithoutNamespace' => [
+                'code' => '<?php
+                    /** @psalm-import-type Price from self */
+                    final class Product {
+                        /** @param Price $price */
+                        public function setPrice($price): void {}
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:44',
+            ],
+            'typeAliasImportedFromCallableWithoutNamespace' => [
+                'code' => '<?php
+                    /** @psalm-import-type Price from callable */
+                    final class Product {
+                        /** @param Price $price */
+                        public function setPrice($price): void {}
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:44',
+            ],
             'malformedImportMissingFrom' => [
                 'code' => '<?php
                     namespace Barrr;
@@ -1633,6 +1889,26 @@ final class TypeAnnotationTest extends TestCase
                     class C {}
                 ',
                 'error_message' => 'InvalidTypeImport',
+            ],
+            'malformedImportSourceClassIsALoneBackslash' => [
+                'code' => '<?php
+                    namespace Barrr;
+
+                    /** @psalm-import-type Thing from \ */
+                    class C {}
+                ',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:44 - Invalid import in docblock for Barrr\C, expecting "<TypeName> from <ClassName>", got "Thing from \" instead',
+            ],
+            'malformedImportSourceClassIsTwoBackslashes' => [
+                'code' => '<?php
+                    namespace Barrr;
+
+                    /** @psalm-import-type Thing from \\\\ */
+                    class C {}
+                ',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:44 - Invalid import in docblock for Barrr\C, expecting "<TypeName> from <ClassName>", got "Thing from \\\\" instead',
             ],
             'malformedImportMisspelledFrom' => [
                 'code' => '<?php
@@ -1700,6 +1976,12 @@ final class TypeAnnotationTest extends TestCase
                     function test(array $input):void {}',
                 'error_message' => 'InvalidDocblock',
             ],
+            'noCrashWithATypeAliasReadingAnOffsetOfItself' => [
+                'code' => '<?php
+                    /** @psalm-type A = array{x: int, y: A["x"]} */
+                    final class SelfReference {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - Invalid type alias A provided',
+            ],
             'noCrashWithMutuallyReferencingTypes' => [
                 'code' => '<?php
                     /**
@@ -1746,6 +2028,42 @@ final class TypeAnnotationTest extends TestCase
                      */
                     class C implements B {}',
                 'error_message' => 'UndefinedDocblockClass',
+            ],
+            'importOfAClassThatDoesNotExistIsReportedWhenAnotherClassImportsTheSameAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    namespace Shop;
+
+                    /** @psalm-import-type Price from Prices */
+                    final class Product {}
+
+                    /** @psalm-type Price = int */
+                    final class Amounts {}
+
+                    /** @psalm-import-type Price from Amounts */
+                    final class Order {}
+                    PHP,
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:24 - Docblock-defined class, interface or enum named Shop\Prices does not exist',
+            ],
+            'importOfAnAliasTheSourceDoesNotDefineIsReportedWhenAnotherClassImportsTheSameAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    namespace Shop;
+
+                    final class Prices {}
+
+                    /** @psalm-import-type Price from Prices */
+                    final class Product {}
+
+                    /** @psalm-type Price = int */
+                    final class Amounts {}
+
+                    /** @psalm-import-type Price from Amounts */
+                    final class Order {}
+                    PHP,
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:6:24 - Type alias Price imported from Shop\Prices is not defined on the source class',
             ],
             'duplicateKeyInArrayShapeOnInterfaceIsReported' => [
                 'code' => <<<'PHP'

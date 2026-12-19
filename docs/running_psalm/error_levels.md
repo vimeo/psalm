@@ -8,8 +8,8 @@ A stricter level (lower number) reports more issues as errors. A more lenient le
 
 | Level | Strictness | What changes compared to the level above |
 |-------|-----------|-------------------------------|
-| 1 (strictest) | Everything is an error | Adds `Mixed*` issues, `LessSpecificReturnType` as errors |
-| **2 (default)** | Most issues | `Mixed*` demoted to info |
+| 1 (strictest) | Everything is an error | Adds `Mixed*` issues, `LessSpecificReturnType`, `MissingStrictParameter`, `LooseEqualityComparison` as errors |
+| **2 (default)** | Most issues | `Mixed*`, `MissingStrictParameter`, `LooseEqualityComparison` demoted to info |
 | 3 | Moderate | `Deprecated*`, `MissingParamType`, `PropertyNotSetInConstructor` demoted to info |
 | 4 | Lenient | `Possibly*` issues demoted to info |
 | 5 | More lenient | `InvalidScalarArgument`, `RedundantCondition`, `TooManyArguments` demoted to info |
@@ -118,12 +118,15 @@ These issues have very low false-positive rates and indicate definite problems. 
 
 At the default level (2), these are reported as info. Set `errorLevel="1"` to treat them as errors.
 
+ - [DynamicPropertyAssignment](issues/DynamicPropertyAssignment.md)
  - [ImmutableDependency](issues/ImmutableDependency.md)
  - [IncompatibleTypeParameters](issues/IncompatibleTypeParameters.md)
  - [IntMaskComparison](issues/IntMaskComparison.md)
  - [InvalidClassConstantType](issues/InvalidClassConstantType.md)
  - [LessSpecificClassConstantType](issues/LessSpecificClassConstantType.md)
  - [LessSpecificReturnType](issues/LessSpecificReturnType.md)
+ - [LooseEqualityComparison](issues/LooseEqualityComparison.md)
+ - [MissingStrictParameter](issues/MissingStrictParameter.md)
  - [MixedArgument](issues/MixedArgument.md)
  - [MixedArgumentTypeCoercion](issues/MixedArgumentTypeCoercion.md)
  - [MixedArrayAccess](issues/MixedArrayAccess.md)
@@ -145,6 +148,7 @@ At the default level (2), these are reported as info. Set `errorLevel="1"` to tr
  - [PossiblyNullOperand](issues/PossiblyNullOperand.md)
  - [RedundantFlag](issues/RedundantFlag.md)
  - [RedundantIdentityWithTrue](issues/RedundantIdentityWithTrue.md)
+ - [RedundantNullsafeOperator](issues/RedundantNullsafeOperator.md)
  - [Trace](issues/Trace.md)
 
 ## Errors at level 2 and below
@@ -165,6 +169,7 @@ These issues become info (non-blocking) at level 3 and higher.
  - [InvalidDocblockParamName](issues/InvalidDocblockParamName.md)
  - [InvalidFalsableReturnType](issues/InvalidFalsableReturnType.md)
  - [InvalidStringClass](issues/InvalidStringClass.md)
+ - [LegacySyntax](issues/LegacySyntax.md)
  - [MismatchingDocblockPropertyType](issues/MismatchingDocblockPropertyType.md)
  - [MissingClassConstType](issues/MissingClassConstType.md)
  - [MissingClosureParamType](issues/MissingClosureParamType.md)
@@ -241,6 +246,7 @@ These issues become info (non-blocking) at level 4 and higher.
 
 These issues become info (non-blocking) at level 5 and higher.
 
+ - [ContinueTargetingSwitch](issues/ContinueTargetingSwitch.md)
  - [FalseOperand](issues/FalseOperand.md)
  - [ForbiddenCode](issues/ForbiddenCode.md)
  - [HiddenGeneratorReturn](issues/HiddenGeneratorReturn.md)
@@ -363,6 +369,7 @@ These issues are only reported when their corresponding feature is enabled (e.g.
  - [MissingPureAnnotation](issues/MissingPureAnnotation.md)
  - [PossiblyUndefinedIntArrayOffset](issues/PossiblyUndefinedIntArrayOffset.md)
  - [PossiblyUndefinedStringArrayOffset](issues/PossiblyUndefinedStringArrayOffset.md)
+ - [PossiblyUndefinedStringOffset](issues/PossiblyUndefinedStringOffset.md)
  - [PossiblyUnusedMethod](issues/PossiblyUnusedMethod.md)
  - [PossiblyUnusedParam](issues/PossiblyUnusedParam.md)
  - [PossiblyUnusedProperty](issues/PossiblyUnusedProperty.md)
@@ -373,6 +380,7 @@ These issues are only reported when their corresponding feature is enabled (e.g.
  - [TaintedEval](issues/TaintedEval.md)
  - [TaintedExtract](issues/TaintedExtract.md)
  - [TaintedFile](issues/TaintedFile.md)
+ - [TaintedHardcodedSecret](issues/TaintedHardcodedSecret.md)
  - [TaintedHeader](issues/TaintedHeader.md)
  - [TaintedHtml](issues/TaintedHtml.md)
  - [TaintedHtmlAttribute](issues/TaintedHtmlAttribute.md)
@@ -381,13 +389,16 @@ These issues are only reported when their corresponding feature is enabled (e.g.
  - [TaintedLdap](issues/TaintedLdap.md)
  - [TaintedLlmPrompt](issues/TaintedLlmPrompt.md)
  - [TaintedNosql](issues/TaintedNosql.md)
+ - [TaintedPii](issues/TaintedPii.md)
  - [TaintedRedirect](issues/TaintedRedirect.md)
  - [TaintedSSRF](issues/TaintedSSRF.md)
  - [TaintedShell](issues/TaintedShell.md)
  - [TaintedSleep](issues/TaintedSleep.md)
  - [TaintedSql](issues/TaintedSql.md)
+ - [TaintedStackTrace](issues/TaintedStackTrace.md)
  - [TaintedSystemSecret](issues/TaintedSystemSecret.md)
  - [TaintedTextWithQuotes](issues/TaintedTextWithQuotes.md)
+ - [TaintedTimingComparison](issues/TaintedTimingComparison.md)
  - [TaintedUnserialize](issues/TaintedUnserialize.md)
  - [TaintedUrlComponent](issues/TaintedUrlComponent.md)
  - [TaintedUrlPath](issues/TaintedUrlPath.md)

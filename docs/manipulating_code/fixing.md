@@ -21,7 +21,7 @@ vendor/bin/psalm --alter [args]
 Updating code is inherently risky, doing so automatically is even more so. I've added a few features to make it a little more reassuring:
 
 - To see what changes Psalter will make ahead of time, you can run it with `--dry-run`.
-- You can target particular versions of PHP via `--php-version`, so that (for example) you don't add nullable typehints to PHP 7.0 code, or any typehints at all to PHP 5.6 code. `--php-version` defaults to your current version.
+- You can target particular versions of PHP via `--php-version`, so that (for example) you don't add nullable typehints to PHP 7.0 code, or any typehints at all to PHP 5.6 code. `--php-version` defaults to `phpVersion` in `psalm.xml`, else to `require.php` in `composer.json`, else to the PHP version Psalm runs on.
 - it has a `--safe-types` mode that will only update PHP 7 return typehints with information Psalm has gathered from non-docblock sources of type information (e.g. typehinted params, `instanceof` checks, other return typehints etc.)
 - using `--allow-backwards-incompatible-changes=false` you can make sure to not create backwards incompatible changes
 
@@ -447,7 +447,7 @@ new A();
 
 ### PossiblyUnusedMethod
 
-This removes protected/public unused methods.
+This removes protected/public unused methods, except constructors.
 
 Running `vendor/bin/psalter --issues=PossiblyUnusedMethod` on
 
@@ -614,5 +614,62 @@ class AChild extends A {
     public function foo(string $str, bool $b = false) : void {
         echo $str;
     }
+}
+```
+
+### LegacySyntax
+
+This replaces `empty` in an array type with `array{}`.
+
+Running `vendor/bin/psalter --issues=LegacySyntax` on
+
+```php
+<?php
+
+/**
+ * @param list<empty> $ids
+ * @return array<string, list<empty>>
+ */
+function none(array $ids): array {
+    return ['a' => $ids];
+}
+```
+
+gives
+
+```php
+<?php
+
+/**
+ * @param array{} $ids
+ * @return array<string, array{}>
+ */
+function none(array $ids): array {
+    return ['a' => $ids];
+}
+```
+
+### LooseEqualityComparison
+
+This replaces `==` with `===`, and `!=` and `<>` with `!==`, when they give the same result for every value of the
+compared types.
+
+Running `vendor/bin/psalter --issues=LooseEqualityComparison --php-version=8.0` on
+
+```php
+<?php
+
+function f(int $i, string $s, string $t, float $f): bool {
+    return $i == 0 || $s <> 'abc' || $t == '10' || $f == 1.0;
+}
+```
+
+gives
+
+```php
+<?php
+
+function f(int $i, string $s, string $t, float $f): bool {
+    return $i === 0 || $s !== 'abc' || $t == '10' || $f == 1.0;
 }
 ```

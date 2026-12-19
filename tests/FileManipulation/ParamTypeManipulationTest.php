@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileManipulation;
 
 use Override;
+use Psalm\Tests\TestConfig;
 
 /**
  * @psalm-immutable
@@ -36,6 +37,32 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'php_version' => '7.0',
                 'issues_to_fix' => ['MismatchingDocblockParamType'],
                 'safe_types' => true,
+            ],
+            'dontFixMismatchingDocblockParamTypeSuppressedByTheConfig' => [
+                'input' => '<?php
+                    /**
+                     * @param int $s
+                     */
+                    function foo(string $s): string {
+                        return "hello";
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param int $s
+                     */
+                    function foo(string $s): string {
+                        return "hello";
+                    }',
+                'php_version' => '7.0',
+                'issues_to_fix' => ['MismatchingDocblockParamType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('MismatchingDocblockParamType', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
             ],
             'fixMismatchingDocblockWithDescriptionParamType70' => [
                 'input' => '<?php
@@ -109,6 +136,30 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
+            'dontAddMissingParamTypeSuppressedByTheConfig' => [
+                'input' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    (new C)->fooFoo("hello");',
+                'output' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    (new C)->fooFoo("hello");',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('MissingParamType', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
+            ],
             'noParamTypeWhenAMixedArgumentIsPassed' => [
                 'input' => '<?php
                     class C {
@@ -133,6 +184,71 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'php_version' => '7.1',
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
+            ],
+            'addMissingParamTypeWithTheBoundOfAConditionalParam' => [
+                'input' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    /**
+                     * @param list<int> $values
+                     * @return ($values is non-empty-list ? true : bool)
+                     */
+                    function pass(array $values): bool {
+                        (new C)->fooFoo($values);
+                        return $values !== [];
+                    }',
+                'output' => '<?php
+                    class C {
+                        /**
+                         * @param int[] $a
+                         *
+                         * @psalm-param list<int> $a
+                         */
+                        public function fooFoo(array $a): void {}
+                    }
+
+                    /**
+                     * @param list<int> $values
+                     * @return ($values is non-empty-list ? true : bool)
+                     */
+                    function pass(array $values): bool {
+                        (new C)->fooFoo($values);
+                        return $values !== [];
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'noParamTypeWhenAMixedConditionalParamIsPassed' => [
+                'input' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    /**
+                     * @return ($x is int ? true : bool)
+                     */
+                    function pass(mixed $x): bool {
+                        (new C)->fooFoo($x);
+                        return is_int($x);
+                    }',
+                'output' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    /**
+                     * @return ($x is int ? true : bool)
+                     */
+                    function pass(mixed $x): bool {
+                        (new C)->fooFoo($x);
+                        return is_int($x);
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
             ],
             'noParamTypeWhenAMixedArgumentIsPassedBetweenOthers' => [
                 'input' => '<?php
@@ -160,6 +276,271 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'php_version' => '7.1',
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
+            ],
+            'noParamTypeWhenAFirstClassCallableIsCreated' => [
+                'input' => '<?php
+                    final class C {
+                        public function test(): void {
+                            $this->foo("hello");
+                            self::bar("hello");
+                            array_map($this->foo(...), [1]);
+                            array_map(self::bar(...), [1]);
+                        }
+
+                        private function foo($a): void {}
+
+                        private static function bar($a): void {}
+                    }',
+                'output' => '<?php
+                    final class C {
+                        public function test(): void {
+                            $this->foo("hello");
+                            self::bar("hello");
+                            array_map($this->foo(...), [1]);
+                            array_map(self::bar(...), [1]);
+                        }
+
+                        private function foo($a): void {}
+
+                        private static function bar($a): void {}
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'noParamTypeWhenACallableOfADocumentedStaticMethodIsCreated' => [
+                'input' => '<?php
+                    /** @method static void foo($a) */
+                    final class C {
+                        public static function foo($a): void {}
+                    }
+
+                    C::foo("hello");
+                    array_map(C::foo(...), [1]);',
+                'output' => '<?php
+                    /** @method static void foo($a) */
+                    final class C {
+                        public static function foo($a): void {}
+                    }
+
+                    C::foo("hello");
+                    array_map(C::foo(...), [1]);',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'noParamTypeWhenACallableOfAParentMethodIsCreated' => [
+                'input' => '<?php
+                    class A {
+                        protected function foo($a): void {}
+                    }
+
+                    final class B extends A {
+                        public function test(): void {
+                            $this->foo("hello");
+                            array_map(parent::foo(...), [1]);
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        protected function foo($a): void {}
+                    }
+
+                    final class B extends A {
+                        public function test(): void {
+                            $this->foo("hello");
+                            array_map(parent::foo(...), [1]);
+                        }
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'noParamTypeWhenAPartialApplicationIsCreated' => [
+                'input' => '<?php
+                    final class C {
+                        public function test(): void {
+                            $this->foo("hello");
+                            self::bar("hello");
+                            array_map($this->foo(?), [1]);
+                            array_map(self::bar(?), [1]);
+                        }
+
+                        private function foo($a): void {}
+
+                        private static function bar($a): void {}
+                    }',
+                'output' => '<?php
+                    final class C {
+                        public function test(): void {
+                            $this->foo("hello");
+                            self::bar("hello");
+                            array_map($this->foo(?), [1]);
+                            array_map(self::bar(?), [1]);
+                        }
+
+                        private function foo($a): void {}
+
+                        private static function bar($a): void {}
+                    }',
+                'php_version' => '8.6',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'noParamTypeWhenACallableArrayIsPassed' => [
+                'input' => '<?php
+                    final class C {
+                        public function test(): void {
+                            $this->foo("hello");
+                            self::bar("hello");
+                            call_user_func([$this, "foo"], 1);
+                            call_user_func([self::class, "bar"], 1);
+                        }
+
+                        private function foo($a): void {}
+
+                        private static function bar($a): void {}
+                    }',
+                'output' => '<?php
+                    final class C {
+                        public function test(): void {
+                            $this->foo("hello");
+                            self::bar("hello");
+                            call_user_func([$this, "foo"], 1);
+                            call_user_func([self::class, "bar"], 1);
+                        }
+
+                        private function foo($a): void {}
+
+                        private static function bar($a): void {}
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'noParamTypeWhenACallableArrayIsPassedToANullableCallable' => [
+                'input' => '<?php
+                    final class C {
+                        public function test(): void {
+                            $this->foo("hello");
+                            self::bar("hello");
+                            array_filter([1], [$this, "foo"]);
+                            array_filter([1], [self::class, "bar"]);
+                        }
+
+                        private function foo($a): void {}
+
+                        private static function bar($a): void {}
+                    }',
+                'output' => '<?php
+                    final class C {
+                        public function test(): void {
+                            $this->foo("hello");
+                            self::bar("hello");
+                            array_filter([1], [$this, "foo"]);
+                            array_filter([1], [self::class, "bar"]);
+                        }
+
+                        private function foo($a): void {}
+
+                        private static function bar($a): void {}
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'noParamTypeWhenACallableArrayIsAssigned' => [
+                'input' => '<?php
+                    final class C {
+                        public function test(): void {
+                            $this->foo("hello");
+                            $callback = [$this, "foo"];
+                            $callback(1);
+                        }
+
+                        private function foo($a): void {}
+                    }',
+                'output' => '<?php
+                    final class C {
+                        public function test(): void {
+                            $this->foo("hello");
+                            $callback = [$this, "foo"];
+                            $callback(1);
+                        }
+
+                        private function foo($a): void {}
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'noParamTypeWhenACallableStringIsPassed' => [
+                'input' => '<?php
+                    final class C {
+                        public static function foo($a): void {}
+                    }
+
+                    C::foo("hello");
+                    call_user_func("C::foo", 1);',
+                'output' => '<?php
+                    final class C {
+                        public static function foo($a): void {}
+                    }
+
+                    C::foo("hello");
+                    call_user_func("C::foo", 1);',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'noParamTypeWhenACallableStringIsConcatenated' => [
+                'input' => '<?php
+                    class C {
+                        public static function test(): void {
+                            self::foo("hello");
+                            call_user_func(static::class . "::foo", 1);
+                        }
+
+                        public static function foo($a): void {}
+                    }',
+                'output' => '<?php
+                    class C {
+                        public static function test(): void {
+                            self::foo("hello");
+                            call_user_func(static::class . "::foo", 1);
+                        }
+
+                        public static function foo($a): void {}
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'paramTypeWhenAValueIsPipedToTheMethod' => [
+                'input' => '<?php
+                    final class C {
+                        public function test(): void {
+                            $this->foo("hello");
+                            1 |> $this->foo(...);
+                        }
+
+                        private function foo($a): void {}
+                    }',
+                'output' => '<?php
+                    final class C {
+                        public function test(): void {
+                            $this->foo("hello");
+                            1 |> $this->foo(...);
+                        }
+
+                        /**
+                         * @psalm-param \'hello\'|1 $a
+                         */
+                        private function foo(string|int $a): void {}
+                    }',
+                'php_version' => '8.5',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
             ],
             'noStringParamTypeWithVariableCall' => [
                 'input' => '<?php
@@ -331,6 +712,30 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
+            'objectParamTypeWhenAnObjectShapeAndAClassArePassed80' => [
+                'input' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    (new C)->fooFoo(new stdClass());
+                    (new C)->fooFoo((object) ["a" => 1]);',
+                'output' => '<?php
+                    class C {
+                        /**
+                         * @param object|stdClass $a
+                         *
+                         * @psalm-param object{a:1}|stdClass $a
+                         */
+                        public function fooFoo(object $a): void {}
+                    }
+
+                    (new C)->fooFoo(new stdClass());
+                    (new C)->fooFoo((object) ["a" => 1]);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
             'noStringParamTypeParent' => [
                 'input' => '<?php
                     class C {
@@ -424,6 +829,58 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
+            'paramTypeOfAGenericCallableInAClassOfATemplateOfTheSameName' => [
+                'input' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return T
+                     */
+                    function id(mixed $x): mixed {
+                        return $x;
+                    }
+
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        public function run(): void {
+                            $this->m(id(...));
+                        }
+
+                        private function m($g): void {}
+                    }
+
+                    (new Box())->run();',
+                'output' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return T
+                     */
+                    function id(mixed $x): mixed {
+                        return $x;
+                    }
+
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        public function run(): void {
+                            $this->m(id(...));
+                        }
+
+                        /**
+                         * @psalm-param Closure[impure]<T>(T):T $g
+                         */
+                        private function m(Closure $g): void {}
+                    }
+
+                    (new Box())->run();',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
             'StaticParamForbidden' => [
                 'input' => '<?php
                     class A {
@@ -466,7 +923,66 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
-            'ChangingTypeOfExplicitMixedParam' => [
+            'noParamTypeOfADeclaredMixedWhenAnotherParamHasNoType' => [
+                'input' => '<?php
+                    final class C {
+                        public static function foo(mixed $a, $b): void {}
+                    }
+
+                    C::foo([1], "b");',
+                'output' => '<?php
+                    final class C {
+                        /**
+                         * @psalm-param \'b\' $b
+                         */
+                        public static function foo(mixed $a, string $b): void {}
+                    }
+
+                    C::foo([1], "b");',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'noParamTypeOfADeclaredMixedCalledThroughItsCallable' => [
+                'input' => '<?php
+                    final class Json {
+                        /** @param array<string, mixed> $data */
+                        public static function encode(array $data): string {
+                            return (string) json_encode(self::scrub($data));
+                        }
+
+                        private static function scrub(mixed $data): mixed {
+                            if (is_array($data)) {
+                                return array_map(self::scrub(...), $data);
+                            }
+
+                            return is_string($data) ? strtoupper($data) : $data;
+                        }
+                    }
+
+                    echo Json::encode(["a" => "b"]);',
+                'output' => '<?php
+                    final class Json {
+                        /** @param array<string, mixed> $data */
+                        public static function encode(array $data): string {
+                            return (string) json_encode(self::scrub($data));
+                        }
+
+                        private static function scrub(mixed $data): mixed {
+                            if (is_array($data)) {
+                                return array_map(self::scrub(...), $data);
+                            }
+
+                            return is_string($data) ? strtoupper($data) : $data;
+                        }
+                    }
+
+                    echo Json::encode(["a" => "b"]);',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'dontChangeTypeOfExplicitMixedParam' => [
                 'input' => '<?php
 
                     class ConfigContainer
@@ -491,12 +1007,7 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                     class ConfigContainer
                     {
 
-                        /**
-                         * @param int[] $value
-                         *
-                         * @psalm-param list{1, 2, 3, 4} $value
-                         */
-                        public function setValue(array $value): void
+                        public function setValue(mixed $value): void
                         {
                         }
 
