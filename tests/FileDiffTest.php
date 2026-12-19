@@ -1123,6 +1123,106 @@ final class FileDiffTest extends TestCase
                 [],
                 [],
             ],
+            'changeNamespacedConstValue' => [
+                '<?php
+                    namespace Foo;
+
+                    const X = 1;',
+                '<?php
+                    namespace Foo;
+
+                    const X = 2;',
+                [],
+                [],
+                ['const:foo\\X', 'const:foo\\X'],
+                [],
+                [[62, 73]],
+            ],
+            'changeGuardedDefineValue' => [
+                '<?php
+                    defined("X") || define("X", 1);',
+                '<?php
+                    defined("X") || define("X", "a");',
+                [],
+                [],
+                ['const:X', 'const:X'],
+                [],
+                [[26, 56]],
+            ],
+            'unchangedConstantWhenAnotherStatementChanges' => [
+                '<?php
+                    const X = 1;
+
+                    echo 1;',
+                '<?php
+                    const X = 1;
+
+                    echo 2;',
+                [],
+                [],
+                [],
+                [],
+                [[26, 37], [60, 66]],
+            ],
+            'unchangedFunctionWithDefineWhenAnotherStatementChanges' => [
+                '<?php
+                    function foo(): void {
+                        define("X", 1);
+                    }
+
+                    echo 1;',
+                '<?php
+                    function foo(): void {
+                        define("X", 1);
+                    }
+
+                    echo 2;',
+                [],
+                [],
+                [],
+                [],
+                [[26, 109], [132, 138]],
+            ],
+            'changeDefineInsideFunction' => [
+                '<?php
+                    function foo(): void {
+                        define("X", 1);
+                    }',
+                '<?php
+                    function foo(): void {
+                        define("X", 2);
+                    }',
+                [],
+                [],
+                ['const:X', 'const:X'],
+                [],
+                [[26, 109]],
+            ],
+            'addNamespacedConst' => [
+                '<?php
+                    namespace Foo;',
+                '<?php
+                    namespace Foo;
+
+                    const X = 1;',
+                [],
+                [],
+                ['const:foo\\X'],
+                [],
+                [],
+            ],
+            'removeNamespaceWithConst' => [
+                '<?php
+                    namespace Foo;
+
+                    const X = 1;',
+                '<?php',
+                [],
+                [],
+                ['const:foo\\X'],
+                [],
+                [],
+            ],
             'newFunctionAtEnd' => [
                 '<?php
                 namespace Foo;
