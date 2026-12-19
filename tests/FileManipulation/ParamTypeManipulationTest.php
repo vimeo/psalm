@@ -185,6 +185,71 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
+            'addMissingParamTypeWithTheBoundOfAConditionalParam' => [
+                'input' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    /**
+                     * @param list<int> $values
+                     * @return ($values is non-empty-list ? true : bool)
+                     */
+                    function pass(array $values): bool {
+                        (new C)->fooFoo($values);
+                        return $values !== [];
+                    }',
+                'output' => '<?php
+                    class C {
+                        /**
+                         * @param int[] $a
+                         *
+                         * @psalm-param list<int> $a
+                         */
+                        public function fooFoo(array $a): void {}
+                    }
+
+                    /**
+                     * @param list<int> $values
+                     * @return ($values is non-empty-list ? true : bool)
+                     */
+                    function pass(array $values): bool {
+                        (new C)->fooFoo($values);
+                        return $values !== [];
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'noParamTypeWhenAMixedConditionalParamIsPassed' => [
+                'input' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    /**
+                     * @return ($x is int ? true : bool)
+                     */
+                    function pass(mixed $x): bool {
+                        (new C)->fooFoo($x);
+                        return is_int($x);
+                    }',
+                'output' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    /**
+                     * @return ($x is int ? true : bool)
+                     */
+                    function pass(mixed $x): bool {
+                        (new C)->fooFoo($x);
+                        return is_int($x);
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
             'noParamTypeWhenAMixedArgumentIsPassedBetweenOthers' => [
                 'input' => '<?php
                     class C {

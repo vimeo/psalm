@@ -3401,13 +3401,23 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         Union $inferred_return_type,
         bool $docblock_only = false,
     ): void {
+        $codebase = $project_analyzer->getCodebase();
+        $inferred_return_type = TemplateInferredTypeReplacer::replaceGeneratedTemplates(
+            $inferred_return_type,
+            $codebase,
+        );
+
+        // a template generated for a mixed parameter is no mixed type before it is replaced
+        if ($inferred_return_type->hasMixed()) {
+            return;
+        }
+
         $manipulator = FunctionDocblockManipulator::getForFunction(
             $project_analyzer,
             $this->source->getFilePath(),
             $this->function,
         );
 
-        $codebase = $project_analyzer->getCodebase();
         $is_final = true;
         $fqcln = $this->source->getFQCLN();
 
