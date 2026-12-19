@@ -4658,6 +4658,22 @@ final class ConstantTest extends TestCase
                         }
                     }',
             ],
+            'functionAndMethodConstantsKeepTheCaseOfAMagicMethod' => [
+                'code' => '<?php
+                    class A {
+                        /** @return "__TOSTRING" */
+                        public function __TOSTRING(): string {
+                            return __FUNCTION__;
+                        }
+                    }
+
+                    class B {
+                        /** @return "B::__ToString" */
+                        public function __ToString(): string {
+                            return __METHOD__;
+                        }
+                    }',
+            ],
             'arrayUnpack' => [
                 'code' => '<?php
                     class C {

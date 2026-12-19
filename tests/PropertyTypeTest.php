@@ -6907,6 +6907,69 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'constructorsWrittenInAnotherCaseInitialiseProperties' => [
+                'code' => '<?php
+                    class A {
+                        protected int $a;
+
+                        public function __Construct() {
+                            $this->a = 1;
+                        }
+                    }
+
+                    final class B extends A {
+                        private int $b;
+
+                        public function __CONSTRUCT(int $b) {
+                            parent::__Construct();
+                            $this->b = $b + $this->a;
+                        }
+
+                        public function get(): int {
+                            return $this->b;
+                        }
+                    }',
+            ],
+            'promotedPropertyOfAParentConstructorCalledInAnotherCase' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public string $title) {}
+                    }
+
+                    final class B extends A {
+                        public int $length;
+
+                        public function __construct() {
+                            parent::__Construct("a");
+                            $this->length = strlen($this->title);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertySetToNullInADestructorWrittenInAnotherCase' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var int */
+                        private $a = 1;
+
+                        public function __Destruct() {
+                            $this->a = null;
+                        }
+                    }',
+            ],
+            'immutableClassWithAConstructorWrittenInAnotherCase' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class A {
+                        public int $a;
+
+                        public function __Construct(int $a) {
+                            $this->a = $a;
+                        }
+                    }',
+            ],
             'propertySetInNestedPrivateMethod' => [
                 'code' => '<?php
                     class A {
@@ -14224,6 +14287,18 @@ final class PropertyTypeTest extends TestCase
                         public function __construct() {
                             echo strlen($this->foo);
                             $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'uninitializedPropertyInAConstructorWrittenInAnotherCase' => [
+                'code' => '<?php
+                    final class A {
+                        private int $a;
+
+                        public function __Construct() {
+                            echo $this->a;
+                            $this->a = 5;
                         }
                     }',
                 'error_message' => 'UninitializedProperty',
