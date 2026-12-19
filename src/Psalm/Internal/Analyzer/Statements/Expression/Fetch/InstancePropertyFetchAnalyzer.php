@@ -213,26 +213,30 @@ final class InstancePropertyFetchAnalyzer
         }
 
         if ($stmt_var_type->isNull()) {
-            return !IssueBuffer::accepts(
+            IssueBuffer::maybeAdd(
                 new NullPropertyFetch(
                     'Cannot get property on null variable ' . $name_in_message,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
+
+            return true;
         }
 
         if ($stmt_var_type->isNever()) {
             // a property of a value that can't exist is never fetched (a loop's first pass narrowing null away)
             $statements_analyzer->node_data->setType($stmt, Type::getNever());
 
-            return !IssueBuffer::accepts(
+            IssueBuffer::maybeAdd(
                 new MixedPropertyFetch(
                     'Cannot fetch property on empty var ' . $stmt_var_name,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
+
+            return true;
         }
 
         if ($stmt_var_type->hasMixed()) {
@@ -363,7 +367,7 @@ final class InstancePropertyFetchAnalyzer
                     $invalid_fetch_types,
                     $is_static_access,
                     $missing_in_isset,
-                    $receiver_is_missing,
+                    has_missing_class: $receiver_is_missing,
                 );
 
                 $has_missing_class = $has_missing_class || $receiver_is_missing;

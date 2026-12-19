@@ -216,6 +216,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /** Whether the analysis stopped at a statement: the ones after it, in the blocks around it too, aren't analysed */
     public bool $analysis_stopped = false;
 
+    /** @var array<PhpParser\Node\Stmt> the statement the analysis stopped at and the ones after it */
+    public array $unanalyzed_statements = [];
+
     private bool $unanalyzed_code_is_reported = false;
 
     /**
@@ -448,8 +451,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
                     }
 
-                    if ($analysis_result === false) {
+                    if ($analysis_result === false || $this->analysis_stopped) {
                         $this->analysis_stopped = true;
+                        $this->unanalyzed_statements = array_slice($stmts, $offset);
                         $this->skipStatements(array_slice($stmts, $offset + 1), $context, $global_context);
 
                         return false;
@@ -544,9 +548,37 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         . ' issue reported before it leaves unknown',
                     new CodeLocation($this->source, $stmt),
                 ),
-                $this->getSuppressedIssues(),
+                $this->getSuppressedIssues() + self::getDocblockSuppressions($stmt),
             );
         }
+    }
+
+    /**
+     * @return array<int, string> the issues the docblocks of a statement suppress, by offset
+     */
+    private static function getDocblockSuppressions(PhpParser\Node\Stmt $stmt): array
+    {
+        $suppressed_issues = [];
+
+        foreach ($stmt->getComments() as $comment) {
+            if (!$comment instanceof Doc) {
+                continue;
+            }
+
+            try {
+                $tags = DocComment::parsePreservingLength($comment, true)->tags;
+            } catch (DocblockParseException) {
+                continue;
+            }
+
+            foreach ($tags['psalm-suppress'] ?? [] as $offset => $suppress_entry) {
+                foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $issue_type) {
+                    $suppressed_issues[$offset + $issue_offset] = $issue_type;
+                }
+            }
+        }
+
+        return $suppressed_issues;
     }
 
     /**

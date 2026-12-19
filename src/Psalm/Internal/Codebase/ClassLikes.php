@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Analyzer\UnanalyzedCodeReferences;
 use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
 use Psalm\Internal\FileManipulation\CodeMigration;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -2487,6 +2488,10 @@ final class ClassLikes
                 }
             }
 
+            if (!$method_referenced && UnanalyzedCodeReferences::mayUse($codebase, $method_name)) {
+                continue;
+            }
+
             if (!$method_referenced
                 && $method_storage->location
             ) {
@@ -3034,6 +3039,10 @@ final class ClassLikes
             // UnusedProperty for a private property, and PossiblyUnusedProperty
             // would claim that no reference was found, so report nothing.
             if ($codebase->code_use_graph->isPossiblyUsed($property_node)) {
+                continue;
+            }
+
+            if (UnanalyzedCodeReferences::mayUse($codebase, '$' . $property_name)) {
                 continue;
             }
 

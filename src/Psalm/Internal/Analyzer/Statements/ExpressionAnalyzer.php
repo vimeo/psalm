@@ -178,6 +178,9 @@ final class ExpressionAnalyzer
         $context->if_body_context = $if_body_context;
 
         if ($handled === false) {
+            // whatever the expression is part of, and whether or not what analyses that one looks at the result
+            $statements_analyzer->analysis_stopped = true;
+
             return false;
         }
 

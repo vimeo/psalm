@@ -951,10 +951,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $context->constructor_exits->analysis_stopped = true;
             }
 
-            // the code that wasn't analysed may need them
+            // the code that wasn't analysed may need them, those of its class included
             IssueBuffer::addUsedSuppressions([
                 $storage->location->file_path ?? $this->getFilePath() => array_fill_keys(
-                    array_keys($docblock_suppressed_issues),
+                    array_keys($docblock_suppressed_issues + $this->getSuppressedIssues()),
                     true,
                 ),
             ]);
