@@ -12,10 +12,13 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
+use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer as AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NoDiscardAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
@@ -24,13 +27,17 @@ use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\ThisReturnVisitor;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\UnusedMethodCall;
 use Psalm\IssueBuffer;
+use Psalm\Node\Expr\VirtualMethodCall;
+use Psalm\Node\VirtualIdentifier;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
@@ -52,6 +59,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\TypeNode;
 use Psalm\Type\Union;
 
+use function array_diff;
 use function array_key_exists;
 use function array_pop;
 use function array_values;
@@ -80,6 +88,18 @@ final class MethodCallPurityAnalyzer
     /** Set on a method call that gives back the caller's own `$this` */
     private const RETURNS_THIS = 'returns_this';
 
+    /** Set on a first-class callable of a method that gives back the caller's own `$this` when called */
+    private const CALLABLE_RETURNS_THIS = 'callable_returns_this';
+
+    /**
+     * Set on a call on the caller's own `$this` of a method with `$this` as a member of its return type, as `?$this`.
+     * Callers don't treat the result as their receiver.
+     */
+    public const RETURNS_THIS_MEMBER = 'returns_this_member';
+
+    /** Stands for the receiver in a conditional return type with a `$this` branch */
+    public const RECEIVER_TEMPLATE = 'TPsalmReceiver';
+
     /** Stands in for a template that a conditional return type gives back as it is */
     private const RETURNED_TEMPLATE = 'returned ';
 
@@ -96,8 +116,6 @@ final class MethodCallPurityAnalyzer
             return false;
         }
 
-        // Already checked in isPureCompatible below
-        // $stmt->var->getAttribute('pure', false)
         return $statements_analyzer->node_data->isPureCompatible($var)
             || $var->getAttribute('external_mutation_free', false);
     }
@@ -139,6 +157,224 @@ final class MethodCallPurityAnalyzer
             $callee_capabilities ?? $method_storage->capabilities,
             $receiver_is_fresh,
         );
+    }
+
+    /**
+     * What converting $receiver, of the class $type, to a string with `__toString()` costs: what the explicit
+     * call `$receiver->__toString()` costs.
+     */
+    public static function signalImplicitToStringCall(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        Expr $receiver,
+        TNamedObject $type,
+        PhpParser\Node $location,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        if (!$codebase->classlike_storage_provider->has($type->value)) {
+            return;
+        }
+
+        $method_id = new MethodIdentifier($type->value, '__tostring');
+
+        if (!$codebase->methodExists(
+            $method_id,
+            $context->calling_method_id,
+            $codebase->collect_locations ? new CodeLocation($statements_analyzer->getSource(), $location) : null,
+            !$context->collect_initializations ? $statements_analyzer : null,
+            $statements_analyzer->getFilePath(),
+        )) {
+            return;
+        }
+
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id === null) {
+            return;
+        }
+
+        $method_storage = $codebase->methods->getStorage($declaring_method_id);
+        $class_storage = $codebase->classlike_storage_provider->get($type->value);
+        $var_id = ExpressionIdentifier::getExtendedVarId(
+            $receiver,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        $class_template_params = [];
+        $template_result = null;
+
+        // the receiver's class template params, as the explicit call has them: only its purity templates and
+        // conditional capabilities read them
+        if ($method_storage->purity_from_templates !== [] || $method_storage->conditional_capabilities !== []) {
+            $class_template_params = ClassTemplateParamCollector::collect(
+                $codebase,
+                $codebase->methods->getClassLikeStorageForMethod($method_id),
+                $class_storage,
+                '__tostring',
+                $type,
+                $var_id === '$this',
+            ) ?? [];
+
+            $template_result = new TemplateResult([], $class_template_params);
+            $template_result->receiver_bindings = $class_template_params;
+        }
+
+        self::chargeCall(
+            $statements_analyzer,
+            $codebase,
+            $context,
+            // the call the conversion makes, located where the conversion is
+            new VirtualMethodCall($receiver, new VirtualIdentifier('__toString', $location->getAttributes())),
+            $var_id,
+            'possibly-mutating method ' . $type->value . '::__toString',
+            $method_id,
+            $method_storage,
+            $class_storage,
+            $template_result,
+            $class_template_params,
+            true,
+        );
+    }
+
+    /**
+     * Signals what the call $stmt of a method costs the caller: what the method does (as a plugin gives it for this
+     * call, or its own capabilities), with its writes to the receiver as the caller sees them, what its purity
+     * templates are bound to here, and what its by-reference arguments and a hand-off of the receiver add. The
+     * receiver is no longer fresh after a hand-off.
+     *
+     * @param array<string, array<string, Union>> $class_template_params
+     * @param non-empty-string $description
+     * @param bool $is_implicit whether PHP makes the call (`__toString()` of a conversion), which runs the method of
+     *     the class of the object even where it is private
+     * @return array{CapabilitySet, CapabilitySet, CapabilitySet} the capabilities of the callee, and those of the
+     *     call before and after what its by-reference arguments add
+     */
+    private static function chargeCall(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        Context $context,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        ?string $lhs_var_id,
+        string $description,
+        MethodIdentifier $method_id,
+        MethodStorage $method_storage,
+        ClassLikeStorage $class_storage,
+        ?TemplateResult $template_result,
+        array $class_template_params,
+        bool $is_implicit,
+    ): array {
+        // a plugin may know what this call of the method requires, e.g. from its arguments
+        $provided_capabilities = self::getProvidedCapabilities(
+            $statements_analyzer,
+            $codebase,
+            $stmt,
+            $method_id,
+            $context,
+        );
+        $callee_capabilities = self::getCalleeCapabilities(
+            $statements_analyzer,
+            $codebase,
+            $stmt,
+            $method_storage,
+            $template_result,
+            $provided_capabilities,
+        );
+
+        $receiver_capabilities = self::getMethodCapabilities(
+            $statements_analyzer,
+            $stmt->var,
+            $method_storage,
+            false,
+            $callee_capabilities,
+        );
+
+        $args = $stmt->isFirstClassCallable() ? [] : $stmt->getArgs();
+
+        // @psalm-purity-from-template: the call also needs the capabilities of the closures the
+        // templates are bound to here; this can only make the call less pure, never more
+        $template_capabilities = CallPurityResolver::getCallCapabilities(
+            $statements_analyzer,
+            $codebase,
+            $method_storage,
+            Capabilities::NONE,
+            $template_result,
+            $class_template_params,
+            self::isReceiverThis($stmt->var),
+            self::isFromGlobalState($statements_analyzer, $stmt->var),
+            $args,
+        );
+        $call_capabilities = $receiver_capabilities | $template_capabilities;
+
+        $inferred_template_capabilities = self::getInferredTemplateCapabilities(
+            $statements_analyzer,
+            $codebase,
+            $stmt->var,
+            $method_storage,
+            $class_storage,
+            $template_result,
+            $class_template_params,
+            $template_capabilities,
+        );
+
+        $impure_callee = $callee_capabilities === Capabilities::ALL;
+
+        $method_capabilities = ByRefArgumentAnalyzer::adjustCapabilities(
+            $statements_analyzer,
+            $context,
+            $call_capabilities,
+            $method_storage->params,
+            $args,
+            $impure_callee,
+        );
+
+        // the same for the inferred purity, which some template capabilities may be left out of
+        $inferred_capabilities = Capabilities::equals($inferred_template_capabilities, $template_capabilities)
+            ? $method_capabilities
+            : ByRefArgumentAnalyzer::adjustCapabilities(
+                $statements_analyzer,
+                $context,
+                $receiver_capabilities | $inferred_template_capabilities,
+                $method_storage->params,
+                $args,
+                $impure_callee,
+            );
+
+        $statements_analyzer->signalMutation(
+            $method_capabilities,
+            $context,
+            $description,
+            ImpureMethodCall::class,
+            // implicit calls (__get, __invoke, offsetGet, ...) are virtual nodes without a
+            // location of their own, but their name points at the expression that triggers them
+            $stmt->getAttribute('startFilePos') !== null ? $stmt : $stmt->name,
+            // what the call costs the caller, as checked above: the callee's writes to a receiver
+            // other than `$this` are write-props, and reading the receiver needs nothing (without
+            // what a purity wildcard of a parameter leaves out, see getInferredTemplateCapabilities())
+            $inferred_capabilities,
+            false,
+            // the level of an unannotated method is inferred from its body, which only
+            // describes the method actually called if it can't be overridden elsewhere
+            // (and not this call, if a plugin gave its level)
+            $provided_capabilities === null
+                && ($lhs_var_id === '$this'
+                    || $method_storage->final
+                    || $class_storage->final
+                    || (!$is_implicit && $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE))
+                ? $method_storage
+                : null,
+            self::receiverAllowsInternalMutations($statements_analyzer, $stmt->var),
+        );
+
+        ObjectHandOffAnalyzer::analyzeCall($statements_analyzer, $context, $method_storage, $args, $stmt->var);
+
+        // the callee's level does not include what its purity templates are bound to here
+        if ($inferred_template_capabilities !== Capabilities::NONE) {
+            $statements_analyzer->signalMutationOnlyInferred($inferred_template_capabilities);
+        }
+
+        return [$callee_capabilities, $call_capabilities, $method_capabilities];
     }
 
     /**
@@ -362,6 +598,25 @@ final class MethodCallPurityAnalyzer
     }
 
     /**
+     * A first-class callable of a method returning its receiver, taken on the caller's own `$this`, gives it back
+     */
+    public static function markCallableReturningThis(
+        Codebase $codebase,
+        Expr\MethodCall $stmt,
+        MethodIdentifier $method_id,
+        ?MethodStorage $method_storage,
+    ): void {
+        // with a receiver of several types, only if every method does
+        $stmt->setAttribute(
+            self::CALLABLE_RETURNS_THIS,
+            $stmt->getAttribute(self::CALLABLE_RETURNS_THIS, true) === true
+                && $method_storage !== null
+                && ReturnAnalyzer::mustReturnThis($codebase, $method_storage, $method_id)
+                && self::isReceiverThis($stmt->var),
+        );
+    }
+
+    /**
      * A function call giving back its argument that is `$this` gives back the caller's own `$this`
      *
      * @param list<PhpParser\Node\Arg> $args
@@ -403,7 +658,11 @@ final class MethodCallPurityAnalyzer
         $has_this_arg = false;
 
         foreach ($args as $arg) {
-            if (self::isReceiverThis($arg->value)) {
+            if (self::isReceiverThis($arg->value)
+                || (($arg->value instanceof Expr\ArrowFunction || $arg->value instanceof Expr\Closure)
+                    && !$arg->value->static)
+                || $arg->value->getAttribute(self::CALLABLE_RETURNS_THIS, false) === true
+            ) {
                 $has_this_arg = true;
 
                 break;
@@ -495,12 +754,141 @@ final class MethodCallPurityAnalyzer
                 continue;
             }
 
+            // a callable returning the template, as in `@param callable(): R $callback`, provides what it returns,
+            // whatever the callee passes it
+            if (self::isTemplateReturningCallable($param->type, $return_template)) {
+                if (!isset($param_args[$offset])) {
+                    return false;
+                }
+
+                foreach ($param_args[$offset] as $arg_value) {
+                    if (!self::callableReturnsThis($arg_value)) {
+                        return false;
+                    }
+                }
+
+                $binds_template = true;
+
+                continue;
+            }
+
             if (self::providesTemplate($param->type, $return_template)) {
                 return false;
             }
         }
 
         return $binds_template;
+    }
+
+    /**
+     * Whether a callable of this type returns values of the template
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isTemplateReturningCallable(Union $type, TTemplateParam $template): bool
+    {
+        if (!$type->isSingleAtomic()) {
+            return false;
+        }
+
+        $callable = $type->getSingleAtomic();
+
+        return ($callable instanceof TCallable || $callable instanceof TClosure)
+            && $callable->return_type !== null
+            && self::isTemplate($callable->return_type, $template)
+            && !self::callableParamsProvideTemplate($callable, $template);
+    }
+
+    /**
+     * Whether a callable can hand the callee values of the template through its parameters: by reference, or inside
+     * another type
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function callableParamsProvideTemplate(TCallable|TClosure $callable, TTemplateParam $template): bool
+    {
+        foreach ($callable->params ?? [] as $callable_param) {
+            if ($callable_param->type
+                && ($callable_param->by_ref || !self::isTemplate($callable_param->type, $template))
+                && self::containsTemplate($callable_param->type, $template)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether calling the closure or the first-class callable gives back the caller's own `$this`
+     */
+    private static function callableReturnsThis(Expr $callable): bool
+    {
+        if ($callable instanceof Expr\ArrowFunction) {
+            return self::isReceiverThis($callable->expr);
+        }
+
+        // a closure that may end without a return gives back null
+        if ($callable instanceof Expr\Closure) {
+            return !array_diff(
+                ScopeAnalyzer::getControlActions($callable->stmts, null, [], false),
+                [ScopeAnalyzer::ACTION_END, ScopeAnalyzer::ACTION_RETURN],
+            )
+                && ThisReturnVisitor::returnsOnlyThis($callable->stmts, self::isReceiverThis(...));
+        }
+
+        return $callable instanceof Expr\MethodCall
+            && $callable->getAttribute(self::CALLABLE_RETURNS_THIS, false) === true;
+    }
+
+    /**
+     * Whether the arguments of a call select a `$this` branch of the conditional return type of the method
+     */
+    private static function selectsThisBranch(
+        Codebase $codebase,
+        MethodStorage $storage,
+        MethodIdentifier $method_id,
+        ?TemplateResult $template_result,
+    ): bool {
+        // a method without a docblock return type returns what the method documenting it declares
+        if (!$storage->has_docblock_return_type
+            && ($appearing_method_id = $codebase->methods->getAppearingMethodId($method_id)) !== null
+        ) {
+            $documenting_method_id = $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name)
+                ->documenting_method_ids[$appearing_method_id->method_name] ?? null;
+
+            if ($documenting_method_id !== null) {
+                $storage = $codebase->methods->getStorage($documenting_method_id);
+            }
+        }
+
+        $conditional_this_return_type = $storage->conditional_this_return_type;
+
+        // the method only has to return its receiver for an object no other branch accepts
+        if ($template_result === null
+            || $conditional_this_return_type === null
+            || UnionTypeComparator::isContainedBy(
+                $codebase,
+                new Union([new TNamedObject($method_id->fq_class_name, true)]),
+                ReturnAnalyzer::getOtherThanThisBranches($codebase, $conditional_this_return_type, $method_id),
+            )
+        ) {
+            return false;
+        }
+
+        $selected_type = TemplateInferredTypeReplacer::replace(
+            $conditional_this_return_type,
+            clone $template_result,
+            $codebase,
+        );
+
+        if (!$selected_type->isSingleAtomic()) {
+            return false;
+        }
+
+        $selected_type = $selected_type->getSingleAtomic();
+
+        return $selected_type instanceof TTemplateParam && $selected_type->param_name === self::RECEIVER_TEMPLATE;
     }
 
     /**
@@ -518,17 +906,10 @@ final class MethodCallPurityAnalyzer
                 }
             } elseif ($atomic instanceof TCallable || $atomic instanceof TClosure) {
                 // a callable taking the template receives values from the callee, it does not provide any
-                if ($atomic->return_type && self::containsTemplate($atomic->return_type, $template)) {
+                if (($atomic->return_type && self::containsTemplate($atomic->return_type, $template))
+                    || self::callableParamsProvideTemplate($atomic, $template)
+                ) {
                     return true;
-                }
-
-                foreach ($atomic->params ?? [] as $callable_param) {
-                    if ($callable_param->type
-                        && ($callable_param->by_ref || !self::isTemplate($callable_param->type, $template))
-                        && self::containsTemplate($callable_param->type, $template)
-                    ) {
-                        return true;
-                    }
                 }
             } elseif (self::containsTemplate($atomic, $template)) {
                 return true;
@@ -595,7 +976,7 @@ final class MethodCallPurityAnalyzer
     public static function resetReturnsThis(Expr\StaticCall $stmt): void
     {
         $attributes = $stmt->getAttributes();
-        unset($attributes[self::RETURNS_THIS]);
+        unset($attributes[self::RETURNS_THIS], $attributes[self::RETURNS_THIS_MEMBER]);
         $stmt->setAttributes($attributes);
     }
 
@@ -605,6 +986,7 @@ final class MethodCallPurityAnalyzer
     public static function forwardReturnsThis(Expr\MethodCall $forwarded_call, Expr\StaticCall $stmt): void
     {
         $stmt->setAttribute(self::RETURNS_THIS, $forwarded_call->getAttribute(self::RETURNS_THIS, false) === true);
+        $stmt->setAttribute(self::RETURNS_THIS_MEMBER, $forwarded_call->getAttribute(self::RETURNS_THIS_MEMBER));
     }
 
     /**
@@ -623,10 +1005,16 @@ final class MethodCallPurityAnalyzer
             self::RETURNS_THIS,
             $stmt->getAttribute(self::RETURNS_THIS, true) === true
                 && !$stmt->isFirstClassCallable()
-                && ((ReturnAnalyzer::mustReturnThis($statements_analyzer->getCodebase(), $method_storage, $method_id)
+                && (((ReturnAnalyzer::mustReturnThis($statements_analyzer->getCodebase(), $method_storage, $method_id)
+                            || self::selectsThisBranch(
+                                $statements_analyzer->getCodebase(),
+                                $method_storage,
+                                $method_id,
+                                $template_result,
+                            ))
                         && !$method_storage->is_static
                         && $stmt->class instanceof PhpParser\Node\Name
-                        && strtolower($stmt->class->getFirst()) === 'parent')
+                        && strtolower($stmt->class->toString()) === 'parent')
                     || self::returnsThisArgument(
                         $statements_analyzer->getCodebase(),
                         $method_storage,
@@ -634,10 +1022,24 @@ final class MethodCallPurityAnalyzer
                         $template_result,
                     )),
         );
+
+        $stmt->setAttribute(
+            self::RETURNS_THIS_MEMBER,
+            $stmt->getAttribute(self::RETURNS_THIS_MEMBER, true) === true
+                && $stmt->class instanceof PhpParser\Node\Name
+                && strtolower($stmt->class->toString()) === 'parent'
+                && ReturnAnalyzer::findThisMemberStorage(
+                    $statements_analyzer->getCodebase(),
+                    $method_storage,
+                    $method_id,
+                ) !== null,
+        );
     }
 
     /**
      * @param array<string, array<string, Union>> $class_template_params
+     * @param bool $runs_on_mixin the method of a mixin runs on the object as the mixin, not through the __call() of
+     *     the class using it (an interface has none): what it writes is forgotten, not typed as the mixin declares it
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -653,31 +1055,23 @@ final class MethodCallPurityAnalyzer
         AtomicMethodCallAnalysisResult $result,
         ?TemplateResult $template_result = null,
         array $class_template_params = [],
+        bool $runs_on_mixin = false,
     ): void {
         $result->analysed_receiver_classes[] = [$class_storage, $class_template_params];
 
-        // a plugin may know what this call of the method requires, e.g. from its arguments
-        $provided_capabilities = self::getProvidedCapabilities(
+        [$callee_capabilities, $call_capabilities, $method_capabilities] = self::chargeCall(
             $statements_analyzer,
             $codebase,
-            $stmt,
-            $method_id,
             $context,
-        );
-        $callee_capabilities = $provided_capabilities
-            ?? CallPurityResolver::getOwnCapabilities($codebase, $method_storage, $template_result);
-        // what the method writes to the receiver after handing it over, which is not exclusively the caller's then
-        $callee_capabilities |= ObjectHandOffAnalyzer::getWritesAfterHandOff(
-            self::handsOverReceiver($statements_analyzer, $stmt->var, $method_storage),
-            $callee_capabilities,
-        );
-
-        $method_capabilities = self::getMethodCapabilities(
-            $statements_analyzer,
-            $stmt->var,
+            $stmt,
+            $lhs_var_id,
+            'method ' . $cased_method_id,
+            $method_id,
             $method_storage,
+            $class_storage,
+            $template_result,
+            $class_template_params,
             false,
-            $callee_capabilities,
         );
 
         // with a receiver of several types, the call gives back `$this` only if every method called does
@@ -685,104 +1079,27 @@ final class MethodCallPurityAnalyzer
             self::RETURNS_THIS,
             $stmt->getAttribute(self::RETURNS_THIS, true) === true
                 && !$stmt->isFirstClassCallable()
-                && ((ReturnAnalyzer::mustReturnThis($codebase, $method_storage, $method_id)
+                && (((ReturnAnalyzer::mustReturnThis($codebase, $method_storage, $method_id)
+                            || self::selectsThisBranch($codebase, $method_storage, $method_id, $template_result))
                         && self::isReceiverThis($stmt->var))
                     || self::returnsThisArgument($codebase, $method_storage, $stmt->getArgs(), $template_result)),
         );
 
-        $receiver_capabilities = $method_capabilities;
-
-        // @psalm-purity-from-template: the call also needs the capabilities of the closures the
-        // templates are bound to here; this can only make the call less pure, never more
-        $template_capabilities = CallPurityResolver::getCallCapabilities(
-            $statements_analyzer,
-            $codebase,
-            $method_storage,
-            Capabilities::NONE,
-            $template_result,
-            $class_template_params,
-            self::isReceiverThis($stmt->var),
-            self::isFromGlobalState($statements_analyzer, $stmt->var),
-            $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
-        );
-        $method_capabilities |= $template_capabilities;
-
-
-        $inferred_template_capabilities = self::getInferredTemplateCapabilities(
-            $statements_analyzer,
-            $codebase,
-            $stmt->var,
-            $method_storage,
-            $class_storage,
-            $template_result,
-            $class_template_params,
-            $template_capabilities,
+        $stmt->setAttribute(
+            self::RETURNS_THIS_MEMBER,
+            $stmt->getAttribute(self::RETURNS_THIS_MEMBER, true) === true
+                && self::isReceiverThis($stmt->var)
+                && ReturnAnalyzer::findThisMemberStorage($codebase, $method_storage, $method_id) !== null,
         );
 
         // whether the result may come from global state depends on what this call reads,
         // not on what it writes through its by-reference arguments
-        $reads_globals = ($method_capabilities & Capabilities::READ_GLOBALS) !== 0;
+        $reads_globals = ($call_capabilities & Capabilities::READ_GLOBALS) !== 0;
 
         // a mutation-free method called with closures that are not is not mutation-free here
-        $call_is_mutation_free = Capabilities::allowsAnyOf(Capabilities::MUTATION_FREE, $method_capabilities);
+        $call_is_mutation_free = Capabilities::allowsAnyOf(Capabilities::MUTATION_FREE, $call_capabilities);
 
         $args = $stmt->isFirstClassCallable() ? [] : $stmt->getArgs();
-
-        $impure_callee = $callee_capabilities === Capabilities::ALL;
-
-        $method_capabilities = ByRefArgumentAnalyzer::adjustCapabilities(
-            $statements_analyzer,
-            $context,
-            $method_capabilities,
-            $method_storage->params,
-            $args,
-            $impure_callee,
-        );
-
-        // the same for the inferred purity, which some template capabilities may be left out of
-        $inferred_capabilities = Capabilities::equals($inferred_template_capabilities, $template_capabilities)
-            ? $method_capabilities
-            : ByRefArgumentAnalyzer::adjustCapabilities(
-                $statements_analyzer,
-                $context,
-                $receiver_capabilities | $inferred_template_capabilities,
-                $method_storage->params,
-                $args,
-                $impure_callee,
-            );
-
-        $statements_analyzer->signalMutation(
-            $method_capabilities,
-            $context,
-            'method ' . $cased_method_id,
-            ImpureMethodCall::class,
-            // implicit calls (__get, __invoke, offsetGet, ...) are virtual nodes without a
-            // location of their own, but their name points at the expression that triggers them
-            $stmt->getAttribute('startFilePos') !== null ? $stmt : $stmt->name,
-            // what the call costs the caller, as checked above: the callee's writes to a receiver
-            // other than `$this` are write-props, and reading the receiver needs nothing (without
-            // what a purity wildcard of a parameter leaves out, see getInferredTemplateCapabilities())
-            $inferred_capabilities,
-            false,
-            // the level of an unannotated method is inferred from its body, which only
-            // describes the method actually called if it can't be overridden elsewhere
-            // (and not this call, if a plugin gave its level)
-            $provided_capabilities === null
-                && ($lhs_var_id === '$this'
-                    || $method_storage->final
-                    || $class_storage->final
-                    || $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE)
-                ? $method_storage
-                : null,
-            self::receiverAllowsInternalMutations($statements_analyzer, $stmt->var),
-        );
-
-        ObjectHandOffAnalyzer::analyzeCall($statements_analyzer, $context, $method_storage, $args, $stmt->var);
-
-        // the callee's level does not include what its purity templates are bound to here
-        if ($inferred_template_capabilities !== Capabilities::NONE) {
-            $statements_analyzer->signalMutationOnlyInferred($inferred_template_capabilities);
-        }
 
         if ($reads_globals) {
             $stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
@@ -797,67 +1114,14 @@ final class MethodCallPurityAnalyzer
             'method ' . $cased_method_id,
         );
 
-        $containing_class_capabilities = $method_storage->containing_class_capabilities;
-
-        // the storage of a trait's method is shared by the classes using it, and holds the trait's capabilities only,
-        // so add those of the class using the trait, and of the receiver's class, which may extend it
-        if ($method_storage->defining_fqcln !== null
-            && $codebase->classlike_storage_provider->has($method_storage->defining_fqcln)
-            && $codebase->classlike_storage_provider->get($method_storage->defining_fqcln)->is_trait
-        ) {
-            $containing_class_capabilities |= $class_storage->capabilities;
-
-            $appearing_method_id = $codebase->methods->getAppearingMethodId(
-                new MethodIdentifier($class_storage->name, $method_id->method_name),
-            );
-
-            if ($appearing_method_id !== null) {
-                $containing_class_capabilities |= $codebase->classlike_storage_provider
-                    ->get($appearing_method_id->fq_class_name)
-                    ->capabilities;
-            }
+        if ($call_is_mutation_free) {
+            self::memoize($codebase, $stmt, $method_id, $method_storage, $class_storage, $context, $config, $result);
         }
 
         if (!$context->inside_unset
             && $method_storage->isMutationFree()
             && $call_is_mutation_free
         ) {
-            if ((!$method_storage->mutation_free_assumed
-                    || $method_storage->final
-                    || $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE)
-                // the class is immutable, or pure
-                && (Capabilities::allowsAnyOf(
-                    Capabilities::MUTATION_FREE,
-                    $containing_class_capabilities,
-                )
-                    || $config->remember_property_assignments_after_call
-                )
-            ) {
-                if ($context->inside_conditional
-                    && !$method_storage->assertions
-                    && !$method_storage->if_true_assertions
-                ) {
-                    $stmt->setAttribute('memoizable', true);
-
-                    if (Capabilities::allowsAnyOf(
-                        Capabilities::MUTATION_FREE,
-                        $containing_class_capabilities,
-                    )) {
-                        $stmt->setAttribute('pure', true);
-                    }
-                }
-
-                $result->can_memoize = true;
-
-                // the class is neither immutable nor pure
-                if (!Capabilities::allowsAnyOf(
-                    Capabilities::MUTATION_FREE,
-                    $containing_class_capabilities,
-                )) {
-                    $result->memoized_result_has_mutations = true;
-                }
-            }
-
             if ($codebase->find_unused_variables
                 && !$context->inside_conditional
                 && !$context->inside_general_use
@@ -907,17 +1171,24 @@ final class MethodCallPurityAnalyzer
             );
         }
 
-        if ($method_storage->static_property_mutations !== null) {
+        $static_property_mutations = ParamPropertyMutationResolver::getStaticPropertyMutations(
+            $statements_analyzer,
+            $method_storage,
+        );
+
+        if ($static_property_mutations !== []) {
             $context->resetMutatedStaticProperties(
-                $method_storage->static_property_mutations,
+                $static_property_mutations,
                 $method_id->fq_class_name,
-                $codebase->methods->getAppearingMethodId($method_id)?->fq_class_name ?? $method_id->fq_class_name,
+                $codebase->methods->getAppearingMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name,
                 $codebase,
             );
         }
 
-        $this_property_mutations = $method_storage->this_property_mutations
-            ?? self::getBuiltinPropertyMutations($method_storage, $class_storage, $callee_capabilities);
+        $this_property_mutations = ParamPropertyMutationResolver::getThisPropertyMutations(
+            $statements_analyzer,
+            $method_storage,
+        ) ?? self::getBuiltinPropertyMutations($method_storage, $class_storage, $callee_capabilities);
 
         if (!$config->remember_property_assignments_after_call
             && Capabilities::mayWriteProperties($method_capabilities)
@@ -929,22 +1200,18 @@ final class MethodCallPurityAnalyzer
                 $context->removeMutableObjectVars(false, $method_capabilities);
             }
 
-            // Even a fresh receiver can change: the capabilities charged to the caller
-            // may be NONE while the callee still writes its own properties.
-            $context->removeMutableObjectVars(
-                true,
-                // an override may do anything
-                preserved_methods: $method_storage->writes_only_this_properties
-                    && !$method_storage->overridden_downstream
-                    ? self::getUnaffectedPropertyGetters(
-                        $context,
-                        $codebase,
-                        $lhs_var_id,
-                        $class_storage,
-                        $this_property_mutations,
-                    )
-                    : [],
+            self::forgetMemoizedCalls(
+                $codebase,
+                $context,
+                $lhs_var_id,
+                $method_storage,
+                $class_storage,
+                $this_property_mutations,
+                $callee_capabilities,
             );
+
+            // a builtin given `$this` changes what the methods return, not the properties user code declares
+            unset($this_property_mutations[ParamPropertyMutationResolver::UNKNOWN_PROPERTY]);
 
             // nothing is known of the properties of a receiver without a var id
             if ($lhs_var_id !== null) {
@@ -955,8 +1222,13 @@ final class MethodCallPurityAnalyzer
                     $lhs_var_id,
                     $method_storage,
                     $this_property_mutations,
+                    ParamPropertyMutationResolver::getThisPropertyMutationsOfCalls(
+                        $statements_analyzer,
+                        $method_storage,
+                    ),
                     $class_storage,
                     $class_template_params,
+                    $runs_on_mixin,
                 );
             }
         } else {
@@ -965,17 +1237,15 @@ final class MethodCallPurityAnalyzer
                 $context->removeMutableObjectVars(false, $method_capabilities);
             }
 
-            if ((Capabilities::mayWriteProperties($callee_capabilities)
-                    // a body writing nothing but its local variables, unless an override may run instead
-                    && !($method_storage->writes_only_this_properties && !$method_storage->overridden_downstream))
-                || self::isCalledForItsTemplatesEffects($method_storage)
-            ) {
-                // the method may write properties, but not which ones (a stub, a body writing `$this`
-                // by reference, or a method that may do anything), or moves engine state (the position
-                // of an iterator): what its receiver's methods returned before may have changed, even
-                // when the receiver is fresh and the caller is not charged
-                $context->removeMutableObjectVars(true);
-            }
+            self::forgetMemoizedCalls(
+                $codebase,
+                $context,
+                $lhs_var_id,
+                $method_storage,
+                $class_storage,
+                null,
+                $callee_capabilities,
+            );
         }
 
         if ($context->inside_conditional && $lhs_var_id !== null) {
@@ -985,6 +1255,351 @@ final class MethodCallPurityAnalyzer
         }
 
         CallAnalyzer::forgetArgumentPropertiesWrittenByCallee($statements_analyzer, $context, $method_storage, $args);
+    }
+
+    /**
+     * Forgets what analyze() does of `$this`, for an instance method of an ancestor called on it as `parent::method()`
+     * or `Ancestor::method()`
+     *
+     * @param ClassLikeStorage $class_storage the class of the caller
+     */
+    public static function forgetWhatAncestorMethodWrites(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        Context $context,
+        MethodIdentifier $method_id,
+        MethodStorage $method_storage,
+        ClassLikeStorage $class_storage,
+    ): void {
+        $ancestor_storage = $codebase->classlike_storage_provider->get(
+            $codebase->methods->getAppearingMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name,
+        );
+
+        $this_property_mutations = ParamPropertyMutationResolver::getThisPropertyMutations(
+            $statements_analyzer,
+            $method_storage,
+        ) ?? self::getBuiltinPropertyMutations($method_storage, $ancestor_storage, $method_storage->capabilities);
+
+        self::forgetMemoizedCalls(
+            $codebase,
+            $context,
+            '$this',
+            $method_storage,
+            $class_storage,
+            $this_property_mutations,
+            $method_storage->capabilities,
+            false,
+        );
+
+        // the initialization pass follows the writes to the properties of `$this` itself
+        if ($context->collect_initializations) {
+            return;
+        }
+
+        // a builtin given `$this` changes what the methods return, not the properties user code declares
+        unset($this_property_mutations[ParamPropertyMutationResolver::UNKNOWN_PROPERTY]);
+
+        foreach ($this_property_mutations ?? [] as $path => $writes_last) {
+            $name = explode('->', $path, 2)[0];
+
+            // nothing is known of a property the caller does not declare, and a read of it is still undefined
+            if ((!isset($class_storage->declaring_property_ids[$name])
+                    && !isset($context->vars_in_scope['$this->' . $name]))
+                || self::isPrivateToAncestor($codebase, $ancestor_storage, $class_storage, $name)
+            ) {
+                unset($this_property_mutations[$path]);
+
+                continue;
+            }
+
+            if ($context->inside_conditional) {
+                $context->assigned_var_ids['$this->' . $path] ??= 0;
+            }
+
+            // a read gives the type with the templates of the caller, which getDeclaredPropertyType() does not keep
+            if (($class_storage->template_types ?? []) !== []
+                && (self::getPropertyStorage($codebase, $class_storage, $name)?->type?->getTemplateTypes() ?? []) !== []
+            ) {
+                if ($writes_last && $path === $name) {
+                    $context->forgetAssignedProperty('$this->' . $name);
+                } else {
+                    $context->forgetPropertyOfHeldObject('$this->' . $name);
+                }
+
+                unset($this_property_mutations[$path]);
+            }
+        }
+
+        if ($this_property_mutations === null || $this_property_mutations === []) {
+            return;
+        }
+
+        self::resetWrittenProperties(
+            $codebase,
+            $context,
+            new AtomicMethodCallAnalysisResult(),
+            '$this',
+            $method_storage,
+            $this_property_mutations,
+            ParamPropertyMutationResolver::getThisPropertyMutationsOfCalls($statements_analyzer, $method_storage),
+            $class_storage,
+            [],
+            false,
+        );
+    }
+
+    /**
+     * Whether the property a method of the ancestor writes is a private one of the ancestor or of a class it extends,
+     * which the class does not see, and of which it may have another one of the same name
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isPrivateToAncestor(
+        Codebase $codebase,
+        ClassLikeStorage $ancestor_storage,
+        ClassLikeStorage $class_storage,
+        string $name,
+    ): bool {
+        foreach ([$ancestor_storage->name, ...$ancestor_storage->parent_classes] as $writing_class) {
+            $writing_storage = $codebase->classlike_storage_provider->get($writing_class);
+
+            if (isset($writing_storage->appearing_property_ids[$name])) {
+                return $writing_storage->appearing_property_ids[$name]
+                        !== ($class_storage->appearing_property_ids[$name] ?? null)
+                    && self::getPropertyStorage($codebase, $writing_storage, $name)?->visibility
+                        === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function getPropertyStorage(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $name,
+    ): ?PropertyStorage {
+        $declaring_class = $class_storage->declaring_property_ids[$name] ?? null;
+
+        return $declaring_class === null
+            ? null
+            : $codebase->classlike_storage_provider->get($declaring_class)->properties[$name] ?? null;
+    }
+
+    /**
+     * What analyze() tells about the memoized calls, for the initialization pass, which reports no impurity and
+     * follows the writes to the properties of `$this` itself
+     *
+     * @param array<string, array<string, Union>> $class_template_params
+     */
+    public static function analyzeMemoization(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        ?string $lhs_var_id,
+        MethodIdentifier $method_id,
+        MethodStorage $method_storage,
+        ClassLikeStorage $class_storage,
+        Context $context,
+        Config $config,
+        AtomicMethodCallAnalysisResult $result,
+        ?TemplateResult $template_result = null,
+        array $class_template_params = [],
+    ): void {
+        $callee_capabilities = self::getCalleeCapabilities(
+            $statements_analyzer,
+            $codebase,
+            $stmt,
+            $method_storage,
+            $template_result,
+            self::getProvidedCapabilities($statements_analyzer, $codebase, $stmt, $method_id, $context),
+        );
+
+        $method_capabilities = self::getMethodCapabilities(
+            $statements_analyzer,
+            $stmt->var,
+            $method_storage,
+            false,
+            $callee_capabilities,
+        ) | CallPurityResolver::getCallCapabilities(
+            $statements_analyzer,
+            $codebase,
+            $method_storage,
+            Capabilities::NONE,
+            $template_result,
+            $class_template_params,
+            self::isReceiverThis($stmt->var),
+            self::isFromGlobalState($statements_analyzer, $stmt->var),
+            $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
+        );
+
+        if (Capabilities::allowsAnyOf(Capabilities::MUTATION_FREE, $method_capabilities)) {
+            self::memoize($codebase, $stmt, $method_id, $method_storage, $class_storage, $context, $config, $result);
+        }
+
+        self::forgetMemoizedCalls(
+            $codebase,
+            $context,
+            $lhs_var_id,
+            $method_storage,
+            $class_storage,
+            ParamPropertyMutationResolver::getThisPropertyMutations($statements_analyzer, $method_storage)
+                ?? self::getBuiltinPropertyMutations($method_storage, $class_storage, $callee_capabilities),
+            $callee_capabilities,
+        );
+    }
+
+    /**
+     * @param CapabilitySet|null $provided_capabilities those a plugin gave for this call
+     * @return CapabilitySet
+     */
+    private static function getCalleeCapabilities(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        MethodStorage $method_storage,
+        ?TemplateResult $template_result,
+        ?int $provided_capabilities,
+    ): int {
+        $callee_capabilities = $provided_capabilities
+            ?? CallPurityResolver::getOwnCapabilities($codebase, $method_storage, $template_result);
+
+        // what the method writes to the receiver after handing it over, which is not exclusively the caller's then
+        return $callee_capabilities | ObjectHandOffAnalyzer::getWritesAfterHandOff(
+            self::handsOverReceiver($statements_analyzer, $stmt->var, $method_storage),
+            $callee_capabilities,
+        );
+    }
+
+    /**
+     * Records whether the call, which is mutation-free, returns what the same call returned before
+     */
+    private static function memoize(
+        Codebase $codebase,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        MethodIdentifier $method_id,
+        MethodStorage $method_storage,
+        ClassLikeStorage $class_storage,
+        Context $context,
+        Config $config,
+        AtomicMethodCallAnalysisResult $result,
+    ): void {
+        if ($context->inside_unset || !$method_storage->isMutationFree()) {
+            return;
+        }
+
+        $containing_class_capabilities = $method_storage->containing_class_capabilities;
+
+        // the storage of a trait's method is shared by the classes using it, and holds the trait's capabilities only,
+        // so add those of the class using the trait, and of the receiver's class, which may extend it
+        if ($method_storage->defining_fqcln !== null
+            && $codebase->classlike_storage_provider->has($method_storage->defining_fqcln)
+            && $codebase->classlike_storage_provider->get($method_storage->defining_fqcln)->is_trait
+        ) {
+            $containing_class_capabilities |= $class_storage->capabilities;
+
+            $appearing_method_id = $codebase->methods->getAppearingMethodId(
+                new MethodIdentifier($class_storage->name, $method_id->method_name),
+            );
+
+            if ($appearing_method_id !== null) {
+                $containing_class_capabilities |= $codebase->classlike_storage_provider
+                    ->get($appearing_method_id->fq_class_name)
+                    ->capabilities;
+            }
+        }
+
+        if ((!$method_storage->mutation_free_assumed
+                || $method_storage->final
+                || $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE)
+            // the class is immutable, or pure
+            && (Capabilities::allowsAnyOf(
+                Capabilities::MUTATION_FREE,
+                $containing_class_capabilities,
+            )
+                || $config->remember_property_assignments_after_call
+            )
+        ) {
+            if ($context->inside_conditional
+                && !$method_storage->assertions
+                && !$method_storage->if_true_assertions
+            ) {
+                $stmt->setAttribute('memoizable', true);
+
+                if (Capabilities::allowsAnyOf(
+                    Capabilities::MUTATION_FREE,
+                    $containing_class_capabilities,
+                )) {
+                    $stmt->setAttribute('pure', true);
+                }
+            }
+
+            $result->can_memoize = true;
+
+            // the class is neither immutable nor pure
+            if (!Capabilities::allowsAnyOf(
+                Capabilities::MUTATION_FREE,
+                $containing_class_capabilities,
+            )) {
+                $result->memoized_result_has_mutations = true;
+            }
+        }
+    }
+
+    /**
+     * Forgets what the methods of an object returned before a call that may have changed it
+     *
+     * @param array<string, bool>|null $this_property_mutations
+     * @param CapabilitySet $callee_capabilities
+     * @param bool $runs_override whether an override of the method may run, unlike for `parent::method()`
+     */
+    private static function forgetMemoizedCalls(
+        Codebase $codebase,
+        Context $context,
+        ?string $lhs_var_id,
+        MethodStorage $method_storage,
+        ClassLikeStorage $class_storage,
+        ?array $this_property_mutations,
+        int $callee_capabilities,
+        bool $runs_override = true,
+    ): void {
+        // an override may do anything
+        $writes_only_this_properties = $method_storage->writes_only_this_properties
+            && !($runs_override && $method_storage->overridden_downstream);
+
+        if ($this_property_mutations !== null && $this_property_mutations !== []) {
+            // Even a fresh receiver can change: the capabilities charged to the caller
+            // may be NONE while the callee still writes its own properties.
+            $context->removeMutableObjectVars(
+                true,
+                preserved_methods: $writes_only_this_properties
+                    ? self::getUnaffectedPropertyGetters(
+                        $context,
+                        $codebase,
+                        $lhs_var_id,
+                        $class_storage,
+                        $this_property_mutations,
+                    )
+                    : [],
+            );
+
+            return;
+        }
+
+        if ((Capabilities::mayWriteProperties($callee_capabilities)
+                // a body writing nothing but its local variables
+                && !$writes_only_this_properties)
+            || self::isCalledForItsTemplatesEffects($method_storage)
+        ) {
+            // the method may write properties, but not which ones (a stub, a body writing `$this`
+            // by reference, or a method that may do anything), or moves engine state (the position
+            // of an iterator): what its receiver's methods returned before may have changed, even
+            // when the receiver is fresh and the caller is not charged
+            $context->removeMutableObjectVars(true);
+        }
     }
 
     /**
@@ -1020,6 +1635,8 @@ final class MethodCallPurityAnalyzer
      * Resets what is known of the properties of the receiver the method writes, and of what they hold
      *
      * @param array<string, bool> $this_property_mutations
+     * @param array<string, bool> $mutations_of_calls those of them that calls the method makes write: what these write
+     *                                                of an object passed whole is not recorded
      * @param array<string, array<string, Union>> $class_template_params
      */
     private static function resetWrittenProperties(
@@ -1029,14 +1646,42 @@ final class MethodCallPurityAnalyzer
         string $lhs_var_id,
         MethodStorage $method_storage,
         array $this_property_mutations,
+        array $mutations_of_calls,
         ClassLikeStorage $class_storage,
         array $class_template_params,
+        bool $runs_on_mixin,
     ): void {
+        $item_mutations_of_calls = [];
+
+        foreach ($this_property_mutations as $path => $writes_last) {
+            [$name, $sub_path] = explode('->', $path, 2) + [1 => null];
+
+            if ($sub_path !== null) {
+                unset($this_property_mutations[$path]);
+                $this_property_mutations[$name] ??= false;
+                $item_mutations_of_calls[$name][$sub_path] = $writes_last;
+            }
+        }
+
         foreach ($this_property_mutations as $name => $writes_property) {
             $mutation_var_id = $lhs_var_id . '->' . $name;
+
+            if ($runs_on_mixin) {
+                $context->forgetAssignedProperty($mutation_var_id);
+
+                continue;
+            }
             $item_mutations = $method_storage->this_property_item_mutations[$name] ?? [];
 
-            if (!$writes_property && $item_mutations && !isset($item_mutations[''])) {
+            foreach ($item_mutations_of_calls[$name] ?? [] as $sub_path => $writes_last) {
+                $item_mutations[$sub_path] = $writes_last || ($item_mutations[$sub_path] ?? false);
+            }
+
+            if (!$writes_property
+                && $item_mutations
+                && !isset($item_mutations[''])
+                && !isset($mutations_of_calls[$name])
+            ) {
                 // for another type of the receiver, the call left the property holding another object
                 if (isset($result->property_types_after_call[$mutation_var_id])) {
                     $context->forgetPropertyDescendents($mutation_var_id);
@@ -1199,6 +1844,18 @@ final class MethodCallPurityAnalyzer
                     return $declared_type?->hasTemplate() ? null : $declared_type;
                 }
             }
+
+            if (isset($class_storage->pseudo_property_get_types['$' . $name])) {
+                // a property of `@property` or `@property-read`, written through `__set`: a read gives the type
+                // the docblock declares
+                $declared_type = TypeExpander::expandUnion(
+                    $codebase,
+                    $class_storage->pseudo_property_get_types['$' . $name],
+                    $class_storage->name,
+                    $class_storage->name,
+                    $class_storage->parent_class,
+                );
+            }
         }
 
         if ($declared_type === null || !$class_template_params) {
@@ -1216,7 +1873,7 @@ final class MethodCallPurityAnalyzer
      * What a property may hold after a call writing only items or properties of what it holds: what it is declared
      * to hold, of the kinds it was known to hold, as writing items of null or false makes it an array
      */
-    private static function getTypeAfterItemWrites(
+    public static function getTypeAfterItemWrites(
         Codebase $codebase,
         Union $type_before,
         Union $declared_type,
@@ -1468,7 +2125,7 @@ final class MethodCallPurityAnalyzer
                 $context->forgetPropertyOfHeldObject($property_id);
 
                 if (isset($context->vars_in_scope[$property_id])) {
-                    $context->vars_in_scope[$property_id] = CallAnalyzer::forgetPropertyInCreationShape(
+                    $context->vars_in_scope[$property_id] = CallAnalyzer::replacePropertyInCreationShape(
                         $codebase,
                         $context->vars_in_scope[$property_id],
                         $name,

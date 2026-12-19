@@ -33,10 +33,10 @@ function readProfile(string $file): array
         throw new RuntimeException('invalid JSON');
     }
 
-    if (($profile['schema'] ?? null) !== 1 || !is_array($profile['files'] ?? null)
+    if (!in_array($profile['schema'] ?? null, [1, 2], true) || !is_array($profile['files'] ?? null)
         || !is_array($profile['stages'] ?? null)
     ) {
-        throw new RuntimeException('not a schema 1 performance profile');
+        throw new RuntimeException('unsupported performance profile');
     }
 
     return $profile;
@@ -208,7 +208,7 @@ function profileCaps(array $profile): ?array
  * Informational "caps" block: a collapsed table of the thresholds reached on some project, with the counts of each
  * project (`base → head` when they differ, the head count alone when base did not count them). The caps whose count
  * changed on some project come first, and the projects where it changed lead their row; then the cap reached most on
- * head first.
+ * head first. Empty when base counted caps and none changed: the table would repeat base.
  *
  * @param array<string, array{base: ?array<string, int>, head: ?array<string, int>}> $caps by project
  */
@@ -233,7 +233,8 @@ function renderCaps(array $caps): string
         $compared = $compared || $sides['base'] !== null;
     }
 
-    if ($rows === []) {
+    $changed = count(array_filter($rows, static fn(array $row): bool => $row['changed']));
+    if ($rows === [] || ($compared && $changed === 0)) {
         return '';
     }
 
@@ -242,7 +243,6 @@ function renderCaps(array $caps): string
         static fn(string $a, string $b): int => [$rows[$b]['changed'], $rows[$b]['head'], $a]
             <=> [$rows[$a]['changed'], $rows[$a]['head'], $b],
     );
-    $changed = count(array_filter($rows, static fn(array $row): bool => $row['changed']));
 
     $lines = [];
     $size = 0;
@@ -275,7 +275,7 @@ function renderCaps(array $caps): string
     return sprintf(
         "\n<details><summary>Caps: %d thresholds reached%s</summary>\n\n",
         count($rows),
-        $compared ? ', ' . ($changed === 0 ? 'none' : $changed) . ' changed from base' : '',
+        $compared ? ", {$changed} changed from base" : '',
     )
         . 'Times Psalm cut an analysis short and knows less because a threshold was reached, in the profiled run of '
         . 'each side (docs/running_psalm/performance.md); the caps that changed from base come first. '

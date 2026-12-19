@@ -98,8 +98,10 @@ final class MethodStorage extends FunctionLikeStorage
     public bool $writes_only_this_properties = false;
 
     /**
-     * The static properties the body assigns directly: `self::$name`, `static::$name` and `parent::$name` as written,
-     * `lowercased class::$name` for a named class
+     * The static properties the body assigns, directly or through the methods it calls: `self::$name`,
+     * `static::$name` and `parent::$name` as written, `lowercased class::$name` for a named class (the names of
+     * the called methods are translated to the class they were called on), and whether the property itself is
+     * assigned, not only items of it
      *
      * @var ?array<string, bool>
      */
@@ -119,4 +121,19 @@ final class MethodStorage extends FunctionLikeStorage
      * overridden and every one of its returns is `return $this;`
      */
     public bool $returns_this = false;
+
+    /**
+     * The docblock return type if `$this` is one member of its union, as in `?$this`. The method must return its
+     * receiver for an object only that member accepts; callers still see `static`, so `$returns_this` stays false.
+     */
+    public ?string $this_member_return_type = null;
+
+    /**
+     * The docblock return type if it is conditional with `$this` as a branch, each `$this` replaced by a template
+     * standing for the receiver. A call selecting that branch returns its receiver.
+     */
+    public ?Union $conditional_this_return_type = null;
+
+    /** The docblock return type `$conditional_this_return_type` is parsed from */
+    public ?string $conditional_this_docblock_return_type = null;
 }

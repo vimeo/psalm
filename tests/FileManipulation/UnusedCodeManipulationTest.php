@@ -324,6 +324,168 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedMethod'],
                 'safe_types' => true,
             ],
+            'unusedMethodKeepsUnusedConstructor' => [
+                'input' => '<?php
+                    final class H {
+                        private function __construct(int $x) { echo $x; }
+
+                        private function hidden() : void {}
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'output' => '<?php
+                    final class H {
+                        private function __construct(int $x) { echo $x; }
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedMethod'],
+                'safe_types' => true,
+            ],
+            'possiblyUnusedMethodKeepsConstructorThatPromotesProperties' => [
+                'input' => '<?php
+                    interface Task
+                    {
+                        public function run(): string;
+                    }
+
+                    final class FileTask implements Task
+                    {
+                        public function __construct(private string $file) {}
+
+                        public function unused(): void {}
+
+                        public function run(): string
+                        {
+                            return $this->file;
+                        }
+                    }
+
+                    /** @param class-string<Task> $class */
+                    function start(string $class): Task
+                    {
+                        return new $class("a.php");
+                    }
+
+                    echo start(FileTask::class)->run();',
+                'output' => '<?php
+                    interface Task
+                    {
+                        public function run(): string;
+                    }
+
+                    final class FileTask implements Task
+                    {
+                        public function __construct(private string $file) {}
+
+                        public function run(): string
+                        {
+                            return $this->file;
+                        }
+                    }
+
+                    /** @param class-string<Task> $class */
+                    function start(string $class): Task
+                    {
+                        return new $class("a.php");
+                    }
+
+                    echo start(FileTask::class)->run();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
+            'possiblyUnusedMethodKeepsConstructorThatInitializesProperties' => [
+                'input' => '<?php
+                    interface Task
+                    {
+                        public function run(): string;
+                    }
+
+                    final class FileTask implements Task
+                    {
+                        private string $file;
+
+                        public function __construct(string $file)
+                        {
+                            $this->file = $file;
+                        }
+
+                        public function unused(): void {}
+
+                        public function run(): string
+                        {
+                            return $this->file;
+                        }
+                    }
+
+                    /** @param class-string<Task> $class */
+                    function start(string $class): Task
+                    {
+                        return new $class("a.php");
+                    }
+
+                    echo start(FileTask::class)->run();',
+                'output' => '<?php
+                    interface Task
+                    {
+                        public function run(): string;
+                    }
+
+                    final class FileTask implements Task
+                    {
+                        private string $file;
+
+                        public function __construct(string $file)
+                        {
+                            $this->file = $file;
+                        }
+
+                        public function run(): string
+                        {
+                            return $this->file;
+                        }
+                    }
+
+                    /** @param class-string<Task> $class */
+                    function start(string $class): Task
+                    {
+                        return new $class("a.php");
+                    }
+
+                    echo start(FileTask::class)->run();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
+            'possiblyUnusedMethodKeepsProtectedConstructor' => [
+                'input' => '<?php
+                    class H {
+                        protected function __construct(int $x) { echo $x; }
+
+                        protected function hidden() : void {}
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'output' => '<?php
+                    class H {
+                        protected function __construct(int $x) { echo $x; }
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
             'dontRemovePossiblyUnusedMethodWithVariableCall' => [
                 'input' => '<?php
                     class A {

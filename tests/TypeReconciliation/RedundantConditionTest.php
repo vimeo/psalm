@@ -58,6 +58,42 @@ final class RedundantConditionTest extends TestCase
         );
     }
 
+    public function testTypeCheckOfARememberedCallIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(float $f): void {
+                    if (is_float(round($f))) {}
+                    if (is_string(round(3.5))) {}
+                    if (is_int(intdiv(8, 2))) {}
+                    if (gettype(round($f)) === "double") {}
+                    if (get_debug_type(round($f)) !== "float") {}
+                }',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            [
+                ['RedundantCondition', 3, 25],
+                ['TypeDoesNotContainType', 4, 25],
+                ['RedundantCondition', 5, 25],
+                ['RedundantCondition', 6, 25],
+                ['TypeDoesNotContainType', 7, 25],
+            ],
+            array_map(
+                static fn($issue): array => [$issue->type, $issue->line_from, $issue->column_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testTypeCheckInTheArgumentOfACallInAssertIsStillReported(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -310,6 +346,53 @@ final class RedundantConditionTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'emptyOnAKeyAnUnsealedShapeDoesNotList' => [
+                'code' => '<?php
+                    /** @param stdClass[] $a */
+                    function inElseIf(array $a): void {
+                        if (empty($a["a"])) {
+                            echo "no a";
+                        } elseif (empty($a["b"])) {
+                            echo "no b";
+                        }
+                    }
+
+                    /** @param stdClass[] $a */
+                    function either(array $a): void {
+                        if (empty($a["a"]) || empty($a["b"])) {
+                            echo "missing";
+                        }
+                    }
+
+                    /** @param array{a: stdClass, ...<string, stdClass>} $a */
+                    function unsealed(array $a): void {
+                        if (empty($a["b"])) {
+                            echo "no b";
+                        }
+                    }',
+            ],
+            'truthinessOfAScalarWithAFalsyOrTruthyDefaultIsNotRedundant' => [
+                'code' => '<?php
+                    function f(int|string|float|bool $s): string {
+                        $t = $s ?: 0;
+                        if ($t) {
+                            return "truthy";
+                        }
+                        return "falsy";
+                    }
+
+                    /** @param scalar $s */
+                    function g($s): string {
+                        $t = $s ? "yes" : $s;
+                        if ($t) {
+                            return "truthy";
+                        }
+                        return "falsy";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'gettypeAndGetDebugTypeOfAnExpressionThatMayHoldAreNotReported' => [
                 'code' => '<?php
                     function f(mixed $m, int|string $u): void {
@@ -630,6 +713,16 @@ final class RedundantConditionTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RedundantConditionGivenDocblockType'],
             ],
+            'isScalarOnNullCoalesceWithStringableIsNotRedundant' => [
+                'code' => '<?php
+                    function f(?string $x, Stringable|int $d): void {
+                        if (is_scalar($x ?? $d)) {
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'negatedTypeCheckOnAUnionWithATemplateKeepsTheTemplate' => [
                 'code' => '<?php
                     /**
@@ -780,7 +873,7 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'assertions' => [
-                    '$b' => 'null|stdClass',
+                    '$b' => 'stdClass',
                 ],
                 'ignored_issues' => ['RedundantCondition'],
             ],
@@ -1240,6 +1333,14 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'allowIntValueCheckOfAnExpressionThatMayOverflow' => [
+                'code' => '<?php
+                    function foo(int $x) : void {
+                        if (is_int($x * 2)) {}
+                        if (is_float($x + 1)) {}
+                        if (gettype($x - 1) === "double") {}
+                    }',
+            ],
             'allowIntValueCheckAfterComparisonDueToUnderflowDec' => [
                 'code' => '<?php
                     function foo(int $x) : void {
@@ -1467,6 +1568,47 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'countOfAnArrayThatIsAlsoACountableObjectIsNotRedundant' => [
+                'code' => '<?php
+                    /** @param ArrayObject<int, string>|array<never, never> $errors */
+                    function negated(ArrayObject|array $errors): string
+                    {
+                        return !count($errors) ? "none" : "some";
+                    }
+
+                    /** @param ArrayObject<int, string>|array<never, never> $errors */
+                    function compared(ArrayObject|array $errors): string
+                    {
+                        return count($errors) === 0 ? "none" : "some";
+                    }
+
+                    /** @param ArrayObject<int, string>|non-empty-array<int, string> $errors */
+                    function nonEmptyArray(ArrayObject|array $errors): string
+                    {
+                        return count($errors) > 0 ? "some" : "none";
+                    }
+
+                    /** @param ArrayObject<int, string>|list{string, string} $errors */
+                    function atLeast(ArrayObject|array $errors): string
+                    {
+                        return count($errors) >= 2 ? "some" : "none";
+                    }
+
+                    /** @param ArrayObject<int, string>|list{string} $errors */
+                    function fewerThan(ArrayObject|array $errors): string
+                    {
+                        return count($errors) < 3 ? "few" : "many";
+                    }
+
+                    /** @param Countable|array<never, never> $errors */
+                    function countable(Countable|array $errors): string
+                    {
+                        return count($errors) === 0 ? "none" : "some";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'updateArrayAfterUnset' => [
                 'code' => '<?php
                     /**
@@ -1621,6 +1763,8 @@ final class RedundantConditionTest extends TestCase
                         }
                         if (!is_string($value)) {}
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedOperand'],
             ],
             'checkClosedResource' => [
                 'code' => '<?php
@@ -1787,6 +1931,82 @@ final class RedundantConditionTest extends TestCase
                         assert(!!$p);
                     }',
             ],
+            'isSubclassOfIsFalseForTheClassItself' => [
+                'code' => '<?php
+                    class A {}
+                    class B extends A {}
+                    final class C extends B {}
+
+                    function negated(A $x): void {
+                        if (!is_subclass_of($x, A::class)) {
+                            /** @psalm-check-type-exact $x = A */;
+                        }
+                    }
+
+                    function positive(A $x): void {
+                        if (is_subclass_of($x, A::class)) {
+                            /** @psalm-check-type-exact $x = A */;
+                        } else {
+                            /** @psalm-check-type-exact $x = A */;
+                        }
+                    }
+
+                    final class D {}
+
+                    /** @param D|C $x */
+                    function onlyTheSubclassesGo(object $x): void {
+                        if (!is_subclass_of($x, B::class)) {
+                            /** @psalm-check-type-exact $x = D */;
+                        }
+                    }
+
+                    class_alias(A::class, "AliasOfA");
+
+                    function aliasOfTheClass(A $x): void {
+                        if (!is_subclass_of($x, AliasOfA::class)) {
+                            /** @psalm-check-type-exact $x = A */;
+                        }
+                    }
+
+                    function dateTime(DateTimeInterface $d): void {
+                        if (!is_subclass_of($d, DateTime::class)) {
+                            /** @psalm-check-type-exact $d = DateTimeInterface */;
+                        }
+                    }
+
+                    abstract class Shape {}
+
+                    /** @param class-string<Shape> $s */
+                    function nameOfAnAbstractClass(string $s): void {
+                        if (!is_subclass_of($s, Shape::class)) {
+                            /** @psalm-check-type-exact $s = class-string<Shape> */;
+                        }
+                    }
+
+                    /** @template T of A */
+                    final class Box {
+                        /** @param T $x */
+                        public function f(A $x): void {
+                            if (!is_subclass_of($x, A::class)) {
+                                /** @psalm-check-type-exact $x = T */;
+                            }
+                        }
+                    }',
+            ],
+            'isSubclassOfIsFalseForAnEnumCaseOfTheEnum' => [
+                'code' => '<?php
+                    enum E {
+                        case One;
+                    }
+
+                    $x = E::One;
+                    if (!is_subclass_of($x, E::class)) {
+                        /** @psalm-check-type-exact $x = E::One */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'instanceofOfAMoreSpecificTypeIsNotRedundant' => [
                 'code' => '<?php
                     interface I {}
@@ -1930,6 +2150,34 @@ final class RedundantConditionTest extends TestCase
                             return;
                         }
                     }',
+            ],
+            'isAOfATemplateClassStringKeepsTheElseBranch' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $a
+                     * @param class-string<T> $class
+                     */
+                    function f(string $a, string $class): void {
+                        if (is_a($a, $class, true)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = class-string<T> */;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T>|int $a
+                     * @param class-string<T> $class
+                     */
+                    function withAnotherType(string|int $a, string $class): void {
+                        if (!is_a($a, $class, true)) {
+                            /** @psalm-check-type-exact $a = class-string<T>|int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'assignedArrayOffsetNarrowedByLongChain' => [
                 'code' => '<?php
@@ -2085,7 +2333,7 @@ final class RedundantConditionTest extends TestCase
             'issetOfAnArrayOffsetOfAVariableAssignedInTheCondition' => [
                 'code' => '<?php
                     function f(string $s): string {
-                        if (preg_match("/^(a)(b)$/", $s, $m) !== 1 || !isset($m[1]) || $m[1] === "") {
+                        if (preg_match("/^(a*)?(b*)?$/", $s, $m) !== 1 || !isset($m[1]) || $m[1] === "") {
                             return "";
                         }
 
@@ -2093,7 +2341,7 @@ final class RedundantConditionTest extends TestCase
                     }
 
                     function g(string $s): string {
-                        if (preg_match("/^(a)(b)$/", $s, $m) && isset($m[1]) && isset($m[2]) && $m[2] !== "") {
+                        if (preg_match("/^(a*)?(b*)?$/", $s, $m) && isset($m[1]) && isset($m[2]) && $m[2] !== "") {
                             return $m[1];
                         }
 
@@ -2588,6 +2836,97 @@ final class RedundantConditionTest extends TestCase
                             echo "if";
                         }
                     }',
+            ],
+            'propertyThatAMethodWritesByPassingThisToAFunction' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+
+                        public function reset(): void {
+                            resetCounter($this);
+                        }
+
+                        public function resetNamed(): void {
+                            resetCounter(c: $this);
+                        }
+
+                        public function resetIndirect(): void {
+                            $this->reset();
+                        }
+                    }
+
+                    function resetCounter(Counter $c): void {
+                        $c->n = 0;
+                    }
+
+                    function viaMethod(Counter $c): bool {
+                        $c->reset();
+                        return true;
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n) {
+                            $c->reset();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+
+                        if ($c->n) {
+                            $c->resetNamed();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+
+                        if ($c->n) {
+                            $c->resetIndirect();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+
+                        if ($c->n && viaMethod($c) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyThatAMethodCalledInAClosureWritesByPassingThisToAFunction' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+
+                        public function reset(): void {
+                            resetCounter($this);
+                        }
+                    }
+
+                    function resetCounter(Counter $c): void {
+                        $c->n = 0;
+                    }
+
+                    function f(Counter $c): void {
+                        $f = function () use ($c): void {
+                            $c->reset();
+                        };
+
+                        if ($c->n) {
+                            $f();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'propertyOfAnArgumentThatAStaticMethodCalledOnTheClassOfAParameterWrites' => [
                 'code' => '<?php
@@ -3159,6 +3498,430 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'propertyOfThisThatACallableArrayPassedToACallWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            array_map([$this, "add"], $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatAFirstClassCallablePassedToACallWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            array_map($this->add(...), $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatAnArrowFunctionPassedToACallWritesThroughAMethod' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            array_map(fn(int $i): int => $this->add($i), $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatAClosurePassedToACallWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            array_map(function (int $i): int {
+                                $this->negative = true;
+                                return $i;
+                            }, $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatACallableArrayInAVariableWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            $add = [$this, "add"];
+                            array_map($add, $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatAFirstClassCallableInAVariableWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            $add = $this->add(...);
+                            array_map($add, $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatACalledCallableArrayWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            [$this, "add"](-1);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatCallUserFuncWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            call_user_func([$this, "add"], -1);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfAnObjectThatItsMethodPassedAsACallableWrites' => [
+                'code' => '<?php
+                    class Counter {
+                        public bool $negative = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+                    }
+                    /** @param list<int> $list */
+                    function f(Counter $array, Counter $first_class, array $list): void {
+                        $array->negative = false;
+                        $first_class->negative = false;
+                        array_map([$array, "add"], $list);
+                        array_map($first_class->add(...), $list);
+                        if ($array->negative) {
+                            echo "negative";
+                        }
+                        if ($first_class->negative) {
+                            echo "negative";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatAnInheritedMethodInAVariableWrites' => [
+                'code' => '<?php
+                    class Counter {
+                        public bool $negative = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+                    }
+                    final class Child extends Counter {
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            $add = $this->add(...);
+                            array_map($add, $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatAFirstClassCallableOfSelfOrParentWrites' => [
+                'code' => '<?php
+                    class Counter {
+                        public bool $negative = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+                    }
+
+                    final class Child extends Counter {
+                        private bool $zero = false;
+
+                        private function check(int $i): int {
+                            $this->zero = $i === 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            $this->zero = false;
+                            array_map(parent::add(...), $list);
+                            array_map(self::check(...), $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                            if ($this->zero) {
+                                echo "zero";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyStaysNarrowedWhenABuiltinOnlyReadsTheCallable' => [
+                'code' => '<?php
+                    final class Holder {
+                        private ?string $value = null;
+
+                        public function reset(): void {
+                            $this->value = null;
+                        }
+
+                        public function run(): int {
+                            $this->value = "a";
+                            if (!is_callable([$this, "reset"]) || count([$this, "reset"]) !== 2) {
+                                return 0;
+                            }
+                            return strlen($this->value);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
+            ],
+            'propertyOfThisThatACallableGivenToTheOneCallUserFuncCallsWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $called = false;
+
+                        public function mark(): void {
+                            $this->called = true;
+                        }
+
+                        /** @param callable(): void $callback */
+                        public static function apply(callable $callback): void {
+                            $callback();
+                        }
+
+                        public function run(): void {
+                            $this->called = false;
+                            call_user_func([self::class, "apply"], [$this, "mark"]);
+                            if ($this->called) {
+                                echo "called";
+                            }
+                        }
+                    }',
+            ],
+            'propertyOfThisThatAClosurePassesThisToAWriterOf' => [
+                'code' => '<?php
+                    final class State {
+                        public bool $on = false;
+                        /** @var list<int> */
+                        public array $list = [];
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->list = [];
+                            array_map(function (int $i): int {
+                                turnOn($this);
+                                array_push($this->list, $i);
+                                return $i;
+                            }, $list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                            if ($this->list) {
+                                echo "list";
+                            }
+                        }
+                    }
+
+                    function turnOn(State $state): void {
+                        $state->on = true;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertiesTheConstructorSetsStaySetWhenACallableWritesThem' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $sum;
+                        private int $last;
+
+                        /** @param list<int> $list */
+                        public function __construct(array $list) {
+                            if ($list) {
+                                $this->sum = 1;
+                                $this->last = 1;
+                            } else {
+                                $this->sum = 0;
+                                $this->last = 0;
+                            }
+                            array_map([$this, "add"], $list);
+                            array_map(function (int $i): int {
+                                $this->last = $i;
+                                return $i;
+                            }, $list);
+                        }
+
+                        public function add(int $i): int {
+                            $this->sum += $i;
+                            return $this->sum;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyFoundOnThisStaysFoundAfterAClosureIsPassedToACall' => [
+                'code' => '<?php
+                    final class C {
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            if (property_exists($this, "dynamic")) {
+                                array_map(fn(int $i): int => $i + 1, $list);
+                                /** @psalm-suppress MixedArgument */
+                                echo $this->dynamic;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
             'assigningAPropertyKeepsTheClausesAfterOneOnAnItemOfIt' => [
                 'code' => '<?php
                     final class C {
@@ -3347,6 +4110,38 @@ final class RedundantConditionTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'countOfANonEmptyArrayIsStillRedundantWithoutAnObject' => [
+                'code' => '<?php
+                    /** @param non-empty-array<int, string> $errors */
+                    function f(array $errors): string
+                    {
+                        return count($errors) > 0 ? "some" : "none";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'countBelowTheSizeOfAShapeIsStillRedundantWithoutAnObject' => [
+                'code' => '<?php
+                    /** @param list{string} $errors */
+                    function f(array $errors): string
+                    {
+                        return count($errors) < 3 ? "few" : "many";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'emptyOnAKeyAnUnsealedShapeLists' => [
+                'code' => '<?php
+                    /** @param array{a: stdClass, ...<string, stdClass>} $a */
+                    function unsealed(array $a): void {
+                        if (empty($a["a"])) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'comparisonOfAClassConstantDocblockTypeAfterANullCheckIsADocblockContradiction' => [
                 'code' => '<?php
                     final class C {
@@ -3560,6 +4355,79 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType',
             ],
+            'propertyThatAMethodPassedAsACallableDoesNotWriteStaysNarrowed' => [
+                'code' => '<?php
+                    final class Counter {
+                        public bool $negative = false;
+                        public bool $done = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->done = false;
+                            array_map([$this, "add"], $list);
+                            array_map($this->add(...), $list);
+                            array_map(fn(int $i): int => $this->add($i), $list);
+                            if ($this->done) {
+                                echo "written";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisStaysNarrowedWhenTheMethodOfAnotherObjectIsPassed' => [
+                'code' => '<?php
+                    final class Counter {
+                        public bool $negative = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(Counter $other, array $list): void {
+                            $this->negative = false;
+                            array_map([$other, "add"], $list);
+                            array_map($other->add(...), $list);
+                            if ($this->negative) {
+                                echo "written";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisStaysNarrowedWhenAStaticClosureIsPassed' => [
+                'code' => '<?php
+                    final class Counter {
+                        public bool $negative = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            array_map(static fn(int $i): int => $i + 1, $list);
+                            if ($this->negative) {
+                                echo "written";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
             'redundantCoalesceOnCallNamesTheLeftOperand' => [
                 'code' => '<?php
                     function getArray(): array {
@@ -3681,6 +4549,25 @@ final class RedundantConditionTest extends TestCase
                         if ($node instanceof Branch) {
                             if ($node instanceof Branch) {
                                 echo "branch";
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
+            'instanceofOfATemplateParamBoundedByUnionAlreadyNarrowedToTheInterface' => [
+                'code' => '<?php
+                    interface Node {}
+                    class Leaf {}
+                    final class Branch implements Node {}
+
+                    /**
+                     * @template T as Leaf|Branch
+                     * @param T $node
+                     */
+                    function visit($node): void {
+                        if ($node instanceof Node) {
+                            if ($node instanceof Node) {
+                                echo "node";
                             }
                         }
                     }',
@@ -4044,6 +4931,50 @@ final class RedundantConditionTest extends TestCase
                         $b = $a && rand(0, 1);
                     }',
                 'error_message' => 'RedundantCondition',
+            ],
+            'negatedIsSubclassOfASubclassIsImpossible' => [
+                'code' => '<?php
+                    class A {}
+                    final class B extends A {}
+                    function f(B $x): void {
+                        if (!is_subclass_of($x, A::class)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Type B for $x'
+                    . ' is always subclass-string-A, so its negation can never be true',
+            ],
+            'isSubclassOfASubclassIsRedundant' => [
+                'code' => '<?php
+                    class A {}
+                    final class B extends A {}
+                    function f(B $x): void {
+                        if (is_subclass_of($x, A::class)) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29 - Type B for $x'
+                    . ' is always subclass-string-A',
+            ],
+            'negatedIsSubclassOfAnAbstractClassIsImpossible' => [
+                'code' => '<?php
+                    abstract class A {}
+                    function f(A $x): void {
+                        if (!is_subclass_of($x, A::class)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30',
+            ],
+            'isSubclassOfAnInterfaceByAnObjectOfItIsRedundant' => [
+                'code' => '<?php
+                    interface I {}
+                    function f(I $x): void {
+                        if (is_subclass_of($x, I::class)) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
             ],
             'negatedInstanceof' => [
                 'code' => '<?php
@@ -4723,6 +5654,41 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:29 - $c->n has already been asserted',
             ],
+            'propertyOfAnObjectAPropertyHoldsThatAPrivateMethodOfTheMethodCalledWritesKeepsTheOthers' => [
+                'code' => '<?php
+                    final class Inner {
+                        public int $a = 1;
+                        public int $b = 1;
+                    }
+
+                    final class Outer {
+                        public Inner $inner;
+
+                        public function __construct() {
+                            $this->inner = new Inner();
+                        }
+
+                        public function resetIndirect(): bool {
+                            $this->doReset();
+                            return true;
+                        }
+
+                        private function doReset(): void {
+                            $this->inner->a = 0;
+                        }
+                    }
+
+                    function f(Outer $o): void {
+                        if ($o->inner->b) {
+                            $o->resetIndirect();
+
+                            if ($o->inner->b) {
+                                echo "if";
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:28:33 - $o->inner->b has already been asserted',
+            ],
             'propertyOfAnArgumentThatAFunctionDoesNotWrite' => [
                 'code' => '<?php
                     final class Counter {
@@ -4741,6 +5707,32 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:29 - $c->n has already been asserted',
+            ],
+            'propertyThatAMethodPassingThisToAFunctionDoesNotWrite' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                        public int $m = 1;
+
+                        public function resetM(): void {
+                            resetM($this);
+                        }
+                    }
+
+                    function resetM(Counter $c): void {
+                        $c->m = 0;
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n) {
+                            $c->resetM();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:33 - $c->n has already been asserted',
             ],
             'propertyOfAnotherArgumentThatAFunctionWrites' => [
                 'code' => '<?php
@@ -4908,6 +5900,42 @@ final class RedundantConditionTest extends TestCase
                         echo "always";
                     }',
                 'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:26 - Docblock type 123 can never contain string',
+            ],
+            'isFloatOfAFloatIsRedundant' => [
+                'code' => '<?php
+                    function f(float $f): void {
+                        if (is_float($f)) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - Type float for $f is always float',
+            ],
+            'isFloatOfADocblockFloatIsRedundant' => [
+                'code' => '<?php
+                    /** @param float $f */
+                    function f($f): void {
+                        if (is_float($f)) {}
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
+            'isFloatOfADocblockFloatAlreadyCheckedIsRedundant' => [
+                'code' => '<?php
+                    /** @param float $f */
+                    function f($f): void {
+                        if (!is_float($f)) {
+                            throw new Exception();
+                        }
+
+                        if (is_float($f)) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+                'error_levels' => ['DocblockTypeContradiction'],
+            ],
+            'isIntOfAPowOfIntLiteralsIsRedundant' => [
+                'code' => '<?php
+                    function f(): void {
+                        $i = pow(2, 31);
+                        if (is_int($i)) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Type 2147483648 for $i is always int',
             ],
             'gettypeOfALiteralIsImpossible' => [
                 'code' => '<?php

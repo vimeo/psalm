@@ -9,8 +9,8 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\FileManipulation;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
-use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CanonicalPaths;
@@ -23,6 +23,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TypeCombiner;
@@ -30,7 +31,6 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\DeprecatedSyntax;
-use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InvalidCast;
 use Psalm\Issue\PossiblyInvalidCast;
 use Psalm\Issue\RedundantCast;
@@ -38,14 +38,17 @@ use Psalm\Issue\RedundantCastGivenDocblockType;
 use Psalm\Issue\RiskyCast;
 use Psalm\Issue\UnrecognizedExpression;
 use Psalm\IssueBuffer;
-use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TCallableObject;
+use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TDecimalIntString;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
@@ -58,6 +61,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
@@ -72,6 +76,7 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeVariable;
+use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -118,19 +123,18 @@ final class CastAnalyzer
 
             $maybe_type = $statements_analyzer->node_data->getType($stmt->expr);
 
-            if ($maybe_type) {
-                if ($maybe_type->isInt()) {
-                    if (!$maybe_type->from_calculation) {
-                        self::handleRedundantCast($maybe_type, $statements_analyzer, $stmt);
-                    }
-                }
+            if ($maybe_type && $maybe_type->isInt() && !$maybe_type->from_calculation) {
+                self::handleRedundantCast($maybe_type, $statements_analyzer, $stmt);
+            } else {
+                self::keepCast($statements_analyzer, $stmt);
+            }
 
+            if ($maybe_type) {
                 $type = self::castNumericAttempt(
                     $statements_analyzer,
                     TypeExpander::expandTemplateKeyOfAndValueOf($statements_analyzer->getCodebase(), $maybe_type),
                     $stmt->expr,
                     'int',
-                    true,
                 );
             } else {
                 $type = Type::getInt();
@@ -148,17 +152,18 @@ final class CastAnalyzer
 
             $maybe_type = $statements_analyzer->node_data->getType($stmt->expr);
 
-            if ($maybe_type) {
-                if ($maybe_type->isFloat()) {
-                    self::handleRedundantCast($maybe_type, $statements_analyzer, $stmt);
-                }
+            if ($maybe_type && $maybe_type->isFloat()) {
+                self::handleRedundantCast($maybe_type, $statements_analyzer, $stmt);
+            } else {
+                self::keepCast($statements_analyzer, $stmt);
+            }
 
+            if ($maybe_type) {
                 $type = self::castNumericAttempt(
                     $statements_analyzer,
                     TypeExpander::expandTemplateKeyOfAndValueOf($statements_analyzer->getCodebase(), $maybe_type),
                     $stmt->expr,
                     'float',
-                    true,
                 );
             } else {
                 $type = Type::getFloat();
@@ -176,26 +181,24 @@ final class CastAnalyzer
 
             $maybe_type = $statements_analyzer->node_data->getType($stmt->expr);
 
-            if ($maybe_type) {
-                if ($maybe_type->isBool()) {
-                    self::handleRedundantCast($maybe_type, $statements_analyzer, $stmt);
-                }
+            if ($maybe_type && $maybe_type->isBool()) {
+                self::handleRedundantCast($maybe_type, $statements_analyzer, $stmt);
+            } else {
+                self::keepCast($statements_analyzer, $stmt);
             }
 
-            $type = new Union([new TBool()]);
+            $resolved_type = $maybe_type
+                ? self::resolveOperandType($maybe_type, $statements_analyzer->getCodebase())
+                : null;
 
-            if ($statements_analyzer->data_flow_graph) {
-                $type = self::stripCastTaints(
-                    $statements_analyzer,
-                    $type,
-                    $stmt,
-                    $maybe_type->parent_nodes ?? [],
-                    'bool',
-                    $maybe_type,
-                );
-            }
-
-            $statements_analyzer->node_data->setType($stmt, $type);
+            $statements_analyzer->node_data->setType($stmt, self::stripCastTaints(
+                $statements_analyzer,
+                self::cantExist($resolved_type) ? Type::getNever() : self::getBoolCastType($resolved_type),
+                $stmt,
+                $maybe_type->parent_nodes ?? [],
+                'bool',
+                $maybe_type,
+            ));
 
             return true;
         }
@@ -207,11 +210,13 @@ final class CastAnalyzer
 
             $stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr);
 
-            if ($stmt_expr_type) {
-                if ($stmt_expr_type->isString()) {
-                    self::handleRedundantCast($stmt_expr_type, $statements_analyzer, $stmt);
-                }
+            if ($stmt_expr_type && $stmt_expr_type->isString() && !$stmt_expr_type->from_array_key) {
+                self::handleRedundantCast($stmt_expr_type, $statements_analyzer, $stmt);
+            } else {
+                self::keepCast($statements_analyzer, $stmt);
+            }
 
+            if ($stmt_expr_type) {
                 $stmt_type = self::castStringAttempt(
                     $statements_analyzer,
                     $context,
@@ -240,9 +245,13 @@ final class CastAnalyzer
 
                 if ($stmt_expr_type->isObjectType()) {
                     self::handleRedundantCast($stmt_expr_type, $statements_analyzer, $stmt);
+                } else {
+                    self::keepCast($statements_analyzer, $stmt);
                 }
 
-                $type = self::getObjectCastType($stmt_expr_type);
+                $type = self::cantExist($stmt_expr_type) ? Type::getNever() : self::getObjectCastType($stmt_expr_type);
+            } else {
+                self::keepCast($statements_analyzer, $stmt);
             }
 
             if ($statements_analyzer->data_flow_graph) {
@@ -259,71 +268,22 @@ final class CastAnalyzer
                 return false;
             }
 
-            $permissible_atomic_types = [];
-            $all_permissible = false;
+            $stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr);
 
-            if ($stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr)) {
+            if ($stmt_expr_type) {
                 $stmt_expr_type = self::resolveOperandType($stmt_expr_type, $statements_analyzer->getCodebase());
-
-                if ($stmt_expr_type->isArray()) {
-                    self::handleRedundantCast($stmt_expr_type, $statements_analyzer, $stmt);
-                }
-
-                $all_permissible = true;
-
-                foreach ($stmt_expr_type->getAtomicTypes() as $type) {
-                    if ($type instanceof Scalar) {
-                        $keyed_array = TKeyedArray::make([new Union([$type])], null, null, true);
-                        $permissible_atomic_types[] = $keyed_array;
-                    } elseif ($type instanceof TNull) {
-                        $permissible_atomic_types[] = new TArray([Type::getNever(), Type::getNever()]);
-                    } elseif ($type instanceof TArray
-                        || $type instanceof TKeyedArray
-                    ) {
-                        $permissible_atomic_types[] = $type;
-                    } elseif ($type instanceof TClosure
-                        || ($type instanceof TNamedObject && strtolower($type->value) === 'closure')
-                    ) {
-                        // a closure has no properties: it becomes the only element
-                        $permissible_atomic_types[] = TKeyedArray::make([new Union([$type])], null, null, true);
-                    } elseif ($type instanceof TObjectWithProperties) {
-                        $array_type = $type->properties === []
-                            ? Type::getArrayAtomic()
-                            : TKeyedArray::make(
-                                $type->properties,
-                                null,
-                                [Type::getArrayKey(), Type::getMixed()],
-                            );
-                        $permissible_atomic_types[] = $array_type;
-                    } else {
-                        $all_permissible = false;
-                        break;
-                    }
-                }
             }
 
-            if ($permissible_atomic_types && $all_permissible) {
-                $type = TypeCombiner::combine($permissible_atomic_types);
+            if ($stmt_expr_type && $stmt_expr_type->isArray()) {
+                self::handleRedundantCast($stmt_expr_type, $statements_analyzer, $stmt);
             } else {
-                $type = Type::getArray();
+                self::keepCast($statements_analyzer, $stmt);
             }
 
-            if ($statements_analyzer->data_flow_graph) {
-                $type = $type->setParentNodes($stmt_expr_type->parent_nodes ?? []);
+            $type = self::getArrayCastType($statements_analyzer, $stmt_expr_type, $stmt);
 
-                // an object gives its properties
-                $properties_node = $stmt_expr_type === null
-                    ? null
-                    : ReceiverPropertyTaints::readAsArray(
-                        $statements_analyzer,
-                        $stmt_expr_type,
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        false,
-                    );
-
-                if ($properties_node !== null) {
-                    $type = $type->addParentNodes([$properties_node->id => $properties_node]);
-                }
+            if (self::cantExist($stmt_expr_type)) {
+                $type = Type::getNever()->setParentNodes($type->parent_nodes);
             }
 
             $statements_analyzer->node_data->setType($stmt, $type);
@@ -382,6 +342,17 @@ final class CastAnalyzer
     }
 
     /**
+     * Whether the value can't exist, which a cast of it can't either: not a `never` from a type variable, which stands
+     * for any value a function the object was passed to may have added (see Atomic::$from_type_variable)
+     *
+     * @psalm-pure
+     */
+    public static function cantExist(?Union $type): bool
+    {
+        return $type !== null && $type->isNever() && !$type->isFromTypeVariable();
+    }
+
+    /**
      * The types a value of a template is, as it is one of its bound and every type it is intersected with
      * (`T&Stringable` of a `T as object` is a `Stringable`)
      *
@@ -417,6 +388,46 @@ final class CastAnalyzer
     }
 
     /**
+     * The objects whose `__toString()` converts a value of the types $atomic_types to a string: its objects and the
+     * objects they are intersected with (`object{foo:int}&Name`), read through the bounds of templates
+     *
+     * @param list<Atomic> $atomic_types
+     * @return list<TNamedObject>
+     * @psalm-pure
+     */
+    public static function getStringConvertedObjects(array $atomic_types): array
+    {
+        $objects = [];
+
+        foreach ($atomic_types as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam) {
+                $objects = [
+                    ...$objects,
+                    ...self::getStringConvertedObjects(self::getTemplateBoundAtomics($atomic_type)),
+                ];
+
+                continue;
+            }
+
+            if ($atomic_type instanceof TNamedObject) {
+                $objects[] = $atomic_type;
+            } elseif (!$atomic_type instanceof TObjectWithProperties && !$atomic_type instanceof TCallableObject) {
+                continue;
+            }
+
+            foreach ($atomic_type->extra_types as $extra_type) {
+                if ($extra_type instanceof TNamedObject) {
+                    $objects[] = $extra_type;
+                } elseif ($extra_type instanceof TTemplateParam) {
+                    $objects = [...$objects, ...self::getStringConvertedObjects([$extra_type])];
+                }
+            }
+        }
+
+        return $objects;
+    }
+
+    /**
      * A bare class-template type variable stands for the shape inferred at its construction site, and key-of<T> and
      * value-of<T> for their bound: that is what is being cast
      */
@@ -429,6 +440,27 @@ final class CastAnalyzer
     }
 
     /**
+     * What `(bool) $x` is, or with $negated what `!$x` and `empty($x)` are
+     *
+     * @psalm-pure
+     */
+    public static function getBoolCastType(?Union $operand_type, bool $negated = false): Union
+    {
+        $value = match (true) {
+            $operand_type === null => null,
+            $operand_type->isAlwaysTruthy() => !$negated,
+            $operand_type->isAlwaysFalsy() => $negated,
+            default => null,
+        };
+
+        return new Union([match ($value) {
+            true => new TTrue($operand_type->from_docblock ?? false),
+            false => new TFalse($operand_type->from_docblock ?? false),
+            null => new TBool(),
+        }]);
+    }
+
+    /**
      * @param 'int'|'float' $target
      */
     public static function castNumericAttempt(
@@ -436,7 +468,6 @@ final class CastAnalyzer
         Union $stmt_type,
         PhpParser\Node\Expr $stmt,
         string $target,
-        bool $explicit_cast = false,
     ): Union {
         $codebase = $statements_analyzer->getCodebase();
 
@@ -451,6 +482,10 @@ final class CastAnalyzer
         // a bare class-template type variable stands for the shape inferred at
         // its construction site; that shape is what is being cast
         $stmt_type = TypeVariableResolver::resolveTopLevel($stmt_type, $codebase);
+
+        if (self::cantExist($stmt_type)) {
+            return Type::getNever()->setParentNodes($stmt_type->parent_nodes);
+        }
 
         $atomic_types = $stmt_type->getAtomicTypes();
 
@@ -507,8 +542,13 @@ final class CastAnalyzer
         }
 
         if ($invalid_casts) {
+            // each type that can't be cast makes one of the numbers
+            $issue_class = $castable_types !== [] || count($valid_numbers) > count($invalid_casts)
+                ? PossiblyInvalidCast::class
+                : InvalidCast::class;
+
             IssueBuffer::maybeAdd(
-                new InvalidCast(
+                new $issue_class(
                     $invalid_casts[0] . ' cannot be cast to ' . $target,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
@@ -523,7 +563,7 @@ final class CastAnalyzer
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
-        } elseif ($explicit_cast && !$castable_types) {
+        } elseif (!$castable_types) {
             // todo: emit error here
         }
 
@@ -543,7 +583,7 @@ final class CastAnalyzer
      *
      * @return list<Atomic>|null
      */
-    private static function castScalarToNumber(Codebase $codebase, Atomic $atomic_type, bool $is_int): ?array
+    public static function castScalarToNumber(Codebase $codebase, Atomic $atomic_type, bool $is_int): ?array
     {
         if ($is_int ? $atomic_type instanceof TInt : $atomic_type instanceof TFloat) {
             return [$atomic_type];
@@ -604,6 +644,14 @@ final class CastAnalyzer
         if ($atomic_type instanceof TBool) {
             // do NOT use TIntRange here, as it will cause invalid behavior, e.g. bitwiseAssignment
             return [self::getNumericLiteral(0, $is_int), self::getNumericLiteral(1, $is_int)];
+        }
+
+        // ext/curl exposes the handle ID for integer casts only.
+        if ($is_int && $atomic_type instanceof TNamedObject && $codebase->analysis_php_version_id >= 8_00_00) {
+            $class = strtolower($atomic_type->value);
+            if ($class === 'curlhandle' || $class === 'curlmultihandle') {
+                return [];
+            }
         }
 
         // could be invalid, but allow it, as it is allowed for TString above too
@@ -687,6 +735,58 @@ final class CastAnalyzer
         return $value_types ? Type::combineUnionTypeArray($value_types, null) : null;
     }
 
+    /**
+     * Whether a value of $type may be a string, unless it is known to be something else
+     *
+     * @psalm-pure
+     */
+    public static function mayBeString(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam) {
+                // a template intersected with an object type (`T&Countable`) is an object, whatever its bound
+                foreach ($atomic_type->extra_types as $extra_type) {
+                    if ($extra_type->isObjectType()) {
+                        continue 2;
+                    }
+                }
+
+                if (self::mayBeString($atomic_type->as)) {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if ($atomic_type instanceof TConditional) {
+                if (self::mayBeString($atomic_type->if_type) || self::mayBeString($atomic_type->else_type)) {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (!$atomic_type->isObjectType()
+                && !$atomic_type instanceof TInt
+                && !$atomic_type instanceof TFloat
+                && !$atomic_type instanceof TBool
+                && !$atomic_type instanceof TNull
+                && !$atomic_type instanceof TArray
+                && !$atomic_type instanceof TKeyedArray
+                && !$atomic_type instanceof TClassStringMap
+                && !$atomic_type instanceof TIterable
+                && !$atomic_type instanceof TResource
+                && !$atomic_type instanceof TClosedResource
+                && !$atomic_type instanceof TNever
+                && !$atomic_type instanceof TVoid
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static function castStringAttempt(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
@@ -704,6 +804,10 @@ final class CastAnalyzer
         $array_strings = [];
 
         $stmt_type = self::resolveOperandType($stmt_type, $codebase);
+
+        if (self::cantExist($stmt_type)) {
+            return Type::getNever()->setParentNodes($stmt_type->parent_nodes);
+        }
 
         $atomic_types = $stmt_type->getAtomicTypes();
 
@@ -741,6 +845,16 @@ final class CastAnalyzer
             if ($atomic_type instanceof TNamedObject
                 || $atomic_type instanceof TObjectWithProperties
             ) {
+                foreach (self::getStringConvertedObjects([$atomic_type]) as $object) {
+                    MethodCallPurityAnalyzer::signalImplicitToStringCall(
+                        $statements_analyzer,
+                        $context,
+                        $stmt,
+                        $object,
+                        $stmt,
+                    );
+                }
+
                 $intersection_types = [$atomic_type];
 
                 if ($atomic_type->extra_types) {
@@ -767,28 +881,6 @@ final class CastAnalyzer
                                 $intersection_method_id,
                                 $self_class,
                             ) ?? Type::getString();
-
-                            $declaring_method_id = $codebase->methods->getDeclaringMethodId($intersection_method_id);
-
-                            if ($declaring_method_id !== null) {
-                                $to_string_storage = $codebase->methods->getStorage($declaring_method_id);
-                                $var_id = ExpressionIdentifier::getExtendedVarId(
-                                    $stmt,
-                                    $statements_analyzer->getFQCLN(),
-                                    $statements_analyzer,
-                                );
-
-                                $statements_analyzer->signalMutation(
-                                    $to_string_storage->capabilities & ~Capabilities::READ_PROPS,
-                                    $context,
-                                    'possibly-mutating method ' . $intersection_type->value . '::__toString',
-                                    ImpureMethodCall::class,
-                                    $stmt,
-                                    $to_string_storage->capabilities,
-                                    false,
-                                    $var_id === '$this' ? $to_string_storage : null,
-                                );
-                            }
                         }
                     }
 
@@ -811,6 +903,13 @@ final class CastAnalyzer
 
             if ($atomic_type instanceof TTemplateParam) {
                 $atomic_types = array_merge($atomic_types, self::getTemplateBoundAtomics($atomic_type));
+
+                continue;
+            }
+
+            // a callable is cast as the string it may be, not as the array or the object
+            if ($atomic_type instanceof TCallable) {
+                $atomic_types = array_merge($atomic_types, AtomicParts::splitCallable($atomic_type));
 
                 continue;
             }
@@ -1028,6 +1127,7 @@ final class CastAnalyzer
         $converted_atomics = 0;
         $to_string_atomics = 0;
         $escaping_atomics = 0;
+        $empty_atomics = 0;
         $escaped_taints = null;
 
         $atomic_types = $type->getAtomicTypes();
@@ -1042,6 +1142,13 @@ final class CastAnalyzer
             }
 
             $converted_atomics++;
+
+            // null and false convert to '': nothing of the value can reach the string
+            if ($atomic_type instanceof TNull || $atomic_type instanceof TFalse) {
+                $empty_atomics++;
+
+                continue;
+            }
 
             $to_string_id = self::getToStringMethodId($codebase, $atomic_type);
 
@@ -1082,7 +1189,7 @@ final class CastAnalyzer
             return $type->parent_nodes;
         }
 
-        if ($to_string_atomics === $converted_atomics) {
+        if ($to_string_atomics + $empty_atomics === $converted_atomics) {
             return self::getToStringConversionParentNodes(
                 $statements_analyzer,
                 $expr,
@@ -1091,7 +1198,9 @@ final class CastAnalyzer
             );
         }
 
-        if ($escaped_taints !== null && $to_string_atomics + $escaping_atomics === $converted_atomics) {
+        if ($escaped_taints !== null
+            && $to_string_atomics + $escaping_atomics + $empty_atomics === $converted_atomics
+        ) {
             return array_merge(
                 $to_string_parent_nodes,
                 self::getEscapedObjectParentNodes($statements_analyzer, $expr, $type->parent_nodes, $escaped_taints),
@@ -1262,6 +1371,122 @@ final class CastAnalyzer
     }
 
     /**
+     * What `(array) $x` is, for an $operand_type whose templates are resolved
+     */
+    private static function getArrayCastType(
+        StatementsAnalyzer $statements_analyzer,
+        ?Union $operand_type,
+        PhpParser\Node\Expr $stmt,
+    ): Union {
+        $permissible_atomic_types = [];
+
+        foreach ($operand_type?->getAtomicTypes() ?? [] as $type) {
+            if ($type instanceof Scalar) {
+                $permissible_atomic_types[] = TKeyedArray::make([new Union([$type])], null, null, true);
+            } elseif ($type instanceof TNull) {
+                $permissible_atomic_types[] = new TArray([Type::getNever(), Type::getNever()]);
+            } elseif ($type instanceof TArray
+                || $type instanceof TKeyedArray
+            ) {
+                $permissible_atomic_types[] = $type;
+            } elseif ($type instanceof TClosure
+                || ($type instanceof TNamedObject && strtolower($type->value) === 'closure')
+            ) {
+                // a closure has no properties: it becomes the only element
+                $permissible_atomic_types[] = TKeyedArray::make([new Union([$type])], null, null, true);
+            } elseif ($type instanceof TObjectWithProperties) {
+                $permissible_atomic_types[] = $type->properties === []
+                    ? Type::getArrayAtomic()
+                    : TKeyedArray::make(
+                        $type->properties,
+                        null,
+                        [Type::getArrayKey(), Type::getMixed()],
+                    );
+            } else {
+                $permissible_atomic_types = [];
+                break;
+            }
+        }
+
+        $array_type = $permissible_atomic_types
+            ? TypeCombiner::combine($permissible_atomic_types)
+            : Type::getArray();
+
+        if ($statements_analyzer->data_flow_graph) {
+            $array_type = $array_type->setParentNodes($operand_type->parent_nodes ?? []);
+
+            // an object gives its properties
+            $properties_node = $operand_type === null
+                ? null
+                : ReceiverPropertyTaints::readAsArray(
+                    $statements_analyzer,
+                    $operand_type,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    false,
+                );
+
+            if ($properties_node !== null) {
+                $array_type = $array_type->addParentNodes([$properties_node->id => $properties_node]);
+            }
+        }
+
+        return $array_type;
+    }
+
+    /**
+     * What `settype($x, $type_name)` leaves in $x: what the cast of the same name gives, or null if $type_name isn't
+     * a type settype() converts to
+     */
+    public static function getSettypeOutType(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        Union $operand_type,
+        PhpParser\Node\Expr $stmt,
+        string $type_name,
+    ): ?Union {
+        $operand_type = self::resolveOperandType($operand_type, $statements_analyzer->getCodebase());
+
+        $type = match (strtolower($type_name)) {
+            'int', 'integer' => self::castNumericAttempt($statements_analyzer, $operand_type, $stmt, 'int'),
+            'float', 'double' => self::castNumericAttempt($statements_analyzer, $operand_type, $stmt, 'float'),
+            'string' => self::castStringAttempt($statements_analyzer, $context, $operand_type, $stmt, true),
+            'bool', 'boolean' => self::stripCastTaints(
+                $statements_analyzer,
+                self::getBoolCastType($operand_type),
+                $stmt,
+                $operand_type->parent_nodes,
+                'bool',
+                $operand_type,
+            ),
+            'array' => self::getArrayCastType($statements_analyzer, $operand_type, $stmt),
+            'object' => self::getObjectCastType($operand_type)->setParentNodes($operand_type->parent_nodes),
+            'null' => Type::getNull(),
+            default => null,
+        };
+
+        if ($type !== null && !$type->isNull() && self::cantExist($operand_type)) {
+            $type = Type::getNever()->setParentNodes($type->parent_nodes);
+        }
+
+        if ($type === null || $type->parent_nodes === [] || !($graph = $statements_analyzer->data_flow_graph)) {
+            return $type;
+        }
+
+        // like an assignment of the cast: the variable no longer holds the value it had
+        $settype_node = DataFlowNode::getForAssignment(
+            'settype',
+            new CodeLocation($statements_analyzer->getSource(), $stmt),
+        );
+        $graph->addNode($settype_node);
+
+        foreach ($type->parent_nodes as $parent_node) {
+            $graph->addPath($parent_node, $settype_node, '=');
+        }
+
+        return $type->setParentNodes([$settype_node->id => $settype_node]);
+    }
+
+    /**
      * What `(object) $x` is: an array, a scalar or null always becomes an stdClass, which has the properties of a
      * single shaped array
      *
@@ -1334,7 +1559,6 @@ final class CastAnalyzer
         PhpParser\Node\Expr\Cast $stmt,
     ): void {
         $codebase = $statements_analyzer->getCodebase();
-        $project_analyzer = $statements_analyzer->getProjectAnalyzer();
 
         $cast = match (true) {
             $stmt instanceof PhpParser\Node\Expr\Cast\Int_ => 'int',
@@ -1347,58 +1571,60 @@ final class CastAnalyzer
         };
         $message = 'Redundant cast (' . $cast . ') applied to ' . $maybe_type->getId();
 
-        $file_manipulation = null;
-        $cast_start = (int) $stmt->getAttribute('startFilePos');
-        $cast_end = $cast_start;
-        if ($codebase->alter_code) {
-            preg_match(
-                '/\G\(\s*\w+\s*\)\s*/',
-                $codebase->getFileContents($statements_analyzer->getFilePath()),
-                $cast_token,
-                0,
-                $cast_start,
-            );
-            $cast_end += strlen($cast_token[0] ?? '');
-        }
-
         if ($maybe_type->from_docblock) {
             $issue = new RedundantCastGivenDocblockType(
                 $message . ' given docblock-provided type',
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
             );
-
-            if ($codebase->alter_code
-                && isset($project_analyzer->getIssuesToFix()['RedundantCastGivenDocblockType'])
-            ) {
-                $file_manipulation = new FileManipulation(
-                    $cast_start,
-                    $cast_end,
-                    '',
-                );
-            }
         } else {
             $issue = new RedundantCast(
                 $message,
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
             );
-
-            if ($codebase->alter_code
-                && isset($project_analyzer->getIssuesToFix()['RedundantCast'])
-            ) {
-                $file_manipulation = new FileManipulation(
-                    $cast_start,
-                    $cast_end,
-                    '',
-                );
-            }
         }
 
-        if ($file_manipulation) {
-            FileManipulationBuffer::add($statements_analyzer->getFilePath(), [$file_manipulation]);
+        if ($codebase->shouldFixIssueType(
+            $issue::getIssueType(),
+            $statements_analyzer->getFilePath(),
+            $statements_analyzer->getSuppressedIssues(),
+        ) && $statements_analyzer->isEveryAnalysisOfItsCode()) {
+            FileManipulationBuffer::add(
+                $statements_analyzer->getFilePath(),
+                [self::getCastRemoval($codebase, $statements_analyzer->getFilePath(), $stmt)],
+            );
         }
-
 
         IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
+    }
+
+    /**
+     * Another analysis of the cast (a pass over a loop, a class using a trait) may find it redundant for its types
+     */
+    private static function keepCast(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr\Cast $stmt): void
+    {
+        $codebase = $statements_analyzer->getCodebase();
+
+        if ($codebase->alter_code
+            && (isset($codebase->issues_to_fix['RedundantCast'])
+                || isset($codebase->issues_to_fix['RedundantCastGivenDocblockType']))
+        ) {
+            FileManipulationBuffer::veto(
+                $statements_analyzer->getFilePath(),
+                self::getCastRemoval($codebase, $statements_analyzer->getFilePath(), $stmt),
+            );
+        }
+    }
+
+    private static function getCastRemoval(
+        Codebase $codebase,
+        string $file_path,
+        PhpParser\Node\Expr\Cast $stmt,
+    ): FileManipulation {
+        $cast_start = (int) $stmt->getAttribute('startFilePos');
+
+        preg_match('/\G\(\s*\w+\s*\)\s*/', $codebase->getFileContents($file_path), $cast_token, 0, $cast_start);
+
+        return new FileManipulation($cast_start, $cast_start + strlen($cast_token[0] ?? ''), '');
     }
 
     /**

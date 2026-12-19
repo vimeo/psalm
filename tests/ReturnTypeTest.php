@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -13,6 +14,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TLiteralString;
 
 use function array_column;
+use function array_map;
 use function mb_internal_encoding;
 use function sort;
 
@@ -112,6 +114,61 @@ final class ReturnTypeTest extends TestCase
         );
     }
 
+    public function testParamOfAConditionalReturnTypeIsNotMoreSpecificThanTheDeclaredType(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->restrict_return_types = true;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @param list<int> $values
+                 * @return ($values is non-empty-list ? non-empty-list<int> : list<int>)
+                 */
+                function fill(array $values): array {
+                    if (rand(0, 1)) {
+                        return $values;
+                    }
+
+                    return [1, 2];
+                }
+
+                /**
+                 * @param list<int> $values
+                 * @return ($values is non-empty-list ? array<int> : array<string>)
+                 */
+                function wider(array $values): array {
+                    return $values;
+                }
+
+                /**
+                 * @param int|string $x
+                 * @return ($x is int ? array{int|string, int} : array{int|string, int})
+                 */
+                function narrowed($x): array {
+                    $original = $x;
+                    if (is_int($x)) {
+                        return [$original, $x];
+                    }
+                    exit;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [['LessSpecificReturnType', 16]],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testUnicodeEscapeOfADocblockStringLiteralIsNotTheInternalEncoding(): void
     {
         $encoding = mb_internal_encoding();
@@ -136,6 +193,32 @@ final class ReturnTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'methodOfAClassThatExtendsATemplateWithNeverMayReturn' => [
+                'code' => '<?php
+                    /**
+                     * @template TValue
+                     */
+                    abstract class Option
+                    {
+                        /**
+                         * @template TElse
+                         * @param callable(): TElse $else
+                         * @return TElse|TValue
+                         */
+                        abstract public function getOr(callable $else);
+                    }
+
+                    /**
+                     * @template-extends Option<never>
+                     */
+                    final class None extends Option
+                    {
+                        public function getOr(callable $else)
+                        {
+                            return $else();
+                        }
+                    }',
+            ],
             'genericArrayAndAClassConstantShapeWithAClassStringKeyInAParamDocblock' => [
                 'code' => '<?php
                     final class Foo {}
@@ -648,6 +731,16 @@ final class ReturnTypeTest extends TestCase
                         }
 
                         return "b";
+                    }',
+            ],
+            'mixedDocblockReturnTypeOfAGenerator' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function gen(): Generator {
+                        yield 1;
+                        return 1;
                     }',
             ],
             'generatorMethodThatThrowsInInfiniteLoop' => [
@@ -2122,6 +2215,52 @@ final class ReturnTypeTest extends TestCase
                         return $a;
                     }',
             ],
+            'compareNonEmptyArrayOfOneLiteralKeyToAShapeWithThatKey' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<"from", bool> $a
+                     * @return array{from: bool}
+                     */
+                    function foo(array $a) : array {
+                        return $a;
+                    }',
+            ],
+            'compareNonEmptyArrayOfLiteralKeysToANonEmptyShape' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<"from"|"to", bool> $a
+                     * @return non-empty-array{from?: bool, to?: bool}
+                     */
+                    function foo(array $a) : array {
+                        return $a;
+                    }',
+            ],
+            'arrayOfLiteralKeysWithNeverValuesIsAnEmptyArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<"from", never> $a
+                     * @return array{from?: bool}
+                     */
+                    function toShape(array $a) : array {
+                        return $a;
+                    }
+
+                    /**
+                     * @param array<0, never> $a
+                     * @return list<bool>
+                     */
+                    function toList(array $a) : array {
+                        return $a;
+                    }
+
+                    /**
+                     * @param array<0, never> $a
+                     * @return array<string, bool>
+                     */
+                    function toArrayOfOtherKeys(array $a) : array {
+                        return $a;
+                    }',
+            ],
             'returnStaticThis' => [
                 'code' => '<?php
                     namespace Foo;
@@ -2472,6 +2611,90 @@ final class ReturnTypeTest extends TestCase
                         return $x;
                     }
                     PHP,
+            ],
+            'returnByReferenceArrayItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Registry {
+                        /** @var array<string, list<int>> */
+                        private array $lists = ['a' => [1]];
+
+                        /** @return list<int> */
+                        public function &get(string $key): array {
+                            return $this->lists[$key];
+                        }
+                    }
+                    PHP,
+            ],
+            'returnByReferenceCallOfAFunctionThatReturnsAReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Query {
+                        /** @var array<string, int> */
+                        private array $range = ['start' => 1];
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+
+                        public static function &shared(): array {
+                            /** @var array $shared */
+                            static $shared = [];
+                            return $shared;
+                        }
+                    }
+
+                    function &free(): array {
+                        /** @var array $free */
+                        static $free = [];
+                        return $free;
+                    }
+
+                    final class PagedQuery extends Query {
+                        /** @return array<string, int> */
+                        #[\Override]
+                        public function &getRange(): array {
+                            return parent::getRange();
+                        }
+
+                        public function &viaStatic(): array {
+                            return Query::shared();
+                        }
+
+                        public function &viaMethod(): array {
+                            return $this->getRange();
+                        }
+
+                        public function &viaFunction(): array {
+                            return free();
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferenceOfAnItemOfAVariableRoot' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<string, int> $arr
+                     */
+                    function &item(array &$arr, string $k): int {
+                        return $arr[$k];
+                    }
+
+                    /**
+                     * @param array<string, array<string, int>> $arr
+                     */
+                    function &nestedItem(array &$arr, string $k): int {
+                        return $arr[$k]['x'];
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
             ],
             'returnedReferenceAssignmentExpressionHasType' => [
                 'code' => <<<'PHP'
@@ -3146,6 +3369,53 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
             ],
+            'allowLessSpecificReturnTypeForAMethodThatCanBeOverridden' => [
+                'code' => '<?php
+                    class Repository {
+                        public function find(): ?string {
+                            return "a";
+                        }
+                    }
+
+                    trait Finds {
+                        final public function find(): ?string {
+                            return "a";
+                        }
+                    }
+
+                    final class UsesFinds {
+                        use Finds;
+                    }
+
+                    /** @final */
+                    class FinalInItsDocblock {
+                        public function find(): ?string {
+                            return "a";
+                        }
+                    }',
+            ],
+            'allowLessSpecificReturnTypeForAMethodOfAFinalClassOverridingOne' => [
+                'code' => '<?php
+                    interface Finder {
+                        public function find(): ?string;
+                    }
+
+                    abstract class Repository {
+                        abstract public function findAll(): ?array;
+                    }
+
+                    final class Users extends Repository implements Finder {
+                        public function find(): ?string {
+                            return "a";
+                        }
+
+                        public function findAll(): ?array {
+                            return [];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+            ],
         ];
     }
 
@@ -3156,6 +3426,90 @@ final class ReturnTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'inheritedNeverOfATemplatedParentRequiresAWayNotToReturn' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base
+                    {
+                        /** @return T|string|never */
+                        abstract public function get();
+                    }
+
+                    /** @template-extends Base<int> */
+                    final class Child extends Base
+                    {
+                        public function get()
+                        {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'MoreSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:41',
+            ],
+            'inheritedNeverOfAParentExtendedWithNeverRequiresAWayNotToReturn' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base
+                    {
+                        /** @return T|string|never */
+                        abstract public function get();
+                    }
+
+                    /** @template-extends Base<never> */
+                    final class Child extends Base
+                    {
+                        public function get()
+                        {
+                            return "a";
+                        }
+                    }',
+                'error_message' => 'MoreSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:41',
+            ],
+            'inheritedNeverBesideATemplateAloneRequiresAWayNotToReturn' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base
+                    {
+                        /** @return T|never */
+                        abstract public function get();
+                    }
+
+                    /** @template-extends Base<int> */
+                    final class Child extends Base
+                    {
+                        public function get()
+                        {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'MoreSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:41',
+            ],
+            'mixedDocblockOfAVoidFunctionDoesNotHideAReturnedValue' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function m(int $a): void {
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+                'error_levels' => ['MismatchingDocblockReturnType', 'InvalidReturnType'],
+            ],
+            'mixedDocblockOfAVoidMethodIsMismatching' => [
+                'code' => '<?php
+                    final class A {
+                        /** @return non-empty-mixed */
+                        public function m(): void {}
+                    }',
+                'error_message' => 'MismatchingDocblockReturnType',
+            ],
+            'mixedDocblockOfANeverFunctionIsMismatching' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function fail(): never {
+                        throw new Exception();
+                    }',
+                'error_message' => 'MismatchingDocblockReturnType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'selfDocblockForStaticSignatureOfAFinalMethodOfAnExtensibleClass' => [
                 'code' => '<?php
                     class Impl {
@@ -3549,6 +3903,38 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'arrayOfLiteralKeysWithNeverValuesIsNoNonEmptyShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array<"from", never> $a
+                     * @return array{from: bool}
+                     */
+                    function f(array $a): array {
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'shapeReturnStatementNamesEachKeyThatDoesNotFit' => [
+                'code' => '<?php
+                    /** @return array{a: int, b: string} */
+                    function f(): array {
+                        return ["a" => "x"];
+                    }',
+                'error_message' => 'for f' . "\n"
+                    . '  key \'b\' is missing' . "\n"
+                    . '  offset \'a\' expects int, \'x\' provided',
+            ],
+            'shapeReturnTypeNamesEachKeyThatDoesNotFit' => [
+                'code' => '<?php
+                    /** @return array{a: int, b: string} */
+                    function f(): array {
+                        return ["a" => "x"];
+                    }',
+                'error_message' => 'got \'array{a: \'x\'}\'' . "\n"
+                    . '  key \'b\' is missing' . "\n"
+                    . '  offset \'a\' expects int, \'x\' provided',
+                'error_levels' => ['InvalidReturnStatement'],
+            ],
             'generatorReturnsImplicitlyOnAPath' => [
                 'code' => '<?php
                     /** @return Generator<int, int, mixed, string> */
@@ -3664,11 +4050,11 @@ final class ReturnTypeTest extends TestCase
             ],
             'unrepresentableScalarIntersection' => [
                 'code' => '<?php
-                    /** @return literal-string&non-falsy-string */
+                    /** @return literal-string&lowercase-string */
                     function f(): string {
                         return "1";
                     }',
-                'error_message' => 'Psalm has no type for the intersection of literal-string and non-falsy-string',
+                'error_message' => 'Psalm has no type for the intersection of literal-string and lowercase-string',
             ],
             'nonFalsyNumericStringRejectsZero' => [
                 'code' => '<?php
@@ -3894,6 +4280,122 @@ final class ReturnTypeTest extends TestCase
                     function b(): void
                     {
                         return a();
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'mixedDocblockReturnTypeDoesNotTakeNullForANativeInt' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(): int {
+                        return null;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'mixedDocblockReturnTypeReportsAMixedValueForANativeInt' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(array $a): int {
+                        return $a["x"];
+                    }',
+                'error_message' => 'MixedReturnStatement',
+            ],
+            'mixedDocblockReturnTypeReportsAMissingReturnForANativeInt' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(bool $b): int {
+                        if ($b) {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Not all code paths',
+            ],
+            'lessSpecificReturnTypeOfAMethodOfAFinalClass' => [
+                'code' => '<?php
+                    final class Repository {
+                        public function find(): ?string {
+                            return "a";
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:49 - The inferred return type',
+            ],
+            'lessSpecificReturnTypeOfAFinalMethod' => [
+                'code' => '<?php
+                    abstract class Repository {
+                        final public static function find(): ?string {
+                            return "a";
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:62',
+            ],
+            'lessSpecificReturnTypeOfAnEnumMethod' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+
+                        public function label(): ?string {
+                            return "a";
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:50',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'mixedDocblockReturnTypeIsLessSpecificThanTheInferredOne' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(): ?int {
+                        return 1;
+                    }',
+                'error_message' => 'LessSpecificReturnType',
+            ],
+            'mixedDocblockReturnTypeOfAnIterableGeneratorHidesItsReturn' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(): iterable {
+                        yield 1;
+                        return 1;
+                    }',
+                'error_message' => 'HiddenGeneratorReturn',
+            ],
+            'mixedDocblockReturnTypeOfATraitMethodDoesNotTakeNullForANativeInt' => [
+                'code' => '<?php
+                    trait T {
+                        /**
+                         * @return mixed
+                         */
+                        public function a(): int {
+                            return null;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+                'error_message' => 'InvalidNullableReturnType',
+            ],
+            'mixedDocblockReturnTypeOfAnArrowFunctionDoesNotTakeNullForANativeInt' => [
+                'code' => '<?php
+                    $f = /** @return mixed */ fn(): int => null;',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'mixedUnionDocblockReturnTypeDoesNotTakeAStringForANativeInt' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+                    /**
+                     * @return int|mixed
+                     */
+                    function a(): int {
+                        return "a";
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
@@ -4288,6 +4790,163 @@ final class ReturnTypeTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'NonVariableReferenceReturn',
+            ],
+            'returnByReferenceCallOfAFunctionThatReturnsAValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Query {
+                        private array $range = ['start' => 1];
+
+                        public function byValue(): array {
+                            return $this->range;
+                        }
+
+                        public function &byReference(): array {
+                            return $this->byValue();
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+            ],
+            'returnByReferenceCallThroughANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Query {
+                        /** @var array<string, int> */
+                        private array $range = ['start' => 1];
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+                    }
+
+                    /** @return array<string, int>|null */
+                    function &viaNullsafe(?Query $query): ?array {
+                        return $query?->getRange();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:12',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferenceCallFurtherDownANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Query {
+                        /** @var array<string, int> */
+                        public array $range = ['start' => 1];
+                        public ?Query $inner = null;
+                        /** @var array<string, int> */
+                        public static array $shared = [];
+
+                        public function self(): self {
+                            return $this;
+                        }
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+
+                        /** @return array<string, int> */
+                        public static function &shared(): array {
+                            return self::$shared;
+                        }
+                    }
+
+                    /** @return array<string, int>|null */
+                    function &f(?Query $q): ?array {
+                        return $q?->self()->getRange();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:12',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferencePropertyFurtherDownANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Query {
+                        /** @var array<string, int> */
+                        public array $range = ['start' => 1];
+                        public ?Query $inner = null;
+                        /** @var array<string, int> */
+                        public static array $shared = [];
+
+                        public function self(): self {
+                            return $this;
+                        }
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+
+                        /** @return array<string, int> */
+                        public static function &shared(): array {
+                            return self::$shared;
+                        }
+                    }
+
+                    /** @return array<string, int>|null */
+                    function &f(?Query $q): ?array {
+                        return $q?->self()->range;
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:12',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferenceStaticCallOfANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Query {
+                        /** @var array<string, int> */
+                        public array $range = ['start' => 1];
+                        public ?Query $inner = null;
+                        /** @var array<string, int> */
+                        public static array $shared = [];
+
+                        public function self(): self {
+                            return $this;
+                        }
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+
+                        /** @return array<string, int> */
+                        public static function &shared(): array {
+                            return self::$shared;
+                        }
+                    }
+
+                    /** @return array<string, int>|null */
+                    function &f(?Query $q): ?array {
+                        return $q?->self()::shared();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:12',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferenceItemThroughANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Holder {
+                        /** @var array<string, int> */
+                        public array $items = [];
+
+                        public function &viaNullsafe(?Holder $holder): ?int {
+                            return $holder?->items['x'];
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:16',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'returnByReferenceNonVariableInFunction' => [
                 'code' => <<<'PHP'

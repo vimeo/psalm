@@ -7,6 +7,7 @@ namespace Psalm\Tests;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
@@ -14,6 +15,8 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
 use function array_filter;
+use function array_map;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -57,6 +60,120 @@ final class ClosureTest extends TestCase
             array_filter(
                 IssueBuffer::getIssuesDataForFile($file_path),
                 static fn(IssueData $issue): bool => $issue->type === 'MixedArgument' && $issue->line_from === 8,
+            ),
+        );
+    }
+
+    public function testRedundantConditionOfAnAnonymousClassIsKeptForEachReceiverTypeWithDiffMethods(): void
+    {
+        $this->project_analyzer->getCodebase()->diff_methods = true;
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:67');
+
+        $this->addFile(
+            self::$src_dir_path . 'somefile.php',
+            '<?php
+                /** @template T */
+                final class Query {
+                    /** @param callable(T): object $_cb */
+                    public function each(callable $_cb): void {}
+                }
+
+                /** @param Query<int>|Query<string> $q */
+                function f(Query $q): void {
+                    $q->each(fn($_i): object => new class {
+                        public function get(int $i): int { return $i ?? 0; }
+                    });
+                }',
+        );
+
+        $this->analyzeFile(self::$src_dir_path . 'somefile.php', new Context());
+    }
+
+    public function testAnOffsetOfACapturedByReferenceVariableWrittenByACallIsNotCheckedRedundantly(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @param callable|array $listener
+                 */
+                function f($listener): Closure {
+                    if (is_array($listener) && isset($listener[0]) && $listener[0] instanceof Closure) {
+                        return static function () use (&$listener): void {
+                            if ($listener[0] instanceof Closure) {
+                                $listener[0] = $listener[0]();
+                            }
+                            $listener(...);
+                        };
+                    }
+
+                    return static function (): void {};
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        // a call may leave anything in the offset: the next one does not start with the closure it was created with
+        self::assertCount(
+            0,
+            array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => $issue->type === 'RedundantCondition',
+            ),
+        );
+    }
+
+    public function testAFirstClassCallableOfAnUndefinedStaticMethodIsMixedAlsoInALoopOrAFinallyBlock(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {}
+
+                function outside(): void {
+                    $c = A::undefined(...);
+                }
+
+                function inALoop(): void {
+                    foreach ([1, 2] as $_) {
+                        $c = A::undefined(...);
+                    }
+                }
+
+                function afterAFinallyBlock(): void {
+                    try {
+                        echo 1;
+                    } finally {
+                        $c = A::undefined(...);
+                    }
+                    $d = $c;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'UndefinedMethod 5',
+                'MixedAssignment 5',
+                'UndefinedMethod 10',
+                'MixedAssignment 10',
+                'UndefinedMethod 18',
+                'MixedAssignment 18',
+                'MixedAssignment 20',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
     }
@@ -129,6 +246,152 @@ final class ClosureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'closureParamIsTypedByAnImportedTypeAliasOfACallable' => [
+                'code' => '<?php
+                    /** @psalm-type CB = callable(int): void */
+                    final class A {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    /** @psalm-import-type CB from A */
+                    final class B {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+
+                        /** @param CB $c */
+                        public static function g(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    (new B)->f(function ($id): void {
+                        $result = $id;
+                    });
+                    (new B)->f(function ($id): void {
+                        echo $id + 1;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureParamIsTypedByAnImportedTypeAliasOfACallableInAStaticCall' => [
+                'code' => '<?php
+                    /** @psalm-type CB = callable(int): void */
+                    final class A {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    /** @psalm-import-type CB from A */
+                    final class B {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+
+                        /** @param CB $c */
+                        public static function g(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    B::g(function ($id): void {
+                        echo $id + 1;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureWithADeclaredParamTypeIsGivenToAnImportedTypeAliasOfACallable' => [
+                'code' => '<?php
+                    /** @psalm-type CB = callable(int): void */
+                    final class A {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    /** @psalm-import-type CB from A */
+                    final class B {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+
+                        /** @param CB $c */
+                        public static function g(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    (new B)->f(function (int $id): void {
+                        echo $id + 1;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nullableClosureParamDefaultWhereTheExpectedCallablePassesNonNull' => [
+                'code' => '<?php
+                    set_error_handler(static fn(int $t, string $m, ?string $f = null, int $l = 0): bool => false);
+
+                    /** @param callable(string): void $c */
+                    function take(callable $c): void {}
+
+                    take(static function (?string $s = null): void {});',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedClosureParam'],
+            ],
+            'closureParamDefaultingToNullKeepsNullWhereTheExpectedCallablePassesNonNull' => [
+                'code' => '<?php
+                    /** @param callable(string): void $c */
+                    function take(callable $c): void {}
+
+                    take(static function (?string $s = null): void {
+                        echo strlen($s ?? "");
+                    });
+
+                    take(static function ($s = null): void {
+                        echo strlen($s ?? "");
+                    });
+
+                    /** @param list<int> $list */
+                    function sum(array $list): void {
+                        array_map(static fn(?int $x = null): int => $x ?? 0, $list);
+                    }',
+            ],
+            'closureParamDefaultingToNullStaysMixedWhereTheExpectedCallablePassesMixed' => [
+                'code' => '<?php
+                    /** @param callable(mixed): void $c */
+                    function takeMixed(callable $c): void {}
+
+                    takeMixed(static function ($s = null): void {
+                        /** @psalm-check-type-exact $s = mixed */
+                        echo $s->foo();
+                        echo strlen($s);
+                    });',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall', 'MixedArgument'],
+            ],
+            'closureParamDefaultingToNullStaysMixedInAnArrayMapOverMixed' => [
+                'code' => '<?php
+                    /** @param list<mixed> $arrayOfMixed */
+                    function names(array $arrayOfMixed): void {
+                        array_map(static function ($x = null): string {
+                            return $x->name;
+                        }, $arrayOfMixed);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedPropertyFetch', 'MixedReturnStatement'],
+            ],
             'closureOnlyReadingAByRefCaptureKeepsTheClausesOnIt' => [
                 'code' => '<?php
                     final class Bag {
@@ -158,6 +421,313 @@ final class ClosureTest extends TestCase
                         }
                     }',
             ],
+            'byRefClosureParamReassignedInTheBodyHasItsDeclaredTypeOnEveryCall' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    function f(): int {
+                        $count = 0;
+                        $c = function (int $x) use (&$count): void {
+                            takesInt($x);
+                            $x = "done";
+                            echo $x;
+                            $count++;
+                        };
+                        $c(1);
+                        return $count;
+                    }',
+            ],
+            'byRefClosureCapturedVariableDoesNotGetWhatAPreviousCallLeftInAParam' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    $o = 0;
+                    $c = function (int $x) use (&$o): void {
+                        takesInt($o);
+                        $o = $x;
+                        $x = "s";
+                    };
+                    $c(1);',
+                'assertions' => [
+                    '$o' => 'int',
+                ],
+            ],
+            'byRefClosureCapturedVariableKeepsWhatAPreviousCallLeftWhereItReturnedInABranch' => [
+                'code' => '<?php
+                    /**
+                     * @return Closure(int): int
+                     */
+                    function makeDoubler(): Closure
+                    {
+                        $cached = null;
+                        return static function (int $value) use (&$cached): int {
+                            if ($value > 0) {
+                                if ($cached !== null) {
+                                    return $cached($value);
+                                }
+                                $cached = static fn(int $x): int => $x * 2;
+                                return $cached($value);
+                            }
+                            return 0;
+                        };
+                    }',
+            ],
+            'byRefClosureCapturedVariableKeepsWhatAPreviousCallLeftInItsOffsetsAndPropertiesWhereItReturnedInABranch' => [
+                'code' => '<?php
+                    function cachesInAnOffset(): Closure
+                    {
+                        $state = [];
+                        $state["cached"] = null;
+                        return function (int $v) use (&$state): int {
+                            if ($state["cached"] !== null) {
+                                return $state["cached"];
+                            }
+                            if ($v > 0) {
+                                $state["cached"] = $v;
+                                return $v;
+                            }
+                            return 0;
+                        };
+                    }
+
+                    function cachesInAProperty(): Closure
+                    {
+                        $state = new stdClass();
+                        $state->cached = null;
+                        return function (int $v) use (&$state): int {
+                            if ($state->cached !== null) {
+                                return 1;
+                            }
+                            if ($v > 0) {
+                                $state->cached = $v;
+                                return $v;
+                            }
+                            return 0;
+                        };
+                    }',
+            ],
+            'byRefClosureCapturedVariableKeepsWhatAPreviousCallLeftWhereItReturnedInATryWithFinally' => [
+                'code' => '<?php
+                    function makeCounter(): Closure
+                    {
+                        $error = null;
+                        return static function (int $value) use (&$error): int {
+                            if ($value > 0) {
+                                try {
+                                    if ($error !== null) {
+                                        return strlen($error);
+                                    }
+                                    $error = "failed";
+                                    return 1;
+                                } finally {
+                                    echo "done";
+                                }
+                            }
+                            return 0;
+                        };
+                    }',
+            ],
+            'byRefClosureCapturedVariableKeepsWhatAPreviousCallLeftWhereItThrewWhatACatchMayNotTake' => [
+                'code' => '<?php
+                    function makeCounter(): Closure
+                    {
+                        $error = null;
+                        return static function (Throwable $e) use (&$error): int {
+                            try {
+                                if ($error !== null) {
+                                    return 1;
+                                }
+                                $error = "failed";
+                                throw $e;
+                            } catch (RuntimeException $r) {
+                                $error = null;
+                            }
+                            return 0;
+                        };
+                    }',
+            ],
+            'byRefClosureCapturedVariableKeepsWhatAPreviousCallLeftWhereItCalledWhatNeverReturns' => [
+                'code' => '<?php
+                    /**
+                     * @return never
+                     */
+                    function fail(string $message)
+                    {
+                        throw new RuntimeException($message);
+                    }
+
+                    final class Failer
+                    {
+                        /**
+                         * @return never
+                         */
+                        public function fail(string $message)
+                        {
+                            throw new RuntimeException($message);
+                        }
+
+                        /**
+                         * @return never
+                         */
+                        public static function failStatically(string $message)
+                        {
+                            throw new RuntimeException($message);
+                        }
+                    }
+
+                    function callsAFunction(): Closure
+                    {
+                        $error = null;
+                        return static function (int $value) use (&$error): int {
+                            if ($value > 0) {
+                                if ($error !== null) {
+                                    return strlen($error);
+                                }
+                                $error = "failed";
+                                fail($error);
+                            }
+                            return 0;
+                        };
+                    }
+
+                    function callsAMethod(Failer $failer): Closure
+                    {
+                        $error = null;
+                        return static function (int $value) use (&$error, $failer): int {
+                            if ($value > 0) {
+                                if ($error !== null) {
+                                    return strlen($error);
+                                }
+                                $error = "failed";
+                                $failer->fail($error);
+                            }
+                            return 0;
+                        };
+                    }
+
+                    function callsAStaticMethod(): Closure
+                    {
+                        $error = null;
+                        return static function (int $value) use (&$error): int {
+                            if ($value > 0) {
+                                if ($error !== null) {
+                                    return strlen($error);
+                                }
+                                $error = "failed";
+                                Failer::failStatically($error);
+                            }
+                            return 0;
+                        };
+                    }',
+            ],
+            'byRefClosureCapturedVariableKeepsWhatAPreviousCallLeftWhereItCalledWhatNeverReturnsInATryWithFinally' => [
+                'code' => '<?php
+                    /**
+                     * @return never
+                     */
+                    function fail(string $message)
+                    {
+                        throw new RuntimeException($message);
+                    }
+
+                    function makeCounter(): Closure
+                    {
+                        $error = null;
+                        return static function (int $value) use (&$error): int {
+                            try {
+                                if ($value > 0) {
+                                    if ($error !== null) {
+                                        return strlen($error);
+                                    }
+                                    $error = "failed";
+                                    fail($error);
+                                }
+                            } finally {
+                                echo "done";
+                            }
+                            return 0;
+                        };
+                    }',
+            ],
+            'byRefClosureCapturedVariableKeepsWhatAPreviousCallLeftWhereItThrewInABranch' => [
+                'code' => '<?php
+                    function makeCounter(): Closure
+                    {
+                        $error = null;
+                        return static function (int $value) use (&$error): int {
+                            if ($value > 0) {
+                                if ($error !== null) {
+                                    return strlen($error);
+                                }
+                                $error = "failed";
+                                throw new RuntimeException($error);
+                            }
+                            return 0;
+                        };
+                    }',
+            ],
+            'byRefClosureCapturedVariableHoldsWhatTheClosureLeftWhereItThrewInABranch' => [
+                'code' => '<?php
+                    $error = null;
+                    $c = static function (int $value) use (&$error): int {
+                        if ($value > 0) {
+                            $error = "failed";
+                            throw new RuntimeException($error);
+                        }
+                        return 0;
+                    };
+                    try {
+                        $c(1);
+                    } catch (RuntimeException $e) {
+                    }',
+                'assertions' => [
+                    '$error===' => "'failed'|null",
+                ],
+            ],
+            'byRefClosureCapturedVariableHoldsWhatAFinallyLeftWhereTheClosureLeftThroughIt' => [
+                'code' => '<?php
+                    $thrown = null;
+                    $returned = null;
+                    $rethrown = null;
+                    $c = static function (int $value) use (&$thrown, &$returned, &$rethrown): int {
+                        if ($value === 1) {
+                            try {
+                                $thrown = "transient";
+                                throw new RuntimeException();
+                            } finally {
+                                $thrown = null;
+                            }
+                        }
+                        if ($value === 2) {
+                            try {
+                                $returned = "transient";
+                                return 1;
+                            } finally {
+                                $returned = null;
+                            }
+                        }
+                        try {
+                            if ($value === 3) {
+                                throw new LogicException();
+                            }
+                        } catch (LogicException $e) {
+                            $rethrown = "transient";
+                            throw $e;
+                        } finally {
+                            $rethrown = null;
+                        }
+                        return 0;
+                    };
+                    try {
+                        $c(1);
+                    } catch (Exception $e) {
+                    }',
+                'assertions' => [
+                    '$thrown===' => 'null',
+                    '$returned===' => 'null',
+                    '$rethrown===' => 'null',
+                ],
+            ],
             'closureParamTypedForOneCallableOfAUnionKeepsItsTypeForEveryReceiver' => [
                 'code' => '<?php
                     interface Item {}
@@ -182,6 +752,895 @@ final class ClosureTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'closureGivenToAUnionOfGenericObjectsIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @param Query<int>|Query<int|null> $q
+                     * @return list<int>
+                     */
+                    function f(Query $q): array {
+                        return $q->map(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAUnionOfGenericObjectsMayBeRedundantForOneAndContradictoryForTheOther' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @param Query<int>|Query<null> $q
+                     * @return list<bool>
+                     */
+                    function f(Query $q): array {
+                        return $q->map(fn(?int $i): bool => $i === null);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'castInAClosureGivenToAUnionOfGenericObjectsIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @param Query<string>|Query<int> $q
+                     * @return list<string>
+                     */
+                    function f(Query $q): array {
+                        return $q->map(fn(string|int $s): string => (string) $s);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'functionCallInAClosureGivenToAUnionOfGenericObjectsIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @param Query<string> $q
+                     * @return list<string>
+                     */
+                    function f(Query $q, string $s): array {
+                        if (strlen($s) > 3) {
+                            $q = new Query([strtolower($s)]);
+                        }
+                        return $q->map(fn(string $s): string => strtolower($s));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'valueNarrowedToNeverInAClosureGivenToAUnionOfGenericObjectsIsForOneOfThem' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @param Query<int>|Query<int|null> $q
+                     * @return list<string>
+                     */
+                    function f(Query $q): array {
+                        return $q->map(function (?int $i): string {
+                            if ($i === null) {
+                                return var_export($i, true);
+                            }
+                            return (string) $i;
+                        });
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureNestedInAClosureGivenToAUnionOfGenericObjectsIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @param Query<int>|Query<int|null> $q
+                     * @return list<list<int>>
+                     */
+                    function f(Query $q): array {
+                        return $q->map(fn(?int $i): array => $q->map(fn(?int $j): int => $j ?? $i ?? 0));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToATemplateBoundedByAUnionIsRedundantOnlyIfItIsForEachOfItsBounds' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @template TQuery of Query<int>|Query<int|null>
+                     * @template TSame of TQuery
+                     * @param TQuery $q
+                     * @param TSame $same
+                     * @return list<int>
+                     */
+                    function f(Query $q, Query $same): array {
+                        $same->map(fn(?int $i): int => $i ?? 0);
+                        return $q->map(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'loopConditionInAClosureGivenToAUnionOfGenericObjectsIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /** @param callable(T): int $cb */
+                        public function sum(callable $cb): int { return array_sum(array_map($cb, $this->items)); }
+                    }
+
+                    /** @param Query<int>|Query<int|null> $q */
+                    function first(Query $q): int {
+                        return $q->sum(function (?int $i): int {
+                            $n = 0;
+                            while ($i !== null && $n < 3) {
+                                $n++;
+                            }
+                            return $n;
+                        });
+                    }
+
+                    /** @param Query<int|null>|Query<int> $q */
+                    function second(Query $q): int {
+                        return $q->sum(function (?int $i): int {
+                            $n = 0;
+                            while ($i !== null && $n < 3) {
+                                $n++;
+                            }
+                            return $n;
+                        });
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'doConditionInAClosureGivenToAUnionOfGenericObjectsIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /** @param callable(T): int $cb */
+                        public function sum(callable $cb): int { return array_sum(array_map($cb, $this->items)); }
+                    }
+
+                    /** @param Query<int>|Query<int|null> $q */
+                    function first(Query $q): int {
+                        return $q->sum(function (?int $i): int {
+                            $n = 0;
+                            do {
+                                $n++;
+                            } while ($i !== null && $n < 3);
+                            return $n;
+                        });
+                    }
+
+                    /** @param Query<int|null>|Query<int> $q */
+                    function second(Query $q): int {
+                        return $q->sum(function (?int $i): int {
+                            $n = 0;
+                            do {
+                                $n++;
+                            } while ($i !== null && $n < 3);
+                            return $n;
+                        });
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'suppressedReadOfAnEmptyArrayInAClosureGivenToAUnionOfGenericObjectsIsMixed' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /** @param callable(T): int $cb */
+                        public function sum(callable $cb): int { return array_sum(array_map($cb, $this->items)); }
+                    }
+
+                    /** @param Query<int>|Query<string> $q */
+                    function f(Query $q): int {
+                        return $q->sum(function (int|string $_i): int {
+                            $items = [];
+                            /** @psalm-suppress EmptyArrayAccess, MixedAssignment */
+                            $item = $items["a"];
+                            return $item === 1 ? 1 : 2;
+                        });
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAUnionOfClosuresIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    /** @param (Closure(callable(?int): int): int)|(Closure(callable(int): int): int) $f */
+                    function f(Closure $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAUnionOfThreeCallablesIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    /**
+                     * @param (callable(callable(?int): int): int)|(callable(callable(int): int): int)|(callable(callable(int): int): string) $f
+                     */
+                    function f(callable $f): int|string {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAUnionOfInvokableObjectsIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+                    final class B {
+                        /** @param callable(?int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(null); }
+                    }
+
+                    function f(A|B $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToATemplateBoundedByAUnionOfInvokableObjectsIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+                    final class B {
+                        /** @param callable(?int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(null); }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $f
+                     */
+                    function f(object $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAUnionOfCallableObjectsIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    /** @param (callable-object(callable(?int): int): int)|(callable-object(callable(int): int): int) $f */
+                    function f(object $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAClosureOrAnInvokableObjectIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    final class B {
+                        /** @param callable(?int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(null); }
+                    }
+
+                    /** @param (Closure(callable(int): int): int)|B $f */
+                    function f(Closure|B $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAFunctionOrAnInvokableObjectIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    final class B {
+                        /** @param callable(?int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(null); }
+                    }
+
+                    /** @param callable(int): int $cb */
+                    function g(callable $cb): int { return $cb(1); }
+
+                    /** @param "g"|B $f */
+                    function f(string|B $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAFunctionOrAClosureIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    /** @param callable(int): int $cb */
+                    function g(callable $cb): int { return $cb(1); }
+
+                    /** @param "g"|(Closure(callable(?int): int): int) $f */
+                    function f(string|Closure $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToOneOfThreeFunctionsIsRedundantOnlyIfItIsForEachOfThemWhenTheFirstReturnsMixed' => [
+                'code' => '<?php
+                    /** @param callable(int): int $cb */
+                    function g(callable $cb): mixed { return $cb(1); }
+                    /** @param callable(?int): int $cb */
+                    function h(callable $cb): int { return $cb(null); }
+                    /** @param callable(int): int $cb */
+                    function i(callable $cb): int { return $cb(1); }
+
+                    /** @param "g"|"h"|"i" $f */
+                    function f(string $f): mixed {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToOneOfTwoFunctionsIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    /** @param callable(?int): int $cb */
+                    function g(callable $cb): int { return $cb(null); }
+                    /** @param callable(int): int $cb */
+                    function h(callable $cb): int { return $cb(1); }
+
+                    /** @param "g"|"h" $f */
+                    function f(string $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAnInvokableObjectOrOneOfTwoFunctionsIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    /** @param callable(?int): int $cb */
+                    function g(callable $cb): int { return $cb(null); }
+                    /** @param callable(int): int $cb */
+                    function h(callable $cb): int { return $cb(1); }
+
+                    /** @param A|"g"|"h" $f */
+                    function f(A|string $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAnInvokableObjectOrACallableArrayIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+                    final class B {
+                        /** @param callable(?int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(null); }
+                    }
+
+                    /** @param A|array{B, "__invoke"} $f */
+                    function f(A|array $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAnInvokableObjectOrAStaticMethodNameIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    final class C {
+                        /** @param callable(?int): int $cb */
+                        public static function run(callable $cb): int { return $cb(null); }
+                    }
+
+                    /** @param A|"C::run" $f */
+                    function f(A|string $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAnInvokableObjectOrACallableIsNotRedundant' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    function f(A|callable $f): void {
+                        $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAnInvokableObjectOrAClosureOfUnknownParamsIsNotRedundant' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    function f(A|Closure $f): void {
+                        $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAnInvokableObjectOrACallableStringIsNotRedundant' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    /** @param A|callable-string $f */
+                    function f(A|string $f): void {
+                        $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAnInvokableObjectOrACallableObjectIsNotRedundant' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    /** @param A|callable-object $f */
+                    function f(object $f): void {
+                        $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAnInvokableObjectOrACallableArrayOfUnknownMethodIsNotRedundant' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    /** @param A|array{object, string} $f */
+                    function f(A|array $f): void {
+                        $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToACallableArrayOrACallableIsNotRedundant' => [
+                'code' => '<?php
+                    final class B {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    /** @param array{B, "__invoke"}|callable $f */
+                    function f(array|callable $f): void {
+                        $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAnInvokableObjectOrATemplateBoundedByACallableObjectIsNotRedundant' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    /**
+                     * @template T of callable-object
+                     * @param A|T $f
+                     */
+                    function f(object $f): void {
+                        $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAnInvokableObjectOrAnUnboundedTemplateIsNotRedundant' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    /**
+                     * @template T
+                     * @param A|T $f
+                     */
+                    function f(mixed $f): void {
+                        /** @psalm-suppress MixedFunctionCall */
+                        $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToCallUserFuncOfAUnionOfClosuresIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    /** @param (Closure(callable(?int): int): int)|(Closure(callable(int): int): int) $f */
+                    function f(Closure $f): int {
+                        return call_user_func($f, fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentNextToAClosureGivenToAUnionOfClosuresIsEvaluatedOnce' => [
+                'code' => '<?php
+                    /** @var (Closure(callable(?int): int, int): int)|(Closure(callable(int): int, int): int) $f */
+                    $f = fn(callable $_cb, int $_i): int => 1;
+                    $i = 1;
+                    $f(fn(?int $j): int => $j ?? 0, $i++);',
+                'assertions' => ['$i===' => '2'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentNextToAClosureGivenToAUnionOfInvokableObjectsIsEvaluatedOnce' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb, int $_i): int { return $cb(1); }
+                    }
+                    final class B {
+                        /** @param callable(?int): int $cb */
+                        public function __invoke(callable $cb, int $_i): int { return $cb(null); }
+                    }
+
+                    $f = rand(0, 1) ? new A() : new B();
+                    $i = 1;
+                    $f(fn(?int $j): int => $j ?? 0, $i++);',
+                'assertions' => ['$i===' => '2'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentNextToAClosureGivenToAClosureOrAnInvokableObjectIsEvaluatedOnce' => [
+                'code' => '<?php
+                    final class B {
+                        /** @param callable(?int): int $cb */
+                        public function __invoke(callable $cb, int $_i): int { return $cb(null); }
+                    }
+
+                    /** @var (Closure(callable(int): int, int): int)|B $f */
+                    $f = new B();
+                    $i = 1;
+                    $f(fn(?int $j): int => $j ?? 0, $i++);',
+                'assertions' => ['$i===' => '2'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variablePassedByReferenceToAUnionOfInvokableObjectsHoldsWhatAnyOfThemLeaves' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param-out int $x */
+                        public function __invoke(mixed &$x): void { $x = 1; }
+                    }
+                    final class B {
+                        /** @param-out string $x */
+                        public function __invoke(mixed &$x): void { $x = "a"; }
+                    }
+
+                    $f = rand(0, 1) ? new A() : new B();
+                    $x = null;
+                    $f($x);',
+                'assertions' => ['$x===' => 'int|string'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variableGivenToAClosureOrPassedByReferenceToAnInvokableObjectHoldsWhatAnyOfThemLeaves' => [
+                'code' => '<?php
+                    final class B {
+                        /** @param-out string $x */
+                        public function __invoke(mixed &$x): void { $x = "a"; }
+                    }
+
+                    /** @var (Closure(int): void)|B $f */
+                    $f = new B();
+                    $x = 2;
+                    $f($x);',
+                'assertions' => ['$x===' => '2|string'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOnATemplateBoundedByAUnionAssertsWhatEachOfItsBoundsAsserts' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert !null $value */
+                        public function check(?int $value): void {
+                            if ($value === null) {
+                                throw new Exception();
+                            }
+                        }
+                    }
+                    final class B {
+                        /** @psalm-assert !null $value */
+                        public function check(?int $value): void {
+                            if ($value === null) {
+                                throw new Exception();
+                            }
+                        }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $checker
+                     */
+                    function f(object $checker, ?int $value): int {
+                        $checker->check($value);
+                        return $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAStaticMethodOfSeveralClassesIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    final class Ints {
+                        /** @param callable(int): int $cb */
+                        public static function map(callable $cb): int { return $cb(1); }
+                    }
+                    final class NullableInts {
+                        /** @param callable(?int): int $cb */
+                        public static function map(callable $cb): int { return $cb(null); }
+                    }
+
+                    /** @param class-string<Ints>|class-string<NullableInts> $class */
+                    function f(string $class): int {
+                        return $class::map(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAStaticMethodOfATemplateBoundedByAUnionIsRedundantOnlyIfItIsForEachOfTheBounds' => [
+                'code' => '<?php
+                    final class Ints {
+                        /** @param callable(int): int $cb */
+                        public static function map(callable $cb): int { return $cb(1); }
+                        public static function onlyHere(): int { return 1; }
+                    }
+                    final class NullableInts {
+                        /** @param callable(?int): int $cb */
+                        public static function map(callable $cb): int { return $cb(null); }
+                    }
+
+                    /**
+                     * @template T of Ints|NullableInts
+                     * @param T $object
+                     */
+                    function f(object $object): int {
+                        return $object::map(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticFactoryOfAClassStringOfATemplateBoundedByAUnionReturnsTheTemplate' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    abstract class Base {
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+                    final class A extends Base {}
+                    final class B extends Base {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $class
+                     * @return T
+                     */
+                    function make(string $class): Base {
+                        return $class::create();
+                    }',
+            ],
+            'closureGivenToAStaticMethodOfAClassStringOfATemplateBoundedByAUnionIsRedundantOnlyIfItIsForEachOfTheBounds' => [
+                'code' => '<?php
+                    final class Ints {
+                        /** @param callable(int): int $cb */
+                        public static function map(callable $cb): int { return $cb(1); }
+                        public static function onlyHere(): int { return 1; }
+                    }
+                    final class NullableInts {
+                        /** @param callable(?int): int $cb */
+                        public static function map(callable $cb): int { return $cb(null); }
+                    }
+
+                    /**
+                     * @template T of Ints|NullableInts
+                     * @param class-string<T> $class
+                     */
+                    function f(string $class): int {
+                        return $class::map(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToOneOfSeveralMethodsIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    final class Ints {
+                        /** @param callable(int): int $cb */
+                        public function map(callable $cb): int { return $cb(1); }
+                        /** @param callable(?int): int $cb */
+                        public function mapNullable(callable $cb): int { return $cb(null); }
+                    }
+
+                    function f(Ints $ints, bool $nullable): int {
+                        $method = $nullable ? "mapNullable" : "map";
+                        return $ints->$method(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unionOfClosuresDifferingAfterTheAbbreviationOfALongLiteralKeepsBoth' => [
+                'code' => '<?php
+                    /** @param (Closure(): \'' . str_repeat('a', 80) . '1\')|(Closure(): \'' . str_repeat('a', 80) . '2\') $f */
+                    function call(Closure $f): bool {
+                        return $f() === \'' . str_repeat('a', 80) . '2\';
+                    }',
+            ],
+            'templateInferredFromAUnionOfClosuresDifferingAfterTheAbbreviationOfALongLiteralKeepsBoth' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param Closure(): T $c
+                     * @return T
+                     */
+                    function viaClosure(Closure $c) {
+                        return $c();
+                    }
+
+                    /**
+                     * @template T
+                     * @param callable(): T $c
+                     * @return T
+                     */
+                    function viaCallable(callable $c) {
+                        return $c();
+                    }
+
+                    /** @param (Closure(): \'' . str_repeat('a', 80) . '1\')|(Closure(): \'' . str_repeat('a', 80) . '2\') $f */
+                    function closures(Closure $f): bool {
+                        return viaClosure($f) === \'' . str_repeat('a', 80) . '1\'
+                            || viaClosure($f) === \'' . str_repeat('a', 80) . '2\'
+                            || viaCallable($f) === \'' . str_repeat('a', 80) . '1\'
+                            || viaCallable($f) === \'' . str_repeat('a', 80) . '2\';
+                    }
+
+                    /** @param (callable(): \'' . str_repeat('a', 80) . '1\')|(callable(): \'' . str_repeat('a', 80) . '2\') $f */
+                    function callables(callable $f): bool {
+                        return viaCallable($f) === \'' . str_repeat('a', 80) . '1\'
+                            || viaCallable($f) === \'' . str_repeat('a', 80) . '2\';
+                    }
+
+                    /** @param (callable-object(): \'' . str_repeat('a', 80) . '1\')|(callable-object(): \'' . str_repeat('a', 80) . '2\') $f */
+                    function callableObjects(object $f): bool {
+                        return viaCallable($f) === \'' . str_repeat('a', 80) . '1\'
+                            || viaCallable($f) === \'' . str_repeat('a', 80) . '2\';
+                    }
+
+                    /**
+                     * @template F of (Closure(): \'' . str_repeat('a', 80) . '1\')|(Closure(): \'' . str_repeat('a', 80) . '2\')
+                     * @param F $f
+                     */
+                    function closuresOfATemplate(Closure $f): bool {
+                        return viaClosure($f) === \'' . str_repeat('a', 80) . '1\'
+                            || viaClosure($f) === \'' . str_repeat('a', 80) . '2\';
+                    }',
             ],
             'closureFromCallableOfAMethodReturningStaticBindsItToThis' => [
                 'code' => '<?php
@@ -783,6 +2242,600 @@ final class ClosureTest extends TestCase
                         $callback();
                     }',
             ],
+            'byRefCaptureChangedAfterTheClosureIsMadeGivesTheDeclaredReturnType' => [
+                'code' => '<?php
+                    function inspect(callable $run): string {
+                        $result = null;
+                        $getResult = static function () use (&$result): ?string {
+                            return $result;
+                        };
+                        $run(static function () use (&$result): void {
+                            $result = "ok";
+                        });
+                        $settled = $getResult();
+                        if ($settled !== null) {
+                            return $settled;
+                        }
+                        return "none";
+                    }
+
+                    $count = null;
+                    $getCount = static function () use (&$count): ?int {
+                        return $count;
+                    };
+                    $count = 5;
+                    $called = $getCount();
+                    $invoked = $getCount->__invoke();
+                    $mapped = array_map(static fn(int $_): ?int => $getCount(), [1]);',
+                'assertions' => [
+                    '$called===' => 'int|null',
+                    '$invoked===' => 'int|null',
+                    '$mapped===' => 'list{int|null}',
+                ],
+            ],
+            'byRefCaptureChangedAfterTheClosureIsMadeGivesTheDeclaredTypeToEveryConsumer' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable():T $f
+                     * @return T
+                     */
+                    function run(callable $f): mixed {
+                        return $f();
+                    }
+
+                    $count = null;
+                    $getCount = static function () use (&$count): ?int {
+                        return $count;
+                    };
+                    $count = 5;
+                    $templated = run($getCount);
+
+                    $other = null;
+                    $mapped = array_map(static function (int $_) use (&$other): ?int {
+                        return $other;
+                    }, [1]);
+                    $other = 5;',
+                'assertions' => [
+                    '$templated===' => 'int|null',
+                    '$mapped===' => 'list{int|null}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'byRefCaptureUnchangedSinceTheClosureIsMadeKeepsWhatItsBodyReturns' => [
+                'code' => '<?php
+                    $count = null;
+                    $getCount = static function () use (&$count): ?int {
+                        return $count;
+                    };
+                    $called = $getCount();
+
+                    $total = 0;
+                    $generate = function () use (&$total): Generator {
+                        yield 1;
+                    };
+                    $total = 2;
+                    $generator = $generate();',
+                'assertions' => [
+                    '$called===' => 'null',
+                    '$generator===' => 'Generator[pure]<int, 1, mixed, null>',
+                ],
+            ],
+            'byRefCaptureChangedInAClassGivesTheDeclaredReturnTypeOfThatClass' => [
+                'code' => '<?php
+                    final class Node {
+                        public function first(): self {
+                            $first = null;
+                            $get = function () use (&$first): ?self {
+                                return $first;
+                            };
+                            $first = new self();
+                            $node = $get();
+                            if ($node === null) {
+                                throw new RuntimeException();
+                            }
+                            return $node;
+                        }
+                    }',
+            ],
+            'nullCapturedByRefThenAssignedInTheEnclosingScope' => [
+                'code' => '<?php
+                    function import(): string {
+                        $failure = null;
+                        $summary = function () use (&$failure): string {
+                            if ($failure !== null) {
+                                return "failed: " . $failure;
+                            }
+
+                            return "done";
+                        };
+
+                        $failure = "disk full";
+
+                        return $summary();
+                    }',
+            ],
+            'nullCapturedByRefThenAssignedInTheGlobalScope' => [
+                'code' => '<?php
+                    $failure = null;
+                    $summary = function () use (&$failure): string {
+                        return $failure !== null ? "failed: " . $failure : "done";
+                    };
+                    $failure = "disk full";
+                    echo $summary();',
+            ],
+            'nullCapturedByRefThenAssignedAnUnknownValue' => [
+                'code' => '<?php
+                    function import(string $path): string {
+                        $content = null;
+                        $get = function () use (&$content): string {
+                            return is_string($content) ? $content : "";
+                        };
+                        $content = file_get_contents($path);
+
+                        return $get();
+                    }',
+            ],
+            'nullCapturedByRefThenAssignedANewObject' => [
+                'code' => '<?php
+                    final class Foo {
+                        public int $v = 1;
+
+                        public static function make(): int {
+                            $foo = null;
+                            $get = function () use (&$foo): int {
+                                return $foo !== null ? $foo->v : 0;
+                            };
+                            $foo = new Foo();
+
+                            return $get();
+                        }
+                    }',
+            ],
+            'nullCapturedByRefThenAssignedAClosure' => [
+                'code' => '<?php
+                    function f(): void {
+                        $cancel = null;
+                        $run = function () use (&$cancel): void {
+                            if ($cancel !== null) {
+                                $cancel();
+                            }
+                        };
+                        $cancel = static function (): void {};
+                        $run();
+                    }',
+            ],
+            'nullCapturedByRefInTheValueItIsThenAssigned' => [
+                'code' => '<?php
+                    /** @param callable():void $callback */
+                    function addTimer(callable $callback): string {
+                        $callback();
+
+                        return "id";
+                    }
+
+                    function f(): string {
+                        $timer = null;
+                        $timer = addTimer(function () use (&$timer): void {
+                            if ($timer !== null) {
+                                echo "started";
+                            }
+                        });
+
+                        return $timer;
+                    }',
+            ],
+            'nullCapturedByRefThatTheClosureDoesNotTestDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    /** @param array{string, int} $pair */
+                    function show(?string $name, ?array $pair): void {
+                        echo $name ?? "", count($pair ?? []);
+                    }
+
+                    function f(Foo $foo, string $s, mixed $value): void {
+                        $name = null;
+                        $param = null;
+                        $pair = null;
+                        $state = null;
+                        $getName = function () use (&$name): ?string {
+                            return $name;
+                        };
+                        $getParam = function () use (&$param): ?string {
+                            return $param;
+                        };
+                        $getState = function () use (&$state): ?array {
+                            return $state;
+                        };
+                        $show = function () use (&$name, &$pair): void {
+                            show($name, $pair);
+                        };
+                        $name = $foo->name();
+                        $param = $s;
+                        $pair = [$foo->name(), 1];
+                        $state = ["value" => $value];
+                        $state += ["a" => 1];
+                        $show();
+                        show($getName() ?? $getParam(), $getState() === null ? null : $pair);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullCapturedByRefThatTheClosureFillsItselfDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    function load(): string {
+                        return "a";
+                    }
+
+                    function f(): string {
+                        $cached = null;
+                        $get = function () use (&$cached): string {
+                            if ($cached === null) {
+                                $cached = load();
+                            }
+
+                            return $cached;
+                        };
+                        $cached = load();
+
+                        return $get();
+                    }',
+            ],
+            'nullCapturedByRefThatTheClosureAlsoGivesAnotherType' => [
+                'code' => '<?php
+                    function direct(): void {
+                        $value = null;
+                        $show = function () use (&$value): void {
+                            if (is_int($value)) {
+                                echo "int";
+                            }
+                            $value = "a";
+                        };
+                        $value = 5;
+                        $show();
+                    }
+
+                    function nested(): void {
+                        $value = null;
+                        $show = function () use (&$value): void {
+                            if (is_int($value)) {
+                                echo "int";
+                            }
+                            $fill = function () use (&$value): void {
+                                $value = "a";
+                            };
+                            $fill();
+                        };
+                        $value = 5;
+                        $show();
+                    }',
+            ],
+            'nullCapturedByRefThatTheClosureOnlyResetsToNull' => [
+                'code' => '<?php
+                    function load(): string {
+                        return "a";
+                    }
+
+                    function f(): void {
+                        $timer = null;
+                        $stop = function () use (&$timer): void {
+                            if ($timer !== null) {
+                                echo "stopped";
+                                $timer = null;
+                            }
+                        };
+                        $timer = load();
+                        $stop();
+                    }',
+            ],
+            'nullCapturedByRefThenAssignedAndPassedByValueKeepsTheAssignedType' => [
+                'code' => '<?php
+                    function show(DateTimeImmutable $date): void {
+                        echo $date->format("Y");
+                    }
+
+                    function f(): void {
+                        $date = null;
+                        $get = function () use (&$date): string {
+                            return $date !== null ? $date->format("m") : "";
+                        };
+                        $date = new DateTimeImmutable();
+                        show($date);
+                        echo $get();
+                    }',
+            ],
+            'nullCapturedByRefTestedByAMatch' => [
+                'code' => '<?php
+                    function f(): int {
+                        $value = null;
+                        $get = function () use (&$value): int {
+                            return match (true) {
+                                is_string($value) => 1,
+                                default => 2,
+                            };
+                        };
+                        $value = "a";
+
+                        return $get();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullCapturedByRefTestedByASwitchCase' => [
+                'code' => '<?php
+                    function f(): int {
+                        $value = null;
+                        $get = function () use (&$value): int {
+                            switch (true) {
+                                case is_string($value):
+                                    return 1;
+                                default:
+                                    return 2;
+                            }
+                        };
+                        $value = "a";
+
+                        return $get();
+                    }',
+            ],
+            'nullCapturedByRefTestedByAnAssertion' => [
+                'code' => '<?php
+                    function f(): int {
+                        $value = null;
+                        $get = function () use (&$value): int {
+                            assert(is_string($value));
+
+                            return strlen($value);
+                        };
+                        $value = "a";
+
+                        return $get();
+                    }',
+            ],
+            'nullCapturedByRefTestedByAForCondition' => [
+                'code' => '<?php
+                    function f(): int {
+                        $value = null;
+                        $get = function () use (&$value): int {
+                            for (; is_string($value);) {
+                                return 1;
+                            }
+
+                            return 2;
+                        };
+                        $value = "a";
+
+                        return $get();
+                    }',
+            ],
+            'nullCapturedByRefTestedByAMethod' => [
+                'code' => '<?php
+                    final class Check {
+                        /** @psalm-assert-if-true string $value */
+                        public static function isString(mixed $value): bool {
+                            return is_string($value);
+                        }
+                    }
+
+                    function f(): int {
+                        $value = null;
+                        $get = function () use (&$value): int {
+                            if (Check::isString($value)) {
+                                return 1;
+                            }
+
+                            return 2;
+                        };
+                        $value = "a";
+
+                        return $get();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullCapturedByRefThenPassedByReference' => [
+                'code' => '<?php
+                    /** @param-out int $out */
+                    function fill(?int &$out): void {
+                        $out = 1;
+                    }
+
+                    function f(string $s): int {
+                        $matches = null;
+                        $filled = null;
+                        $get = function () use (&$matches, &$filled): int {
+                            return ($matches !== null ? 1 : 0) + ($filled !== null ? 1 : 0);
+                        };
+                        preg_match("/a/", $s, $matches);
+                        fill($filled);
+
+                        return $get();
+                    }',
+            ],
+            'nullCapturedByRefThenWrittenThroughAnAliasMadeBefore' => [
+                'code' => '<?php
+                    function f(): int {
+                        $value = null;
+                        $alias = &$value;
+                        $get = function () use (&$value): int {
+                            return $value !== null ? 1 : 0;
+                        };
+                        $alias = 5;
+
+                        return $get();
+                    }',
+            ],
+            'nullCapturedByRefThenAssignedAnArrayGivenMoreOffsets' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        $list = null;
+                        $shape = null;
+                        $either = null;
+                        $counts = null;
+                        $get = function () use (&$list, &$shape, &$either, &$counts): int {
+                            if ($list) {
+                                return 1;
+                            }
+
+                            return (isset($shape["b"]) ? 1 : 0)
+                                + (is_array($either) ? 1 : 0)
+                                + (isset($counts["a"]) ? 1 : 0);
+                        };
+                        $list = [];
+                        $list[] = 1;
+                        $shape = ["a" => 1];
+                        $shape["b"] = 2;
+                        if ($b) {
+                            $either = "s";
+                        } else {
+                            $either[] = 1;
+                        }
+                        $counts["a"] = 1;
+                        $counts["a"]++;
+
+                        return $get();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'nullCapturedByRefThenCaught' => [
+                'code' => '<?php
+                    function f(callable $c): string {
+                        $error = null;
+                        $message = function () use (&$error): string {
+                            return $error !== null ? "failed" : "";
+                        };
+
+                        try {
+                            $c();
+                        } catch (RuntimeException | LogicException $error) {
+                        }
+
+                        return $message();
+                    }',
+            ],
+            'nullCapturedByRefThenIncrementedConcatenatedOrFilled' => [
+                'code' => '<?php
+                    function f(): string {
+                        $count = null;
+                        $total = null;
+                        $text = null;
+                        $list = null;
+                        $default = null;
+                        $get = function () use (&$count, &$total, &$text, &$list, &$default): string {
+                            return ($count !== null ? "a" : "")
+                                . ($total !== null ? "b" : "")
+                                . ($text !== null ? "c" : "")
+                                . ($list !== null ? "d" : "")
+                                . ($default !== null ? strtoupper($default) : "");
+                        };
+                        $count++;
+                        $total += 2;
+                        $text .= "a";
+                        $list[] = 1;
+                        $fill = function () use (&$default): void {
+                            $default ??= "b";
+                        };
+                        $fill();
+
+                        return $get();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'NullOperand'],
+            ],
+            'nullCapturedByRefThenAssignedByForeachDestructuringOrReference' => [
+                'code' => '<?php
+                    /** @param list<string> $xs */
+                    function f(array $xs): bool {
+                        $item = null;
+                        $first = null;
+                        $bound = null;
+                        $get = function () use (&$item, &$first, &$bound): bool {
+                            return $item !== null || is_string($first) || is_string($bound);
+                        };
+                        foreach ($xs as $item) {
+                        }
+                        [$first] = ["a"];
+                        $alias = &$bound;
+                        $alias = "b";
+
+                        return $get();
+                    }',
+            ],
+            'nullCapturedByRefAssignedByAnotherClosureMadeBefore' => [
+                'code' => '<?php
+                    function f(): int {
+                        $value = null;
+                        $set = function () use (&$value): void {
+                            $value = 5;
+                        };
+                        $value = null;
+                        $get = function () use (&$value): int {
+                            return $value !== null ? $value + 1 : 0;
+                        };
+                        $set();
+
+                        return $get();
+                    }',
+            ],
+            'nullCapturedByRefInANestedClosureThenAssignedInTheOutermostScope' => [
+                'code' => '<?php
+                    function f(): int {
+                        $value = null;
+                        $outer = function () use (&$value): int {
+                            $inner = function () use (&$value): int {
+                                return $value !== null ? $value : 0;
+                            };
+
+                            return $inner();
+                        };
+                        $value = 7;
+
+                        return $outer();
+                    }',
+            ],
+            'nullCapturedByRefAssignedEarlierInTheSameLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): void {
+                        $callbacks = [];
+                        foreach ($xs as $_) {
+                            $value = "a";
+                            $value = null;
+                            $callbacks[] = function () use (&$value): void {
+                                if ($value !== null) {
+                                    echo $value;
+                                }
+                            };
+                        }
+                        foreach ($callbacks as $callback) {
+                            $callback();
+                        }
+                    }',
+            ],
+            'nullCapturedByRefThenAssignedStaysNullInTheEnclosingScope' => [
+                'code' => '<?php
+                    $value = null;
+                    $get = function () use (&$value): string {
+                        return $value ?? "b";
+                    };
+                    $before = $value;
+                    $value = "a";
+                    $after = $value;',
+                'assertions' => [
+                    '$before===' => 'null',
+                    '$after===' => "'a'",
+                ],
+            ],
             'byRefCapturedArrayShapeLiteralIsNotItsCaptureTimeLiteral' => [
                 'code' => '<?php
                     function f(): void {
@@ -1138,7 +3191,7 @@ final class ClosureTest extends TestCase
                         return 1;
                     };',
                 'assertions' => [
-                    '$count===' => 'int<0, max>',
+                    '$count===' => '0|int<4, max>',
                 ],
             ],
             'useByReferenceOfAPossiblyUndefinedVariableDefinesIt' => [
@@ -1410,6 +3463,210 @@ final class ClosureTest extends TestCase
                         public function take(Closure $f): void {
                             $f(new Giver());
                         }
+                    }',
+            ],
+            'closureWithSelfReturnInATrait' => [
+                'code' => '<?php
+                    trait Clones {
+                        public function viaClosure(): object {
+                            $f = function (): self { return $this; };
+                            $g = fn(): self => $this;
+                            $f();
+                            return $g();
+                        }
+
+                        public function fresh(): object {
+                            $f = fn(): self => new self();
+                            return $f();
+                        }
+
+                        public function nullable(): ?object {
+                            $f = fn(): ?self => rand(0, 1) ? $this : null;
+                            return $f();
+                        }
+
+                        public static function viaStaticClosure(): object {
+                            $f = static function (): self { return new self(); };
+                            return $f();
+                        }
+                    }
+
+                    final class Sheep {
+                        use Clones;
+                    }
+
+                    class Goat {
+                        use Clones;
+                    }',
+            ],
+            'closureWithStaticReturnInATrait' => [
+                'code' => '<?php
+                    trait Chains {
+                        public function viaClosure(): object {
+                            $f = function (): static { return $this; };
+                            $g = fn(): static => $this;
+                            $f();
+                            return $g();
+                        }
+                    }
+
+                    final class Link {
+                        use Chains;
+                    }
+
+                    class OpenLink {
+                        use Chains;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureWithParentReturnInATrait' => [
+                'code' => '<?php
+                    trait Upcasts {
+                        public function viaClosure(): object {
+                            $f = function (): parent { return $this; };
+                            $g = fn(): parent => $this;
+                            $f();
+                            return $g();
+                        }
+                    }
+
+                    class Animal {}
+
+                    final class Dog extends Animal {
+                        use Upcasts;
+                    }',
+            ],
+            'closureWithSelfReturnInATraitGivesTheUsingClassToItsCaller' => [
+                'code' => '<?php
+                    trait Clones {
+                        public function viaClosure(): string {
+                            $f = fn(): self => $this;
+                            return $f()->name();
+                        }
+                    }
+
+                    final class Sheep {
+                        use Clones;
+
+                        public function name(): string {
+                            return "Dolly";
+                        }
+                    }',
+            ],
+            'closureWithConditionalDocblockAndSelfReturnInATrait' => [
+                'code' => '<?php
+                    trait Clones {
+                        public function viaClosure(): object {
+                            $f =
+                                /** @return ($x is int ? mixed : self) */
+                                fn(int|string $x): self => $this;
+                            return $f("a");
+                        }
+                    }
+
+                    final class Sheep {
+                        use Clones;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureWithSelfReturnInATraitOfAnEnum' => [
+                'code' => '<?php
+                    trait Picks {
+                        public function viaClosure(): object {
+                            $f = fn(): self => $this;
+                            $g = fn(): self => self::Hearts;
+                            $f();
+                            return $g();
+                        }
+                    }
+
+                    enum Suit {
+                        use Picks;
+
+                        case Hearts;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'docblockClosureParamAndTemplatePreservedAcrossTraitUsers' => [
+                'code' => '<?php
+                    final class Typed {
+                        /** @param Closure(int): int $callback */
+                        public function run(Closure $callback): void {}
+
+                        /** @param Closure<T>(T): T $callback */
+                        public function runGeneric(Closure $callback): void {}
+                    }
+
+                    final class Untyped {
+                        public function run(Closure $callback): void {}
+
+                        /** @param Closure<T>(T): T $callback */
+                        public function runGeneric(Closure $callback): void {}
+                    }
+
+                    trait RunsAnnotatedClosures {
+                        public function go(): void {
+                            $this->runner()->run(
+                                /** @param int $q */
+                                function ($q): int {
+                                    return $q + 1;
+                                },
+                            );
+
+                            $this->runner()->runGeneric(
+                                /**
+                                 * @template T
+                                 * @param T $v
+                                 * @return T
+                                 */
+                                function ($v) {
+                                    return $v;
+                                },
+                            );
+                        }
+                    }
+
+                    final class UsesTyped {
+                        use RunsAnnotatedClosures;
+                        private function runner(): Typed { return new Typed(); }
+                    }
+
+                    final class UsesUntyped {
+                        use RunsAnnotatedClosures;
+                        private function runner(): Untyped { return new Untyped(); }
+                    }',
+            ],
+            'traitConstructorHelperCallDoesNotResetInFlightClosureParamType' => [
+                'code' => '<?php
+                    trait InitializesWithClosure {
+                        public int $a;
+
+                        public function __construct() {
+                            $this->run([
+                                "a" => $this->helper(),
+                                "b" => function ($q): void {
+                                    $_ = $q + 1;
+                                },
+                            ]);
+                        }
+
+                        /** @param array{a: int, b: Closure(int): void} $args */
+                        private function run(array $args): void {}
+
+                        private function helper(): int {
+                            $this->a = 1;
+                            return 1;
+                        }
+                    }
+
+                    final class UsesInitializesWithClosure {
+                        use InitializesWithClosure;
                     }',
             ],
             'byRefUseVarUnsetInClosure' => [
@@ -2801,6 +5058,117 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'FirstClassCallable:ClassStringMethodTemplateBoundByArrayMap' => [
+                'code' => '<?php
+                    final class Factory {
+                        /**
+                         * @template TObj of object
+                         * @param class-string<TObj> $cls
+                         * @return TObj
+                         * @psalm-suppress MixedMethodCall
+                         */
+                        public function make(string $cls): object {
+                            return new $cls();
+                        }
+                    }
+
+                    /**
+                     * @param list<class-string<ArrayObject>> $classes
+                     * @return list<ArrayObject>
+                     */
+                    function makeAll(Factory $factory, array $classes): array {
+                        return array_map($factory->make(...), $classes);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:NestedMethodTemplatesBoundByArrayMap' => [
+                'code' => '<?php
+                    final class Util {
+                        /**
+                         * @template V
+                         * @param array<array-key, V> $elements
+                         * @return list<V>
+                         */
+                        public static function listOf(array $elements): array { return array_values($elements); }
+
+                        /**
+                         * @template V
+                         * @param list<V> $elements
+                         * @return list<V>
+                         */
+                        public function instanceListOf(array $elements): array { return $elements; }
+                    }
+
+                    /** @var list<non-empty-list<int>> $chunks */;
+                    $util = new Util();
+                    $static_mapped = array_map(Util::listOf(...), $chunks);
+                    $instance_mapped = array_map($util->instanceListOf(...), $chunks);
+                ',
+                'assertions' => [
+                    '$static_mapped===' => 'list<list<int>>',
+                    '$instance_mapped===' => 'list<list<int>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureWithANestedTemplateOfTheEnclosingFunctionPassedToArrayMap' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<list<T>> $rows
+                     * @param T $fallback
+                     * @return list<T>
+                     */
+                    function firsts(array $rows, $fallback): array {
+                        $firsts = array_map(
+                            /** @param list<T> $row */
+                            function (array $row) use ($fallback) {
+                                return $row[0] ?? $fallback;
+                            },
+                            $rows,
+                        );
+                        /** @psalm-check-type-exact $firsts = list<T> */;
+
+                        return $firsts;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:GenericMethodPassedToACallOfItself' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Vec {
+                        /** @param array<array-key, T> $elements */
+                        public function __construct(private array $elements) {}
+
+                        /**
+                         * @template Ts
+                         * @param array<array-key, Ts> $elements
+                         * @return Vec<Ts>
+                         * @psalm-mutation-free
+                         */
+                        public function fromArray(array $elements): Vec { return new self($elements); }
+
+                        /** @return list<T> */
+                        public function toArray(): array { return array_values($this->elements); }
+
+                        /**
+                         * @param positive-int $size
+                         * @return Vec<Vec<T>>
+                         */
+                        public function chunk(int $size): Vec {
+                            return $this->fromArray(
+                                array_map($this->fromArray(...), array_chunk($this->toArray(), $size)),
+                            );
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'FirstClassCallable:MethodTemplatesBoundByArrayMap' => [
                 'code' => '<?php
                     final class Util {
@@ -3751,6 +6119,42 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => ['MissingClosureReturnType'],
                 'php_version' => '8.1',
             ],
+            'templateAnnotationOnClosure' => [
+                'code' => '<?php
+                    $f =
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return T
+                         */
+                        function ($x) {
+                            return $x;
+                        };
+                    $a = $f(1);
+                ',
+                'assertions' => [
+                    '$f===' => 'Closure[pure]<T>(T):T',
+                    '$a===' => '1',
+                ],
+            ],
+            'templateAnnotationOnShortClosure' => [
+                'code' => '<?php
+                    $f =
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return list<T>
+                         */
+                        fn($x): array => [$x];
+                    $a = $f("a");
+                ',
+                'assertions' => [
+                    '$f===' => 'Closure[pure]<T>(T):list<T>',
+                    '$a===' => 'list<\'a\'>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
         ];
     }
 
@@ -3761,6 +6165,53 @@ final class ClosureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'FirstClassCallable:NestedMethodTemplateDoesNotAcceptAnotherElement' => [
+                'code' => '<?php
+                    final class Util {
+                        /**
+                         * @template V
+                         * @param list<V> $elements
+                         * @return list<V>
+                         */
+                        public static function listOf(array $elements): array { return $elements; }
+                    }
+
+                    /** @var list<int> $ints */;
+                    $mapped = array_map(Util::listOf(...), $ints);',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'closureWithAnotherParamTypeIsGivenToAnImportedTypeAliasOfACallable' => [
+                'code' => '<?php
+                    /** @psalm-type CB = callable(int): void */
+                    final class A {}
+
+                    /** @psalm-import-type CB from A */
+                    final class B {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    (new B)->f(function (array $id): void {
+                        echo count($id);
+                    });',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'closureParamDefaultOutsideTheDeclaredTypeWhereACallableIsExpected' => [
+                'code' => '<?php
+                    /** @param callable(string): void $c */
+                    function take(callable $c): void {}
+
+                    take(static function (?string $s = 5): void {
+                        echo $s ?? "";
+                    });',
+                'error_message' => 'InvalidParamDefault',
+            ],
             'closureWritingAByRefCaptureThroughAByRefArgumentDropsTheClausesOnIt' => [
                 'code' => '<?php
                     final class Bag {
@@ -3785,6 +6236,77 @@ final class ClosureTest extends TestCase
                 'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'byRefCaptureChangedAfterTheClosureIsMadeDropsTheInferredTypeOfAWideDeclaredReturn' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return T|null
+                     */
+                    function tpl(mixed $v): mixed {
+                        $x = null;
+                        $get = static function () use (&$x): mixed {
+                            /** @var T|null */
+                            return $x;
+                        };
+                        $x = $v;
+
+                        return $get();
+                    }',
+                'error_message' => 'MixedReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullCapturedByRefThatNothingElseWrites' => [
+                'code' => '<?php
+                    function f(): void {
+                        $value = "a";
+                        echo $value;
+                        $value = null;
+                        $get = function () use (&$value): void {
+                            if ($value !== null) {
+                                echo "set";
+                            }
+                        };
+                        $byValue = function () use ($value): void {
+                            $value = "b";
+                            echo $value;
+                        };
+                        $byValue();
+                        $get();
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33',
+            ],
+            'nullCapturedByRefThenDecremented' => [
+                'code' => '<?php
+                    function f(): void {
+                        $value = null;
+                        $get = function () use (&$value): void {
+                            if ($value !== null) {
+                                echo "set";
+                            }
+                        };
+                        $value--;
+                        $get();
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
+            ],
+            'nullCapturedByRefInTheBodyOfTheCatchThatDefinesIt' => [
+                'code' => '<?php
+                    function f(callable $c): void {
+                        try {
+                            $c();
+                        } catch (RuntimeException $e) {
+                            $e = null;
+                            $get = function () use (&$e): void {
+                                echo $e !== null ? "a" : "b";
+                                echo $e->getMessage();
+                            };
+                            $get();
+                        }
+                    }',
+                'error_message' => 'NullReference',
             ],
             'closureWritingAByRefCaptureInANestedClosureDropsTheClausesOnIt' => [
                 'code' => '<?php
@@ -3946,6 +6468,110 @@ final class ClosureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'byRefClosureReportsAnIssueOfItsParamOnceWithItsDeclaredType' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    function f(): void {
+                        $o = 0;
+                        $c = function ($x) use (&$o): void {
+                            takesInt($x);
+                            $x = 5;
+                            $o++;
+                        };
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:38 - Argument 1 of takesInt cannot be mixed, expecting int',
+                'error_levels' => ['MissingClosureParamType'],
+            ],
+            'byRefClosureStillReportsWhatAPreviousCallLeftInTheCapturedVariable' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    function f(): void {
+                        $o = 0;
+                        $c = function () use (&$o): void {
+                            takesInt($o);
+                            $o = "a";
+                        };
+                        $c();
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:38 - Argument 1 of takesInt expects int, but \'a\'|int provided',
+            ],
+            'byRefClosureReportsWhatAPreviousCallLeftInTheCapturedVariableWhenItIsRead' => [
+                'code' => '<?php
+                    function g(): void {
+                        $o = [];
+                        $c = function (string $k) use (&$o): void {
+                            echo $o[$k];
+                            $o = "x";
+                        };
+                        $c("a");
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34',
+                'error_levels' => ['EmptyArrayAccess'],
+            ],
+            'byRefClosureLocalIsNotDefinedByAPreviousCall' => [
+                'code' => '<?php
+                    function f(): void {
+                        $o = 0;
+                        $c = function () use (&$o): void {
+                            echo $y;
+                            $y = 1;
+                            $o++;
+                        };
+                        $c();
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34',
+            ],
+            'byRefClosureCapturedVariableDoesNotKeepWhatACaughtThrowLeft' => [
+                'code' => '<?php
+                    function f(): Closure
+                    {
+                        $error = null;
+                        return static function (int $value) use (&$error): int {
+                            try {
+                                if ($value > 0) {
+                                    if ($error !== null) {
+                                        return 1;
+                                    }
+                                    $error = "failed";
+                                    throw new RuntimeException($error);
+                                }
+                            } catch (RuntimeException $e) {
+                                $error = null;
+                            }
+                            return 0;
+                        };
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41',
+            ],
+            'byRefClosureCapturedVariableDoesNotKeepWhatOnlyReachesAFinallyTheClosureLeavesThrough' => [
+                'code' => '<?php
+                    function f(): Closure
+                    {
+                        $error = null;
+                        return static function (bool $b) use (&$error): int {
+                            if ($error !== null) {
+                                return 2;
+                            }
+                            try {
+                                try {
+                                    if ($b) {
+                                        return 1;
+                                    }
+                                    $error = "failed";
+                                    throw new RuntimeException();
+                                } finally {
+                                    echo "done";
+                                }
+                            } catch (Exception $e) {
+                                $error = null;
+                            }
+                            return 0;
+                        };
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33',
+            ],
             'closureFromAnAssertionIsCoercedToASpecificClosure' => [
                 'code' => '<?php
                     /**
@@ -4068,6 +6694,339 @@ final class ClosureTest extends TestCase
                     }',
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33',
             ],
+            'conditionInAClosureRedundantForEachOfAUnionOfGenericObjects' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @param Query<int>|Query<string> $q
+                     * @return list<int|string>
+                     */
+                    function f(Query $q): array {
+                        return $q->map(fn(int|string|null $i): int|string => $i ?? 0);
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:78',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentErrorInAClosureForOneOfAUnionOfGenericObjects' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @param Query<int>|Query<int|null> $q
+                     * @return list<int>
+                     */
+                    function f(Query $q): array {
+                        return $q->map(fn(?int $i): int => abs($i));
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:64',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfOneBoundOfATemplateBoundedByAUnionIsMissingOnTheOther' => [
+                'code' => '<?php
+                    final class Ints {
+                        /** @param callable(int): int $cb */
+                        public static function map(callable $cb): int { return $cb(1); }
+                        public static function onlyHere(): int { return 1; }
+                    }
+                    final class NullableInts {
+                        /** @param callable(?int): int $cb */
+                        public static function map(callable $cb): int { return $cb(null); }
+                    }
+
+                    /**
+                     * @template T of Ints|NullableInts
+                     * @param T $object
+                     */
+                    function f(object $object): int {
+                        return $object::onlyHere();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:32 - Method NullableInts::onlyhere does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfOneBoundOfAClassStringOfATemplateBoundedByAUnionIsMissingOnTheOther' => [
+                'code' => '<?php
+                    final class Ints {
+                        /** @param callable(int): int $cb */
+                        public static function map(callable $cb): int { return $cb(1); }
+                        public static function onlyHere(): int { return 1; }
+                    }
+                    final class NullableInts {
+                        /** @param callable(?int): int $cb */
+                        public static function map(callable $cb): int { return $cb(null); }
+                    }
+
+                    /**
+                     * @template T of Ints|NullableInts
+                     * @param class-string<T> $class
+                     */
+                    function f(string $class): int {
+                        return $class::onlyHere();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:32 - Method NullableInts::onlyhere does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'suppressedNoValueInAClosureGivenToAUnionOfGenericObjectsIsMixed' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param callable(T): int $_cb */
+                        public function sum(callable $_cb): void {}
+                    }
+
+                    /** @param Query<int>|Query<string> $q */
+                    function f(Query $q, int $n): void {
+                        $q->sum(function (int|string $_v) use ($n): int {
+                            if (is_string($n)) {
+                                /** @psalm-suppress NoValue */
+                                $copy = $n;
+                                return strlen($copy);
+                            }
+                            return 1;
+                        });
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:47',
+                'error_levels' => ['TypeDoesNotContainType'],
+                'php_version' => '8.0',
+            ],
+            'redundantArgumentNextToAClosureGivenToAUnionOfGenericObjects' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param callable(T): int $_cb */
+                        public function sum(callable $_cb, int $_offset, ?int $_limit): void {}
+                    }
+
+                    /** @param Query<int>|Query<string> $q */
+                    function f(Query $q, int $i): void {
+                        $q->sum(fn(int|string $_v): int => 1, $i ?? 0, $i = null);
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:63',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionInAClosureRedundantForEachOfAUnionOfClosures' => [
+                'code' => '<?php
+                    /** @param (Closure(callable(int): int): int)|(Closure(callable(int): int): string) $f */
+                    function f(Closure $f): int|string {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:55',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionInAClosureRedundantForEachOfAUnionOfInvokableObjects' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+                    final class B {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    function f(A|B $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:55',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionInAClosureRedundantForEachOfAUnionOfCallableObjects' => [
+                'code' => '<?php
+                    /** @param (callable-object(callable(int): int): int)|(callable-object(callable(int): int): string) $f */
+                    function f(object $f): int|string {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:55',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionInAClosureRedundantForAClosureAndAnInvokableObject' => [
+                'code' => '<?php
+                    final class B {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    /** @param (Closure(callable(int): int): int)|B $f */
+                    function f(Closure|B $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:55',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionInAClosureRedundantForAFunctionAndAnInvokableObject' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    /** @param callable(int): int $cb */
+                    function g(callable $cb): int { return $cb(1); }
+
+                    /** @param "g"|A $f */
+                    function f(string|A $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:55',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionInAClosureRedundantForEachOfThreeFunctionsWhenTheFirstReturnsMixed' => [
+                'code' => '<?php
+                    /** @param callable(int): int $cb */
+                    function g(callable $cb): mixed { return $cb(1); }
+                    /** @param callable(int): int $cb */
+                    function h(callable $cb): int { return $cb(1); }
+                    /** @param callable(int): int $cb */
+                    function i(callable $cb): int { return $cb(1); }
+
+                    /** @param "g"|"h"|"i" $f */
+                    function f(string $f): mixed {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:55',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionInAClosureRedundantForAnInvokableObjectAndACallableArray' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+                    final class B {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    /** @param A|array{B, "__invoke"} $f */
+                    function f(A|array $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:55',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'castOfALiteralInAClosureGivenToAnInvokableObjectOrACallableString' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(); }
+                    }
+
+                    /** @param A|callable-string $f */
+                    function f(A|string $f): void {
+                        $f(fn(): int => (int) 1);
+                    }',
+                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:41',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'castOfALiteralInAClosureGivenToAnInvokableObjectOrACallable' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(); }
+                    }
+
+                    function f(A|callable $f): void {
+                        $f(fn(): int => (int) 1);
+                    }',
+                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'castInAClosureOfAVariableAssignedByTheNextArgumentOfAUnionOfInvokableObjects' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(): int $cb */
+                        public function __invoke(callable $cb, string $_s): int { return $cb(); }
+                    }
+                    final class B {
+                        /** @param callable(): int $cb */
+                        public function __invoke(callable $cb, string $_s): int { return $cb(); }
+                    }
+
+                    function f(A|B $f): void {
+                        $i = 1;
+                        $f(fn(): int => (int) $i, $i = "2");
+                    }',
+                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:41',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentErrorInAClosureForOneOfAUnionOfClosures' => [
+                'code' => '<?php
+                    /** @param (Closure(callable(?int): int): int)|(Closure(callable(int): int): int) $f */
+                    function f(Closure $f): int {
+                        return $f(fn(?int $i): int => abs($i));
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:59',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentErrorInAClosureForOneOfAUnionOfInvokableObjects' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+                    final class B {
+                        /** @param callable(?int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(null); }
+                    }
+
+                    function f(A|B $f): int {
+                        return $f(fn(?int $i): int => abs($i));
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:59',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentErrorInAClosureForOneOfTwoFunctions' => [
+                'code' => '<?php
+                    /** @param callable(?int): int $cb */
+                    function g(callable $cb): int { return $cb(null); }
+                    /** @param callable(int): int $cb */
+                    function h(callable $cb): int { return $cb(1); }
+
+                    /** @param "g"|"h" $f */
+                    function f(string $f): int {
+                        return $f(fn(?int $i): int => abs($i));
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:59',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'arrowFunctionReadingAVariableDefinedInAnIfIsPossiblyUndefined' => [
                 'code' => '<?php
                     function f(): ?int {
@@ -4178,6 +7137,250 @@ final class ClosureTest extends TestCase
                         }
                     }',
                 'error_message' => 'expects Closure[impure](Taker):void, but Closure[pure](Giver):void provided',
+            ],
+            'closureWithSelfReturnInATraitRejectsAnotherClass' => [
+                'code' => '<?php
+                    trait Clones {
+                        public function viaClosure(): object {
+                            $f = fn(): self => new stdClass();
+                            return $f();
+                        }
+                    }
+
+                    final class Sheep {
+                        use Clones;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:48'
+                    . ' - The inferred type \'stdClass\' does not match the declared return type \'Sheep',
+            ],
+            'closureWithSelfReturnInATraitRejectsTheParentOfTheUsingClass' => [
+                'code' => '<?php
+                    trait Clones {
+                        public function viaClosure(): object {
+                            $f = function (): self { return new Animal(); };
+                            return $f();
+                        }
+                    }
+
+                    class Animal {}
+
+                    final class Sheep extends Animal {
+                        use Clones;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:61'
+                    . ' - The type \'Animal\' is more general than the declared return type \'Sheep',
+            ],
+            'closureWithConditionalDocblockAndSelfReturnInATraitRejectsAnotherClass' => [
+                'code' => '<?php
+                    trait Clones {
+                        public function viaClosure(): object {
+                            $f =
+                                /** @return ($x is int ? mixed : self) */
+                                function (int|string $x): self { return new stdClass(); };
+                            return $f("a");
+                        }
+                    }
+
+                    final class Sheep {
+                        use Clones;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:73'
+                    . ' - The inferred type \'stdClass\' does not match the declared return type \'Sheep',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'inferredClosureParamTypeInArrayDoesNotLeakAcrossTraitUsers' => [
+                'code' => '<?php
+                    final class Typed {
+                        /** @param array{x?: Closure(int): mixed} $callbacks */
+                        public function run(array $callbacks): void {}
+                    }
+
+                    final class Untyped {
+                        /** @param array<string, Closure> $callbacks */
+                        public function run(array $callbacks): void {}
+                    }
+
+                    trait RunsCallbacks {
+                        public function go(): void {
+                            $this->runner()->run(["x" => function ($q): void {
+                                $_ = $q;
+                            }]);
+                        }
+                    }
+
+                    final class UsesTyped {
+                        use RunsCallbacks;
+                        private function runner(): Typed { return new Typed(); }
+                    }
+
+                    final class UsesUntyped {
+                        use RunsCallbacks;
+                        private function runner(): Untyped { return new Untyped(); }
+                    }',
+                'error_message' => 'MissingClosureParamType',
+            ],
+            'inferredClosureParamTypeDoesNotLeakAcrossTraitUsersDirect' => [
+                'code' => '<?php
+                    final class Typed {
+                        /** @param Closure(int): mixed $callback */
+                        public function run(Closure $callback): void {}
+                    }
+
+                    final class Untyped {
+                        public function run(Closure $callback): void {}
+                    }
+
+                    trait RunsCallbacks {
+                        public function go(): void {
+                            $this->runner()->run(function ($q): void {
+                                $_ = $q;
+                            });
+                        }
+                    }
+
+                    final class UsesTyped {
+                        use RunsCallbacks;
+                        private function runner(): Typed { return new Typed(); }
+                    }
+
+                    final class UsesUntyped {
+                        use RunsCallbacks;
+                        private function runner(): Untyped { return new Untyped(); }
+                    }',
+                'error_message' => 'MissingClosureParamType',
+            ],
+            'inferredClosureParamTypeDoesNotLeakAcrossTraitUsersToMixed' => [
+                'code' => '<?php
+                    final class Typed {
+                        /** @param Closure(int): mixed $callback */
+                        public function run(Closure $callback): void {}
+                    }
+
+                    final class AcceptsMixed {
+                        /** @param mixed $callback */
+                        public function run($callback): void {}
+                    }
+
+                    trait RunsCallbacks {
+                        public function go(): void {
+                            $this->runner()->run(function ($q): void {
+                                $_ = $q;
+                            });
+                        }
+                    }
+
+                    final class UsesTyped {
+                        use RunsCallbacks;
+                        private function runner(): Typed { return new Typed(); }
+                    }
+
+                    final class UsesMixed {
+                        use RunsCallbacks;
+                        private function runner(): AcceptsMixed { return new AcceptsMixed(); }
+                    }',
+                'error_message' => 'MissingClosureParamType',
+            ],
+            'narrowedClosureParamTypeDoesNotLeakAcrossTraitUsers' => [
+                'code' => '<?php
+                    class Base {}
+                    final class Sub extends Base {
+                        public function onlyOnSub(): void {}
+                    }
+
+                    final class NarrowRunner {
+                        /** @param Closure(Sub): void $callback */
+                        public function run(Closure $callback): void {}
+                    }
+
+                    final class UntypedRunner {
+                        public function run(Closure $callback): void {}
+                    }
+
+                    trait RunsCallbacks {
+                        public function go(): void {
+                            $this->runner()->run(function (Base $q): void {
+                                $q->onlyOnSub();
+                            });
+                        }
+                    }
+
+                    final class UsesNarrow {
+                        use RunsCallbacks;
+                        private function runner(): NarrowRunner { return new NarrowRunner(); }
+                    }
+
+                    final class UsesUntyped {
+                        use RunsCallbacks;
+                        private function runner(): UntypedRunner { return new UntypedRunner(); }
+                    }',
+                'error_message' => 'UndefinedMethod',
+            ],
+            'inferredGenericCallableTemplateDoesNotLeakAcrossTraitUsers' => [
+                'code' => '<?php
+                    final class GenericRunner {
+                        /** @param Closure<T>(T): T $callback */
+                        public function run(Closure $callback): void {}
+                    }
+
+                    final class MixedRunner {
+                        /** @psalm-suppress MissingParamType */
+                        public function run($callback): void {}
+                    }
+
+                    trait RunsCallbacks {
+                        public function go(): void {
+                            $this->runner()->run(function ($q) {
+                                return $q;
+                            });
+                        }
+                    }
+
+                    final class UsesGeneric {
+                        use RunsCallbacks;
+                        private function runner(): GenericRunner { return new GenericRunner(); }
+                    }
+
+                    final class UsesMixed {
+                        use RunsCallbacks;
+                        private function runner(): MixedRunner { return new MixedRunner(); }
+                    }',
+                'error_message' => 'MissingClosureParamType',
+            ],
+            'inferredClosureParamTypeInTraitPropertyHookDoesNotLeakAcrossTraitUsers' => [
+                'code' => '<?php
+                    final class Typed {
+                        /** @param Closure(int): void $callback */
+                        public function run(Closure $callback): void {}
+                    }
+
+                    final class Untyped {
+                        public function run(Closure $callback): void {}
+                    }
+
+                    trait RunsInHook {
+                        public int $prop {
+                            get {
+                                $this->runner()->run(function ($q): void {
+                                    $_ = $q;
+                                });
+                                return 1;
+                            }
+                        }
+                    }
+
+                    final class UsesTyped {
+                        use RunsInHook;
+                        private function runner(): Typed { return new Typed(); }
+                    }
+
+                    final class UsesUntyped {
+                        use RunsInHook;
+                        private function runner(): Untyped { return new Untyped(); }
+                    }',
+                'error_message' => 'MissingClosureParamType',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'wrongArg' => [
                 'code' => '<?php
@@ -4520,22 +7723,6 @@ final class ClosureTest extends TestCase
                     fn(): string => (string) $a;
                 ',
                 'error_message' => 'UndefinedVariable',
-                'error_levels' => [],
-                'php_version' => '7.4',
-            ],
-            'forbidTemplateAnnotationOnClosure' => [
-                'code' => '<?php
-                    /** @template T */
-                    function (): void {};
-                ',
-                'error_message' => 'InvalidDocblock',
-            ],
-            'forbidTemplateAnnotationOnShortClosure' => [
-                'code' => '<?php
-                    /** @template T */
-                    fn(): bool => false;
-                ',
-                'error_message' => 'InvalidDocblock',
                 'error_levels' => [],
                 'php_version' => '7.4',
             ],

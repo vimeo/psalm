@@ -6,6 +6,8 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Union;
 
 /**
@@ -27,6 +29,13 @@ final class ArrayCreationInfo
      * @var array<int|string, Union>
      */
     public array $property_types = [];
+
+    /**
+     * The key and value types of the items added at keys that aren't known, see addItemsAtUnknownKeys()
+     *
+     * @var list<array{Union, Union}>
+     */
+    public array $items_at_unknown_keys = [];
 
     /**
      * @var array<string, true>
@@ -54,6 +63,12 @@ final class ArrayCreationInfo
     public bool $int_offset_known = true;
 
     /**
+     * Whether $int_offset is a lower bound when it isn't exact: an item whose key may be the first integer key, of
+     * any negative value, leaves the keys after it unbounded (see $int_key_seen)
+     */
+    public bool $int_offset_bounded = true;
+
+    /**
      * Whether an item with an integer key has been added: before that, $int_offset is no offset yet. From PHP 8.0,
      * the first of them being negative gives the next implicit key after it, as `[-42 => 'a', 'b']` is `[-42, -41]`.
      */
@@ -73,7 +88,10 @@ final class ArrayCreationInfo
     {
         $follows = false;
 
-        if ($key > $this->int_offset) {
+        if (!$this->int_offset_bounded) {
+            $this->int_offset = $key;
+            $this->int_offset_bounded = true;
+        } elseif ($key > $this->int_offset) {
             $follows = $key >= 0 && $key - 1 === $this->int_offset;
             $this->int_offset = $key;
         } elseif ($negative_keys_count && !$this->int_key_seen) {
@@ -86,15 +104,26 @@ final class ArrayCreationInfo
     }
 
     /**
+     * The key of an item appended once $int_offset isn't exact
+     *
+     * @psalm-capabilities read-props
+     */
+    public function getAppendedIntKeyType(): TInt|TIntRange
+    {
+        return $this->int_offset_bounded ? new TIntRange($this->int_offset + 1, null) : new TInt();
+    }
+
+    /**
      * @var array<string, DataFlowNode>
      */
     public array $parent_taint_nodes = [];
 
     /**
      * The nodes of the unpacked items, whose paths are added once the keys they end up at are
-     * known, with the parent nodes of the arrays unpacked
+     * known, with the parent nodes of the arrays unpacked and whether some of their items end up at an
+     * unknown key
      *
-     * @var list<array{DataFlowNode, array<string, DataFlowNode>}>
+     * @var list<array{DataFlowNode, array<string, DataFlowNode>, bool}>
      */
     public array $unpacked_nodes = [];
 
@@ -126,5 +155,17 @@ final class ArrayCreationInfo
         foreach ($value_type->getAtomicTypes() as $atomic_type) {
             $this->item_value_atomic_types[] = $atomic_type;
         }
+    }
+
+    /**
+     * Adds items written under keys that aren't known: a key of unknown value, or the items of an unpacked array
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function addItemsAtUnknownKeys(Union $key_type, Union $value_type): void
+    {
+        $this->addItemKeyTypes($key_type);
+        $this->addItemValueTypes($value_type);
+        $this->items_at_unknown_keys[] = [$key_type, $value_type];
     }
 }

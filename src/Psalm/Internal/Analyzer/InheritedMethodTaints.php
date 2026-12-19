@@ -50,6 +50,8 @@ final class InheritedMethodTaints
         $codebase = $statements_analyzer->getCodebase();
 
         if ($codebase->taint_flow_graph === null
+            // a call in a file the taint analysis ignores adds nothing to its graph (see StatementsAnalyzer)
+            || !$codebase->config->trackTaintsInPath($statements_analyzer->getFilePath())
             || strtolower($class) === $declaring_method_id->fq_class_name
             || !$codebase->classlike_storage_provider->has($class)
             || !$codebase->classlike_storage_provider->has($declaring_method_id->fq_class_name)
@@ -149,13 +151,12 @@ final class InheritedMethodTaints
 
         DataFlowNode::$body_suffix = $suffix;
         DataFlowNode::$method_suffixes[$method_id_lc] = $suffix;
-        IssueBuffer::startRecording();
+        $edits_before = IssueBuffer::startDiscardedRecording();
 
         try {
             $class_analyzer->analyzeMethodForInheritingClass($declaring_method_id->method_name, $context);
         } finally {
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopDiscardedRecording($edits_before);
             DataFlowNode::$body_suffix = $old_body_suffix;
 
             if ($old_method_suffix === null) {
@@ -233,5 +234,36 @@ final class InheritedMethodTaints
                 DataFlowNode::$method_suffixes[$method_id_lc] = $old;
             }
         }
+    }
+
+    /**
+     * Creates nodes that don't belong to the body being analyzed, which may be one analyzed for a class inheriting it
+     *
+     * @template T
+     * @param callable(): T $create
+     * @return T
+     */
+    public static function outsideOfBodies(callable $create): mixed
+    {
+        $old_body_suffix = DataFlowNode::$body_suffix;
+        $old_method_suffixes = DataFlowNode::$method_suffixes;
+        DataFlowNode::$body_suffix = null;
+        DataFlowNode::$method_suffixes = [];
+
+        try {
+            return $create();
+        } finally {
+            DataFlowNode::$body_suffix = $old_body_suffix;
+            DataFlowNode::$method_suffixes = $old_method_suffixes;
+        }
+    }
+
+    /**
+     * @psalm-capabilities write-globals
+     */
+    public static function clearCache(): void
+    {
+        self::$bodies = [];
+        self::$graph_id = null;
     }
 }

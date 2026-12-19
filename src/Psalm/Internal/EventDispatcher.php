@@ -316,6 +316,19 @@ final class EventDispatcher
     }
 
     /**
+     * Whether scanning a file may call a handler
+     *
+     * @psalm-mutation-free
+     */
+    public function hasScanHandlers(): bool
+    {
+        return $this->after_visit_classlikes !== []
+            || $this->string_interpreters !== []
+            || $this->before_add_issue !== []
+            || $this->file_path_provider_interface !== [];
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function hasAfterMethodCallAnalysisHandlers(): bool
@@ -386,7 +399,7 @@ final class EventDispatcher
         }
     }
 
-    public function dispatchBeforeExpressionAnalysis(BeforeExpressionAnalysisEvent $event): ?bool
+    public function dispatchBeforeExpressionAnalysis(BeforeExpressionAnalysisEvent $event): ?false
     {
         foreach ($this->before_expression_checks as $handler) {
             try {
@@ -410,7 +423,7 @@ final class EventDispatcher
         return null;
     }
 
-    public function dispatchAfterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+    public function dispatchAfterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?false
     {
         foreach ($this->after_expression_checks as $handler) {
             try {
@@ -434,7 +447,7 @@ final class EventDispatcher
         return null;
     }
 
-    public function dispatchBeforeStatementAnalysis(BeforeStatementAnalysisEvent $event): ?bool
+    public function dispatchBeforeStatementAnalysis(BeforeStatementAnalysisEvent $event): ?false
     {
         foreach ($this->before_statement_checks as $handler) {
             try {
@@ -457,7 +470,7 @@ final class EventDispatcher
         return null;
     }
 
-    public function dispatchAfterStatementAnalysis(AfterStatementAnalysisEvent $event): ?bool
+    public function dispatchAfterStatementAnalysis(AfterStatementAnalysisEvent $event): ?false
     {
         foreach ($this->after_statement_checks as $handler) {
             try {
@@ -521,7 +534,7 @@ final class EventDispatcher
         }
     }
 
-    public function dispatchAfterClassLikeAnalysis(AfterClassLikeAnalysisEvent $event): ?bool
+    public function dispatchAfterClassLikeAnalysis(AfterClassLikeAnalysisEvent $event): ?false
     {
         foreach ($this->after_classlike_checks as $handler) {
             try {
@@ -580,6 +593,12 @@ final class EventDispatcher
                 throw $e;
             }
         }
+    }
+
+    /** @psalm-mutation-free */
+    public function hasBeforeAddIssueHandlers(): bool
+    {
+        return $this->before_add_issue !== [];
     }
 
     public function dispatchBeforeAddIssue(BeforeAddIssueEvent $event): ?bool
@@ -648,7 +667,7 @@ final class EventDispatcher
         }
     }
 
-    public function dispatchAfterFunctionLikeAnalysis(AfterFunctionLikeAnalysisEvent $event): ?bool
+    public function dispatchAfterFunctionLikeAnalysis(AfterFunctionLikeAnalysisEvent $event): ?false
     {
         foreach ($this->after_functionlike_checks as $handler) {
             try {

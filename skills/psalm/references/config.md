@@ -24,8 +24,8 @@ autoloader (`composer dump-autoload`) or add the directory to `<extraFiles>`.
 
 Code using a function or class of an extension `composer.json` doesn't declare is
 `MissingExtensionRequirement`. Add the extension to `require` (`"ext-mbstring": "*"`), or to `suggest` when the
-code checks `extension_loaded()` first. An extension a declared one requires (`libxml` for `dom`, `pdo` for
-`pdo_mysql`) needs no declaration.
+code checks `extension_loaded()`, or `instanceof` a class of the extension, first. An extension a declared one
+requires (`libxml` for `dom`, `pdo` for `pdo_mysql`) needs no declaration.
 In a monorepo, a file of a package takes the nearest `composer.json` above it: declare the extension in that one.
 
 Psalm loads the precise stubs of an extension (`pdo`, `redis`, `mongodb`, `imagick`, …) when the code uses one
@@ -54,6 +54,14 @@ anyway.
 `global $x` gives `$x` that type, whatever the file scope assigned to it; an inline `@var` or a `@global` tag of
 the function wins over it. At file scope, `$x` keeps the type it was assigned.
 
+## Classes compared by value
+
+PHP's `==` compares every pair of objects of the same class by value.
+`<classesComparedByValue><class name="Money\Money"/></classesComparedByValue>` lists the classes where that is intended,
+with their subclasses and implementations: `LooseEqualityComparison` isn't reported for `==` between two of them,
+nullable ones included (`$money == null` is reported). `DateTimeInterface`, `DateTimeZone`, `GMP` and
+`BcMath\Number` are always listed.
+
 ## Forbidden functions and methods
 
 `<forbiddenFunctions>` reports each call of a listed function as `ForbiddenCode`. A method is written
@@ -76,10 +84,12 @@ replaces the default issue message. Calls Psalm cannot resolve to a declared met
 | `errorLevel` | `2` | 1 strictest … 8 most lenient, see `docs/running_psalm/error_levels.md` |
 | `findUnusedCode` | `true` | `Unused*` / `PossiblyUnused*` issues |
 | `findUnusedBaselineEntry` | `true` | `UnusedBaselineEntry` for stale baseline entries |
+| `allowAddBaselineEntries` | `true` | `false` makes `--set-baseline` an error, so the baseline only shrinks with `--update-baseline` |
 | `runTaintAnalysis` | `true` | `SECURITY` findings |
 | `phpVersion` | from `composer.json` | target PHP version; `--php-version` overrides it |
 | `ensureOverrideAttribute` | `true` | `MissingOverrideAttribute` for overriding methods without `#[\Override]` |
-| `maxShapedArraySize` | `100` | most keys of an array shape built from an array literal, `array_fill()` with literal arguments or a `count()` check on a list; past it, the remaining items get the generic type |
+| `maxShapedArraySize` | `100` | most keys of an array shape built from an array literal, `array_fill()` with literal arguments or a `count()` check on a list; past it, the remaining items get the generic type. Also the most keys of a shape `array_merge()` / `array_replace()` return when they add no item under a new int key |
+| `maxDisjointShapes` | `8` | most array shapes a union keeps apart, so that a check of a tag key narrows it to one; past it, the shapes combine into one whose keys hold the types of all of them |
 | `hoistConstants` | `false` | constants count as defined from the start of their file: no `UndefinedConstant` for a use before the `const` |
 
 `issueHandlers` and baselines: [fixing.md](fixing.md).

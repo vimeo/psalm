@@ -25,6 +25,9 @@ use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\SourceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
@@ -32,11 +35,13 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IterationPurity;
+use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ConditionTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeChecker;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ImplicitToStringCast;
 use Psalm\Issue\InvalidFalsableReturnType;
 use Psalm\Issue\InvalidNullableReturnType;
@@ -66,7 +71,6 @@ use function array_diff;
 use function array_filter;
 use function array_values;
 use function count;
-use function implode;
 use function in_array;
 use function str_starts_with;
 use function strtolower;
@@ -226,6 +230,16 @@ final class ReturnTypeAnalyzer
             $return_type = $function_like_storage->signature_return_type;
         }
 
+        // a value the docblock accepts as mixed still has to be what PHP enforces
+        if ($return_type
+            && $return_type->hasUnconstrainedMixed()
+            && $function_like_storage
+            && $function_like_storage->signature_return_type
+        ) {
+            $return_type = $function_like_storage->signature_return_type;
+            $localized_return_type = null;
+        }
+
         if (!$function->getStmts() &&
             (
                 $function instanceof ClassMethod &&
@@ -271,6 +285,7 @@ final class ReturnTypeAnalyzer
             $function_stmts,
             $inferred_yield_types,
             true,
+            !$function_like_storage || $function_like_storage->has_yield,
         );
 
         if (!$inferred_return_type_parts) {
@@ -485,9 +500,11 @@ final class ReturnTypeAnalyzer
         if (!$return_type) {
             if ($function instanceof Closure || $function instanceof ArrowFunction) {
                 if (!$closure_inside_call || $inferred_return_type->isMixed()) {
-                    if ($codebase->alter_code
-                        && isset($project_analyzer->getIssuesToFix()['MissingClosureReturnType'])
-                        && !$codebase->config->suppressesIssueType($suppressed_issues, 'MissingClosureReturnType')
+                    if ($codebase->shouldFixIssueType(
+                        'MissingClosureReturnType',
+                        $source->getFilePath(),
+                        $suppressed_issues,
+                    )
                     ) {
                         if ($inferred_return_type->hasMixed() || $inferred_return_type->isNull()) {
                             return null;
@@ -520,9 +537,7 @@ final class ReturnTypeAnalyzer
                 return null;
             }
 
-            if ($codebase->alter_code
-                && isset($project_analyzer->getIssuesToFix()['MissingReturnType'])
-                && !$codebase->config->suppressesIssueType($suppressed_issues, 'MissingReturnType')
+            if ($codebase->shouldFixIssueType('MissingReturnType', $source->getFilePath(), $suppressed_issues)
             ) {
                 if ($inferred_return_type->hasMixed() || $inferred_return_type->isNull()) {
                     return null;
@@ -568,6 +583,9 @@ final class ReturnTypeAnalyzer
             $parent_class = $classlike_storage->parent_class;
         }
 
+        $final = ($function_like_storage instanceof MethodStorage && $function_like_storage->final)
+            || ($classlike_storage && $classlike_storage->final);
+
         // passing it through fleshOutTypes eradicates errant $ vars
         $declared_return_type = TypeExpander::expandUnion(
             $codebase,
@@ -577,11 +595,29 @@ final class ReturnTypeAnalyzer
             $parent_class,
             true,
             true,
-            ($function_like_storage instanceof MethodStorage && $function_like_storage->final)
-                || ($classlike_storage && $classlike_storage->final),
+            $final,
         );
 
-        // a template of the trait in the declared type would turn the nullable check off
+        // a conditional return type with a mixed branch
+        if ($declared_return_type->hasUnconstrainedMixed()
+            && $function_like_storage
+            && $function_like_storage->signature_return_type
+            && !$function_like_storage->signature_return_type->hasUnconstrainedMixed()
+        ) {
+            $declared_return_type = TypeExpander::expandUnion(
+                $codebase,
+                $function_like_storage->signature_return_type,
+                $self_fq_class_name,
+                $static_fq_class_name,
+                $parent_class,
+                true,
+                true,
+                $final,
+            );
+            $localized_return_type = null;
+        }
+
+        // a mixed template of the trait in the declared type would turn the nullable check off
         $nullable_declared_return_type = $localized_return_type === null
             ? $declared_return_type
             : TypeExpander::expandUnion(
@@ -592,8 +628,7 @@ final class ReturnTypeAnalyzer
                 $parent_class,
                 true,
                 true,
-                ($function_like_storage instanceof MethodStorage && $function_like_storage->final)
-                    || ($classlike_storage && $classlike_storage->final),
+                $final,
             );
 
         if ((!$inferred_return_type_parts
@@ -617,9 +652,7 @@ final class ReturnTypeAnalyzer
                 return null;
             }
 
-            if ($codebase->alter_code
-                && isset($project_analyzer->getIssuesToFix()['InvalidReturnType'])
-                && !$codebase->config->suppressesIssueType($suppressed_issues, 'InvalidReturnType')
+            if ($codebase->shouldFixIssueType('InvalidReturnType', $source->getFilePath(), $suppressed_issues)
             ) {
                 self::addOrUpdateReturnType(
                     $function,
@@ -710,9 +743,7 @@ final class ReturnTypeAnalyzer
                 // a method a child class may override must not be given the type of its stub implementation
                 && !self::isOverridable($codebase, $function_like_storage, $static_fq_class_name ?? $fq_class_name)
             ) {
-                if ($codebase->alter_code
-                    && isset($project_analyzer->getIssuesToFix()['InvalidReturnType'])
-                    && !$codebase->config->suppressesIssueType($suppressed_issues, 'InvalidReturnType')
+                if ($codebase->shouldFixIssueType('InvalidReturnType', $source->getFilePath(), $suppressed_issues)
                 ) {
                     self::addOrUpdateReturnType(
                         $function,
@@ -774,29 +805,31 @@ final class ReturnTypeAnalyzer
             }
 
             if (!$type_match_found) {
+                $inferred_return_type_id = TypeVariableResolver::resolveForMessage($inferred_return_type, $codebase)
+                    ->getId();
+
                 // is the declared return type more specific than the inferred one?
                 if ($union_comparison_results->type_coerced) {
-                    if ($union_comparison_results->type_coerced_from_mixed) {
-                        if (!$union_comparison_results->type_coerced_from_as_mixed) {
-                            if (IssueBuffer::accepts(
-                                new MixedReturnTypeCoercion(
-                                    'The declared return type \'' . $declared_return_type->getId() . '\' for '
-                                        . $cased_method_id . ' is more specific than the inferred return type '
-                                        . '\'' . $inferred_return_type->getId() . '\'',
-                                    $return_type_location,
-                                ),
-                                $suppressed_issues,
-                            )) {
-                                return false;
-                            }
-                        }
-                    } else {
+                    if (!$union_comparison_results->type_coerced_from_mixed
+                        || !$union_comparison_results->type_coerced_from_as_mixed
+                    ) {
+                        $before = 'The declared return type \'' . $declared_return_type->getId() . '\' for '
+                            . $cased_method_id . ' is more specific than the inferred return type \'';
+                        $explanation = MismatchReasonPrinter::explain(
+                            $codebase,
+                            $inferred_return_type,
+                            $declared_return_type,
+                        );
+                        $message = $before . $inferred_return_type_id . '\'' . $explanation->lines;
+
                         if (IssueBuffer::accepts(
-                            new MoreSpecificReturnType(
-                                'The declared return type \'' . $declared_return_type->getId() . '\' for '
-                                    . $cased_method_id . ' is more specific than the inferred return type '
-                                    . '\'' . $inferred_return_type->getId() . '\'',
-                                $return_type_location,
+                            TypeMismatchReporter::explained(
+                                $union_comparison_results->type_coerced_from_mixed
+                                    ? new MixedReturnTypeCoercion($message, $return_type_location)
+                                    : new MoreSpecificReturnType($message, $return_type_location),
+                                $explanation,
+                                $before,
+                                '\'',
                             ),
                             $suppressed_issues,
                         )) {
@@ -809,9 +842,7 @@ final class ReturnTypeAnalyzer
                         || ($parent_class === null && $self_fq_class_name === $source->getFQCLN())
                     )
                 ) {
-                    if ($codebase->alter_code
-                        && isset($project_analyzer->getIssuesToFix()['InvalidReturnType'])
-                        && !$codebase->config->suppressesIssueType($suppressed_issues, 'InvalidReturnType')
+                    if ($codebase->shouldFixIssueType('InvalidReturnType', $source->getFilePath(), $suppressed_issues)
                     ) {
                         self::addOrUpdateReturnType(
                             $function,
@@ -827,20 +858,23 @@ final class ReturnTypeAnalyzer
                         return null;
                     }
 
+                    $before = 'The declared return type \'' . $declared_return_type->getId()
+                        . '\' for ' . $cased_method_id . ' is incorrect, got \'';
+                    $explanation = MismatchReasonPrinter::explain(
+                        $codebase,
+                        $inferred_return_type,
+                        $declared_return_type,
+                    );
+
                     if (IssueBuffer::accepts(
-                        new InvalidReturnType(
-                            'The declared return type \''
-                                . $declared_return_type->getId()
-                                . '\' for ' . $cased_method_id
-                                . ' is incorrect, got \''
-                                . $inferred_return_type->getId()
-                                . '\''
-                                . ($union_comparison_results->missing_shape_fields
-                                    ? ' which is different due to additional array shape fields ('
-                                        . implode(', ', $union_comparison_results->missing_shape_fields)
-                                        . ')'
-                                    : ''),
-                            $return_type_location,
+                        TypeMismatchReporter::explained(
+                            new InvalidReturnType(
+                                $before . $inferred_return_type_id . '\'' . $explanation->lines,
+                                $return_type_location,
+                            ),
+                            $explanation,
+                            $before,
+                            '\'',
                         ),
                         $suppressed_issues,
                         true,
@@ -851,15 +885,24 @@ final class ReturnTypeAnalyzer
             } elseif (!UnionTypeComparator::isContainedBy(
                 $codebase,
                 $declared_return_type,
-                $inferred_return_type,
+                // a docblock can't name a generated template, only its bound
+                TemplateInferredTypeReplacer::replaceGeneratedTemplates($inferred_return_type, $codebase),
                 false,
                 false,
             )) {
+                // a return type written in a trait applies to every class using it, the inferred one only to this class
+                $can_be_narrowed = !CallAnalyzer::isInTrait($source)
+                    && !($function_like_storage instanceof MethodStorage
+                        && ($function_like_storage->inheritdoc
+                            // an override may return any value of the declared type
+                            || $function_like_storage->overridden_somewhere));
+
                 if ($codebase->alter_code) {
-                    if (isset($project_analyzer->getIssuesToFix()['LessSpecificReturnType'])
-                        && !$codebase->config->suppressesIssueType($suppressed_issues, 'LessSpecificReturnType')
-                        && !($function_like_storage instanceof MethodStorage && $function_like_storage->inheritdoc)
-                    ) {
+                    if ($can_be_narrowed && $codebase->shouldFixIssueType(
+                        'LessSpecificReturnType',
+                        $source->getFilePath(),
+                        $suppressed_issues,
+                    )) {
                         self::addOrUpdateReturnType(
                             $function,
                             $project_analyzer,
@@ -882,6 +925,11 @@ final class ReturnTypeAnalyzer
                         || $function instanceof Closure
                         || $function instanceof ArrowFunction
                         || $function->isPrivate()
+                    ) {
+                        $check_for_less_specific_type = true;
+                    } elseif ($function_like_storage instanceof MethodStorage
+                        && $compatible_method_ids === []
+                        && self::cannotBeOverridden($codebase, $function, $function_like_storage)
                     ) {
                         $check_for_less_specific_type = true;
                     } elseif ($source instanceof StatementsAnalyzer) {
@@ -909,7 +957,7 @@ final class ReturnTypeAnalyzer
                                 $return_type_location,
                             ),
                             $suppressed_issues,
-                            !($function_like_storage instanceof MethodStorage && $function_like_storage->inheritdoc),
+                            $can_be_narrowed,
                         )) {
                             return false;
                         }
@@ -932,12 +980,14 @@ final class ReturnTypeAnalyzer
             if (!$inferred_return_type->ignore_nullable_issues
                 && $inferred_return_type->isNullable()
                 && !$nullable_declared_return_type->isNullable()
-                && !$nullable_declared_return_type->hasTemplate()
+                && !$nullable_declared_return_type->hasUnconstrainedMixedTemplate()
                 && !$nullable_declared_return_type->isVoid()
             ) {
-                if ($codebase->alter_code
-                    && isset($project_analyzer->getIssuesToFix()['InvalidNullableReturnType'])
-                    && !$codebase->config->suppressesIssueType($suppressed_issues, 'InvalidNullableReturnType')
+                if ($codebase->shouldFixIssueType(
+                    'InvalidNullableReturnType',
+                    $source->getFilePath(),
+                    $suppressed_issues,
+                )
                     && !$inferred_return_type->isNull()
                 ) {
                     self::addOrUpdateReturnType(
@@ -957,7 +1007,8 @@ final class ReturnTypeAnalyzer
                 if (IssueBuffer::accepts(
                     new InvalidNullableReturnType(
                         'The declared return type \'' . $nullable_declared_return_type->getId() . '\' for '
-                            . $cased_method_id . ' is not nullable, but \'' . $inferred_return_type->getId()
+                            . $cased_method_id . ' is not nullable, but \''
+                            . TypeVariableResolver::resolveForMessage($inferred_return_type, $codebase)->getId()
                             . '\' contains null',
                         $return_type_location,
                     ),
@@ -975,8 +1026,11 @@ final class ReturnTypeAnalyzer
                 && !isset($declared_return_type->getAtomicTypes()['bool'])
                 && !$declared_return_type->hasScalar()
             ) {
-                if ($codebase->alter_code
-                    && isset($project_analyzer->getIssuesToFix()['InvalidFalsableReturnType'])
+                if ($codebase->shouldFixIssueType(
+                    'InvalidFalsableReturnType',
+                    $source->getFilePath(),
+                    $suppressed_issues,
+                )
                 ) {
                     self::addOrUpdateReturnType(
                         $function,
@@ -995,7 +1049,9 @@ final class ReturnTypeAnalyzer
                 if (IssueBuffer::accepts(
                     new InvalidFalsableReturnType(
                         'The declared return type \'' . $declared_return_type->getId() . '\' for ' . $cased_method_id .
-                            ' does not allow false, but \'' . $inferred_return_type->getId() . '\' contains false',
+                            ' does not allow false, but \''
+                            . TypeVariableResolver::resolveForMessage($inferred_return_type, $codebase)->getId()
+                            . '\' contains false',
                         $return_type_location,
                     ),
                     $suppressed_issues,
@@ -1140,7 +1196,6 @@ final class ReturnTypeAnalyzer
                     $storage->return_type_location,
                 ),
                 $storage->suppressed_issues,
-                true,
             );
             $fleshed_out_return_type = $storage->return_type;
         }
@@ -1195,14 +1250,18 @@ final class ReturnTypeAnalyzer
         }
 
         if (!self::isContainedBySignatureType($codebase, $fleshed_out_return_type, $fleshed_out_signature_type)) {
-            if ($codebase->alter_code
-                && isset($project_analyzer->getIssuesToFix()['MismatchingDocblockReturnType'])
+            if ($codebase->shouldFixIssueType(
+                'MismatchingDocblockReturnType',
+                $function_like_analyzer->getFilePath(),
+                $storage->suppressed_issues,
+            )
             ) {
                 self::addOrUpdateReturnType(
                     $function,
                     $project_analyzer,
                     $storage->signature_return_type,
                     $function_like_analyzer->getSource(),
+                    signature_return_type: $storage->signature_return_type,
                 );
 
                 return null;
@@ -1313,7 +1372,10 @@ final class ReturnTypeAnalyzer
             false,
             false,
             $union_comparison_result,
-        ) || $union_comparison_result->type_coerced_from_mixed;
+        ) || ($union_comparison_result->type_coerced_from_mixed
+            // a function that may not return a value can't return a mixed one
+            && !$signature_type->isVoid()
+            && !$signature_type->isNever());
     }
 
     /**
@@ -1326,14 +1388,23 @@ final class ReturnTypeAnalyzer
         StatementsSource $source,
         bool $docblock_only = false,
         ?FunctionLikeStorage $function_like_storage = null,
+        ?Union $signature_return_type = null,
     ): void {
+        $codebase = $project_analyzer->getCodebase();
+        $inferred_return_type = TemplateInferredTypeReplacer::getWritableType($inferred_return_type, $codebase);
+
+        if ($inferred_return_type === null) {
+            return;
+        }
+
+        $signature_return_type ??= $function_like_storage?->signature_return_type;
+
         $manipulator = FunctionDocblockManipulator::getForFunction(
             $project_analyzer,
             $source->getFilePath(),
             $function,
         );
 
-        $codebase = $project_analyzer->getCodebase();
         $is_final = true;
         $fqcln = $source->getFQCLN();
 
@@ -1350,14 +1421,31 @@ final class ReturnTypeAnalyzer
                 || !$function instanceof PhpParser\Node\Stmt\ClassMethod
             );
 
+        $php_type = null;
+
+        if ($allow_native_type) {
+            $php_type = $inferred_return_type->toPhpString(
+                $source->getNamespace(),
+                $source->getAliasedClassesFlipped(),
+                $fqcln,
+                $codebase->analysis_php_version_id,
+            );
+
+            // an empty string removes the native type
+            if ($php_type === null
+                && !self::isAcceptedAsIs(
+                    $codebase,
+                    $inferred_return_type,
+                    $signature_return_type,
+                    $source,
+                )
+            ) {
+                $php_type = '';
+            }
+        }
+
         $manipulator->setReturnType(
-            $allow_native_type
-                ? (string) $inferred_return_type->toPhpString(
-                    $source->getNamespace(),
-                    $source->getAliasedClassesFlipped(),
-                    $source->getFQCLN(),
-                    $codebase->analysis_php_version_id,
-                ) : null,
+            $php_type,
             $inferred_return_type->toNamespacedString(
                 $source->getNamespace(),
                 $source->getAliasedClassesFlipped(),
@@ -1372,7 +1460,38 @@ final class ReturnTypeAnalyzer
             ),
             $inferred_return_type->canBeFullyExpressedInPhp($codebase->analysis_php_version_id),
             $function_like_storage->return_type_description ?? null,
+            $signature_return_type?->toPhpString(
+                $source->getNamespace(),
+                $source->getAliasedClassesFlipped(),
+                $source->getFQCLN(),
+                $codebase->analysis_php_version_id,
+            ),
         );
+    }
+
+    /**
+     * Whether a function with the native return type $signature_type returns a value of $type without converting it
+     */
+    private static function isAcceptedAsIs(
+        Codebase $codebase,
+        Union $type,
+        ?Union $signature_type,
+        StatementsSource $source,
+    ): bool {
+        if ($signature_type === null) {
+            return false;
+        }
+
+        $fqcln = $source->getFQCLN();
+        $comparison_result = new TypeComparisonResult();
+
+        return UnionTypeComparator::isContainedBy(
+            $codebase,
+            $type,
+            TypeExpander::expandUnion($codebase, $signature_type, $fqcln, $fqcln, $source->getParentFQCLN()),
+            union_comparison_result: $comparison_result,
+            allow_float_int_equality: false,
+        ) && !$comparison_result->to_string_cast;
     }
 
     /**
@@ -1473,5 +1592,25 @@ final class ReturnTypeAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * A method no other can override, as private ones: final, or of a final class (enums included), and not declared
+     * in a trait, whose methods each class using it may override. A class `@final` only in its docblock may still be
+     * extended.
+     */
+    private static function cannotBeOverridden(
+        Codebase $codebase,
+        ClassMethod $function,
+        MethodStorage $method_storage,
+    ): bool {
+        if ($method_storage->defining_fqcln === null) {
+            return false;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($method_storage->defining_fqcln);
+
+        return !$class_storage->is_trait
+            && ($function->isFinal() || ($class_storage->final && !$class_storage->final_from_docblock));
     }
 }
