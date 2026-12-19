@@ -230,6 +230,47 @@ final class IssueBufferTest extends TestCase
         );
     }
 
+    public function testLessSpecificReturnTypeIsNotFixableInATrait(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                trait T {
+                    private function inTrait(): ?string {
+                        return "a";
+                    }
+                }
+
+                final class A {
+                    use T;
+
+                    private function inClass(): ?string {
+                        return "a";
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $fixable = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $fixable[$issue->type . ' ' . $issue->line_from] = $issue->is_fixable;
+        }
+        ksort($fixable);
+
+        $this->assertSame(
+            [
+                'LessSpecificReturnType 11' => true,
+                'LessSpecificReturnType 3' => false,
+            ],
+            $fixable,
+        );
+    }
+
     public function testAnIssuePsalterFixesOnlyWhenNamedStaysFixable(): void
     {
         Config::getInstance()->check_for_throws_docblock = true;
