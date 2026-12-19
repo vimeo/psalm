@@ -94,6 +94,7 @@ use Psalm\Type\Atomic\TNonDecimalIntString;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
@@ -3827,6 +3828,7 @@ final class ArrayFetchAnalyzer
             } elseif ($atomic_offset_type instanceof TString ||
                 $atomic_offset_type instanceof TInt ||
                 $atomic_offset_type instanceof TArrayKey ||
+                $atomic_offset_type instanceof TNumeric ||
                 $atomic_offset_type instanceof TMixed
             ) {
                 $has_valid_absolute_offset = true;

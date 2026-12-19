@@ -2623,6 +2623,29 @@ final class ArrayAccessTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'issetOfANumericOffsetOfAnArrayOfStringKeysIsNotReported' => [
+                'code' => '<?php
+                    /** @param array<string, int> $items */
+                    function has(array $items, mixed $key): bool {
+                        if (!is_numeric($key)) {
+                            return false;
+                        }
+
+                        return isset($items[$key]);
+                    }
+
+                    /** @param array<string, int> $items */
+                    function count_of(array $items, mixed $key): int {
+                        if (!is_numeric($key)) {
+                            return 0;
+                        }
+
+                        return $items[$key] ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'intOffsetOfAShapeReadsOnlyItsIntKeysAndAFallbackOfIntKeys' => [
                 'code' => '<?php
                     /** @param array{0: int, name: string, ...<string, float>} $p */
@@ -7370,6 +7393,20 @@ final class ArrayAccessTest extends TestCase
                     $x = ["a"];
                     $y = $x["b"];',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'numericOffsetOfAnArrayIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /** @param array<int, string> $items */
+                    function item(array $items, mixed $key): string {
+                        if (!is_numeric($key)) {
+                            return "";
+                        }
+
+                        return $items[$key];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'possiblyInvalidArrayOffsetWithTernaryKeyOutsideIsset' => [
                 'code' => '<?php
