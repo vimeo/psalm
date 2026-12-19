@@ -9,7 +9,6 @@ use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
-use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\IssueBuffer;
@@ -110,10 +109,7 @@ final class Psalter
             'file' => 'f',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo <<<HELP
@@ -236,8 +232,6 @@ final class Psalter
 
         // If Xdebug is enabled, restart without it
         CliUtils::createRestarter('PSALTER')->check();
-
-        Preloader::preload();
 
         $paths_to_check = CliUtils::getPathsToCheck($options['f'] ?? null);
 
@@ -432,7 +426,7 @@ final class Psalter
         }
 
         $codeowners_file = file_get_contents($codeowners_file_path);
-        assert($codeowners_file != false);
+        assert($codeowners_file !== false);
 
         $codeowner_lines = array_map(
             static function (string $line): array {
@@ -502,7 +496,7 @@ final class Psalter
                 exit(1);
             }
 
-            if ($desired_codeowner[0] !== '@') {
+            if (!str_starts_with($desired_codeowner, '@')) {
                 fwrite(STDERR, '--codeowner option must start with @' . PHP_EOL);
                 exit(1);
             }
@@ -510,7 +504,7 @@ final class Psalter
             $matched_file = false;
 
             foreach ($codeowner_files as $file_path => $owners) {
-                if (in_array(strtolower($desired_codeowner), $owners)) {
+                if (in_array(strtolower($desired_codeowner), $owners, true)) {
                     $paths_to_check[] = $file_path;
                     $matched_file = true;
                 }

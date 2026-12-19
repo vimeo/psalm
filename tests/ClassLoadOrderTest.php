@@ -148,6 +148,30 @@ final class ClassLoadOrderTest extends TestCase
         $this->analyzeFile('main.php', new Context());
     }
 
+    public function testUnqualifiedConstantOfANamespaceAnotherFileDeclaresIsNotTheGlobalOneDeclaredFurtherDown(): void
+    {
+        $this->addFile(
+            'lib.php',
+            '<?php
+                namespace Ns;
+
+                const VALUE = 1;',
+        );
+        $this->addFile(
+            'main.php',
+            '<?php
+                namespace Ns {
+                    echo VALUE;
+                }
+
+                namespace {
+                    const VALUE = 2;
+                }',
+        );
+
+        $this->analyzeFile('main.php', new Context());
+    }
+
     /**
      * @psalm-pure
      */
@@ -520,6 +544,31 @@ final class ClassLoadOrderTest extends TestCase
                     const A = 5;',
                 'error_message' => 'Const A is used before its declaration, by class B',
             ],
+            'invalidDeferredReferenceByAnotherConstantOfAClassUsedBefore' => [
+                'code' => '<?php
+                    class B {
+                        const X = 1;
+                        const Y = A;
+                    }
+
+                    $x = B::X;
+                    $y = B::Y;
+
+                    const A = 5;',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:26 - Const A is used before its declaration, by class B',
+            ],
+            'invalidDeferredReferenceInConstructorDefaultLeftOutAfterACallPassingIt' => [
+                'code' => '<?php
+                    final class B {
+                        public function __construct(int $x = 1, int $y = A) {}
+                    }
+
+                    $b = new B(1, 2);
+                    $c = new B(3);
+
+                    const A = 5;',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:26 - Const A is used before its declaration, by class B',
+            ],
             'invalidDeferredReferenceDefinedInFunctionNotCalled' => [
                 'code' => '<?php
                     function f(): void {
@@ -539,6 +588,15 @@ final class ClassLoadOrderTest extends TestCase
 
                     define("A", 1);',
                 'error_message' => 'Const A is used before its declaration',
+            ],
+            'invalidReferenceToADefineOfAClassConstantDeclaredAfterIt' => [
+                'code' => '<?php
+                    final class Source { public const VALUE = 1; }
+
+                    echo A;
+
+                    define("A", Source::VALUE);',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Const A is used before its declaration',
             ],
             'invalidReferenceBeforeTheLoopThatDefinesTheConstant' => [
                 'code' => '<?php

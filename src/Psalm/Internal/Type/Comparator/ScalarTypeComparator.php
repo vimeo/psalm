@@ -63,6 +63,19 @@ final class ScalarTypeComparator
         bool $allow_float_int_equality = true,
         ?TypeComparisonResult $atomic_comparison_result = null,
     ): bool {
+        // the same literal or boolean type, which the checks below accept
+        if ($input_type_part::class === $container_type_part::class
+            && ($input_type_part instanceof TBool
+                || ($input_type_part instanceof TLiteralInt
+                    && $container_type_part instanceof TLiteralInt
+                    && $input_type_part->value === $container_type_part->value)
+                || ($input_type_part::class === TLiteralString::class
+                    && $container_type_part instanceof TLiteralString
+                    && $input_type_part->value === $container_type_part->value))
+        ) {
+            return true;
+        }
+
         if ($container_type_part::class === TString::class
             && $input_type_part instanceof TString
         ) {
@@ -79,6 +92,12 @@ final class ScalarTypeComparator
             && $input_type_part instanceof TFloat
         ) {
             return true;
+        }
+
+        // -0.0 === 0.0
+        if ($input_type_part instanceof TLiteralFloat && $container_type_part instanceof TLiteralFloat) {
+            return $input_type_part->value === $container_type_part->value
+                || $input_type_part->getKey() === $container_type_part->getKey();
         }
 
         if ($container_type_part instanceof TSingleLetter && $input_type_part instanceof TString) {
@@ -328,12 +347,6 @@ final class ScalarTypeComparator
             && $container_type_part instanceof TFloat
             && !$container_type_part instanceof TLiteralFloat
             && $allow_float_int_equality
-        ) {
-            return true;
-        }
-
-        if ($container_type_part instanceof TArrayKey
-            && $input_type_part instanceof TNumeric
         ) {
             return true;
         }
@@ -670,11 +683,28 @@ final class ScalarTypeComparator
             return true;
         }
 
+        // a string may be numeric
+        if ($container_type_part instanceof TNumeric
+            && $input_type_part instanceof TString
+            && !$input_type_part instanceof TLiteralString
+        ) {
+            if ($atomic_comparison_result) {
+                $atomic_comparison_result->type_coerced = true;
+            }
+
+            return false;
+        }
+
         if ($input_type_part instanceof TNumeric) {
             if ($container_type_part->isNumericType()) {
                 if ($atomic_comparison_result) {
                     $atomic_comparison_result->type_coerced = true;
                     $atomic_comparison_result->scalar_type_match_found = !$container_type_part->from_docblock;
+                }
+
+                // a numeric is a numeric-string for the values that are strings, so it is only coerced
+                if ($container_type_part instanceof TNumericString) {
+                    return false;
                 }
             }
         }

@@ -82,7 +82,6 @@ class ReflectionClass implements Reflector {
 
     /**
      * @psalm-capabilities read-props
-     * @throws ReflectionException
      */
     public function hasProperty(string $name): bool {}
 
@@ -109,7 +108,6 @@ class ReflectionClass implements Reflector {
      * @return mixed
      *
      * @psalm-capabilities read-props
-     * @throws ReflectionException
      */
     public function getConstant(string $name) {}
 
@@ -117,7 +115,6 @@ class ReflectionClass implements Reflector {
      * @return ReflectionClassConstant|false
      *
      * @psalm-capabilities read-props
-     * @throws ReflectionException
      */
     public function getReflectionConstant(string $name) {}
 

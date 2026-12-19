@@ -157,7 +157,7 @@ final class DynamicPropertyTaints
                     '__get',
                     $name_args,
                     $context,
-                )?->parent_nodes ?? [];
+                )->parent_nodes ?? [];
             }
         }
 
@@ -395,7 +395,12 @@ final class DynamicPropertyTaints
         $nodes = [];
         $self_storage = $codebase->classlike_storage_provider->get($context->self);
 
-        foreach ($self_storage->properties as $prop_name => $_) {
+        foreach ($self_storage->properties as $prop_name => $property) {
+            // `$this->$name` is never a static property
+            if ($property->is_static) {
+                continue;
+            }
+
             foreach ($names as [$is_exact, $known]) {
                 if (($is_exact ? $prop_name === $known : str_starts_with($prop_name, $known))
                     && InheritedMethodTaints::isPrivateIn($codebase, $context->self, $prop_name)
@@ -463,10 +468,16 @@ final class DynamicPropertyTaints
         // the call is only one of those the name makes: what is wrong with it isn't reported
         IssueBuffer::startRecording();
 
+        // the user's code was counted already
+        $analyzer = $statements_analyzer->getCodebase()->analyzer;
+        $file_path = $statements_analyzer->getFilePath();
+        $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
         try {
             MethodCallAnalyzer::analyze($statements_analyzer, $call, clone $context, false);
             $return_type = $statements_analyzer->node_data->getType($call);
         } finally {
+            $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
             IssueBuffer::clearRecordingLevel();
             IssueBuffer::stopRecording();
             $node_data->rollbackTrial();

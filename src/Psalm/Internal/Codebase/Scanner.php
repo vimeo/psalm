@@ -14,6 +14,7 @@ use Psalm\Internal\Fork\Pool;
 use Psalm\Internal\Fork\ScannerTask;
 use Psalm\Internal\Fork\ShutdownScannerTask;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
@@ -34,6 +35,7 @@ use UnexpectedValueException;
 
 use function Amp\Future\await;
 use function array_filter;
+use function array_keys;
 use function array_merge;
 use function array_pop;
 use function ceil;
@@ -52,6 +54,7 @@ use function min;
 use function realpath;
 use function str_contains;
 use function str_ends_with;
+use function str_starts_with;
 use function strlen;
 use function strtolower;
 use function substr;
@@ -129,9 +132,18 @@ final class Scanner
     private array $files_to_scan = [];
 
     /**
+     * Each casing of a class-like name is looked up: Composer's class map and PSR-4 paths are case-sensitive
+     *
      * @var array<string, string>
      */
     private array $classes_to_scan = [];
+
+    /**
+     * The casings of class-like names no file was found for
+     *
+     * @var array<string, true>
+     */
+    private array $class_names_not_found = [];
 
     /**
      * @var array<string, bool>
@@ -149,7 +161,7 @@ final class Scanner
     private array $scanned_files = [];
 
     /**
-     * The xxh128 hash of the contents of each deep-scanned file, as scanned
+     * The xxh128 hash of the contents of each scanned file, as scanned
      *
      * @var array<string, string>
      */
@@ -328,8 +340,13 @@ final class Scanner
         bool $store_failure = true,
         array $phantom_classes = [],
     ): void {
-        if ($fq_classlike_name[0] === '\\') {
+        if (str_starts_with($fq_classlike_name, '\\')) {
             $fq_classlike_name = substr($fq_classlike_name, 1);
+        }
+
+        // the code may give an empty name: is_a($value, '')
+        if ($fq_classlike_name === '') {
+            return;
         }
 
         $fq_classlike_name_lc = strtolower($fq_classlike_name);
@@ -346,9 +363,7 @@ final class Scanner
         if (!isset($this->classlike_files[$fq_classlike_name_lc])
             || ($analyze_too && !isset($this->deep_scanned_classlike_files[$fq_classlike_name_lc]))
         ) {
-            if (!isset($this->classes_to_scan[$fq_classlike_name_lc]) || $store_failure) {
-                $this->classes_to_scan[$fq_classlike_name_lc] = $fq_classlike_name;
-            }
+            $this->classes_to_scan[$fq_classlike_name] = $fq_classlike_name;
 
             if ($analyze_too) {
                 $this->classes_to_deep_scan[$fq_classlike_name_lc] = true;
@@ -591,6 +606,8 @@ final class Scanner
 
             // the workers forget these (InitScannerTask), so the merge has to keep them over a later declaration
             $earlier_classlike_storages = ClassLikeStorageProvider::getAll();
+            $earlier_file_storages = FileStorageProvider::getAll();
+            $earlier_new_file_storages = $this->file_storage_provider->getNew();
 
             // Run scanning one file at a time, splitting the set of
             // files up among a given number of child processes.
@@ -601,6 +618,7 @@ final class Scanner
             );
 
             Perf\Collector::poolStart('scan', $file_count);
+            Preloader::preload($this->progress);
             await($pool->runAll(new InitScannerTask));
             Perf\Collector::poolStep('init_us');
             $pool->run(
@@ -616,12 +634,7 @@ final class Scanner
 
             Perf\Collector::poolStep('run_us');
 
-            // Wait for all tasks to complete and collect the results.
-            $forked_pool_data = $pool->runAll(new ShutdownScannerTask);
-
-            foreach ($forked_pool_data as $pool_data) {
-                $pool_data = $pool_data->await();
-
+            foreach ($pool->runAllThenKill(new ShutdownScannerTask) as $pool_data) {
                 Perf\Collector::addWorkerData($pool_data['perf'] ?? null);
 
                 IssueBuffer::addIssues($pool_data['issues']);
@@ -644,7 +657,10 @@ final class Scanner
                     $this->codebase->taint_flow_graph->addGraph($pool_data['taint_data']);
                 }
 
-                $this->codebase->file_storage_provider->addMore($pool_data['file_storage']);
+                $this->codebase->file_storage_provider->addMore(
+                    $pool_data['file_storage'],
+                    $this->codebase->functions,
+                );
                 $this->codebase->classlike_storage_provider->addMore(
                     $pool_data['classlike_storage'],
                     $earlier_classlike_storages,
@@ -663,8 +679,14 @@ final class Scanner
                 Perf\Collector::mergeDone();
             }
 
-            // the workers are reaped when the pool goes, and their CPU time is the pool's
-            unset($pool, $forked_pool_data, $pool_data);
+            $this->file_storage_provider->orderScanned(
+                $earlier_file_storages,
+                $earlier_new_file_storages,
+                $files_to_scan,
+            );
+            Perf\Collector::mergeDone();
+
+            unset($pool, $pool_data, $earlier_file_storages, $earlier_new_file_storages);
             Perf\Collector::poolEnd();
         } else {
             foreach ($files_to_scan as $file_path => $_) {
@@ -674,6 +696,20 @@ final class Scanner
         }
 
         $this->file_reference_provider->addClassLikeFiles($this->classlike_files);
+
+        $classlike_aliases = [];
+
+        foreach ($files_to_scan as $file_path) {
+            if ($this->file_storage_provider->has($file_path)) {
+                $classlike_aliases[$file_path] = [];
+
+                foreach ($this->file_storage_provider->get($file_path)->classlike_aliases as $alias => $target) {
+                    $classlike_aliases[$file_path][strtolower($alias)] = strtolower($target);
+                }
+            }
+        }
+
+        $this->file_reference_provider->addClassLikeAliases($classlike_aliases);
 
         return true;
     }
@@ -691,7 +727,10 @@ final class Scanner
                 continue;
             }
 
-            if ($classlikes->isMissingClassLike($fq_classlike_name_lc)) {
+            // a class-like missing under another casing may be found under this one
+            if ($classlikes->isMissingClassLike($fq_classlike_name_lc)
+                && isset($this->class_names_not_found[$fq_classlike_name])
+            ) {
                 continue;
             }
 
@@ -708,9 +747,12 @@ final class Scanner
                     $this->reflection->registerClass($reflected_class);
                     $this->reflected_classlikes_lc[$fq_classlike_name_lc] = true;
                 } elseif ($this->fileExistsForClassLike($classlikes, $fq_classlike_name)) {
-                    $fq_classlike_name_lc = strtolower($classlikes->getUnAliasedName(
-                        $fq_classlike_name_lc,
-                    ));
+                    // a name the autoloader finds a file for is declared there, whatever a class_alias() gives it
+                    if (!isset($this->classlike_files[$fq_classlike_name_lc])) {
+                        $fq_classlike_name_lc = strtolower($classlikes->getUnAliasedName(
+                            $fq_classlike_name_lc,
+                        ));
+                    }
 
                     // even though we've checked this above, calling the method invalidates it
                     if (isset($this->classlike_files[$fq_classlike_name_lc])) {
@@ -721,8 +763,14 @@ final class Scanner
                             $this->files_to_deep_scan[$file_path] = $file_path;
                         }
                     }
+                } elseif (($file_path = $this->getUnscannedProjectFileOfPreviousRun($fq_classlike_name_lc)) !== null) {
+                    // a run scanning part of the project finds a class-like no autoloader finds in the file of the
+                    // previous run, and looks for it again once that file is scanned
+                    $this->files_to_scan[$file_path] = $file_path;
+                    $this->classes_to_scan[$fq_classlike_name] = $fq_classlike_name;
                 } elseif ($this->store_scan_failure[$fq_classlike_name]) {
                     $classlikes->registerMissingClassLike($fq_classlike_name_lc);
+                    $this->class_names_not_found[$fq_classlike_name] = true;
                 }
             } elseif (isset($this->classes_to_deep_scan[$fq_classlike_name_lc])
                 && !isset($this->deep_scanned_classlike_files[$fq_classlike_name_lc])
@@ -734,6 +782,21 @@ final class Scanner
                 $this->deep_scanned_classlike_files[$fq_classlike_name_lc] = true;
             }
         }
+    }
+
+    private function getUnscannedProjectFileOfPreviousRun(string $fq_classlike_name_lc): ?string
+    {
+        $file_path = $this->file_reference_provider->getClassLikeFile($fq_classlike_name_lc);
+
+        if ($file_path === null
+            || isset($this->scanned_files[$file_path])
+            || !$this->config->isInProjectDirs($file_path)
+            || !$this->file_provider->fileExists($file_path)
+        ) {
+            return null;
+        }
+
+        return $file_path;
     }
 
     /**
@@ -773,12 +836,33 @@ final class Scanner
         }
 
         $this->scanned_files[$file_path] = $will_analyze;
-
-        if ($will_analyze) {
-            $this->scanned_file_hashes[$file_path] = hash('xxh128', $file_contents);
-        }
+        $this->scanned_file_hashes[$file_path] = hash('xxh128', $file_contents);
 
         $file_storage = $this->file_storage_provider->get($file_path);
+        $shallow_storage = null;
+
+        if ($from_cache
+            && $will_analyze
+            && !$file_storage->deep_scan
+            && !$this->codebase->register_stub_files
+        ) {
+            // the file was scanned shallowly, as the class-likes the autoload files name are: scan it into new
+            // storages, which also replace the shallow ones in the cache (else it skips them, for the same contents)
+            $shallow_storage = $file_storage;
+            $from_cache = false;
+
+            if (Perf\Collector::$enabled) {
+                Perf\Collector::setScan('rescanned_deep', strlen($file_contents));
+            }
+
+            $this->file_storage_provider->cache?->forget($file_path);
+
+            foreach ($shallow_storage->classlikes_in_file as $fq_classlike_name_lc => $_) {
+                $this->codebase->classlike_storage_provider->cache?->forget($fq_classlike_name_lc, $file_path);
+            }
+
+            $file_storage = $this->file_storage_provider->create($file_path);
+        }
 
         $file_scanner->scan(
             $this->codebase,
@@ -786,6 +870,10 @@ final class Scanner
             $from_cache,
             $this->progress,
         );
+
+        if ($shallow_storage !== null) {
+            $this->codebase->functions->replaceGlobalFunctions($shallow_storage, $file_storage);
+        }
 
         if ($from_cache) {
             $exhumed_classlike_names = [];
@@ -805,6 +893,7 @@ final class Scanner
                         Perf\Collector::setScan('reused_then_rescanned', strlen($file_contents));
                     }
 
+                    $this->file_storage_provider->cache?->forget($file_path);
                     $file_storage = $this->file_storage_provider->create($file_path);
 
                     $file_scanner->scan(
@@ -891,8 +980,18 @@ final class Scanner
                 }
             }
 
+            foreach ($file_storage->unresolved_defined_constants as [$name, , $global]) {
+                if ($global && isset($file_storage->deprecated_constants[$name])) {
+                    $this->codebase->addDeprecatedGlobalConstant($name);
+                }
+            }
+
             foreach ($file_storage->classlike_aliases as $aliased_name => $unaliased_name) {
                 $this->codebase->classlikes->addClassAlias($unaliased_name, $aliased_name);
+            }
+
+            foreach ($file_storage->never_declared_classlikes as $fq_classlike_name_lc => $_) {
+                $this->codebase->classlikes->addNeverDeclaredClassLike($fq_classlike_name_lc);
             }
         }
     }
@@ -927,6 +1026,23 @@ final class Scanner
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    public function getScannedFileHash(string $file_path): ?string
+    {
+        return $this->scanned_file_hashes[$file_path] ?? null;
+    }
+
+    /**
+     * @return list<string>
+     * @psalm-capabilities read-props
+     */
+    public function getMissingClassNames(): array
+    {
+        return array_keys($this->class_names_not_found);
+    }
+
+    /**
      * The files that were queued for the scan and gone when their turn came
      *
      * @return array<string, true>
@@ -943,14 +1059,10 @@ final class Scanner
      */
     public function changedSinceScan(string $file_path): bool
     {
-        if (!isset($this->scanned_files[$file_path])) {
-            return true;
-        }
-
         $hash = $this->scanned_file_hashes[$file_path] ?? null;
 
         if ($hash === null) {
-            return false;
+            return true;
         }
 
         try {

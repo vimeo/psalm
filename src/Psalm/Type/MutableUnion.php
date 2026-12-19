@@ -53,6 +53,12 @@ final class MutableUnion implements TypeNode
     public bool $from_calculation = false;
 
     /**
+     * Whether the type holds a string key read from an array. PHP casts keys like `'5'` to ints, so the value may be
+     * an int.
+     */
+    public bool $from_array_key = false;
+
+    /**
      * Set when the value is a bit set: declared as `int-mask` or `int-mask-of`, or derived from one
      * with `&`, `|` or `^`. It holds every bit the value may have. Such a value may only be compared
      * by value with 0 (no bit set) or with all of these bits, see IntMaskComparison.
@@ -83,6 +89,11 @@ final class MutableUnion implements TypeNode
      * Whether an included file Psalm doesn't analyze may have written into this empty array
      */
     public bool $possibly_filled_by_include = false;
+
+    /**
+     * Whether this item of an array was derived from the array for an assertion on one of its offsets
+     */
+    public bool $possibly_missing_offset = false;
 
     /**
      * Whether the property that this type has been derived from has been initialized in a constructor
@@ -256,7 +267,6 @@ final class MutableUnion implements TypeNode
     public function addType(Atomic $type): self
     {
         $type_key = $type->getKey();
-        $this->types[$type_key] = $type;
 
         if ($type instanceof TLiteralString) {
             $this->literal_string_types[$type_key] = $type;
@@ -312,6 +322,7 @@ final class MutableUnion implements TypeNode
             $this->explicit_never = true;
         }
 
+        $this->types[$type_key] = $type;
         $this->bustCache();
 
         return $this;
