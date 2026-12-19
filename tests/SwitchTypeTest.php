@@ -795,6 +795,116 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'assignmentInReturningCaseCondition' => [
+                'code' => '<?php
+                    function c(): bool {
+                        return (bool) random_int(0, 1);
+                    }
+
+                    function f(): void {
+                        $x = 1;
+                        switch (true) {
+                            case ($x = "s") && c():
+                                return;
+                            default:
+                                /** @psalm-check-type-exact $x = "s" */;
+                                echo 1;
+                        }
+                        /** @psalm-check-type-exact $x = "s" */;
+                        echo "after";
+                    }',
+            ],
+            'assignmentInReturningCaseConditionWithoutDefault' => [
+                'code' => '<?php
+                    function c(): bool {
+                        return (bool) random_int(0, 1);
+                    }
+
+                    function f(): void {
+                        $x = 1;
+                        switch (true) {
+                            case ($x = "s") && c():
+                                return;
+                        }
+                        /** @psalm-check-type-exact $x = "s" */;
+                        echo "after";
+                    }',
+            ],
+            'assignmentInSecondCaseConditionAfterBreakingCase' => [
+                'code' => '<?php
+                    function c(): bool {
+                        return (bool) random_int(0, 1);
+                    }
+
+                    function f(bool $b): void {
+                        $x = 1;
+                        switch (true) {
+                            case $b:
+                                break;
+                            case ($x = "s") && c():
+                                return;
+                            default:
+                                /** @psalm-check-type-exact $x = "s" */;
+                                echo 1;
+                        }
+                        /** @psalm-check-type-exact $x = 1|"s" */;
+                        echo "after";
+                    }',
+            ],
+            'assignmentInCaseConditionAfterFallthroughCase' => [
+                'code' => '<?php
+                    function c(): bool {
+                        return (bool) random_int(0, 1);
+                    }
+
+                    function f(int $v): void {
+                        $x = 1;
+                        switch (true) {
+                            case $v === 1:
+                                echo 1;
+                            case ($x = "s") && c():
+                                echo 2;
+                            case $v === 3:
+                                /** @psalm-check-type-exact $x = 1|"s" */;
+                                return;
+                        }
+                    }',
+            ],
+            'assignmentInCaseConditionAfterFallthroughAssigningUndefinedBefore' => [
+                'code' => '<?php
+                    function g(): string {
+                        return (string) random_int(0, 9);
+                    }
+
+                    function undefinedBefore(bool $a): void {
+                        switch (true) {
+                            case $a:
+                                $y = "a";
+                                // fallthrough
+                            case ($y = g()) !== "":
+                                echo $y;
+                                return;
+                        }
+                    }',
+            ],
+            'assignmentInCaseConditionAfterFallthroughAssigningNullBefore' => [
+                'code' => '<?php
+                    function g(): string {
+                        return (string) random_int(0, 9);
+                    }
+
+                    function nullBefore(bool $a): void {
+                        $x = null;
+                        switch (true) {
+                            case $a:
+                                $x = "a";
+                                // fallthrough
+                            case ($x = g()) !== "":
+                                echo strlen($x);
+                                return;
+                        }
+                    }',
+            ],
             'groupedCasesThatContinueOrBreakALoop' => [
                 'code' => '<?php
                     /** @param list<string> $l */
@@ -3873,7 +3983,7 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnType',
-                'error_levels' => [],
+                'error_levels' => ['TypeDoesNotContainType'],
                 'php_version' => '8.0',
             ],
             'switchTrueWithACaseThatCallsAMethodChangingTheTestedPropertyIsNotExhaustive' => [
@@ -4107,6 +4217,24 @@ final class SwitchTypeTest extends TestCase
                             }
                         }
                         echo $q;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'assignmentInCaseConditionAfterFallthroughUndefinedOnFallthrough' => [
+                'code' => '<?php
+                    function g(): string {
+                        return (string) random_int(0, 9);
+                    }
+
+                    function undefinedOnFallthrough(bool $a): void {
+                        switch (true) {
+                            case $a:
+                                echo "a";
+                                // fallthrough
+                            case ($z = g()) !== "":
+                                echo $z;
+                                return;
+                        }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],

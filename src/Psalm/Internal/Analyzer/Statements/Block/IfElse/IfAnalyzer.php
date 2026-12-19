@@ -165,6 +165,20 @@ final class IfAnalyzer
         $if_context->assigned_var_ids = [];
         $if_context->possibly_assigned_var_ids = [];
 
+        /** @var array<string, ?Union>|null $fallthrough_restore_vars */
+        $fallthrough_restore_vars = $stmt->getAttribute('switchFallthroughRestoreVars');
+        if ($fallthrough_restore_vars !== null) {
+            foreach ($fallthrough_restore_vars as $var_id => $restored_type) {
+                if ($restored_type === null) {
+                    unset($if_context->vars_in_scope[$var_id]);
+                } else {
+                    $if_context->vars_in_scope[$var_id] = $restored_type;
+                }
+
+                $if_context->possibly_assigned_var_ids[$var_id] = true;
+            }
+        }
+
         if ($statements_analyzer->analyze(
             $stmt->stmts,
             $if_context,
