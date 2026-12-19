@@ -747,7 +747,6 @@ final class CallSiteVarianceTest extends TestCase
 
                         /**
                          * @param properties-of<T> $p
-                         * @psalm-suppress MismatchingDocblockParamType
                          */
                         public function props(array $p): void {}
                     }

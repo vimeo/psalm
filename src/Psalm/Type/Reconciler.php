@@ -1859,10 +1859,11 @@ class Reconciler
      * The type of a variable or of an offset of one that the known types give: mixed where nothing is known of it,
      * null for an offset of something other than an array (an ArrayAccess), whose value isn't known either
      *
+     * @internal
      * @param array<string, Union> $existing_types
      * @psalm-external-mutation-free
      */
-    private static function getPathType(string $path, array $existing_types): ?Union
+    public static function getPathType(string $path, array $existing_types): ?Union
     {
         if (isset($existing_types[$path])) {
             return $existing_types[$path];
@@ -3784,6 +3785,7 @@ class Reconciler
 
         $offset_type = null;
         $possibly_undefined = false;
+        $is_generic = false;
 
         foreach ($existing_types[$base_key]->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray) {
@@ -3810,6 +3812,7 @@ class Reconciler
 
                 $value_type = $atomic_type->type_params[1];
                 $possibly_undefined = true;
+                $is_generic = true;
             } elseif ($atomic_type instanceof TNull) {
                 continue;
             } else {
@@ -3839,7 +3842,14 @@ class Reconciler
             $result_type = $builder->freeze();
         }
 
-        if ($result_type->isNever()) {
+        // that an offset of a generic array is missing, null or any mixed value is nothing new: as an optional one, a
+        // read of it after the branches would be possibly undefined
+        $mixed_type = $result_type->getAtomicTypes()['mixed'] ?? null;
+        if ($result_type->isNever()
+            || ($is_generic
+                && !$offset_exists
+                && ($result_type->isNull() || ($mixed_type !== null && $mixed_type::class === TMixed::class)))
+        ) {
             return null;
         }
 

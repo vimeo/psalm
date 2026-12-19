@@ -1015,6 +1015,8 @@ final class TypeChecker extends TypeVisitor
      * so that checking the expanded type doesn't check them
      *
      * @param array<string> $suppressed_issues
+     * @param bool $only_shape_keys whether only the shape keys are checked: checking them marks no type as checked,
+     *                              so a type shared by several classes is checked for each of them
      * @psalm-capabilities read-props
      */
     public static function checkDeferredIntersections(
@@ -1023,11 +1025,16 @@ final class TypeChecker extends TypeVisitor
         CodeLocation $code_location,
         array $suppressed_issues,
         ?Context $context = null,
+        bool $only_shape_keys = false,
     ): void {
         $collector = new DeferredIntersectionCollector();
         $collector->traverseArray($type->getAtomicTypes());
 
         foreach ($collector->getIntersections() as $intersection) {
+            if ($only_shape_keys && !$intersection instanceof TShapeWithConstantKeys) {
+                continue;
+            }
+
             (new self($source, $code_location, $suppressed_issues, [], false, false, null, $context))
                 ->traverse($intersection);
         }

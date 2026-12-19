@@ -23,6 +23,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\InvalidPropertyFetch;
@@ -34,6 +35,7 @@ use Psalm\Issue\UninitializedProperty;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -274,6 +276,8 @@ final class InstancePropertyFetchAnalyzer
             && $stmt->name instanceof PhpParser\Node\Identifier
             // the null of a `?->` short-circuit is added to the result below, it is not a fetch on null
             && !$receiver_state->isNullOnlyByShortCircuit()
+            // a static fetch reports its null class itself, on the whole type of the class
+            && !$is_static_access
         ) {
             IssueBuffer::maybeAdd(
                 new PossiblyNullPropertyFetch(
@@ -338,6 +342,12 @@ final class InstancePropertyFetchAnalyzer
                     continue;
                 }
 
+                // only the object a callable may be has properties
+                if ($lhs_type_part instanceof TCallable) {
+                    $var_atomic_types = array_merge($var_atomic_types, AtomicParts::splitCallable($lhs_type_part));
+                    continue;
+                }
+
                 AtomicPropertyFetchAnalyzer::analyze(
                     $statements_analyzer,
                     $stmt,
@@ -397,7 +407,9 @@ final class InstancePropertyFetchAnalyzer
         }
 
         // isset()/empty()/`??` only skip the null of the fetch itself, the `?->` short-circuit stays in the result
+        // a static fetch on null throws, it has no null value
         if ($stmt_var_type->isNullable()
+            && !$is_static_access
             && ($short_circuit_null || !$context->inside_isset)
             && $stmt_type
         ) {
