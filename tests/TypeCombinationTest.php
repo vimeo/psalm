@@ -293,6 +293,15 @@ final class TypeCombinationTest extends TestCase
         $this->assertSame('mixed', Type::combineUnionTypes($union(), $union(), null, false, false)->getId());
     }
 
+    public function testTheSameTypesWithTheEmptyArrayAreCombinedWhenItIsToBeOverwritten(): void
+    {
+        $empty_array = new TArray([Type::getNever(), Type::getNever()]);
+        $union = static fn(): Union => new Union([$empty_array, new TFalse()]);
+
+        $this->assertSame('array<never, never>|false', Type::combineUnionTypes($union(), $union())->getId());
+        $this->assertSame('false', Type::combineUnionTypes($union(), $union(), null, true)->getId());
+    }
+
     public function testTheSameTypesFromATypeVariableAreCombined(): void
     {
         $union = static fn(): Union => new Union([

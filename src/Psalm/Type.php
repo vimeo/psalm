@@ -798,7 +798,8 @@ abstract class Type
             }
 
             $combined_type = self::holdsLiteral($type_1, $type_2, $literal_limit)
-                || self::haveSameTypes($type_1, $type_2, $allow_mixed_union, $literal_limit)
+                || (!$overwrite_empty_array
+                    && self::haveSameTypes($type_1, $type_2, $allow_mixed_union, $literal_limit))
                 // combining keeps the last of equal literals, in the place of the first
                 ? new Union([...$type_1->getAtomicTypes(), ...$type_2->getAtomicTypes()])
                 : TypeCombiner::combine(
