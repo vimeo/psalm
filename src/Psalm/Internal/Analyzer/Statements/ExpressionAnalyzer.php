@@ -917,7 +917,7 @@ final class ExpressionAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-    ): ?bool {
+    ): ?false {
         $event = new BeforeExpressionAnalysisEvent(
             $expr,
             $context,
@@ -944,7 +944,7 @@ final class ExpressionAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-    ): ?bool {
+    ): ?false {
         $event = new AfterExpressionAnalysisEvent(
             $expr,
             $context,

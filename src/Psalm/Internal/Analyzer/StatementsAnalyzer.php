@@ -1166,7 +1166,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-    ): ?bool {
+    ): ?false {
         StaticAnalyzer::taintBoundStaticVariables($statements_analyzer, $context);
         GlobalAnalyzer::taintBoundGlobals($statements_analyzer, $context);
 
@@ -1182,7 +1182,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-    ): ?bool {
+    ): ?false {
         $event = new AfterStatementAnalysisEvent(
             $stmt,
             $context,
@@ -1207,7 +1207,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-    ): ?bool {
+    ): ?false {
         $event = new BeforeStatementAnalysisEvent(
             $stmt,
             $context,
