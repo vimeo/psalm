@@ -87,6 +87,7 @@ final class TKeyOf extends TArrayKey
                 && !$type instanceof TKeyedArray
                 && !$type instanceof TPropertiesOf
                 && !$type instanceof TTypeAlias
+                && !$type instanceof TIndexedAccess
             ) {
                 return false;
             }
