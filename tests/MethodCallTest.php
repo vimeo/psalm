@@ -62,9 +62,9 @@ final class MethodCallTest extends TestCase
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $this->analyzeFile($file_path, new Context(), false);
 
-        // the method may come from the missing parent, in the loop as before it
+        // the method may come from the missing parent: what the call leaves isn't known, so the loop isn't analysed
         self::assertSame(
-            ['UndefinedClass', 'MissingDependency', 'MissingDependency', 'MissingDependency'],
+            ['UndefinedClass', 'MissingDependency', 'MissingDependency', 'UnanalyzedCode'],
             array_map(
                 static fn(IssueData $issue): string => $issue->type,
                 IssueBuffer::getIssuesDataForFile($file_path),
@@ -387,7 +387,13 @@ final class MethodCallTest extends TestCase
         $this->analyzeFile($file_path, new Context(), false);
 
         self::assertSame(
-            ['4: MixedMethodCall', '4: InvalidScope', '11: InvalidScope'],
+            [
+                '4: MixedMethodCall',
+                '4: InvalidScope',
+                '5: UnanalyzedCode',
+                '11: InvalidScope',
+                '12: UnanalyzedCode',
+            ],
             array_map(
                 static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type,
                 IssueBuffer::getIssuesDataForFile($file_path),
@@ -541,14 +547,14 @@ final class MethodCallTest extends TestCase
 
         $this->analyzeFile($file_path, new Context(), false);
 
-        // what A has from the missing interface is unknown: as outside a loop, each call stops at MissingDependency
+        // what A has from the missing interface is unknown: the analysis stops at the first call, in a loop too
         self::assertSame(
             [
                 'UndefinedClass:2',
                 'MissingDependency:5',
                 'MissingDependency:7',
                 'MissingDependency:14',
-                'MissingDependency:16',
+                'UnanalyzedCode:15',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,

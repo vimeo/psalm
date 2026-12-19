@@ -1590,6 +1590,15 @@ final class AssertionReconciler extends Reconciler
                 ));
             }
 
+            // the missing class may have an __invoke()
+            if (!$intersection_type
+                && $new_type_part instanceof TNamedObject
+                && $existing_var_type->hasCallableType()
+                && !$codebase->classOrInterfaceOrEnumExists($new_type_part->value)
+            ) {
+                $intersection_type = new Union([$new_type_part]);
+            }
+
             $impossible = !$intersection_type
                 && (!$assertion instanceof IsLooselyEqual || !$any_scalar_type_match_found);
 

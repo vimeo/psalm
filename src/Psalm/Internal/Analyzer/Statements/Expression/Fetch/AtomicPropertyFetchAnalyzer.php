@@ -97,6 +97,7 @@ final class AtomicPropertyFetchAnalyzer
         bool $is_static_access = false,
         bool &$missing_in_isset = false,
         bool $intersected_with_class = false,
+        bool &$has_missing_class = false,
     ): void {
         if ($lhs_type_part instanceof TNull) {
             return;
@@ -217,7 +218,7 @@ final class AtomicPropertyFetchAnalyzer
             $interface_exists = false;
             $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
 
-            self::handleNonExistentClass(
+            $has_missing_class = self::handleNonExistentClass(
                 $statements_analyzer,
                 $codebase,
                 $stmt,
@@ -228,12 +229,14 @@ final class AtomicPropertyFetchAnalyzer
                 $interface_exists,
                 $fq_class_name,
                 $override_property_visibility,
-                $context->inside_isset,
+                $context,
                 $intersected_with_class,
                 $property_var_id !== null && $context->hasFoundProperty($property_var_id),
             );
 
             if (!$class_exists && !$interface_exists) {
+                $has_valid_fetch_type = $has_valid_fetch_type || $context->isPhantomClass($lhs_type_part->value);
+
                 return;
             }
         } else {
@@ -447,6 +450,7 @@ final class AtomicPropertyFetchAnalyzer
                 $intersection_has_property = false;
 
                 foreach ($intersection_types as $intersection_type) {
+                    $part_is_missing = false;
                     $part_with_siblings = self::withSiblingParts(
                         $codebase,
                         $lhs_type_part,
@@ -477,13 +481,22 @@ final class AtomicPropertyFetchAnalyzer
                         $is_static_access,
                         $missing_in_isset,
                         $class_exists,
+                        $part_is_missing,
                     );
 
                     if ($intersection_has_property) {
                         $has_valid_fetch_type = true;
+                        $has_missing_class = false;
 
                         return;
                     }
+
+                    $has_missing_class = $has_missing_class || $part_is_missing;
+                }
+
+                // the missing class may have the property
+                if ($has_missing_class) {
+                    return;
                 }
             }
         }
@@ -1671,10 +1684,12 @@ final class AtomicPropertyFetchAnalyzer
         bool &$interface_exists,
         string &$fq_class_name,
         bool &$override_property_visibility,
-        bool $inside_isset,
+        Context $context,
         bool $intersected_with_class,
         bool $property_was_found,
-    ): void {
+    ): bool {
+        $inside_isset = $context->inside_isset;
+
         if ($codebase->interfaceExists($lhs_type_part->value)) {
             $interface_exists = true;
             $interface_storage = $codebase->classlike_storage_provider->get($lhs_type_part->value);
@@ -1696,7 +1711,7 @@ final class AtomicPropertyFetchAnalyzer
                 $lhs_type_part = $class_type;
                 $fq_class_name = $class_type->value;
                 $class_exists = true;
-                return;
+                return false;
             }
 
             $first_class_type = null;
@@ -1735,7 +1750,7 @@ final class AtomicPropertyFetchAnalyzer
                 $lhs_type_part = $first_class_type;
                 $fq_class_name = $first_class_type->value;
                 $class_exists = true;
-                return;
+                return false;
             }
 
             // In PHP Core enum interfaces have properties
@@ -1754,7 +1769,20 @@ final class AtomicPropertyFetchAnalyzer
                 if ($intersected_with_class) {
                     $interface_exists = false;
 
-                    return;
+                    return false;
+                }
+
+                $missing_class_type = $inside_isset ? null : self::findMissingClass($codebase, $intersection_types);
+
+                // the missing class may have the property
+                if ($missing_class_type !== null) {
+                    $is_reported = self::reportMissingClass($statements_analyzer, $context, $stmt, $missing_class_type);
+
+                    if ($is_reported || $context->isPhantomClass($missing_class_type->value)) {
+                        $interface_exists = false;
+
+                        return $is_reported;
+                    }
                 }
 
                 // isset() and ?? only test whether the property is there, one that property_exists() found is
@@ -1766,18 +1794,58 @@ final class AtomicPropertyFetchAnalyzer
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 )) {
-                    return;
+                    return false;
                 }
 
                 if (!$codebase->methodExists($fq_class_name . '::__set')) {
-                    return;
+                    return false;
                 }
             }
         }
 
         if (!$class_exists && !$interface_exists) {
-            PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, false);
+            return self::reportMissingClass($statements_analyzer, $context, $stmt, $lhs_type_part);
         }
+
+        return false;
+    }
+
+    /**
+     * @return bool false when the analysis goes on: the issue is suppressed, or `class_exists()` found the class
+     */
+    private static function reportMissingClass(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PropertyFetch $stmt,
+        TNamedObject $class,
+    ): bool {
+        if ($context->isPhantomClass($class->value)) {
+            $statements_analyzer->node_data->setType(
+                $stmt,
+                self::combineWithTypeOfEarlierParts($statements_analyzer, $stmt, Type::getMixed()),
+            );
+
+            return false;
+        }
+
+        return PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $class, false);
+    }
+
+    /**
+     * @param array<Atomic> $types
+     */
+    private static function findMissingClass(Codebase $codebase, array $types): ?TNamedObject
+    {
+        foreach ($types as $type) {
+            if ($type instanceof TNamedObject
+                && !$codebase->classlikes->classOrInterfaceOrEnumExists($type->value)
+                && !ExpressionAnalyzer::isMock($type->value)
+            ) {
+                return $type;
+            }
+        }
+
+        return null;
     }
 
     /**

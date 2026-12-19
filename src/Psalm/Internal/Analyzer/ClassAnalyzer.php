@@ -122,6 +122,7 @@ use function array_keys;
 use function array_map;
 use function array_pop;
 use function array_shift;
+use function array_slice;
 use function array_unique;
 use function array_values;
 use function assert;
@@ -621,7 +622,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         $statements_analyzer = new StatementsAnalyzer($this, new NodeDataProvider(), true);
-        $statements_analyzer->analyze($member_stmts, $class_context, $global_context);
+
+        // no member depends on the value of another one
+        while ($statements_analyzer->analyze($member_stmts, $class_context, $global_context) === false) {
+            $member_stmts = array_slice($statements_analyzer->unanalyzed_statements, 1);
+        }
 
         CliOutput::checkCliOnlyInstancesClass(
             $storage,
@@ -2062,6 +2067,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $global_context,
                 true,
             );
+
+            // what the statements that weren't analysed assign isn't known
+            if ($method_context->constructor_exits->analysis_stopped) {
+                $uninitialized_properties = [];
+            }
 
             foreach ($uninitialized_properties as $property_id => $property_storage) {
                 [, $property_name] = explode('::$', $property_id);

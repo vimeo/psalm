@@ -27,6 +27,7 @@ use Psalm\Internal\Analyzer\Statements\TypeMismatch\ReturnTypeMismatchReporter;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
+use Psalm\Internal\Analyzer\UnanalyzedCodeReferences;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
@@ -231,21 +232,9 @@ final class ReturnAnalyzer
         if ($stmt->expr) {
             // a `return` of a file included in the returned expression must not end that expression's use
             $was_inside_return = $context->inside_return;
-            $context->inside_return = true;
 
-            if ($stmt->expr instanceof PhpParser\Node\Expr\Closure
-                || $stmt->expr instanceof PhpParser\Node\Expr\ArrowFunction
-            ) {
-                self::potentiallyInferTypesOnClosureFromParentReturnType(
-                    $statements_analyzer,
-                    $stmt->expr,
-                    $context,
-                );
-            }
-
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context) === false) {
+            if (!self::analyzeReturnedExpression($statements_analyzer, $stmt->expr, $context)) {
                 $context->inside_return = $was_inside_return;
-                $context->has_returned = true;
 
                 return;
             }
@@ -1249,6 +1238,30 @@ final class ReturnAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * @return bool false when the expression isn't analysed: what the code returns isn't known
+     */
+    private static function analyzeReturnedExpression(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): bool {
+        $context->inside_return = true;
+
+        if ($expr instanceof PhpParser\Node\Expr\Closure || $expr instanceof PhpParser\Node\Expr\ArrowFunction) {
+            self::potentiallyInferTypesOnClosureFromParentReturnType($statements_analyzer, $expr, $context);
+        }
+
+        if (ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context) === false) {
+            UnanalyzedCodeReferences::addExitExpression($statements_analyzer, $expr, $context);
+            $context->has_returned = true;
+
+            return false;
+        }
+
+        return true;
     }
 
     /**

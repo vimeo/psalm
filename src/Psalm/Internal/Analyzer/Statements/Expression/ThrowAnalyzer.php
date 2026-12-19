@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Analyzer\UnanalyzedCodeReferences;
 use Psalm\Internal\Scope\TryScope;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\InvalidThrow;
@@ -35,10 +36,14 @@ final class ThrowAnalyzer
         Context $context,
     ): bool {
         $context->inside_throw = true;
-        if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context) === false) {
-            $context->has_returned = true;
-            return false;
+        // another part of the expression the throw is in may have stopped it
+        $analysis_was_stopped = $statements_analyzer->analysis_stopped;
+
+        if (!ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context)) {
+            UnanalyzedCodeReferences::addExitExpression($statements_analyzer, $stmt->expr, $context);
         }
+
+        $statements_analyzer->analysis_stopped = $analysis_was_stopped;
         $context->inside_throw = false;
         $context->has_returned = true;
 
@@ -75,7 +80,7 @@ final class ThrowAnalyzer
                 $throw_type_candidate = new Union([$throw_type_part]);
 
                 if (!UnionTypeComparator::isContainedBy($codebase, $throw_type_candidate, $exception_type)) {
-                    if (IssueBuffer::accepts(
+                    IssueBuffer::maybeAdd(
                         new InvalidThrow(
                             'Cannot throw ' . $throw_type_part
                                 . ' as it does not extend Exception or implement Throwable',
@@ -83,9 +88,7 @@ final class ThrowAnalyzer
                             (string) $throw_type_part,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
-                    )) {
-                        return false;
-                    }
+                    );
                 } elseif (!$context->isSuppressingExceptions($statements_analyzer)) {
                     $codelocation = new CodeLocation($file_analyzer, $stmt);
                     $hash = $codelocation->getHash();

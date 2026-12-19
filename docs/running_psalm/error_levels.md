@@ -150,6 +150,7 @@ At the default level (2), these are reported as info. Set `errorLevel="1"` to tr
  - [RedundantIdentityWithTrue](issues/RedundantIdentityWithTrue.md)
  - [RedundantNullsafeOperator](issues/RedundantNullsafeOperator.md)
  - [Trace](issues/Trace.md)
+ - [UnanalyzedCode](issues/UnanalyzedCode.md)
 
 ## Errors at level 2 and below
 

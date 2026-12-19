@@ -320,6 +320,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $moved_call = false;
         $has_existing_method = false;
         $args_analyzed = false;
+        $has_missing_class = false;
 
         // `$a?->b()::c()` short-circuits the whole chain: null is not a class to call, it is the result
         $class_state = $stmt->class instanceof PhpParser\Node\Expr && $lhs_type->isNullable()
@@ -337,7 +338,12 @@ final class StaticCallAnalyzer extends CallAnalyzer
             $has_existing_method,
             $args_analyzed,
             $template_result,
+            $has_missing_class,
         );
+
+        if ($has_missing_class) {
+            return false;
+        }
 
         if ($class_state !== NullsafeChainState::None) {
             $stmt_type = $statements_analyzer->node_data->getType($stmt);
@@ -465,6 +471,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         bool &$has_existing_method,
         bool &$args_analyzed,
         ?TemplateResult $template_result,
+        bool &$has_missing_class,
     ): void {
         // `A::$name()` with `$name` one of known strings calls each of those methods
         $name = $stmt->name;
@@ -494,6 +501,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $stmt->name = $method_name;
                 $had_existing_method = $has_existing_method;
                 $has_existing_method = false;
+                $class_is_missing = false;
 
                 try {
                     AtomicStaticCallAnalyzer::analyze(
@@ -507,10 +515,13 @@ final class StaticCallAnalyzer extends CallAnalyzer
                         $has_existing_method,
                         $args_analyzed,
                         $template_result,
+                        $class_is_missing,
                     );
                 } finally {
                     $stmt->name = $name;
                 }
+
+                $has_missing_class = $has_missing_class || $class_is_missing;
 
                 $found_method = $has_existing_method;
                 $has_existing_method = $had_existing_method || $found_method;

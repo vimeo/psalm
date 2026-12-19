@@ -325,12 +325,12 @@ final class PropertyAccessAnalyzer
         PropertyFetch $stmt,
         TNamedObject $lhs_type_part,
         bool $is_write,
-    ): void {
+    ): bool {
         $message = 'Cannot ' . ($is_write ? 'set' : 'get') . ' properties of undefined '
             . ($lhs_type_part->from_docblock ? 'docblock ' : '') . 'class ' . $lhs_type_part->value;
         $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
-        IssueBuffer::maybeAdd(
+        return IssueBuffer::acceptsOrRecords(
             $lhs_type_part->from_docblock
                 ? new UndefinedDocblockClass($message, $code_location, $lhs_type_part->value)
                 : new UndefinedClass($message, $code_location, $lhs_type_part->value),

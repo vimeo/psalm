@@ -593,6 +593,17 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     }
 
     /**
+     * The variables given to a call, which may take them by reference
+     *
+     * @return array<string, true>
+     * @psalm-mutation-free
+     */
+    public function getByRefArgVarIds(): array
+    {
+        return $this->by_ref_arg_var_ids;
+    }
+
+    /**
      * @return array<string, true>
      * @psalm-mutation-free
      */

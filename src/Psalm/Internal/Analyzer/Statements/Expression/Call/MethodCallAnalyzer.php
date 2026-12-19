@@ -201,13 +201,15 @@ final class MethodCallAnalyzer extends CallAnalyzer
             && $called_method_name !== null
             && ($class_type->isNull() || $class_type->isVoid())
         ) {
-            return !IssueBuffer::accepts(
+            IssueBuffer::maybeAdd(
                 new NullReference(
                     'Cannot call method ' . $called_method_name . ' on null value',
                     new CodeLocation($statements_analyzer->getSource(), $stmt->name),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
+
+            return true;
         }
 
         if ($receiver_type
@@ -296,6 +298,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
         );
 
         MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType($codebase, $context, $result);
+
+        // one missing class is enough for what the call returns to be unknown
+        if ($result->has_missing_class) {
+            return false;
+        }
 
         if ($method_var_id !== null) {
             if ($codebase->config->memoize_method_calls || $result->can_memoize) {
