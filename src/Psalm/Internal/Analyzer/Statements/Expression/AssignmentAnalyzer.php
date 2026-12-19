@@ -3134,19 +3134,45 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * The type of an item destructured from an ArrayAccess object: what it gives when traversed, else the values of
-     * its ArrayAccess parameters.
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * The type of an item destructured from an ArrayAccess object, which offsetGet() gives: the return type of its
+     * offsetGet(), else the values of its ArrayAccess parameters
      */
-    private static function getArrayAccessItemType(Atomic $atomic_type, Codebase $codebase): Union
-    {
-        $key_type = null;
-        $value_type = null;
+    private static function getArrayAccessItemType(
+        StatementsAnalyzer $statements_analyzer,
+        Atomic $atomic_type,
+        Codebase $codebase,
+    ): Union {
+        if (!$atomic_type instanceof TNamedObject) {
+            return Type::getMixed();
+        }
 
-        ForeachAnalyzer::getKeyValueParamsForTraversableObject($atomic_type, $codebase, $key_type, $value_type);
+        $array_access_value_type = null;
 
-        return $value_type ?? ForeachAnalyzer::getArrayAccessValueType($atomic_type, $codebase) ?? Type::getMixed();
+        // of the part of an intersection that has offsetGet()
+        foreach ([$atomic_type, ...$atomic_type->getIntersectionTypes()] as $part) {
+            if (!$part instanceof TNamedObject) {
+                continue;
+            }
+
+            $array_access_value_type = ForeachAnalyzer::getArrayAccessValueType($part, $codebase)
+                ?? $array_access_value_type;
+
+            $offset_get_type = ArrayFetchAnalyzer::getDeclaredOffsetGetType(
+                $codebase,
+                $part,
+                $statements_analyzer,
+            );
+
+            if ($offset_get_type && !$offset_get_type->isMixed()) {
+                return $offset_get_type;
+            }
+
+            if ($array_access_value_type && !$array_access_value_type->isMixed()) {
+                return $array_access_value_type;
+            }
+        }
+
+        return $array_access_value_type ?? Type::getMixed();
     }
 
     /**
@@ -3732,7 +3758,7 @@ final class AssignmentAnalyzer
                 $can_be_empty,
             );
         } elseif ($assign_value_atomic_type->hasArrayAccessInterface($codebase)) {
-            $item_type = self::getArrayAccessItemType($assign_value_atomic_type, $codebase);
+            $item_type = self::getArrayAccessItemType($statements_analyzer, $assign_value_atomic_type, $codebase);
         }
 
         if (!$item_type) {
@@ -3814,7 +3840,7 @@ final class AssignmentAnalyzer
         if ($atomic_type instanceof TArray) {
             $item_type = $atomic_type->type_params[1];
         } elseif ($atomic_type->hasArrayAccessInterface($codebase)) {
-            $item_type = self::getArrayAccessItemType($atomic_type, $codebase);
+            $item_type = self::getArrayAccessItemType($statements_analyzer, $atomic_type, $codebase);
         } elseif ($atomic_type instanceof TNull || $atomic_type instanceof Scalar) {
             // PHP gives null for any item of a value that is not an array
             return Type::getNull();
