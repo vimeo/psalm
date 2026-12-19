@@ -115,7 +115,7 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
         // `assert(is_string($x))`
         if ($node instanceof Expr\FuncCall
             && $node->name instanceof PhpParser\Node\Name
-            && $node->name->toLowerString() === 'assert'
+            && $node->name->getParts() === ['assert']
             && !$node->isFirstClassCallable()
             && isset($node->getArgs()[0])
         ) {
