@@ -54,6 +54,9 @@ final class PseudoMethodParser
     /**
      * @param array<string, array<string, Union>> $purity_template_map the purity templates of the class
      * @param array<string, mixed> $param_template_map the templates the parameter types may use
+     * @param array<string, true> $type_alias_names the type aliases of the class, which are known once the class is
+     *                                              scanned: they are printed back as written (`Row['id']`), to be
+     *                                              read there
      * @param Doc $node_doc_comment the docblock of $node
      * @param list<string> $comment_lines the lines of $comment
      * @param int $offset the offset of the tag in the docblock
@@ -70,6 +73,7 @@ final class PseudoMethodParser
         int $offset,
         array $purity_template_map,
         array $param_template_map,
+        array $type_alias_names = [],
     ): ClassMethod {
         $method_entry = (string) preg_replace('/[ \t]+/', ' ', trim($method_entry));
 
@@ -157,9 +161,10 @@ final class PseudoMethodParser
         $method_entry = str_replace([', ', '( '], [',', '('], $method_entry);
         $method_entry = (string) preg_replace('/ (?!(\$|\.\.\.|&))/', '', trim($method_entry));
 
-        // replace array bracket contents, but not the purity of a type (`Closure[pure]`)
+        // empty the arrays of defaults, whose commas would end the parameter, but not the brackets after the end of a
+        // type: purity (`Closure[pure]`) or an offset (`array{a: int}['a']`, `list<int>[0]`)
         $method_entry = (string) preg_replace(
-            '/(?<!\w)\[([0-9a-zA-Z_\'\" ]+,)*([0-9a-zA-Z_\'\" ]+)\]/',
+            '/(?<![\w)}\]])(?<![^=]>)\[([0-9a-zA-Z_\'\" ]+,)*([0-9a-zA-Z_\'\" ]+)\]/',
             '[]',
             $method_entry,
         );
@@ -185,7 +190,7 @@ final class PseudoMethodParser
             $method_tokens = TypeTokenizer::getFullyQualifiedTokens(
                 $tokenized_entry,
                 $aliases,
-                $purity_template_map,
+                $purity_template_map + $type_alias_names,
                 parent_fqcln: $parent_fqcln,
             );
 
@@ -195,7 +200,7 @@ final class PseudoMethodParser
                     TypeTokenizer::getFullyQualifiedTokens(
                         $tokenized_entry,
                         $aliases,
-                        $param_template_map,
+                        $param_template_map + $type_alias_names,
                         parent_fqcln: $parent_fqcln,
                     ),
                     $param_template_map,
@@ -233,7 +238,12 @@ final class PseudoMethodParser
                         $method_tree->children[1],
                         $codebase,
                         null,
-                        self::getTemplateMap($method_tree->children[1], $purity_template_map, $param_template_map),
+                        self::getTemplateMap(
+                            $method_tree->children[1],
+                            $purity_template_map,
+                            $param_template_map,
+                            $type_alias_names,
+                        ),
                     );
                 } catch (TypeParseTreeException $e) {
                     throw new DocblockParseException(
@@ -293,6 +303,7 @@ final class PseudoMethodParser
                             $method_tree_child->children[0],
                             $purity_template_map,
                             $param_template_map,
+                            $type_alias_names,
                         ),
                     );
                 } catch (Exception $e) {
@@ -413,27 +424,34 @@ final class PseudoMethodParser
      * The templates to parse a type of the entry with: the purity templates, and the templates of the class the
      * type reads at an offset (`T['a']`) or names in such an offset (`T[K]`), for the offset to be one. Any other
      * name stays what it was, as `T` of `class-string-map<T, T>` in another type declares a template of its own.
+     * A type alias of the class is parsed as a template too, which prints by its name, as in `Row['id']`.
      *
      * @param array<string, array<string, Union>> $template_map
      * @param array<string, mixed> $param_template_map the templates of the class
+     * @param array<string, true> $type_alias_names the type aliases of the class
      * @return array<string, array<string, Union>>
      */
     private static function getTemplateMap(
         ParseTree $tree,
         array $template_map,
         array $param_template_map,
+        array $type_alias_names,
         bool $in_offset = false,
     ): array {
         $reads_offset = false;
 
         // a name an import resolves to a template is not the template
-        if (($tree instanceof GenericTree || $tree instanceof Value)
-            && $tree->text === null
-            && isset($param_template_map[$tree->value])
-        ) {
-            $reads_offset = $tree instanceof GenericTree && $tree->purity !== null && $tree->children === [];
+        if (($tree instanceof GenericTree || $tree instanceof Value) && $tree->text === null) {
+            $is_offset_base = $tree instanceof GenericTree && $tree->purity !== null && $tree->children === [];
 
-            if ($reads_offset || $in_offset) {
+            if (isset($param_template_map[$tree->value])) {
+                $reads_offset = $is_offset_base;
+
+                if ($reads_offset || $in_offset) {
+                    $template_map[$tree->value] ??= ['' => Type::getMixed()];
+                }
+            } elseif (isset($type_alias_names[$tree->value])) {
+                $reads_offset = $is_offset_base;
                 $template_map[$tree->value] ??= ['' => Type::getMixed()];
             }
         }
@@ -443,12 +461,19 @@ final class PseudoMethodParser
                 $tree->purity,
                 $template_map,
                 $param_template_map,
+                $type_alias_names,
                 $in_offset || $reads_offset,
             );
         }
 
         foreach ($tree->children as $child_tree) {
-            $template_map = self::getTemplateMap($child_tree, $template_map, $param_template_map, $in_offset);
+            $template_map = self::getTemplateMap(
+                $child_tree,
+                $template_map,
+                $param_template_map,
+                $type_alias_names,
+                $in_offset,
+            );
         }
 
         return $template_map;
