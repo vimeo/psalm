@@ -10884,6 +10884,20 @@ final class TaintTest extends TestCase
                     $tainted = Phone::format((string) $_GET["phone"]);
                     echo Phone::format("12");',
             ],
+            'specializeTheCallsOfAFunctionThatConvertsAStringable' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function f(string $x): string {
+                        return html($x);
+                    }
+
+                    function html(string|\Stringable $s): string {
+                        return trim((string) $s);
+                    }
+
+                    f($_GET["a"]);
+                    echo html("other");',
+            ],
             'fetchOfAnotherKeyOfAForeachCopyOfTheElements' => [
                 // Each element is copied under its own key: "city" isn't "name_tail".
                 'code' => '<?php
@@ -17967,6 +17981,7 @@ final class TaintTest extends TestCase
                         return html($x);
                     }
 
+                    /** @psalm-impure */
                     function html(string|\Stringable $s): string {
                         return trim((string) $s);
                     }
@@ -17981,10 +17996,12 @@ final class TaintTest extends TestCase
                         return g($x);
                     }
 
+                    /** @psalm-impure */
                     function g(string|\Stringable $s): string {
                         return html($s);
                     }
 
+                    /** @psalm-impure */
                     function html(string|\Stringable $s): string {
                         return trim((string) $s);
                     }
@@ -18210,6 +18227,7 @@ final class TaintTest extends TestCase
                         sink(json_decode($s, true));
                     }
 
+                    /** @psalm-impure */
                     function helper(string|\Stringable $s): string {
                         return (string) $s;
                     }
@@ -18327,6 +18345,7 @@ final class TaintTest extends TestCase
                         sink(json_decode($r, true));
                     }
 
+                    /** @psalm-impure */
                     function helper(string|\Stringable $s): string {
                         return (string) $s;
                     }
@@ -43666,6 +43685,7 @@ final class TaintTest extends TestCase
                         return html($x);
                     }
 
+                    /** @psalm-impure */
                     function html(string|\Stringable $s): string {
                         return trim((string) $s);
                     }
@@ -43680,10 +43700,12 @@ final class TaintTest extends TestCase
                         return g($x);
                     }
 
+                    /** @psalm-impure */
                     function g(string|\Stringable $s): string {
                         return html($s);
                     }
 
+                    /** @psalm-impure */
                     function html(string|\Stringable $s): string {
                         return trim((string) $s);
                     }
@@ -43699,6 +43721,7 @@ final class TaintTest extends TestCase
                         echo $h;
                     }
 
+                    /** @psalm-impure */
                     function html(string|\Stringable $s): string {
                         return trim((string) $s);
                     }
@@ -43713,6 +43736,7 @@ final class TaintTest extends TestCase
                         return html($x);
                     }
 
+                    /** @psalm-impure */
                     function html(string|\Stringable $s): string {
                         return trim((string) $s);
                     }
@@ -43733,6 +43757,7 @@ final class TaintTest extends TestCase
                         return html($x);
                     }
 
+                    /** @psalm-impure */
                     function html(string|\Stringable $s): string {
                         return trim((string) $s);
                     }
@@ -43758,6 +43783,7 @@ final class TaintTest extends TestCase
                         return $x;
                     }
 
+                    /** @psalm-impure */
                     function html(string|\Stringable $s): string {
                         return trim((string) $s);
                     }
@@ -43867,6 +43893,7 @@ final class TaintTest extends TestCase
                         return $x;
                     }
 
+                    /** @psalm-impure */
                     function html(string|\Stringable $s): string {
                         return trim((string) $s);
                     }
@@ -43890,6 +43917,7 @@ final class TaintTest extends TestCase
                         Cfg::$v = (string) $_GET["a"];
                     }
 
+                    /** @psalm-impure */
                     function html(string|\Stringable $s): string {
                         return trim((string) $s);
                     }
