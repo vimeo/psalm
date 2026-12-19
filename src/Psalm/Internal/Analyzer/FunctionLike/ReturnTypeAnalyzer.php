@@ -893,7 +893,9 @@ final class ReturnTypeAnalyzer
                         $source->getFilePath(),
                         $suppressed_issues,
                     )
-                        && !($function_like_storage instanceof MethodStorage && $function_like_storage->inheritdoc)
+                        && !($function_like_storage instanceof MethodStorage
+                            // an override may return any value of the declared type
+                            && ($function_like_storage->inheritdoc || $function_like_storage->overridden_somewhere))
                     ) {
                         self::addOrUpdateReturnType(
                             $function,
