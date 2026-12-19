@@ -888,8 +888,9 @@ final class IfElseAnalyzer
         $typed_vars = [];
 
         foreach ($if_context->assigned_var_ids as $var_id => $assignment_position) {
-            // assigned in the if, not only before it
-            if ($assignment_position !== ($post_if_context->assigned_var_ids[$var_id] ?? null)
+            // assigned in the if, not only before it, and not only changed by an offset write
+            if ($assignment_position !== -1
+                && $assignment_position !== ($post_if_context->assigned_var_ids[$var_id] ?? null)
                 && isset($context->vars_in_scope[$var_id], $else_context->vars_in_scope[$var_id])
                 && !$else_context->vars_in_scope[$var_id]->hasMixed()
                 && !self::leavesAMixedAssignment($if_scope, $if_context, $post_if_context, $var_id)
@@ -903,8 +904,7 @@ final class IfElseAnalyzer
 
     /**
      * Whether the if reaches its end with the variable still mixed from an assignment made before it. An offset of 0
-     * marks a variable a call narrowed in a condition: which assignment it holds is not known. An offset of -1
-     * marks an array that an offset write changed.
+     * marks a variable a call narrowed in a condition: which assignment it holds is not known.
      *
      * @psalm-capabilities read-props
      */
@@ -918,7 +918,7 @@ final class IfElseAnalyzer
             && isset($if_context->vars_in_scope[$var_id])
             && $if_context->vars_in_scope[$var_id]->hasMixed()
             && array_intersect(
-                [0, -1, ...StatementsAnalyzer::getAssignmentOffsets($post_if_context, $var_id)],
+                [0, ...StatementsAnalyzer::getAssignmentOffsets($post_if_context, $var_id)],
                 StatementsAnalyzer::getAssignmentOffsets($if_context, $var_id),
             );
     }

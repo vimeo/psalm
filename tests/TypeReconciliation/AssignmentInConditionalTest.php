@@ -99,6 +99,57 @@ final class AssignmentInConditionalTest extends TestCase
         );
     }
 
+    public function testAnOffsetWrittenInATryLeavesAMixedAssignmentTypedAfterItUnreported(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @return mixed */
+                function getMixed() {
+                    return $_GET["x"];
+                }
+
+                function assertedAfterTheTry(): void {
+                    $x = getMixed();
+                    try {
+                        $x["k"] = 1;
+                    } finally {
+                        echo 1;
+                    }
+                    assert(is_array($x));
+                    echo count($x);
+                }
+
+                function assertedInTheTry(): void {
+                    $x = getMixed();
+                    try {
+                        $x["k"] = 1;
+                        assert(is_array($x));
+                    } finally {
+                        echo 1;
+                    }
+                    echo count($x);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [],
+            array_values(array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'MixedAssignment',
+                ),
+            )),
+        );
+    }
+
     public function testAnOffsetWrittenAfterAMixedAssignmentKeepsTheAssignmentReported(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
