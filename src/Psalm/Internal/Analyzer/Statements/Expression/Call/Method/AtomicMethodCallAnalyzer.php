@@ -721,6 +721,13 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $context->insideUse(),
                 )
             ) {
+                // the call goes through __call(), which returns a reference only if it is declared to
+                if ($codebase->methods->getMethodReturnsByRef(new MethodIdentifier($fq_class_name, '__call'))) {
+                    $result->returns_by_ref = true;
+                } else {
+                    $result->returns_by_value = true;
+                }
+
                 $new_call_context = MissingMethodCallHandler::handleMagicMethod(
                     $statements_analyzer,
                     $codebase,
@@ -929,6 +936,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $members_vars?->endTarget($context);
 
             $result->returns_by_ref = $intersection_result->returns_by_ref;
+            $result->returns_by_value = $intersection_result->returns_by_value;
             $result->has_mock = $intersection_result->has_mock;
             $result->has_valid_method_call_type = $intersection_result->has_valid_method_call_type;
             $result->has_mixed_method_call = $intersection_result->has_mixed_method_call;
