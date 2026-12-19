@@ -1172,6 +1172,17 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '8.1',
         ];
 
+        yield 'windowsOnlyConstantBelowItsVersion' => [
+            'code' => '<?php
+                $event = PHP_WINDOWS_EVENT_CTRL_C;
+            ',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:26 - Constant'
+                . ' PHP_WINDOWS_EVENT_CTRL_C is not defined for the analysed PHP version 7.3 (it was introduced in PHP'
+                . ' 7.4',
+            'error_levels' => [],
+            'php_version' => '7.3',
+        ];
+
         yield 'namespacedConstantBelowItsVersion' => [
             'code' => '<?php
                 $ns = Dom\HTML_NO_DEFAULT_NS;
