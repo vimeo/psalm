@@ -6,6 +6,7 @@ namespace Psalm\Tests\FileUpdates;
 
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Config;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
@@ -38,7 +39,7 @@ final class ErrorAfterUpdateTest extends TestCase
 
         $providers = new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             null,
             null,
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -106,7 +107,7 @@ final class ErrorAfterUpdateTest extends TestCase
     }
 
     /**
-     * @return array<string,array{file_stages:array<int,array<string,string>>,error_message:string}>
+     * @return array<string,array{file_stages:array<int,array<string,string>>,error_message:string,ignored_issues?:array<string,string>}>
      */
     public static function providerTestInvalidUpdates(): array
     {
@@ -497,6 +498,7 @@ final class ErrorAfterUpdateTest extends TestCase
                     ],
                 ],
                 'error_message' => 'NullableReturnStatement',
+                'ignored_issues' => ['LessSpecificReturnType' => Config::REPORT_SUPPRESS],
             ],
             'invalidateMissingConstructorAfterPropertyChange' => [
                 'file_stages' => [

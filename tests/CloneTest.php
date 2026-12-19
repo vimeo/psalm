@@ -304,6 +304,31 @@ final class CloneTest extends TestCase
                     clone $a;',
                 'error_message' => 'PossiblyInvalidClone',
             ],
+            'possiblyInvalidMixedOrFalseClone' => [
+                'code' => '<?php
+                    function copyOf(mixed $user, bool $forbidden): void {
+                        if ($forbidden) {
+                            $user = false;
+                        }
+
+                        clone $user;
+                    }',
+                'error_message' => 'PossiblyInvalidClone',
+                'error_levels' => ['MixedClone'],
+                'php_version' => '8.0',
+            ],
+            'possiblyInvalidUnboundedTemplateOrFalseClone' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|false $a
+                     */
+                    function foo($a): void {
+                        clone $a;
+                    }',
+                'error_message' => 'PossiblyInvalidClone',
+                'error_levels' => ['MixedClone'],
+            ],
             'invalidMixedClone' => [
                 'code' => '<?php
                     /** @var mixed $a */
@@ -432,6 +457,20 @@ final class CloneTest extends TestCase
                     $o = new Foo(1);
                     clone($o, ["x" => "str"]);',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'cloneWithAShapeThatDoesNotFitNamesItsKeys' => [
+                'code' => '<?php
+                    final class Foo {
+                        /** @param array{id: int, name: string} $shape */
+                        public function __construct(public array $shape) {}
+                    }
+                    $o = new Foo(["id" => 1, "name" => "x"]);
+                    clone($o, ["shape" => ["id" => "bad"]]);',
+                'error_message' => 'cannot be assigned type \'array{id: \'bad\'}\'' . "\n"
+                    . '  key \'name\' is missing' . "\n"
+                    . '  offset \'id\' expects int, \'bad\' provided',
                 'error_levels' => [],
                 'php_version' => '8.5',
             ],

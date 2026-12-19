@@ -20,19 +20,26 @@ use function substr_replace;
 
 /**
  * @internal
- * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+ * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
  */
 final class FileManipulationBuffer
 {
     /** @var array<string, FileManipulation[]> */
     private static array $file_manipulations = [];
 
+    /**
+     * By file path, the FileManipulation::getKey() of the manipulations some analysis of their code refused
+     *
+     * @var array<string, array<string, true>>
+     */
+    private static array $vetoes = [];
+
     /** @var CodeMigration[] */
     private static array $code_migrations = [];
 
     /**
      * @param FileManipulation[] $file_manipulations
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public static function add(string $file_path, array $file_manipulations): void
     {
@@ -41,7 +48,49 @@ final class FileManipulationBuffer
         }
 
         foreach ($file_manipulations as $file_manipulation) {
-            self::$file_manipulations[$file_path][$file_manipulation->getKey()] = $file_manipulation;
+            $key = $file_manipulation->getKey();
+
+            if (!isset(self::$vetoes[$file_path][$key])) {
+                self::$file_manipulations[$file_path][$key] = $file_manipulation;
+            }
+        }
+    }
+
+    /**
+     * Drops the manipulation, whichever analysis of its code adds it, before or after this one, in this process or
+     * another: code analysed several times (a loop body, a trait method) is only changed when the change holds for
+     * each analysis. The veto is keyed by the range the manipulation replaces, whichever fixer adds it.
+     *
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function veto(string $file_path, FileManipulation $file_manipulation): void
+    {
+        $key = $file_manipulation->getKey();
+
+        self::$vetoes[$file_path][$key] = true;
+        unset(self::$file_manipulations[$file_path][$key]);
+    }
+
+    /**
+     * @return array<string, array<string, true>>
+     * @psalm-capabilities read-globals
+     */
+    public static function getVetoes(): array
+    {
+        return self::$vetoes;
+    }
+
+    /**
+     * @param array<string, array<string, true>> $vetoes
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function addVetoes(array $vetoes): void
+    {
+        foreach ($vetoes as $file_path => $file_vetoes) {
+            foreach ($file_vetoes as $key => $_) {
+                self::$vetoes[$file_path][$key] = true;
+                unset(self::$file_manipulations[$file_path][$key]);
+            }
         }
     }
 
@@ -87,28 +136,21 @@ final class FileManipulationBuffer
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * Removes the code at $code_location, and the blank line before it if there is one
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
-    public static function addForCodeLocation(
-        CodeLocation $code_location,
-        string $replacement_text,
-        bool $swallow_newlines = false,
-    ): void {
+    public static function removeCodeLocation(CodeLocation $code_location): void
+    {
         $bounds = $code_location->getSnippetBounds();
 
-        if ($swallow_newlines) {
-            $project_analyzer = ProjectAnalyzer::getInstance();
+        $file_contents = ProjectAnalyzer::getInstance()->getCodebase()->getFileContents($code_location->file_path);
 
-            $codebase = $project_analyzer->getCodebase();
-
-            $file_contents = $codebase->getFileContents($code_location->file_path);
-
-            if ($bounds[0] >= 2
-                && ($file_contents[$bounds[0] - 1] ?? null) === "\n"
-                && ($file_contents[$bounds[0] - 2] ?? null) === "\n"
-            ) {
-                $bounds[0] -= 2;
-            }
+        if ($bounds[0] >= 2
+            && ($file_contents[$bounds[0] - 1] ?? null) === "\n"
+            && ($file_contents[$bounds[0] - 2] ?? null) === "\n"
+        ) {
+            $bounds[0] -= 2;
         }
 
         self::add(
@@ -117,14 +159,14 @@ final class FileManipulationBuffer
                 new FileManipulation(
                     $bounds[0],
                     $bounds[1],
-                    $replacement_text,
+                    '',
                 ),
             ],
         );
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     public static function addVarAnnotationToRemove(DocblockTypeLocation $code_location): void
     {
@@ -255,11 +297,12 @@ final class FileManipulationBuffer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {
         self::$file_manipulations = [];
+        self::$vetoes = [];
         self::$code_migrations = [];
     }
 }

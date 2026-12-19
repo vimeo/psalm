@@ -393,9 +393,13 @@ final class ClassLikeStorage implements HasAttributesInterface
     public array $inheritable_method_ids = [];
 
     /**
-     * @var array<lowercase-string, array<string, bool>>
+     * Per method name, the class-like it was inherited from, as `class` or, when a trait alias renames it,
+     * `class::method`.
+     *
+     * @internal
+     * @var array<lowercase-string, lowercase-string>
      */
-    public array $potential_declaring_method_ids = [];
+    public array $inherited_method_sources = [];
 
     /**
      * @var array<string, PropertyStorage>
@@ -427,6 +431,15 @@ final class ClassLikeStorage implements HasAttributesInterface
      * @var array<string, true>
      */
     public array $declared_pseudo_property_get_names = [];
+
+    /**
+     * The taints a read of each property of the objects of the class is a source of, by name: those of its
+     * `@psalm-taint-source`, or else those of the property it overrides or implements (set by the populator)
+     *
+     * @internal
+     * @var array<string, int>
+     */
+    public array $property_taint_sources = [];
 
     /**
      * @var array<string, string>
@@ -577,6 +590,9 @@ final class ClassLikeStorage implements HasAttributesInterface
     public array $invalid_dependencies = [];
 
     /**
+     * The classes that extend or implement it directly, or all its descendants once populated for a codebase that
+     * may run the taint analysis (Codebase::mayRunTaintAnalysis())
+     *
      * @var array<lowercase-string, bool>
      */
     public array $dependent_classlikes = [];

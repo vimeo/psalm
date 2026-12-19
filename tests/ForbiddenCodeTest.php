@@ -142,6 +142,60 @@ final class ForbiddenCodeTest extends TestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testForbiddenCodeFunctionGetDefinedVars(): void
+    {
+        $this->expectExceptionMessage('ForbiddenCode');
+        $this->expectException(CodeException::class);
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <forbiddenFunctions>
+                        <function name="get_defined_vars" />
+                    </forbiddenFunctions>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(): array { return get_defined_vars(); }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testForbiddenCodeFunctionFuncGetArgs(): void
+    {
+        $this->expectExceptionMessage('ForbiddenCode');
+        $this->expectException(CodeException::class);
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <forbiddenFunctions>
+                        <function name="func_get_args" />
+                    </forbiddenFunctions>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(): array { return func_get_args(); }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testForbiddenCodeConstantViaConstant(): void
     {
         $this->expectExceptionMessage('ForbiddenCode');

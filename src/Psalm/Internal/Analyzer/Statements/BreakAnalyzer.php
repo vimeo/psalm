@@ -47,12 +47,11 @@ final class BreakAnalyzer
 
         $break_depth = $stmt->num instanceof PhpParser\Node\Scalar\Int_ ? $stmt->num->value : 1;
         [$target_index, $loops_between, $target_scope] = self::getJumpTarget($context, $break_depth);
-        $inner_break_types = $target_index >= 0 ? array_slice($context->break_types, $target_index + 1) : [];
         $targets_switch = $target_index >= 0 && $context->break_types[$target_index] === 'switch';
 
-        $leaving_switch = true;
-
         if ($loop_scope) {
+            $leaving_switch = true;
+
             if ($targets_switch && $loops_between === 0) {
                 $loop_scope->final_actions[] = ScopeAnalyzer::ACTION_LEAVE_SWITCH;
             } else {
@@ -72,7 +71,7 @@ final class BreakAnalyzer
 
             if ($ends_this_loop) {
                 $loop_scope->addBreak($context);
-                $loop_scope->references_in_scope_at_breaks[] = $context->references_in_scope;
+                $loop_scope->references_in_scope_at_exits[] = $context->references_in_scope;
             }
 
             // what a `break 2` or more redefines is seen after the loop it targets, not in the loops it passes through
@@ -134,7 +133,7 @@ final class BreakAnalyzer
                 $target_scope->final_actions[] = ScopeAnalyzer::ACTION_BREAK;
                 $target_scope->addJump($context);
                 $target_scope->addBreak($context);
-                $target_scope->references_in_scope_at_breaks[] = $context->references_in_scope;
+                $target_scope->references_in_scope_at_exits[] = $context->references_in_scope;
 
                 $target_redefined_vars = $context->getRedefinedVars(
                     $target_scope->loop_parent_context->vars_in_scope,
@@ -163,15 +162,7 @@ final class BreakAnalyzer
 
             if ($context->finally_scope) {
                 foreach ($context->vars_in_scope as $var_id => $type) {
-                    if (isset($context->finally_scope->vars_in_scope[$var_id])) {
-                        $context->finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
-                            $context->finally_scope->vars_in_scope[$var_id],
-                            $type,
-                            $statements_analyzer->getCodebase(),
-                        );
-                    } else {
-                        $context->finally_scope->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true, true);
-                    }
+                    $context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->getCodebase());
                 }
             }
         }
@@ -181,6 +172,7 @@ final class BreakAnalyzer
 
         if ($targets_switch) {
             $case_scope = $context->case_scope;
+            $inner_break_types = array_slice($context->break_types, $target_index + 1);
 
             foreach ($inner_break_types as $break_type) {
                 if ($break_type === 'switch') {

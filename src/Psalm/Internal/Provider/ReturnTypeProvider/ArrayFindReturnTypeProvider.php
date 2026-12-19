@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -39,15 +40,17 @@ final class ArrayFindReturnTypeProvider implements FunctionReturnTypeProviderInt
         }
 
         $array_arg = null;
+        $callback_arg = null;
 
         foreach ($event->getCallArgs() as $i => $arg) {
             if ($arg->unpack) {
-                return null;
+                break;
             }
 
             if (($arg->name === null && $i === 0) || $arg->name?->name === 'array') {
                 $array_arg = $arg;
-                break;
+            } elseif (($arg->name === null && $i === 1) || $arg->name?->name === 'callback') {
+                $callback_arg = $arg;
             }
         }
 
@@ -72,8 +75,25 @@ final class ArrayFindReturnTypeProvider implements FunctionReturnTypeProviderInt
             $found_type = Type::combineUnionTypes($found_type, $part);
         }
 
+        $from_docblock = $found_type->from_docblock;
+
+        if ($callback_arg) {
+            // the callback takes the value, then the key
+            $found_type = ArrayFilterReturnTypeProvider::narrowByPredicate(
+                $statements_source,
+                $event->getContext(),
+                $callback_arg,
+                $is_key ? ArrayAnalyzer::getReadKeyType($found_type) : $found_type,
+                $is_key ? 1 : 0,
+                !$is_key,
+                false,
+            );
+        }
+
         // no element may satisfy the callback
-        $found_type = $found_type->getBuilder()->addType(new TNull);
+        $found_type = $found_type->isNever()
+            ? Type::getNull($from_docblock)->getBuilder()
+            : $found_type->getBuilder()->addType(new TNull);
 
         if ($statements_source->getCodebase()->config->ignore_internal_nullable_issues) {
             $found_type->ignore_nullable_issues = true;

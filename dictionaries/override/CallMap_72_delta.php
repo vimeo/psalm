@@ -193,7 +193,7 @@ return array (
     ),
     'opcache_get_configuration' => 
     array (
-      0 => 'array<array-key, mixed>',
+      0 => 'array<array-key, mixed>|false',
     ),
     'opcache_get_status' => 
     array (
@@ -607,7 +607,7 @@ return array (
       '&w state' => 'string',
       'string' => 'string',
       'string_3=' => 'string',
-      'long=' => 'string',
+      'long=' => 'int',
     ),
     'sodium_crypto_secretstream_xchacha20poly1305_rekey' => 
     array (
