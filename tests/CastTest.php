@@ -917,6 +917,69 @@ final class CastTest extends TestCase
         );
     }
 
+    public function testSettypeOfAValueThatCantExistLeavesNever(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param positive-int $i */
+                function toInt(int $i): void {
+                    if ($i <= 0) {
+                        settype($i, "int");
+                        /** @psalm-check-type-exact $i = never */;
+                    }
+                }
+                /** @param positive-int $i */
+                function toFloat(int $i): void {
+                    if ($i <= 0) {
+                        settype($i, "float");
+                        /** @psalm-check-type-exact $i = never */;
+                    }
+                }
+                /** @param positive-int $i */
+                function toString(int $i): void {
+                    if ($i <= 0) {
+                        settype($i, "string");
+                        /** @psalm-check-type-exact $i = never */;
+                    }
+                }
+                /** @param positive-int $i */
+                function toBool(int $i): void {
+                    if ($i <= 0) {
+                        settype($i, "bool");
+                        /** @psalm-check-type-exact $i = never */;
+                    }
+                }
+                /** @param positive-int $i */
+                function toArray(int $i): void {
+                    if ($i <= 0) {
+                        settype($i, "array");
+                        /** @psalm-check-type-exact $i = never */;
+                    }
+                }
+                /** @param positive-int $i */
+                function toObject(int $i): void {
+                    if ($i <= 0) {
+                        settype($i, "object");
+                        /** @psalm-check-type-exact $i = never */;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_values(array_filter(array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ), static fn(string $issue): bool => !str_starts_with($issue, 'DocblockTypeContradiction ')));
+
+        self::assertSame([], $issues);
+    }
+
     public function testACastOfAKeyOfAnEmptyShapeTemplateIsNeverLikeItsConversionByAFunction(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;

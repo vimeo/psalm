@@ -1420,6 +1420,10 @@ final class CastAnalyzer
             default => null,
         };
 
+        if ($type !== null && !$type->isNull() && self::cantExist($operand_type)) {
+            $type = Type::getNever()->setParentNodes($type->parent_nodes);
+        }
+
         if ($type === null || $type->parent_nodes === [] || !($graph = $statements_analyzer->data_flow_graph)) {
             return $type;
         }
