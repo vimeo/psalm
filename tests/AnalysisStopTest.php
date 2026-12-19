@@ -125,7 +125,7 @@ final class AnalysisStopTest extends TestCase
                         echo Missing::class;
                         echo strlen([]);
                     }',
-                ['UndefinedClass 3', 'MixedArgument 3', 'InvalidArgument 4'],
+                ['UndefinedClass 3', 'InvalidArgument 4'],
             ],
             'instanceofAMissingClassDoesNotStop' => [
                 '<?php
@@ -200,7 +200,52 @@ final class AnalysisStopTest extends TestCase
                             if ($j === 3) { echo 1; }
                         }
                     }',
-                ['TypeDoesNotContainType 4', 'TypeDoesNotContainType 4', 'UndefinedClass 3'],
+                ['UndefinedClass 3', 'TypeDoesNotContainType 4', 'TypeDoesNotContainType 4'],
+            ],
+            'valueTheAnalysisStopsForReplacedAfterTheStopInALoop' => [
+                '<?php
+                    function mk(): object { return new ArrayObject(); }
+                    function f(object $o): void {
+                        if ($o instanceof Missing) {
+                            while (rand(0, 1)) {
+                                $o->x();
+                                echo strlen([]);
+                                $o = mk();
+                            }
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 4', 'UndefinedClass 6', 'UnanalyzedCode 7'],
+            ],
+            'conditionTheAnalysisStopsForReplacedInALoop' => [
+                '<?php
+                    function mk(): object { return new ArrayObject(); }
+                    function f(object $o): void {
+                        if ($o instanceof Missing) {
+                            while ($o->x()) {
+                                $o = mk();
+                            }
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 4', 'UndefinedClass 5', 'UnanalyzedCode 8'],
+            ],
+            'globalWrittenByACallAfterAStopInALoop' => [
+                '<?php
+                    function set(): void { global $g; $g = 1; }
+                    /** @param list<int> $l */
+                    function f(array $l): void {
+                        global $g;
+                        $g = null;
+                        $n = 0;
+                        foreach ($l as $x) {
+                            $n = $n + $x;
+                            if ($g !== null) { echo 1; }
+                            new Missing();
+                            set();
+                        }
+                    }',
+                ['UndefinedClass 11', 'UnanalyzedCode 12'],
             ],
             'variableWrittenByACallAfterAStopInALoop' => [
                 '<?php
@@ -315,6 +360,25 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 3'],
             ],
+            'callableMayNotBeOfAMissingClass' => [
+                '<?php
+                    function f(?callable $c): void {
+                        if (!$c instanceof Missing) {
+                            echo 1;
+                        }
+                    }',
+                ['UndefinedClass 3'],
+            ],
+            'callOfAnInvokableOfAMissingClassStops' => [
+                '<?php
+                    function f(callable $c): void {
+                        if ($c instanceof Missing) {
+                            $c();
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 3', 'UndefinedClass 4', 'UnanalyzedCode 5'],
+            ],
             'issetOfThisOutsideOfAClassDoesNotStop' => [
                 '<?php
                     if (isset($this)) {
@@ -329,7 +393,7 @@ final class AnalysisStopTest extends TestCase
                     /** @param class-string<I> $c */
                     function f(string $c): void { echo $c; }
                     f(Missing::class);',
-                ['UndefinedClass 5', 'MixedArgument 5'],
+                ['UndefinedClass 5'],
             ],
             'variableUnusedInAFunctionThatReturnsAMissingClassIsReported' => [
                 '<?php
@@ -1125,6 +1189,8 @@ final class AnalysisStopTest extends TestCase
                     private function callback(): void {}
                     private static function staticCallback(): void {}
                     private function neverCalled(): void {}
+                    public function dynamic(): void { $n = \'calledByName\'; new Missing(); $this->$n(); }
+                    private function calledByName(): void {}
                     public function run(): void {
                         $m = new Missing();
                         $m->go();
@@ -1143,18 +1209,21 @@ final class AnalysisStopTest extends TestCase
                     private function calledInReturn(): int { return 1; }
                 }
                 (new Service())->run();
+                (new Service())->dynamic();
                 echo (new Service())->inReturn();',
         );
 
-        self::assertSame(['UndefinedClass 22', 'UnanalyzedCode 23', 'UndefinedClass 35'], $issues);
+        self::assertSame(['UndefinedClass 21', 'UnanalyzedCode 21', 'UndefinedClass 24', 'UnanalyzedCode 25', 'UndefinedClass 37'], $issues);
 
         $this->project_analyzer->consolidateAnalyzedData();
 
         self::assertSame(
             [
-                'UndefinedClass 22',
-                'UnanalyzedCode 23',
-                'UndefinedClass 35',
+                'UndefinedClass 21',
+                'UnanalyzedCode 21',
+                'UndefinedClass 24',
+                'UnanalyzedCode 25',
+                'UndefinedClass 37',
                 'PossiblyUnusedMethod 7',
                 'UnusedMethod 20',
             ],

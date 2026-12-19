@@ -226,7 +226,10 @@ final class ArgumentAnalyzer
                     $expected_type = self::atBounds($codebase, $expected_type);
                 }
 
-                if ($expected_type && !$expected_type->hasMixed()) {
+                if ($expected_type
+                    && !$expected_type->hasMixed()
+                    && !self::isReportedClassName($arg->value)
+                ) {
                     IssueBuffer::maybeAdd(
                         new MixedArgument(
                             'Argument ' . ($argument_offset + 1) . ' of ' . $cased_method_id
@@ -694,6 +697,19 @@ final class ArgumentAnalyzer
         return $arg_type_param ?? new Union([
             new TMixed(),
         ], ['parent_nodes' => $arg_value_type->parent_nodes]);
+    }
+
+    /**
+     * Whether an expression without a type is the name of a class that is missing (`Missing::class`), which is reported
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isReportedClassName(PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\ClassConstFetch
+            && $expr->class instanceof PhpParser\Node\Name
+            && $expr->name instanceof PhpParser\Node\Identifier
+            && strtolower($expr->name->name) === 'class';
     }
 
     private static function analyzeMixedUnpackedArgument(
@@ -1451,6 +1467,10 @@ final class ArgumentAnalyzer
 
         if ($input_type->hasMixed() && !$non_empty_mixed_fits) {
             $statements_analyzer->countMixed($context, true);
+
+            if (self::isReportedClassName($input_expr)) {
+                return;
+            }
 
             IssueBuffer::maybeAdd(
                 new MixedArgument(

@@ -12,6 +12,8 @@ use Psalm\Context;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\ExtensionRequirementAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
@@ -3079,6 +3081,22 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     );
                 } elseif ($var_type_part instanceof TNull) {
                     // handled above
+                } elseif ($var_type_part instanceof TNamedObject
+                    && !$context->isPhantomClass($var_type_part->value)
+                    && ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                        $statements_analyzer,
+                        $var_type_part->value,
+                        new CodeLocation($statements_analyzer->getSource(), $function_name),
+                        $context,
+                        $statements_analyzer->getSuppressedIssues(),
+                        new ClassLikeNameOptions(
+                            from_docblock: $var_type_part->from_docblock,
+                            context: $context,
+                        ),
+                    ) === false
+                ) {
+                    $has_valid_function_call_type = true;
+                    $statements_analyzer->analysis_stopped = true;
                 } elseif (!$var_type_part instanceof TNamedObject
                     || ($invoke_member = CallableTypeComparator::getInvokeMember($codebase, $var_type_part)) === null
                     || !$codebase->classlikes->classOrInterfaceOrEnumExists($invoke_member->value, null, $context)
