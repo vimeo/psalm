@@ -1143,6 +1143,36 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'lateStaticBoundConstantOfADocblockNamingOtherConstantsHasTheirTypes' => [
+                'code' => '<?php
+                    class Base {
+                        const string KIND_A = "a";
+                        const string KIND_B = "b";
+                        /** @var self::KIND_* */
+                        const string KIND = self::KIND_A;
+
+                        public function viaStatic(): void {
+                            $x = static::KIND;
+                            /** @psalm-check-type-exact $x = "a"|"b" */
+                            echo $x;
+                        }
+                    }
+
+                    class Child extends Base {
+                        const string KIND_A = "child";
+                    }
+
+                    function base(): Base {
+                        return new Child();
+                    }
+
+                    $kind = base()::KIND;',
+                'assertions' => [
+                    '$kind===' => "'a'|'b'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'staticConstantAsTheConditionOfAMethodASubclassInherits' => [
                 'code' => '<?php
                     /**
@@ -4655,6 +4685,22 @@ final class ConstantTest extends TestCase
                         /** @return \'getFuncInMeth\' */
                         function getFuncInMeth(): string{
                             return __FUNCTION__;
+                        }
+                    }',
+            ],
+            'functionAndMethodConstantsKeepTheCaseOfAMagicMethod' => [
+                'code' => '<?php
+                    class A {
+                        /** @return "__TOSTRING" */
+                        public function __TOSTRING(): string {
+                            return __FUNCTION__;
+                        }
+                    }
+
+                    class B {
+                        /** @return "B::__ToString" */
+                        public function __ToString(): string {
+                            return __METHOD__;
                         }
                     }',
             ],

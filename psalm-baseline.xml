@@ -429,7 +429,6 @@
       <code><![CDATA[$nested_or_options]]></code>
       <code><![CDATA[$switch_var_id]]></code>
       <code><![CDATA[$switch_var_id]]></code>
-      <code><![CDATA[$switch_var_id]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/DeclareAnalyzer.php">
@@ -2172,7 +2171,6 @@
       <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
-      <code><![CDATA[self::$server]]></code>
       <code><![CDATA[self::$server]]></code>
       <code><![CDATA[self::$trial_recording_levels]]></code>
       <code><![CDATA[self::$trial_recording_levels]]></code>
