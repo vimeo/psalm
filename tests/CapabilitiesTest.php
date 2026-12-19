@@ -9918,6 +9918,24 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'toStringMustFitAUserStringableWithoutAPurityTemplate' => [
+                'code' => '<?php
+                    interface Stringable {
+                        /** @psalm-pure */
+                        public function __toString(): string;
+                    }
+
+                    final class NoisyMessage implements Stringable {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }',
+                'error_message' => 'ImmutableDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Stringable::__toString is pure, but NoisyMessage::__toString additionally requires io',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
             'toStringMustFitAStringablePurityAnAncestorBinds' => [
                 'code' => '<?php
                     /** @implements Stringable[pure] */

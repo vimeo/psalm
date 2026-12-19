@@ -797,6 +797,8 @@ final class MethodComparator
         // the Stringable purity a class binds from its own __toString() is that method's cost to someone converting
         // the object (Populator::bindConversionPurity()), which the method fits by construction
         if (strtolower($guide_classlike_storage->name) === 'stringable'
+            && isset($guide_classlike_storage->template_types['TPurity'])
+            && isset($binding_classlike_storage->template_extended_params[$guide_classlike_storage->name]['TPurity'])
             && strtolower($implementer_method_storage->cased_name ?? '') === '__tostring'
             && strtolower($binding_classlike_storage->declaring_method_ids['__tostring']->fq_class_name ?? '')
                 === strtolower($implementer_classlike_storage->name)
