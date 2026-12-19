@@ -284,8 +284,8 @@ final class ArgumentsAnalyzer
             $union_receiver_assertions?->endArguments($statements_analyzer);
         }
 
-        // the callee may call a closure it is given, which may write properties of what the closure captured, and what
-        // it captured by reference
+        // the callee may call a callable it is given, which may write properties of its object or of what a closure
+        // captured, and what the closure captured by reference
         $in_call_map = ($context->references_in_scope !== [] || $context->references_possibly_bound_to !== [])
             && $method_id !== null
             && !str_contains($method_id, '::')
@@ -305,7 +305,7 @@ final class ArgumentsAnalyzer
                 CallAnalyzer::forgetVarsBoundByReferenceInto($statements_analyzer, $context, $arg->value);
             }
 
-            CallAnalyzer::forgetCapturedPropertiesWrittenByClosure($statements_analyzer, $context, $arg->value);
+            CallAnalyzer::forgetPropertiesWrittenByCallable($statements_analyzer, $context, $arg->value);
 
             $written_var_ids = ClosureAnalyzer::analyzeVarIdsWrittenByCall(
                 $statements_analyzer,
