@@ -2582,6 +2582,52 @@ final class ReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'returnByReferenceCallOnAnIntersectionOneOfWhosePartsReturnsAReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface I {
+                        public function value(): int;
+                    }
+
+                    class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    function &f(A&I $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'returnByReferenceCallOnAnIntersectionWhosePartReturningAReferenceIsLast' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface I {
+                        public function value(): int;
+                    }
+
+                    class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    function &f(I&A $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'returnByReferenceCallThroughAMagicCallReturningByReference' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4853,6 +4899,54 @@ final class ReturnTypeTest extends TestCase
                 'error_message' => 'NonVariableReferenceReturn',
                 'error_levels' => ['MissingOverrideAttribute'],
                 'php_version' => '8.0',
+            ],
+            'returnByReferenceCallOnAUnionOfAnIntersectionAndAClassThatReturnsAValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface I {
+                        public function value(): int;
+                    }
+
+                    class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    final class B {
+                        public function value(): int {
+                            return 1;
+                        }
+                    }
+
+                    function &f((A&I)|B $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'returnByReferenceCallOnAnIntersectionNoPartOfWhichReturnsAReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface I {
+                        public function value(): int;
+                    }
+
+                    interface J {
+                        public function value(): int;
+                    }
+
+                    function &f(I&J $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'returnByReferenceCallOnAUnionOfClassesOneOfWhichReturnsAValueThroughAMagicCall' => [
                 'code' => <<<'PHP'
