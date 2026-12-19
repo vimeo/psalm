@@ -2699,10 +2699,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         bool $docblock_only = false,
     ): void {
         $codebase = $project_analyzer->getCodebase();
-        $inferred_type = TemplateInferredTypeReplacer::replaceGeneratedTemplates($inferred_type, $codebase);
+        $inferred_type = TemplateInferredTypeReplacer::getWritableType($inferred_type, $codebase);
 
-        // a template generated for a mixed parameter is no mixed type before it is replaced
-        if ($inferred_type->hasMixed()) {
+        if ($inferred_type === null) {
             return;
         }
 
