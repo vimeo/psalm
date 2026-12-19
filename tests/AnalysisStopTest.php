@@ -221,6 +221,27 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 7', 'UndefinedClass 10', 'UnanalyzedCode 11'],
             ],
+            'eachMissingClassOfAUnionIsReportedAtAStopInALoop' => [
+                '<?php
+                    final class A {
+                        public function __construct(private Missing|Missing2 $o) {}
+                        public function f(): void {
+                            $n = 0;
+                            while ($n < 5) {
+                                $n = $n + 1;
+                                $this->o->scan(1);
+                                echo 1;
+                            }
+                        }
+                    }',
+                [
+                    'UndefinedClass 3',
+                    'UndefinedClass 3',
+                    'UndefinedClass 8',
+                    'UndefinedClass 8',
+                    'UnanalyzedCode 9',
+                ],
+            ],
             'classExcludedBeforeTheLoopIsNotReportedAtAStopInALoop' => [
                 '<?php
                     final class A { public function scan(int $i): void { echo $i; } }

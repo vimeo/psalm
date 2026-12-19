@@ -3917,7 +3917,7 @@ final class LoopAnalyzer
      * The issues of the node a pass stopped at, by the object id of that node
      *
      * @param array<CodeIssue> $issues
-     * @return array<int, array<string, CodeIssue>>
+     * @return array<int, list<CodeIssue>>
      */
     private static function getIssuesAtStop(StatementsAnalyzer $statements_analyzer, array $issues): array
     {
@@ -3931,7 +3931,7 @@ final class LoopAnalyzer
 
         foreach ($issues as $issue) {
             if (self::isIssueIn($issue, $stopping_node)) {
-                $issues_at_stop[self::getIssueKey($issue)] = $issue;
+                $issues_at_stop[] = $issue;
             }
         }
 
@@ -3943,7 +3943,7 @@ final class LoopAnalyzer
      * with the first one. Of the node it stopped at, the first pass that did gives the missing classes, and the other
      * issues are those both passes report.
      *
-     * @param array<string, CodeIssue> $issues_at_stop the issues of the first pass that stopped there
+     * @param list<CodeIssue> $issues_at_stop the issues of the first pass that stopped there
      * @param array<CodeIssue> $issues
      * @return list<CodeIssue>
      */
@@ -3952,6 +3952,7 @@ final class LoopAnalyzer
         array $issues,
         PhpParser\Node $stopping_node,
     ): array {
+        $keys_at_stop = array_map(self::getIssueKey(...), $issues_at_stop);
         $issues_before = [];
         $other_issues = [];
 
@@ -3959,7 +3960,7 @@ final class LoopAnalyzer
             if ($issue->code_location->raw_file_start < $stopping_node->getStartFilePos()) {
                 $issues_before[] = $issue;
             } elseif (!self::isIssueIn($issue, $stopping_node)
-                || (!self::isOfAMissingClass($issue) && isset($issues_at_stop[self::getIssueKey($issue)]))
+                || (!self::isOfAMissingClass($issue) && in_array(self::getIssueKey($issue), $keys_at_stop, true))
             ) {
                 $other_issues[] = $issue;
             }
