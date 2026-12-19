@@ -284,10 +284,15 @@ final class ConstantTypeResolver
                 }
             }
         } elseif (!$codebase->scanner->is_scanning && $definitions === [null]) {
-            // the registry has the constants of every file where they are global
+            // the registry has the constants of every file where they are global; as there, a definition that doesn't
+            // tell its type doesn't replace the constant defined in this process (by the autoloader)
+            $is_defined = defined($name);
+
             foreach (FileStorageProvider::getAll() as $file_storage) {
-                if (isset($file_storage->constants[$name])) {
-                    $definitions[] = $file_storage->unresolved_constants[$name] ?? $file_storage->constants[$name];
+                $definition = $file_storage->unresolved_constants[$name] ?? $file_storage->constants[$name] ?? null;
+
+                if ($definition !== null && !($is_defined && $definition instanceof Union && $definition->isMixed())) {
+                    $definitions[] = $definition;
                 }
             }
         }
@@ -304,9 +309,7 @@ final class ConstantTypeResolver
         $cycle = null;
 
         foreach ($definitions as $definition) {
-            // a definition that doesn't tell its type doesn't replace the constant defined in this process (by the
-            // autoloader), as in the registry
-            if ($definition === null || ($definition instanceof Union && $definition->isMixed() && defined($name))) {
+            if ($definition === null) {
                 continue;
             }
 

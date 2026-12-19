@@ -470,6 +470,30 @@ final class AutoloadedFilesTest extends TestCase
         );
     }
 
+    public function testIncludedDefineOfAnUnknownValueIsNotTheValueOfThisProcess(): void
+    {
+        $this->write([
+            'helpers.php' => 'define("AUTOLOADED_INCLUDED_ENV", getenv("AUTOLOADED_INCLUDED_ENV_VAR") ?: "prod");',
+            'includer.php' => 'require_once __DIR__ . "/helpers.php"; '
+                . 'function autoloaded_included_env_is_dev(): bool { return AUTOLOADED_INCLUDED_ENV === "dev"; }',
+            'autoloader.php' => "require_once __DIR__ . '/helpers.php';",
+        ]);
+
+        $this->project_analyzer = $this->createProjectAnalyzer(false);
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $this->project_analyzer->serverMode();
+        $codebase->scanFiles();
+
+        $includer = $this->dir . DIRECTORY_SEPARATOR . 'includer.php';
+        $codebase->reloadFiles($this->project_analyzer, [$includer]);
+        $codebase->analyzer->addFilesToAnalyze([$includer => $includer]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        // the value the environment of this process gives it is one of those it may have
+        $this->assertSame([], array_column(IssueBuffer::getIssuesDataForFile($includer), 'type'));
+    }
+
     public function testNativeConstantDoesNotCreateUseGraphNode(): void
     {
         $this->write(['helpers.php' => 'define("AUTOLOADED_METHOD_TRACKED", 1);']);
