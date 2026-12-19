@@ -447,7 +447,7 @@ final class ArgumentAnalyzer
         }
 
         // `static` is the object the method is called on, with its template arguments, as for the params of closures
-        $static_class_type = $template_result?->static_class_type;
+        $static_class_type = $template_result->static_class_type ?? $template_result?->trait_user_static_type;
         $param_type = TypeExpander::expandUnion(
             $codebase,
             $param_type,
@@ -991,7 +991,7 @@ final class ArgumentAnalyzer
      *
      * @param list<TTemplateParam> $bindable_template_params
      */
-    private static function addConstraintFallbacks(
+    public static function addConstraintFallbacks(
         Codebase $codebase,
         TemplateResult $template_result,
         array $bindable_template_params,
@@ -1021,8 +1021,9 @@ final class ArgumentAnalyzer
                 && $declared_atomic->param_name === $template_type->param_name
                 && !$arg_type->hasMixed();
 
+            // an argument that never gets a value gives the templates of its parameter no value either
             $fallback_bound = new TemplateBound(
-                $is_param_itself
+                $is_param_itself || $arg_type->isNever()
                     ? $arg_type
                     : $template_result->upper_bounds[$template_type->param_name][$template_type->defining_class]->type
                         ?? self::getBound($template_result, $template_type),
@@ -1985,7 +1986,7 @@ final class ArgumentAnalyzer
         Context $context,
         Codebase $codebase,
         StatementsAnalyzer $statements_analyzer,
-    ): ?bool {
+    ): ?false {
         if (!$method_id
             || $potential_method_id->fq_class_name !== $context->self
             || $method_id->fq_class_name !== $context->self) {

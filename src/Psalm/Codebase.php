@@ -767,6 +767,7 @@ final class Codebase
         // Runs sharing the cache give bits from the same mapping: their storages land in the same cache
         $id = null;
         $this->project_cache_provider->updateCustomTaints(
+            /** @return array{count: int, custom: array<int, string>, map: array<string, int>} */
             function (?array $stored) use ($taint_type, $location, &$id): array {
                 if ($stored !== null) {
                     $this->importCustomTaints($stored);
@@ -3577,7 +3578,7 @@ final class Codebase
     private function getFunctionStorageOfTaintedCall(
         string $function_id,
         CodeLocation $call_location,
-    ): ?FunctionLikeStorage {
+    ): ?FunctionStorage {
         try {
             return $this->functions->getStorage(
                 null,
@@ -3810,14 +3811,14 @@ final class Codebase
             return null;
         }
 
-        try {
-            $storage = $this->functions->getStorage(
-                null,
-                $function_id,
-                $source->getRootFilePath(),
-                $source->getFilePath(),
-            );
-        } catch (UnexpectedValueException) {
+        $storage = $this->functions->findStorage(
+            null,
+            $function_id,
+            $source->getRootFilePath(),
+            $source->getFilePath(),
+        );
+
+        if ($storage === null) {
             return null;
         }
 

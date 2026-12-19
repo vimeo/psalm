@@ -133,7 +133,7 @@ final class FileScannerTest extends TestCase
 
         self::assertSame(['foo\\b' => true, 'foo\\c' => true], $file_storage->possible_class_aliases);
         self::assertFalse($file_storage->has_dynamic_class_alias);
-        self::assertSame(['first' => 1, 'second' => 1, 'third' => 1], $file_storage->declared_constants);
+        self::assertSame(['FIRST' => 1, 'SECOND' => 1, 'THIRD' => 1], $file_storage->declared_constants);
         self::assertFalse($file_storage->has_dynamic_define);
         self::assertSame(['declared' => true, 'fetched' => true], $file_storage->global_variables);
         self::assertFalse($file_storage->has_dynamic_global);
@@ -158,7 +158,7 @@ final class FileScannerTest extends TestCase
         $file_storage = new FileStorage('/dir/file.php');
         $file_scanner->scan($codebase, $file_storage);
 
-        self::assertSame(['bar' => 1], $file_storage->declared_constants);
+        self::assertSame(['BAR' => 1], $file_storage->declared_constants);
     }
 
     public function testDynamicClassAliasDefineAndGlobalsOfOneFile(): void

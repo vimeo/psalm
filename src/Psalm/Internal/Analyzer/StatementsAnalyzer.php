@@ -137,13 +137,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private array $var_branch_points = [];
 
     /**
-     * Possibly undefined variables should be initialised if we're altering code
-     *
-     * @var array<string, int>|null
-     */
-    private ?array $vars_to_initialize = null;
-
-    /**
      * @var array<string, FunctionAnalyzer>
      */
     private array $function_analyzers = [];
@@ -176,6 +169,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private array $thrown_template_hashes = [];
 
     private ?string $fake_this_class = null;
+
+    /**
+     * The statements this was last asked to analyse, as opposed to the blocks in them
+     *
+     * @var array<PhpParser\Node\Stmt>
+     */
+    private array $outermost_statements = [];
 
     /**
      * The source's class when this analyzer is built. An enclosing analyzer's later `setFQCLN()` doesn't reach it,
@@ -343,7 +343,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public function getDataFlowGraphWithSuppressed(): TaintFlowGraph|CombinedFlowGraph|VariableUseGraph|null
     {
         if ($this->taint_flow_graph
-            && $this->getCodebase()->config->suppressesIssueType($this->getSuppressedIssues(), 'TaintedInput')
+            && ($suppressed_issues = $this->getSuppressedIssues())
+            && $this->getCodebase()->config->suppressesIssueType($suppressed_issues, 'TaintedInput')
         ) {
             return $this->variable_use_graph ?? $this->discarded_flow_graph;
         }
@@ -355,7 +356,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public function getTaintFlowGraphWithSuppressed(): ?TaintFlowGraph
     {
         if ($this->taint_flow_graph
-            && $this->getCodebase()->config->suppressesIssueType($this->getSuppressedIssues(), 'TaintedInput')
+            && ($suppressed_issues = $this->getSuppressedIssues())
+            && $this->getCodebase()->config->suppressesIssueType($suppressed_issues, 'TaintedInput')
         ) {
             return null;
         }
@@ -395,7 +397,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
         if (!$stmts) {
             return null;
         }
-        $this->depth++;
+        if ($this->depth++ === 0) {
+            $this->outermost_statements = $stmts;
+        }
+
         $outer_block_start = $this->block_start;
         $first_stmt_start = reset($stmts)->getStartFilePos();
 
@@ -455,22 +460,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && $context->check_variables
             ) {
                 $this->checkUnreferencedVars($stmts, $context);
-            }
-
-            if ($codebase->alter_code
-                && $this->root_scope
-                && $this->depth === 1
-                && $this->vars_to_initialize
-            ) {
-                $file_contents = $codebase->getFileContents($this->getFilePath());
-
-                foreach ($this->vars_to_initialize as $var_id => $branch_point) {
-                    $newline_pos = (int)strrpos($file_contents, "\n", $branch_point - strlen($file_contents)) + 1;
-                    $indentation = substr($file_contents, $newline_pos, $branch_point - $newline_pos);
-                    FileManipulationBuffer::add($this->getFilePath(), [
-                        new FileManipulation($branch_point, $branch_point, $var_id . ' = null;' . "\n" . $indentation),
-                    ]);
-                }
             }
 
             return null;
@@ -1166,7 +1155,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-    ): ?bool {
+    ): ?false {
         StaticAnalyzer::taintBoundStaticVariables($statements_analyzer, $context);
         GlobalAnalyzer::taintBoundGlobals($statements_analyzer, $context);
 
@@ -1182,7 +1171,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-    ): ?bool {
+    ): ?false {
         $event = new AfterStatementAnalysisEvent(
             $stmt,
             $context,
@@ -1207,7 +1196,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-    ): ?bool {
+    ): ?false {
         $event = new BeforeStatementAnalysisEvent(
             $stmt,
             $context,
@@ -1740,11 +1729,17 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     public function addVariableInitialization(string $var_id, int $branch_point): void
     {
-        $this->vars_to_initialize[$var_id] = $branch_point;
+        $file_contents = $this->codebase->getFileContents($this->getFilePath());
+        $newline_pos = (int)strrpos($file_contents, "\n", $branch_point - strlen($file_contents)) + 1;
+        $indentation = substr($file_contents, $newline_pos, $branch_point - $newline_pos);
+
+        FileManipulationBuffer::add($this->getFilePath(), [
+            new FileManipulation($branch_point, $branch_point, $var_id . ' = null;' . "\n" . $indentation),
+        ]);
     }
 
     #[Override]
@@ -1788,6 +1783,15 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public function getFunctionAnalyzers(): array
     {
         return $this->function_analyzers;
+    }
+
+    /**
+     * @return array<PhpParser\Node\Stmt>
+     * @psalm-mutation-free
+     */
+    public function getOutermostStatements(): array
+    {
+        return $this->outermost_statements;
     }
 
     /**
