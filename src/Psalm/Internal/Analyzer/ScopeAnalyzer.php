@@ -33,6 +33,17 @@ final class ScopeAnalyzer
     public const ACTION_RETURN = 'RETURN';
 
     /**
+     * Whether a goto is somewhere in the statements: it is no control action, but it leaves the code around it, so
+     * what follows a loop that has one is not known to be unreachable
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     */
+    public static function containsGoto(array $stmts): bool
+    {
+        return (new NodeFinder())->findFirstInstanceOf($stmts, PhpParser\Node\Stmt\Goto_::class) !== null;
+    }
+
+    /**
      * @param array<PhpParser\Node> $stmts
      * @param list<'loop'|'switch'|'outer_switch'> $break_types an outer switch is one around the switch whose
      *                                                         case actions these are

@@ -1539,6 +1539,27 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'staticConstantAssertedByATraitIsThatOfTheClassUsingIt' => [
+                'code' => '<?php
+                    trait Accepts {
+                        /** @psalm-assert static::NAME $name */
+                        public function accept(mixed $name): void {}
+                    }
+
+                    final class Plugin {
+                        use Accepts;
+
+                        const string NAME = "default";
+                    }
+
+                    function accept(Plugin $plugin, string|int $name): void {
+                        $plugin->accept($name);
+                        /** @psalm-check-type-exact $name = "default" */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'floatClassConstantOfAnIntValueIsAFloat' => [
                 'code' => '<?php
                     final class A {
@@ -3718,6 +3739,71 @@ final class ConstantTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'globalConstantWildcardAtStartOfName' => [
+                'code' => '<?php
+                    namespace Ns {
+                        const C_SOME = "c";
+
+                        /** @return list<*_SOME> */
+                        function f(): array {
+                            return [C_SOME];
+                        }
+                    }
+
+                    namespace Ns\Sub {
+                        const D_SOME = "d";
+                    }
+
+                    namespace {
+                        const A_SOME = 1;
+                        const B_SOME = 2;
+                        const OTHER = 3;
+
+                        /**
+                         * @return list<*_SOME>
+                         */
+                        function f(): array {
+                            return [A_SOME];
+                        }
+
+                        $a = f();
+                        $b = Ns\f();
+                    }',
+                'assertions' => [
+                    '$a===' => 'list<1|2>',
+                    '$b===' => "list<'c'>",
+                ],
+            ],
+            'globalConstantWildcardAtStartOfNameInTypeAlias' => [
+                'code' => '<?php
+                    const A_SOME = 1;
+                    const B_SOME = 2;
+                    const OTHER = 3;
+
+                    /**
+                     * @psalm-type Some = *_SOME
+                     * @psalm-type SomeOnNextLine =
+                     *     *_SOME
+                     */
+                    final class A {
+                        /** @return list<Some> */
+                        public static function f(): array {
+                            return [A_SOME];
+                        }
+
+                        /** @return list<SomeOnNextLine> */
+                        public static function g(): array {
+                            return [B_SOME];
+                        }
+                    }
+
+                    $a = A::f();
+                    $b = A::g();',
+                'assertions' => [
+                    '$a===' => 'list<1|2>',
+                    '$b===' => 'list<1|2>',
+                ],
             ],
             'globalConstantsInDocblockTypes' => [
                 'code' => '<?php
@@ -6019,6 +6105,30 @@ final class ConstantTest extends TestCase
                     }',
                 'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Constant App\\Flags::MISSING is not defined',
             ],
+            'undefinedClassConstantAsShapeKey' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Field {
+                        public const ID = "id";
+                    }
+
+                    /** @param array{Field::ID: int, Field::MISSING: int} $a */
+                    function read(array $a): void {
+                        echo $a["id"];
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - Constant App\\Field::MISSING is not defined',
+            ],
+            'undefinedClassOfAShapeKeyConstant' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /** @param object{Missing::ID: int} $o */
+                    function read(object $o): void {
+                        echo $o->id;
+                    }',
+                'error_message' => 'UndefinedDocblockClass',
+            ],
             'emptyIntersectionOfAClassConstantOfSelfInATrait' => [
                 'code' => '<?php
                     namespace App;
@@ -6471,6 +6581,20 @@ final class ConstantTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
+            'staticConstantAssertedByATraitMissingFromTheClassUsingIt' => [
+                'code' => '<?php
+                    trait Accepts {
+                        /** @psalm-assert static::NAME $name */
+                        public function accept(mixed $name): void {}
+                    }
+
+                    final class Plugin {
+                        use Accepts;
+                    }',
+                'error_message' => 'Constant Plugin::NAME is not defined',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'circularConstantNamedByStaticInADocblock' => [
                 'code' => '<?php
                     class Plugin {
@@ -6661,6 +6785,18 @@ final class ConstantTest extends TestCase
 
                     f(42);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'globalConstantWildcardAtStartOfNameBadValue' => [
+                'code' => '<?php
+                    const A_SOME = 1;
+                    const B_SOME = 2;
+                    const OTHER = 3;
+
+                    /** @param *_SOME $mode */
+                    function f(int $mode): void {}
+
+                    f(OTHER);',
+                'error_message' => 'Argument 1 of f expects 1|2, but 3 provided',
             ],
             'globalConstantWildcardPrefersNamespacedConstants' => [
                 'code' => '<?php

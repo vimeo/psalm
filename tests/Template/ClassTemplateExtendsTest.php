@@ -10302,7 +10302,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     abstract class Box {}
 
                     final class NoArgs extends Box {}',
-                'error_message' => 'NoArgs has missing template params when extending Box, expecting at least 1',
+                'error_message' => 'NoArgs has missing template params when extending Box, expecting 1',
             ],
             'extendsLeavingOutTemplateWithoutDefaultAfterOneWithDefault' => [
                 'code' => '<?php
