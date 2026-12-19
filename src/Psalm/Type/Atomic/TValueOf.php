@@ -113,9 +113,11 @@ final class TValueOf extends Atomic
             if (!$type instanceof TArray
                 && !$type instanceof TClassConstant
                 && !$type instanceof TKeyedArray
+                && !$type instanceof TShapeWithConstantKeys
                 && !$type instanceof TPropertiesOf
                 && !$type instanceof TNamedObject
                 && !$type instanceof TTypeAlias
+                && !$type instanceof TIndexedAccess
             ) {
                 return false;
             }
