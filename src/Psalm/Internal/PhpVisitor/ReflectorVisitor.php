@@ -81,7 +81,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     private readonly bool $scan_deep;
 
     /**
-     * @var array<FunctionLikeNodeScanner>
+     * @var list<FunctionLikeNodeScanner>
      */
     private array $functionlike_node_scanners = [];
 
@@ -398,9 +398,12 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
             $functionlike_types = [];
 
-            foreach ($this->getVisibleFunctionLikeNodeScanners() as $functionlike_node_scanner) {
-                $functionlike_storage = $functionlike_node_scanner->storage;
-                $functionlike_types += $functionlike_storage->template_types ?? [];
+            // a named function is declared globally, whatever function-like it is written in
+            if (!$node instanceof PhpParser\Node\Stmt\Function_) {
+                foreach ($this->getVisibleFunctionLikeNodeScanners() as $functionlike_node_scanner) {
+                    $functionlike_storage = $functionlike_node_scanner->storage;
+                    $functionlike_types += $functionlike_storage->template_types ?? [];
+                }
             }
 
             $functionlike_node_scanner = new FunctionLikeNodeScanner(
@@ -819,7 +822,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     }
 
     /**
-     * @return array<FunctionLikeNodeScanner> the function-likes whose templates can be used at this point
+     * @return array<FunctionLikeNodeScanner> the function-likes whose templates can be used at this point: those
+     *     inside the innermost named class and named function
      * @psalm-mutation-free
      */
     private function getVisibleFunctionLikeNodeScanners(): array
@@ -827,6 +831,15 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $hidden_count = $this->hidden_functionlike_counts
             ? $this->hidden_functionlike_counts[array_key_last($this->hidden_functionlike_counts)]
             : 0;
+
+        for ($offset = count($this->functionlike_node_scanners) - 1; $offset > $hidden_count; $offset--) {
+            $storage = $this->functionlike_node_scanners[$offset]->storage;
+
+            if ($storage instanceof FunctionStorage && $storage->cased_name !== null) {
+                $hidden_count = $offset;
+                break;
+            }
+        }
 
         return array_slice($this->functionlike_node_scanners, $hidden_count);
     }
@@ -1071,14 +1084,14 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $name = $target->name->name;
         $writes_property = !$path && $writes_last;
 
-        if ($target->var->name !== 'this') {
-            $var_name = $target->var->name;
+        $var_name = $target->var->name;
 
-            if (ExpressionScanner::isParamOrCapture($storage, $var_name)) {
-                $storage->param_property_mutations[$var_name][$name] = $writes_property
-                    || ($storage->param_property_mutations[$var_name][$name] ?? false);
-            }
+        if (ExpressionScanner::isParamOrCapture($storage, $var_name)) {
+            $storage->param_property_mutations[$var_name][$name] = $writes_property
+                || ($storage->param_property_mutations[$var_name][$name] ?? false);
+        }
 
+        if ($var_name !== 'this') {
             return;
         }
 
@@ -1122,8 +1135,11 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             return;
         }
 
+        $writes_property = true;
+
         while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
             $target = $target->var;
+            $writes_property = false;
         }
 
         $functionlike_storage = end($this->functionlike_node_scanners)->storage;
@@ -1133,7 +1149,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             : null;
 
         if ($static_property_id !== null && $functionlike_storage instanceof MethodStorage) {
-            $functionlike_storage->static_property_mutations[$static_property_id] = true;
+            $functionlike_storage->static_property_mutations[$static_property_id] = $writes_property
+                || ($functionlike_storage->static_property_mutations[$static_property_id] ?? false);
         }
     }
 
