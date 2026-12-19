@@ -2560,11 +2560,14 @@ final class ClassLikes
                             $method_id,
                         );
 
+                        // psalter never removes a constructor: it may initialize properties, or restrict `new`
                         self::reportOrRemoveUnused(
                             $issue,
                             $method_storage->suppressed_issues,
                             $method_storage->stmt_location,
-                            !$declaring_classlike_storage->is_trait && !$has_variable_calls,
+                            !$declaring_classlike_storage->is_trait
+                                && !$has_variable_calls
+                                && $method_name !== '__construct',
                             'PossiblyUnusedMethod',
                         );
                     }
@@ -2723,7 +2726,9 @@ final class ClassLikes
 
                     if ($possible_param_types) {
                         foreach ($possible_param_types as $offset => $possible_type) {
-                            if (!isset($method_storage->params[$offset])) {
+                            if (!isset($method_storage->params[$offset])
+                                || $method_storage->params[$offset]->type !== null
+                            ) {
                                 continue;
                             }
 
@@ -3373,10 +3378,20 @@ final class ClassLikes
                 ? ($constant_storage->type?->from_docblock
                     ? $constant_storage->type
                     : $constant_storage->signature_type ?? $constant_storage->type)
-                : ($constant_storage->inferred_type ?? null);
+                // a value no inferrer understands still defines the constant
+                : ($constant_storage->inferred_type ?? $constant_storage->type);
 
             if ($constant_type === null) {
                 continue;
+            }
+
+            // `self` and `parent` in the type of a constant (a stub's `@var self::STATUS_*`) are those of the class
+            // declaring it, wherever the type is read: in the value of another constant too
+            $declaring_storage = $this->getConstantDeclaringStorage($class_like_storage, $filtered_constant_name);
+            $constant_type = $constant_type->replaceClassLike('self', $declaring_storage->name);
+
+            if ($declaring_storage->parent_class !== null) {
+                $constant_type = $constant_type->replaceClassLike('parent', $declaring_storage->parent_class);
             }
 
             $new_atomic_types[] = $constant_type->getAtomicTypes();
@@ -3388,6 +3403,40 @@ final class ClassLikes
         }
 
         return new Union(array_merge([], ...$new_atomic_types), ['from_calculation' => $from_calculation]);
+    }
+
+    /**
+     * The class or interface $class_storage has the constant from: the classes inheriting a constant share its storage
+     *
+     * @psalm-capabilities read-props
+     */
+    public function getConstantDeclaringStorage(
+        ClassLikeStorage $class_storage,
+        string $constant_name,
+    ): ClassLikeStorage {
+        $constant_storage = $class_storage->constants[$constant_name] ?? null;
+
+        if ($constant_storage === null) {
+            return $class_storage;
+        }
+
+        $ancestors = [
+            ...$class_storage->parent_classes,
+            ...$class_storage->class_implements,
+            ...$class_storage->parent_interfaces,
+        ];
+
+        foreach ($ancestors as $ancestor) {
+            $ancestor_storage = $this->getStorageFor($ancestor);
+
+            if ($ancestor_storage !== null
+                && ($ancestor_storage->constants[$constant_name] ?? null) === $constant_storage
+            ) {
+                return $this->getConstantDeclaringStorage($ancestor_storage, $constant_name);
+            }
+        }
+
+        return $class_storage;
     }
 
     /**

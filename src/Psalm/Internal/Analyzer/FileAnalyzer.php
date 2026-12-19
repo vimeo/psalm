@@ -97,9 +97,16 @@ class FileAnalyzer extends SourceAnalyzer
     /**
      * The constants a `const` or define() of the file was analysed for, in any branch
      *
-     * @var array<lowercase-string, true>
+     * @var array<string, true>
      */
     public array $analysed_constants = [];
+
+    /**
+     * The constants the top-level code of the file declares, null until they are needed
+     *
+     * @var array<string, true>|null
+     */
+    public ?array $declared_constants = null;
 
     public Codebase $codebase;
 
