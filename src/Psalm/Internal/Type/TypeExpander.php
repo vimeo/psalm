@@ -2272,16 +2272,16 @@ final class TypeExpander
 
         $expanding[strtolower($class_storage->name)] = true;
 
-        $all_sealed = true;
+        // a subclass may add properties, so only the class itself has to be final
+        $all_sealed = $class_storage->final;
         $properties = [];
         foreach ([$class_storage->name, ...array_values($class_storage->parent_classes)] as $class) {
             if (!$codebase->classExists($class)) {
+                // the properties of a missing parent are unknown
+                $all_sealed = false;
                 continue;
             }
             $storage = $codebase->classlike_storage_provider->get($class);
-            if (!$storage->final) {
-                $all_sealed = false;
-            }
 
             // the properties a class declares come before those of the traits it uses
             $property_sources = [$storage];
