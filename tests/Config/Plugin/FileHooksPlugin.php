@@ -21,10 +21,10 @@ final class FileHooksPlugin implements PluginEntryPointInterface
     #[Override]
     public function __invoke(PluginRegistrationSocket $registration, ?SimpleXMLElement $config = null): void
     {
-        $class = (string) ($config?->hooks['class'] ?? '');
+        $class = (string) ($config->hooks['class'] ?? '');
 
         /** @psalm-suppress UnresolvableInclude */
-        require_once (string) ($config?->hooks['file'] ?? '');
+        require_once (string) ($config->hooks['file'] ?? '');
 
         if (!class_exists($class, false)) {
             throw new RuntimeException($class . ' is not in the file');
