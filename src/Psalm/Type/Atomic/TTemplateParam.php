@@ -91,6 +91,7 @@ final class TTemplateParam extends Atomic
     /**
      * @param non-empty-list<Union>|null $bounds
      * @param 'null'|'false' $type
+     * @psalm-pure
      */
     private static function canEveryBoundBe(?array $bounds, string $type): bool
     {
@@ -111,6 +112,9 @@ final class TTemplateParam extends Atomic
         return $has_type;
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function isMixedBound(Union $bound): bool
     {
         foreach ($bound->getAtomicTypes() as $atomic) {
