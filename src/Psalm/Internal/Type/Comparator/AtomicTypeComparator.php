@@ -62,6 +62,7 @@ use function array_diff_key;
 use function array_map;
 use function array_merge;
 use function array_shift;
+use function array_slice;
 use function array_values;
 use function assert;
 use function count;
@@ -1485,6 +1486,7 @@ final class AtomicTypeComparator
         Codebase $codebase,
         Atomic $type1_part,
         Atomic $type2_part,
+        bool $allow_interface_equality,
     ): bool {
         if (!$type1_part instanceof TGenericObject
             || !$type2_part instanceof TGenericObject
@@ -1495,6 +1497,8 @@ final class AtomicTypeComparator
         }
 
         $has_template = false;
+        // a template that is an argument stands for one type: what it is compared with in each position
+        $types_of_templates = [];
 
         foreach ($type1_part->type_params as $i => $param) {
             $other_param = $type2_part->type_params[$i];
@@ -1504,6 +1508,33 @@ final class AtomicTypeComparator
 
             if (!UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $param, $other_param)) {
                 return false;
+            }
+
+            foreach ([[$param, $other_param], [$other_param, $param]] as [$template, $type]) {
+                $template = $template->isSingleAtomic() ? $template->getSingleAtomic() : null;
+
+                if ($template instanceof TTemplateParam) {
+                    $types_of_templates[$template->param_name . ':' . $template->defining_class][] = $type;
+                }
+            }
+        }
+
+        foreach ($types_of_templates as $types) {
+            foreach ($types as $i => $type) {
+                foreach (array_slice($types, $i + 1) as $other_type) {
+                    if (!UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $type, $other_type)) {
+                        return false;
+                    }
+                }
+            }
+        }
+
+        // the object is all the types it is intersected with
+        foreach ($type1_part->extra_types as $extra_type) {
+            foreach ($type2_part->extra_types as $other_extra_type) {
+                if (!self::canBeIdentical($codebase, $extra_type, $other_extra_type, $allow_interface_equality)) {
+                    return false;
+                }
             }
         }
 
@@ -1589,7 +1620,7 @@ final class AtomicTypeComparator
         if ($type1_parts === null && $type2_parts === null) {
             // an object of a subclass can be an object of its generic parent when the type arguments it gives the
             // parent may be the parent's (`Kid&static` for `Par<'b'>`, where `Kid` gives its own template to `Par`)
-            return self::canTypeArgumentsBeIdentical($codebase, $type1_part, $type2_part)
+            return self::canTypeArgumentsBeIdentical($codebase, $type1_part, $type2_part, $allow_interface_equality)
                 || self::canSubclassBeOfGenericParent($codebase, $type1_part, $type2_part)
                 || self::canSubclassBeOfGenericParent($codebase, $type2_part, $type1_part);
         }
