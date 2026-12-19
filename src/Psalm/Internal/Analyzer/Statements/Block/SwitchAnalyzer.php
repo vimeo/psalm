@@ -242,9 +242,13 @@ final class SwitchAnalyzer
                 unset($context->vars_in_scope[$var_id], $context->vars_possibly_in_scope[$var_id]);
             }
 
-            if ($switch_scope->new_vars_in_scope) {
-                $context->vars_in_scope = array_merge($context->vars_in_scope, $switch_scope->new_vars_in_scope);
-            }
+            self::addNewVarsInScope(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $original_context,
+                $switch_scope,
+            );
 
             if ($switch_scope->redefined_vars) {
                 $context->vars_in_scope = array_merge($context->vars_in_scope, $switch_scope->redefined_vars);
@@ -353,6 +357,33 @@ final class SwitchAnalyzer
         if ($context->has_returned && $context->case_scope && in_array('leave', $case_exit_types->toArray(), true)) {
             $context->case_scope->has_nested_switch_leaving_it = true;
         }
+    }
+
+    /**
+     * Gives the context the variables that the cases reaching the end of the switch type
+     */
+    private static function addNewVarsInScope(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Switch_ $stmt,
+        Context $context,
+        Context $original_context,
+        SwitchScope $switch_scope,
+    ): void {
+        if ($switch_scope->new_vars_in_scope === null) {
+            return;
+        }
+
+        foreach ($switch_scope->new_vars_in_scope as $var_id => &$type) {
+            $type = IfAnalyzer::typeOfCheckedMixedItem(
+                $var_id,
+                $type,
+                IfAnalyzer::mayAssignAsAWhole($stmt->cases, $var_id, $statements_analyzer, true),
+                $original_context->vars_in_scope,
+            ) ?? $type;
+        }
+        unset($type);
+
+        $context->vars_in_scope = array_merge($context->vars_in_scope, $switch_scope->new_vars_in_scope);
     }
 
     /**
