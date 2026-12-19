@@ -333,6 +333,247 @@ final class IntersectionTypeTest extends TestCase
                         return $param::custom();
                     }',
             ],
+            'templateInferredAsAUnionInAnIntersectionGivesAUnionOfIntersections' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface Bar {}
+                    interface A {}
+                    interface B {}
+                    interface C {}
+
+                    /**
+                     * @template T of object
+                     * @param T $t
+                     * @return Foo&T
+                     */
+                    function f(object $t): object {
+                        if ($t instanceof Foo) {
+                            return $t;
+                        }
+
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T of object
+                     * @template U of object
+                     * @param T $t
+                     * @param U $u
+                     * @return Foo&T&U
+                     */
+                    function g(object $t, object $u): object {
+                        throw new Exception();
+                    }
+
+                    /** @param A|B $x */
+                    function test($x): void {
+                        $r = f($x);
+
+                        if ($r instanceof B) {}
+                    }
+
+                    /** @return A|B */
+                    function ab(): object {
+                        throw new Exception();
+                    }
+
+                    /** @return C|Bar */
+                    function cbar(): object {
+                        throw new Exception();
+                    }
+
+                    $r = f(ab());
+                    $s = g(ab(), cbar());',
+                'assertions' => [
+                    '$r===' => 'Foo&A|Foo&B',
+                    '$s===' => 'Foo&A&Bar|Foo&A&C|Foo&B&Bar|Foo&B&C',
+                ],
+            ],
+            'templateInferredAsAUnionWithAMemberTheIntersectionHasKeepsTheIntersection' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface A {}
+                    interface B {}
+
+                    /**
+                     * @template T of object
+                     * @param T $t
+                     * @return Foo&A&T
+                     */
+                    function f(object $t): object {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T of object
+                     * @template U of object
+                     * @param T $t
+                     * @param U $u
+                     * @return Foo&T&U
+                     */
+                    function g(object $t, object $u): object {
+                        throw new Exception();
+                    }
+
+                    /** @return A|B */
+                    function ab(): object {
+                        throw new Exception();
+                    }
+
+                    $r = f(ab());
+                    $s = g(ab(), ab());',
+                'assertions' => [
+                    '$r===' => 'Foo&A',
+                    '$s===' => 'Foo&A|Foo&B',
+                ],
+            ],
+            'templatesInferredAsUnionsInAnIntersectionKeepEveryMemberSetOnce' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface A {}
+                    interface B {}
+                    interface C {}
+
+                    /**
+                     * @template T of object
+                     * @template U of object
+                     * @template V of object
+                     * @param T $t
+                     * @param U $u
+                     * @param V $v
+                     * @return Foo&T&U&V
+                     */
+                    function f(object $t, object $u, object $v): object {
+                        throw new Exception();
+                    }
+
+                    /** @return A|B */
+                    function ab(): object {
+                        throw new Exception();
+                    }
+
+                    /** @return B|C */
+                    function bc(): object {
+                        throw new Exception();
+                    }
+
+                    /** @return C|A */
+                    function ca(): object {
+                        throw new Exception();
+                    }
+
+                    $r = f(ab(), bc(), ca());
+
+                    function test(): void {
+                        $r = f(ab(), bc(), ca());
+
+                        if ($r instanceof C) {}
+                    }',
+                'assertions' => [
+                    '$r===' => 'Foo&A&C|Foo&B&A|Foo&B&C',
+                ],
+            ],
+            'templatesInferredAsUnionsOfObjectShapesInAnIntersectionKeepTheIntersection' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface A {}
+                    interface B {}
+
+                    /**
+                     * @template T of object
+                     * @template U of object
+                     * @param T $t
+                     * @param U $u
+                     * @return Foo&T&U
+                     */
+                    function f(object $t, object $u): object {
+                        throw new Exception();
+                    }
+
+                    /** @return object{a: int}|A */
+                    function a(): object {
+                        throw new Exception();
+                    }
+
+                    /** @return object{b: int}|B */
+                    function b(): object {
+                        throw new Exception();
+                    }
+
+                    $r = f(a(), b());',
+                'assertions' => [
+                    '$r===' => 'Foo&A&B',
+                ],
+            ],
+            'templateInferredAsAUnionOfObjectsInAnIntersectionKeepsEachOfThem' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface A {}
+                    interface B {}
+
+                    /**
+                     * @template T of object
+                     * @param T $t
+                     * @return Foo&T
+                     */
+                    function f(object $t): object {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $t
+                     * @return object{id: int}&T
+                     */
+                    function withId(object $t): object {
+                        throw new Exception();
+                    }
+
+                    /** @template V */
+                    abstract class Base {
+                        /** @return V */
+                        public function get() {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template T of object
+                     * @extends Base<Foo&T>
+                     */
+                    final class Mid extends Base {}
+
+                    /** @return A|B|object{id: int} */
+                    function abShape(): object {
+                        throw new Exception();
+                    }
+
+                    /** @return A|object{id: int} */
+                    function aShape(): object {
+                        throw new Exception();
+                    }
+
+                    /** @return A|B */
+                    function ab(): object {
+                        throw new Exception();
+                    }
+
+                    /** @return Mid<A|B> */
+                    function mid(): Mid {
+                        throw new Exception();
+                    }
+
+                    $withShapes = f(abShape());
+                    $withAShape = f(aShape());
+                    $shapeWithEach = withId(ab());
+                    $inherited = mid()->get();',
+                'assertions' => [
+                    '$withShapes===' => 'Foo&A|Foo&B|Foo&object{id:int}',
+                    '$withAShape===' => 'Foo&A|Foo&object{id:int}',
+                    '$shapeWithEach===' => 'object{id:int}&A&B',
+                    '$inherited===' => 'Foo&A|Foo&B',
+                ],
+            ],
             'methodOfAnIntersectionBoundOfATemplateIntersectedWithAnotherType' => [
                 'code' => '<?php
                     interface HasName {}
@@ -707,6 +948,93 @@ final class IntersectionTypeTest extends TestCase
                     function invoke(object $value): void {
                         requireCallable($value);
                         $value->__invoke();
+                    }',
+            ],
+            'invokeOfACallableObjectWithOptionalOrVariadicParams' => [
+                'code' => '<?php
+                    /** @param callable(int, int=):void $c */
+                    function f(callable $c): void {
+                        if (is_object($c)) {
+                            $c->__invoke(1);
+                            $c(1);
+                        }
+                    }
+
+                    /** @param callable(int...):void $c */
+                    function g(callable $c): void {
+                        if (is_object($c)) {
+                            $c->__invoke(1, 2, 3);
+                            $c(1, 2, 3);
+                        }
+                    }',
+            ],
+            'invokeOfACallableObjectByAVariableNameResolvesTheName' => [
+                'code' => '<?php
+                    /** @param callable(int):string $c */
+                    function f(callable $c): string {
+                        if (is_object($c)) {
+                            $name = "__invoke";
+                            return $c->$name(1);
+                        }
+
+                        return "";
+                    }',
+            ],
+            'argumentsOfAnInvokeCallAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Inv {
+                        public function __invoke(int $x): int {
+                            return $x;
+                        }
+                    }
+
+                    function invokable(Inv $o): void {
+                        $i = 0;
+                        $o($i++);
+                        /** @psalm-check-type-exact $i = 1 */
+                    }
+
+                    /** @param callable-object $c */
+                    function unsigned(object $c): void {
+                        $i = 0;
+                        $c($i++);
+                        $j = 0;
+                        $c->__invoke($j++);
+                        /** @psalm-check-type-exact $i = 1 */
+                        /** @psalm-check-type-exact $j = 1 */
+                    }
+
+                    /** @param callable(int):string $c */
+                    function signed(callable $c): void {
+                        if (is_object($c)) {
+                            $i = 0;
+                            $c($i++);
+                            /** @psalm-check-type-exact $i = 1 */
+                        }
+                    }',
+            ],
+            'methodOfAClassIntersectedWithACallableObject' => [
+                'code' => '<?php
+                    interface Tag {
+                        public function tag(): string;
+                    }
+
+                    /** @param callable-object&Tag $c */
+                    function f(object $c): string {
+                        $c->__invoke();
+                        return $c->tag();
+                    }',
+            ],
+            'methodOfAnInterfaceIntersectedWithACallable' => [
+                'code' => '<?php
+                    interface Tag {
+                        public function tag(): string;
+                    }
+
+                    /** @param (callable(int): int)&Tag $f */
+                    function f(Tag $f): string {
+                        $_x = $f(5);
+                        return $f->tag();
                     }',
             ],
             'objectShapeAndClassOfAnIntersectionGiveThePropertiesOfAShape' => [
@@ -1095,6 +1423,30 @@ final class IntersectionTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'classStringOfATemplateInferredAsAUnionInAnIntersectionIsNotOfEveryMember' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface A {}
+                    interface B {}
+
+                    /**
+                     * @template T of object
+                     * @param T $t
+                     * @return class-string<Foo&T>
+                     */
+                    function f(object $t): string {
+                        throw new Exception();
+                    }
+
+                    /** @param class-string<Foo&A&B> $c */
+                    function takesBoth(string $c): void {}
+
+                    /** @param A|B $x */
+                    function test($x): void {
+                        takesBoth(f($x));
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:35 - Argument 1 of takesBoth expects class-string<Foo&A&B>, but class-string<Foo&A>|class-string<Foo&B> provided',
+            ],
             'objectShapesOfAnIntersectionGivingAPropertyIncompatibleTypes' => [
                 'code' => '<?php
                     /** @param object{id: int}&object{id: string} $o */
@@ -1371,6 +1723,46 @@ final class IntersectionTypeTest extends TestCase
                     }
                 ',
                 'error_message' => 'TooFewArguments',
+            ],
+            'otherMethodOfACallableObjectIsUnknown' => [
+                'code' => '<?php
+                    /** @param callable(int):string $c */
+                    function f(callable $c): void {
+                        if (is_object($c)) {
+                            $c->notAMethod(1);
+                        }
+                    }',
+                'error_message' => 'MixedMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33 - Cannot determine the methods of $c (callable-object(int):string) when calling method notAMethod',
+            ],
+            'argumentsOfTheInvokeOfACallableObjectWithoutASignatureAreAnalyzed' => [
+                'code' => '<?php
+                    /** @param callable-object $c */
+                    function f($c): void {
+                        $c->__invoke(undefined_function());
+                    }',
+                'error_message' => 'UndefinedFunction',
+            ],
+            'methodOfNeitherPartOfAnIntersectionWithACallableIsUndefined' => [
+                'code' => '<?php
+                    interface Tag {
+                        public function tag(): string;
+                    }
+
+                    /** @param (callable(int): int)&Tag $f */
+                    function f(Tag $f): void {
+                        $f->nope();
+                    }',
+                'error_message' => 'UndefinedInterfaceMethod',
+            ],
+            'tooFewArgumentsForTheInvokeOfACallableObjectWithAnOptionalParam' => [
+                'code' => '<?php
+                    /** @param callable(int, int=):void $c */
+                    function f(callable $c): void {
+                        if (is_object($c)) {
+                            $c->__invoke();
+                        }
+                    }',
+                'error_message' => 'TooFewArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33 - Too few arguments for object::__invoke - expecting parameter #1 to be passed',
             ],
             'classStringOfCallableObjectWithMissingRequiredStringArgument' => [
                 'code' => '<?php

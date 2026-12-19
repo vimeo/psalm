@@ -6,13 +6,21 @@ namespace Psalm\Tests\Cache;
 
 use Composer\Autoload\ClassLoader;
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Cli\Psalm;
+use Psalm\Internal\Provider\Providers;
+use Psalm\Plugin\Shepherd;
+use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestCase;
 
 use function clearstatcache;
 use function dirname;
 use function file_put_contents;
+use function getenv;
 use function mkdir;
+use function putenv;
 use function symlink;
 use function sys_get_temp_dir;
 use function time;
@@ -74,10 +82,10 @@ final class PluginCacheDependenciesTest extends TestCase
         $config->addPluginClass('App\PsalmPlugin');
 
         $before = $config->getPluginCacheDependencies();
-        $this->touchLater('src/User.php');
+        $this->write('src/User.php', "<?php\nfinal class User { public int \$id = 0; }\n");
         $this->assertSame($before, $config->getPluginCacheDependencies());
 
-        $this->touchLater('src/PsalmPlugin.php');
+        $this->write('src/PsalmPlugin.php', "<?php\nnamespace App;\nfinal class PsalmPlugin { public int \$id = 0; }\n");
         $this->assertNotSame($before, $config->getPluginCacheDependencies());
     }
 
@@ -94,6 +102,46 @@ final class PluginCacheDependenciesTest extends TestCase
         $this->assertSame($config->getPluginCacheDependencies(), $config->getPluginCacheDependencies());
     }
 
+    /**
+     * @return iterable<string, array{array<string, mixed>, ?string}>
+     * @psalm-pure
+     */
+    public static function provideShepherdSettings(): iterable
+    {
+        yield '--shepherd' => [['shepherd' => false], null];
+        yield '--shepherd=<endpoint>' => [['shepherd' => 'http://127.0.0.1:9/'], null];
+        yield 'PSALM_SHEPHERD' => [[], 'http://127.0.0.1:9/'];
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    #[DataProvider('provideShepherdSettings')]
+    public function testShepherdReadsTheResultsWithoutBeingAPlugin(array $options, ?string $environment_variable): void
+    {
+        $config = $this->newConfig([]);
+
+        $outer_environment_variable = getenv('PSALM_SHEPHERD');
+        putenv($environment_variable === null ? 'PSALM_SHEPHERD' : 'PSALM_SHEPHERD=' . $environment_variable);
+        try {
+            Psalm::configureShepherd($config, $options);
+        } finally {
+            putenv(
+                $outer_environment_variable === false
+                    ? 'PSALM_SHEPHERD'
+                    : 'PSALM_SHEPHERD=' . $outer_environment_variable,
+            );
+        }
+
+        $this->assertSame([], $config->getPluginCacheDependencies());
+
+        $config->initializePlugins(
+            new ProjectAnalyzer($config, new Providers($this->file_provider, new FakeParserCacheProvider())),
+        );
+
+        $this->assertSame([Shepherd::class], $config->eventDispatcher->after_analysis);
+    }
+
     public function testAChangedHookFileOfAPluginClassChangesTheDependencies(): void
     {
         $this->write('plugin/Plugin.php', "<?php\nnamespace Acme;\nfinal class Plugin {}\n");
@@ -102,7 +150,7 @@ final class PluginCacheDependenciesTest extends TestCase
         $config->addPluginClass('Acme\Plugin');
 
         $before = $config->getPluginCacheDependencies();
-        $this->touchLater('plugin/Hooks/Visitor.php');
+        $this->write('plugin/Hooks/Visitor.php', "<?php\nnamespace Acme\\Hooks;\nfinal class Visitor { public int \$id = 0; }\n");
 
         $this->assertNotSame($before, $config->getPluginCacheDependencies());
     }
@@ -115,9 +163,29 @@ final class PluginCacheDependenciesTest extends TestCase
         $config->addPluginClass('Acme\Plugin');
 
         $before = $config->getPluginCacheDependencies();
-        $this->touchLater('vendor/composer/installed.json');
+        $this->write('vendor/composer/installed.json', '{"packages": [{"name": "acme/plugin", "version": "1.0.1"}]}');
 
         $this->assertNotSame($before, $config->getPluginCacheDependencies());
+    }
+
+    public function testAReinstallWithTheSameContentsKeepsTheDependencies(): void
+    {
+        $this->write('vendor/composer/installed.json', '{"packages": []}');
+        $this->write('vendor/acme/plugin/src/Plugin.php', "<?php\nnamespace Acme;\nfinal class Plugin {}\n");
+        $this->write('vendor/acme/plugin/src/Hooks/Visitor.php', "<?php\nnamespace Acme\\Hooks;\nfinal class Visitor {}\n");
+        $this->write('file_plugin.php', "<?php\nfinal class FilePlugin {}\n");
+        $config = $this->newConfig(['Acme\\' => 'vendor/acme/plugin/src']);
+        $config->addPluginClass('Acme\Plugin');
+        $config->addPluginPath($this->project_dir . '/file_plugin.php');
+
+        $before = $config->getPluginCacheDependencies();
+        // what composer install on a CI runner, or a fresh checkout, does
+        $this->touchLater('vendor/composer/installed.json');
+        $this->touchLater('vendor/acme/plugin/src/Plugin.php');
+        $this->touchLater('vendor/acme/plugin/src/Hooks/Visitor.php');
+        $this->touchLater('file_plugin.php');
+
+        $this->assertSame($before, $config->getPluginCacheDependencies());
     }
 
     public function testAPluginClassAtTheRootOfTheProjectDependsOnlyOnItsFile(): void
@@ -127,10 +195,10 @@ final class PluginCacheDependenciesTest extends TestCase
         $config->addPluginClass('Acme\Plugin');
 
         $before = $config->getPluginCacheDependencies();
-        $this->touchLater('src/User.php');
+        $this->write('src/User.php', "<?php\nfinal class User { public int \$id = 0; }\n");
         $this->assertSame($before, $config->getPluginCacheDependencies());
 
-        $this->touchLater('Plugin.php');
+        $this->write('Plugin.php', "<?php\nnamespace Acme;\nfinal class Plugin { public int \$id = 0; }\n");
         $this->assertNotSame($before, $config->getPluginCacheDependencies());
     }
 

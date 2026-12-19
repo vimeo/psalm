@@ -12,16 +12,19 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Type;
-
-use function assert;
+use Psalm\Type\Union;
 
 /**
  * @internal
  */
 final class TraitAnalyzer extends ClassLikeAnalyzer
 {
+    /** @var array<string, array<string, Union>> */
+    private array $using_class_template_types = [];
+
     /**
      * @param ?string $parent_fq_class_name the parent of the class using the trait, which `parent` stands for in it
+     * @param ?string $using_fq_class_name the class using the trait, whose templates are in scope in it
      * @psalm-mutation-free
      */
     public function __construct(
@@ -30,6 +33,7 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
         string $fq_class_name,
         private readonly Aliases $aliases,
         ?string $parent_fq_class_name = null,
+        ?string $using_fq_class_name = null,
     ) {
         $this->parent_fq_class_name = $parent_fq_class_name;
         $this->source = $source;
@@ -40,6 +44,20 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
         $this->fq_class_name = $fq_class_name;
         $codebase = $source->getCodebase();
         $this->storage = $codebase->classlike_storage_provider->get($fq_class_name);
+
+        if ($using_fq_class_name !== null) {
+            $this->using_class_template_types
+                = $codebase->classlike_storage_provider->get($using_fq_class_name)->template_types ?? [];
+        }
+    }
+
+    /**
+     * @psalm-mutation-free
+     * @return array<string, array<string, Union>>
+     */
+    public function getUsingClassTemplateTypes(): array
+    {
+        return $this->using_class_template_types;
     }
 
     /** @psalm-mutation-free */
@@ -78,7 +96,6 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
 
     public static function analyze(StatementsAnalyzer $statements_analyzer, Trait_ $stmt, Context $context): void
     {
-        assert($stmt->name !== null);
         $codebase = $statements_analyzer->getCodebase();
 
         $fq_trait_name = Type::getFQCLNFromString($stmt->name->name, $statements_analyzer->getAliases());
@@ -97,7 +114,15 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
 
         $suppressed_issues = $storage->suppressed_issues + $statements_analyzer->getSuppressedIssues();
 
-        ClassLikeAnalyzer::checkDeprecatedName($statements_analyzer, 'a trait', $stmt->name, $suppressed_issues);
+        if (!self::checkClassLikeName(
+            $statements_analyzer,
+            'a trait',
+            $stmt->name,
+            $fq_trait_name,
+            $suppressed_issues,
+        )) {
+            return;
+        }
 
         foreach ($stmt->stmts as $trait_stmt) {
             if ($trait_stmt instanceof ClassConst) {
@@ -117,6 +142,14 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
         self::reportDocblockIssues(
             $statements_analyzer,
             $storage,
+            $storage->suppressed_issues + $statements_analyzer->getSuppressedIssues(),
+        );
+
+        ClassAnalyzer::checkPropertiesOfUsedTraits($statements_analyzer, $storage);
+        self::checkTemplateNames(
+            $statements_analyzer,
+            $storage,
+            new CodeLocation($statements_analyzer, $stmt),
             $storage->suppressed_issues + $statements_analyzer->getSuppressedIssues(),
         );
 
