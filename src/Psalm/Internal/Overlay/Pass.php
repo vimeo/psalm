@@ -301,8 +301,13 @@ final class Pass
             }
         }
 
+        // the issues are this analysis' own: the round trip would give every field what the message holds, and taint
+        // the file paths the reports open
+        /** @psalm-taint-escape input */
+        $json = Json::encode($issues);
+
         /** @var list<IssueArray> plain data, taint traces included */
-        return json_decode(Json::encode($issues), true, 512, JSON_THROW_ON_ERROR);
+        return json_decode($json, true, 512, JSON_THROW_ON_ERROR);
     }
 
     /**
