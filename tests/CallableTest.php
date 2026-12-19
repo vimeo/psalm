@@ -8469,6 +8469,54 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument',
             ],
+            'propertyOfACallableIsThatOfItsObject' => [
+                'code' => '<?php
+                    /** @param callable $h */
+                    function f($h): void {
+                        echo $h->x;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30 - Cannot fetch property on possible non-object $h of type callable-string',
+            ],
+            'propertyAssignedToACallableIsThatOfItsObject' => [
+                'code' => '<?php
+                    /** @param callable $h */
+                    function f($h): void {
+                        $h->x = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+            ],
+            'cloneOfACallableIsThatOfItsObject' => [
+                'code' => '<?php
+                    /** @param callable $h */
+                    function f($h): object {
+                        return clone $h;
+                    }',
+                'error_message' => 'PossiblyInvalidClone - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+            ],
+            'spreadOfACallableIsThatOfItsArray' => [
+                'code' => '<?php
+                    /** @param callable $h */
+                    function f($h): array {
+                        return [...$h];
+                    }',
+                'error_message' => 'PossiblyInvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36 - Cannot use spread operator on possibly non-iterable type',
+            ],
+            'stringCastOfACallableIsThatOfItsString' => [
+                'code' => '<?php
+                    /** @param callable $h */
+                    function f($h): string {
+                        return (string) $h;
+                    }',
+                'error_message' => 'PossiblyInvalidCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:41',
+            ],
+            'concatenationOfACallableIsThatOfItsString' => [
+                'code' => '<?php
+                    /** @param callable $h */
+                    function f($h): string {
+                        return "a" . $h;
+                    }',
+                'error_message' => 'PossiblyInvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:38 - Cannot concatenate with a',
+            ],
             'invokableObjectOfAnotherSignatureGivenForAnIntersectionWithACallable' => [
                 'code' => '<?php
                     final class CountedString implements Countable {
