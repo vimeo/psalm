@@ -2807,8 +2807,8 @@ final class ForeachAnalyzer
     }
 
     /**
-     * The type of the values a non-Traversable ArrayAccess object gives, from its ArrayAccess<TKey, TValue>
-     * parameters, or null if it doesn't give them.
+     * The type of the values an ArrayAccess object gives, from its ArrayAccess<TKey, TValue> parameters, or null if it
+     * doesn't give them.
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
@@ -2822,7 +2822,7 @@ final class ForeachAnalyzer
 
         $storage = $codebase->classlike_storage_provider->get($atomic_type->value);
 
-        if (!isset($storage->template_extended_params['ArrayAccess'])) {
+        if ($storage->name !== 'ArrayAccess' && !isset($storage->template_extended_params['ArrayAccess'])) {
             return null;
         }
 
@@ -2830,7 +2830,7 @@ final class ForeachAnalyzer
             'TValue',
             'ArrayAccess',
             $storage->name,
-            $storage->template_extended_params,
+            $storage->template_extended_params ?? [],
             $storage->template_types,
             $atomic_type instanceof TGenericObject ? $atomic_type->type_params : null,
         );
