@@ -829,7 +829,9 @@ Everything a function-like does is checked, including what happens implicitly: `
 `ArrayAccess` methods; `throw new` and `new $className` call the constructor (an unknown class may
 do anything); and `foreach` over an object calls its iteration methods (see
 [Iterators and generators](#iterators-and-generators)). A callable string or array whose target is
-not known may do anything, so a pure function may not call one.
+not known may do anything, so a pure function may not call one. A value known only as a
+`Stringable` converts as its purity argument says (see
+[Conversions to strings](#conversions-to-strings)).
 
 ### Destructors
 
@@ -1039,6 +1041,33 @@ function apply(Closure $callback): int {
 which has no name of its own, so it never clashes with a template declared in the docblock. `_`
 can only be used in `@param` types: in `@return`, `@param-out`, `@psalm-assert`, `@var`,
 `@property` or `@template` bounds it has no parameter to stand for.
+
+An override that doesn't document such a parameter inherits its type, `_` included, and takes its
+purity from it too:
+
+```php
+<?php
+abstract class Job {
+    /**
+     * @psalm-pure
+     * @param Closure[_](int): int $step
+     */
+    abstract public function run(Closure $step): int;
+}
+
+final class TwiceJob extends Job {
+    /** @psalm-pure */
+    #[Override]
+    public function run(Closure $step): int {
+        return $step($step(1)); // fine: $step is a Closure[_](int): int here too
+    }
+}
+
+/** @psalm-pure */
+function runTwice(TwiceJob $job): int {
+    return $job->run(fn(int $x): int => $x + 1); // fine
+}
+```
 
 On a promoted constructor parameter, `_` makes `new` take the purity of the closure passed for
 it, as for any other parameter. The property, though, outlives that call, so its type uses the
@@ -1320,6 +1349,112 @@ callback of a `CallbackFilterIterator`) does: `new CallbackFilterIterator(gen(),
 is a `CallbackFilterIterator[pure]<...>` when `gen()` returns a `Generator[pure]<...>`. A subclass of
 `FilterIterator` that doesn't bind `TPurity` iterates impurely, whatever its `accept()` does.
 
+### Conversions to strings
+
+`Stringable` has a purity template, `TPurity`: what converting the object to a string may do. A
+pure function may convert a `Stringable[pure]`. A plain `Stringable` is a `Stringable[impure]`, and
+is printed without its argument, as `Fiber` is. A class gets `TPurity` from its own `__toString()`:
+what `(string) $object` costs a function the object was passed to. So a class whose `__toString()` is
+pure is a `Stringable[pure]`, one whose `__toString()` writes its own properties is a
+`Stringable[write-props]`, and one whose `__toString()` has no purity annotation, or is
+`@psalm-impure`, is a `Stringable[impure]` only. A class whose ancestor binds `TPurity` itself
+(`@implements Stringable[pure]`) keeps that binding, and its `__toString()` must fit it.
+
+A function whose parameter is a `Stringable[_]` may convert it for free: each call costs what
+converting the argument costs, and nothing for a string.
+
+```php
+<?php
+final class Name {
+    /** @psalm-pure */
+    public function __toString(): string { return "name"; }
+}
+
+final class Counter {
+    private int $n = 0;
+    public function __toString(): string { return (string) ++$this->n; }
+}
+
+/**
+ * @psalm-pure
+ * @param Stringable[pure] $s
+ */
+function render(Stringable $s): string {
+    return "<$s>"; // fine
+}
+
+/**
+ * @psalm-pure
+ * @param string|Stringable[_] $s
+ */
+function shout(string|Stringable $s): string {
+    return strtoupper((string) $s); // fine
+}
+
+/** @psalm-pure */
+function page(Name $name, Counter $counter): string {
+    return render($name) // fine
+        . render($counter) // InvalidArgument: Argument 1 of render expects Stringable[pure], but Counter provided
+        . shout("hi") // fine
+        . shout($name) // fine
+        . shout($counter); // ImpureFunctionCall: The context is pure but function call on shout requires impure
+}
+```
+
+The PSR-3 loggers work this way. The methods of `Psr\Log\LoggerInterface`, `LoggerTrait`,
+`AbstractLogger`, `NullLogger` and `Monolog\Logger` need every capability but `write-refs`
+(`read-props|write-this-props|write-props|read-globals|write-globals|io|time`), and their message is a
+`string|\Stringable[_]`. A logger with that annotation may convert, interpolate, echo and pass on its
+message. A logger without a purity annotation fits them too (see [Overrides](#overrides)). A caller
+pays what converting the message costs it: nothing more for a string, and for an object what
+`(string) $object` costs, so `impure` for one whose `__toString()` has no purity annotation or is
+`@psalm-impure`, and for a value known only as a `Stringable` or a `Throwable`. A `mixed`, `object` or
+`stringable-object` message isn't charged yet.
+
+```php
+<?php
+use Psr\Log\LoggerInterface;
+use Psr\Log\LoggerTrait;
+
+final class EchoLogger implements LoggerInterface {
+    use LoggerTrait;
+
+    /** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time */
+    #[Override]
+    public function log($level, string|Stringable $message, array $context = []): void {
+        echo "> $message\n"; // fine
+    }
+}
+
+final class StderrLogger implements LoggerInterface { // fine
+    use LoggerTrait;
+
+    #[Override]
+    public function log($level, string|Stringable $message, array $context = []): void {
+        file_put_contents('php://stderr', (string) $message);
+    }
+}
+
+final class Uuid {
+    /** @psalm-pure */
+    public function __toString(): string { return "uuid"; }
+}
+
+/** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time */
+function audit(LoggerInterface $logger, Uuid $id, Exception $e): void {
+    $logger->info("saved"); // fine
+    $logger->info($id); // fine: Uuid::__toString() is pure
+    $logger->error($e); // ImpureMethodCall: The context is read-props|write-this-props|write-props|read-globals|write-globals|io|time but method Psr\Log\LoggerInterface::error requires impure
+}
+```
+
+A logger that documents `$message` itself with the type of the interface (`@param string|\Stringable
+$message`) keeps the `_` too; one that documents another type (`@param string $message`) or another
+purity (`@param string|\Stringable[pure] $message`) doesn't. Concatenating the message
+(`$message . "\n"`) still reports
+[ImplicitToStringCast](../running_psalm/issues/ImplicitToStringCast.md) with `strictBinaryOperands` on
+(the default); `(string) $message . "\n"` doesn't.
+
 ### Builtins taking callbacks
 
 The builtins that call the closures they are given work the same way: `array_map`, `usort`,
@@ -1375,6 +1510,34 @@ final class LoggedUnit implements Shape {
 
 [ImmutableDependency](../running_psalm/issues/ImmutableDependency.md) is a level 1 issue, so it is
 reported as info at the default level 2.
+
+An override without a purity annotation may do anything, except that it isn't taken to need
+`write-refs` when it takes no parameter by reference: its callers hand it no reference then. So it
+fits a method that needs every capability but `write-refs`, such as the PSR-3 logger methods (see
+[Conversions to strings](#conversions-to-strings)), and no method that needs less:
+
+```php
+<?php
+interface Sink {
+    /** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time */
+    public function write(string $line): void;
+
+    /** @psalm-capabilities read-props|io */
+    public function flush(): void;
+}
+
+// reported on the class name:
+// ImmutableDependency: Sink::flush is read-props|io, but EchoSink::flush additionally requires write-this-props|write-props|read-globals|write-globals|write-refs|time
+final class EchoSink implements Sink {
+    #[Override]
+    public function write(string $line): void { // fine
+        echo $line;
+    }
+
+    #[Override]
+    public function flush(): void {}
+}
+```
 
 A subclass may bind a class purity template of its parent to one of its own
 (`@psalm-purity-template P` with `@extends Filter[P]`), which each `new` then binds, possibly to
