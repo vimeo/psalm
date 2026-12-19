@@ -1268,7 +1268,7 @@ final class SwitchCaseAnalyzer
         Context $original_context,
         string $case_exit_type,
         SwitchScope $switch_scope,
-    ): ?bool {
+    ): ?false {
         $context->mergeConstraintsOfReferencesReboundIn(
             $case_context,
             $case_stmts,
