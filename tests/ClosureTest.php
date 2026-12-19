@@ -5971,6 +5971,89 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'fromCallableOfAMethodWithTemplatesIsGeneric' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template V */
+                    final class Box {
+                        /** @param V $v */
+                        public function __construct(public mixed $v) {}
+
+                        /**
+                         * @template U
+                         * @param callable(V): U $f
+                         * @return Box<U>
+                         */
+                        public function map(callable $f): Box {
+                            return new Box($f($this->v));
+                        }
+                    }
+
+                    trait Echoes {
+                        /**
+                         * @template E
+                         * @param E $e
+                         * @return E
+                         */
+                        public function echoIt(mixed $e): mixed {
+                            return $e;
+                        }
+                    }
+
+                    class Packer {
+                        /**
+                         * @template P
+                         * @param P $p
+                         * @return list{P}
+                         */
+                        public static function pack(mixed $p): array {
+                            return [$p];
+                        }
+                    }
+
+                    final class Child extends Packer {
+                        use Echoes;
+                    }
+
+                    /** @param Box<int> $box */
+                    function check(Box $box, Child $child): void {
+                        $map = Closure::fromCallable([$box, 'map']);
+                        /** @psalm-check-type-exact $map = Closure<U>(callable(int): U): Box<U> */
+                        $mapped = $map(static fn (int $i): string => (string) $i);
+                        /** @psalm-check-type-exact $mapped = Box<decimal-int-string> */
+
+                        $echo = Closure::fromCallable([$child, 'echoIt']);
+                        $echoed = $echo(true);
+                        /** @psalm-check-type-exact $echoed = true */
+
+                        $pack = Closure::fromCallable('Child::pack');
+                        $packed = $pack(2.5);
+                        /** @psalm-check-type-exact $packed = list{2.5} */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureWithParamConditionalReturnDeclaresNoTemplateForIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $closure =
+                        /**
+                         * @template T
+                         * @param T $t
+                         * @return ($flag is true ? T : string)
+                         */
+                        static function (mixed $t, bool $flag): mixed {
+                            return $flag ? $t : 's';
+                        };
+                    PHP,
+                'assertions' => [
+                    '$closure===' => 'Closure[pure]<T>(T, bool):(T|string)',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'paramOutOfMethodClosureResolvesSelfAndStatic' => [
                 'code' => <<<'PHP'
                     <?php
