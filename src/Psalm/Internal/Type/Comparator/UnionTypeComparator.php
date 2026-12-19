@@ -10,6 +10,7 @@ use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\SimpleNegatedAssertionReconciler;
 use Psalm\Internal\Type\TemplateBound;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\FunctionLikeParameter;
@@ -27,6 +28,7 @@ use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
@@ -792,6 +794,7 @@ final class UnionTypeComparator
                 || $part instanceof TTemplateIndexedAccess
                 || $part instanceof TTypeAlias
                 || ConstFetchAnalyzer::isConstantType($codebase, $part)
+                || $part instanceof TIndexedAccess
             ) {
                 return true;
             }
@@ -1159,7 +1162,7 @@ final class UnionTypeComparator
     /**
      * Used for comparing signature typehints, uses PHP's light contravariance rules
      *
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-pure
      */
     public static function isContainedByInPhp(
         ?Union $input_type,
@@ -1209,6 +1212,8 @@ final class UnionTypeComparator
      * @param bool $ignore_false a false input value does not count as fitting
      * @param bool $coerced_parts_match an input part the container only accepts as a parent type (object for
      *                                  Foo) counts as fitting
+     * @param bool $input_is_expanded the input comes from getComparedInputType(): its parts are compared as they are,
+     *                                so that the matching keys are those of its parts
      */
     public static function canBeContainedBy(
         Codebase $codebase,
@@ -1218,6 +1223,7 @@ final class UnionTypeComparator
         bool $ignore_false = false,
         array &$matching_input_keys = [],
         bool $coerced_parts_match = false,
+        bool $input_is_expanded = false,
     ): bool {
         if ($container_type->hasMixed()) {
             return true;
@@ -1234,9 +1240,11 @@ final class UnionTypeComparator
         $container_type_parts = self::getTypeParts($codebase, $container_type);
         $input_type_parts = [];
 
-        foreach (self::withDependentGetClassesOfUnionsSplit(
-            self::getTypeParts($codebase, $input_type),
-        ) as $input_type_part) {
+        $parts_to_compare = $input_is_expanded
+            ? $input_type->getAtomicTypes()
+            : self::withDependentGetClassesOfUnionsSplit(self::getTypeParts($codebase, $input_type));
+
+        foreach ($parts_to_compare as $input_type_part) {
             // a rigid template of a callable type fits no part of a union alone: it fits the union or not at all
             if ($input_type_part instanceof TTemplateParam
                 && $input_type_part->defining_class === CallableTemplates::RIGID_OWNER
@@ -1757,11 +1765,13 @@ final class UnionTypeComparator
 
             if (!$atomic_type instanceof TTypeAlias
                 && !ConstFetchAnalyzer::isConstantType($codebase, $atomic_type)
+                && !$atomic_type instanceof TIndexedAccess
             ) {
                 $atomic_types[] = $atomic_type;
                 continue;
             }
 
+            // an offset access whose templates are not bound is what it gives at their bounds
             $fq_classlike_name = match (true) {
                 $atomic_type instanceof TTypeAlias => $atomic_type->declaring_fq_classlike_name,
                 $atomic_type instanceof TClassConstant => $atomic_type->fq_classlike_name,
@@ -1782,6 +1792,56 @@ final class UnionTypeComparator
         }
 
         return $atomic_types;
+    }
+
+    /**
+     * The input as canBeContainedBy() compares it, i.e. what its type aliases and constants (down to a type
+     * that is none) stand for, and the classes of a `get_class()` of a union apart: the keys of the matching
+     * input parts it reports are those of this type, not of the input
+     */
+    public static function getComparedInputType(Codebase $codebase, Union $input_type): Union
+    {
+        foreach ($input_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTypeAlias
+                || $atomic_type instanceof TDependentGetClass
+                || ConstFetchAnalyzer::isConstantType($codebase, $atomic_type)
+            ) {
+                $compared_type = $input_type;
+                $seen_ids = [];
+
+                // a constant can stand for another one, e.g. by its docblock; a cycle of them stops at its repeat
+                do {
+                    /** @var non-empty-list<Atomic> $parts a union has a part, and so has what it stands for */
+                    $parts = self::withDependentGetClassesOfUnionsSplit(self::getTypeParts($codebase, $compared_type));
+
+                    if ($parts === array_values($compared_type->getAtomicTypes())) {
+                        break;
+                    }
+
+                    // only the parts of a key are combined (`string` and `non-empty-string`): an other combination
+                    // would merge what is matched apart, e.g. the ranges `int<1, 10>` and `0` into `int<0, 10>`
+                    $parts_by_key = [];
+
+                    foreach ($parts as $part) {
+                        $parts_by_key[$part->getKey()][] = $part;
+                    }
+
+                    $compared_type = $input_type->setTypes(array_merge(...array_map(
+                        static fn(array $same_key_parts): array => count($same_key_parts) === 1
+                            ? $same_key_parts
+                            : TypeCombiner::combine($same_key_parts, $codebase)->getAtomicTypes(),
+                        array_values($parts_by_key),
+                    )));
+                    $id = $compared_type->getId();
+                    $is_repeat = isset($seen_ids[$id]);
+                    $seen_ids[$id] = true;
+                } while (!$is_repeat);
+
+                return $compared_type;
+            }
+        }
+
+        return $input_type;
     }
 
     /**

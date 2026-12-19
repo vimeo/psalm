@@ -264,6 +264,10 @@ trait GenericTrait
                 $input_type_param = $input_object_type_params[$offset];
             }
 
+            if ($input_type_param && $offset === 0 && $this instanceof TArray) {
+                $input_type_param = ArrayAnalyzer::getReadKeyType($input_type_param);
+            }
+
             // a contravariant argument holds the types it fits: the input bounds the template from above, as a
             // callable's parameter does
             $contravariant = isset($container_type_params_contravariant[$offset]);
@@ -326,7 +330,9 @@ trait GenericTrait
         foreach ($type_params as $offset => $type_param) {
             $type_param = TemplateInferredTypeReplacer::replace(
                 $type_param,
-                $template_result,
+                $this instanceof TGenericObject
+                    ? $this->getTypeParamTemplateResult($offset, $template_result, $codebase)
+                    : $template_result,
                 $codebase,
             );
 
