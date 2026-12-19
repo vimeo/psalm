@@ -211,6 +211,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     private int $depth = 0;
 
+    /** Whether the analysis stopped at a statement, and the code after the one around it can't be analysed either */
+    private bool $stops = false;
+
+    /** Whether some of the statements weren't analysed */
+    public bool $analysis_stopped = false;
+
     /**
      * Where the statements being analysed start: the code before them may not run them
      */
@@ -384,8 +390,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
      *
      * @param  array<PhpParser\Node\Stmt>   $stmts
      * @param  ?int $block_start where the code that runs before every run of the statements starts, if before them
-     * @return null|false false when the analysis stopped at a statement: the ones after it weren't analysed. An issue
-     *                    alone is no reason to stop: an expression whose type isn't known is mixed (it has no type)
+     * @return null|false false when the analysis stopped at a statement, as what it gives isn't known (the value of a
+     *                    class that is missing): the issues of the statements after it would be noise
      */
     public function analyze(
         array $stmts,
@@ -431,11 +437,14 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         $perf_start_ns = Perf\Collector::nowNs();
                         $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
                         Perf\Collector::statementEnd($this, $stmt, $perf_start_ns, $perf_outer_child_ns);
+                    } else {
+                        $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
+                    }
 
-                        if ($analysis_result === false) {
-                            return false;
-                        }
-                    } elseif (self::analyzeStatement($this, $stmt, $context, $global_context) === false) {
+                    if ($analysis_result === false) {
+                        $this->stops = true;
+                        $this->analysis_stopped = true;
+
                         return false;
                     }
                 } catch (Throwable $e) {
@@ -457,6 +466,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && !$context->collect_initializations
                 && $codebase->find_unused_variables
                 && $context->check_variables
+                && !$this->analysis_stopped
             ) {
                 $this->checkUnreferencedVars($stmts, $context);
             }
@@ -470,6 +480,29 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 $this->outer_mixed_assignments = [];
             }
         }
+    }
+
+    /**
+     * Analyses the statements of a branch. One that the analysis stopped in, but that ends with a return or a throw,
+     * changes nothing for the code after it.
+     *
+     * @param  array<PhpParser\Node\Stmt>   $stmts
+     * @return null|false false when the code after the branch can't be analysed
+     */
+    public function analyzeBranch(array $stmts, Context $context): ?bool
+    {
+        if ($this->analyze($stmts, $context) !== false) {
+            return null;
+        }
+
+        if (ScopeAnalyzer::getControlActions($stmts, $this->node_data, []) !== [ScopeAnalyzer::ACTION_END]) {
+            return false;
+        }
+
+        $this->stops = false;
+        $context->has_returned = true;
+
+        return null;
     }
 
     /**
@@ -1028,7 +1061,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $context->ignore_variable_method = false;
         }
 
-        if ($analysis_result === false) {
+        if ($analysis_result === false || $statements_analyzer->stops) {
             return false;
         }
 

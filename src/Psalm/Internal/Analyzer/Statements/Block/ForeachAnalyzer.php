@@ -263,7 +263,7 @@ final class ForeachAnalyzer
         $foreach_marker = $iterator_type ? self::getForeachMarker($statements_analyzer, $stmt, $iterator_type) : null;
 
         if ($iterator_type) {
-            self::checkIteratorType(
+            if (self::checkIteratorType(
                 $statements_analyzer,
                 $stmt->expr,
                 $iterator_type,
@@ -273,7 +273,10 @@ final class ForeachAnalyzer
                 $value_type,
                 $always_non_empty_array,
                 $foreach_marker,
-            );
+            ) === false
+            ) {
+                return false;
+            }
 
             [$key_type, $value_type] = self::taintObjectIteration(
                 $statements_analyzer,
@@ -1641,6 +1644,9 @@ final class ForeachAnalyzer
         ]);
     }
 
+    /**
+     * @return false|null
+     */
     public static function checkIteratorType(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $expr,
@@ -1652,7 +1658,7 @@ final class ForeachAnalyzer
         bool &$always_non_empty_array,
         ?string $foreach_marker = null,
         bool $forwards_send = false,
-    ): void {
+    ): ?bool {
         if ($iterator_type->isNull()) {
             IssueBuffer::maybeAdd(
                 new NullIterator(
@@ -1667,7 +1673,7 @@ final class ForeachAnalyzer
             $key_type = Type::getNever();
             $value_type = Type::getNever();
 
-            return;
+            return null;
         }
 
         if ($iterator_type->isNullable() && !$iterator_type->ignore_nullable_issues) {
@@ -1934,13 +1940,7 @@ final class ForeachAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                         new ClassLikeNameOptions(true),
                     ) === false) {
-                        // what a class that is missing iterates over is mixed
-                        $always_non_empty_array = false;
-                        $has_valid_iterator = true;
-                        $key_type = Type::getMixed();
-                        $value_type = Type::getMixed();
-
-                        continue;
+                        return false;
                     }
                 }
 
@@ -2041,6 +2041,8 @@ final class ForeachAnalyzer
 
         $key_type = $key_type ? TypeVariableResolver::resolveTopLevel($key_type, $codebase) : null;
         $value_type = $value_type ? TypeVariableResolver::resolveTopLevel($value_type, $codebase) : null;
+
+        return null;
     }
 
     /** @param list<string> $invalid_iterator_messages */

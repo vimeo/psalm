@@ -939,7 +939,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $statements_analyzer->cli_instance_guard = $function_stmts[0] ?? null;
         }
 
-        $analysis_stopped = $statements_analyzer->analyze($function_stmts, $context, $global_context) === false;
+        $statements_analyzer->analyze($function_stmts, $context, $global_context);
+        $analysis_stopped = $statements_analyzer->analysis_stopped;
+
+        if ($analysis_stopped && $context->constructor_exits !== null) {
+            $context->constructor_exits->analysis_stopped = true;
+        }
 
         if ($cli_instance_guard !== null) {
             CliOutput::checkInstanceGuard($statements_analyzer, $cli_instance_guard);

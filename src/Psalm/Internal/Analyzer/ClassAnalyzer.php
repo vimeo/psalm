@@ -2014,6 +2014,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 true,
             );
 
+            // what the statements that weren't analysed assign isn't known
+            if ($method_context->constructor_exits->analysis_stopped) {
+                $uninitialized_properties = [];
+            }
+
             foreach ($uninitialized_properties as $property_id => $property_storage) {
                 [, $property_name] = explode('::$', $property_id);
 

@@ -187,9 +187,7 @@ final class MatchAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
 
-            $context->inside_call = $was_inside_call;
-
-            return true;
+            return false;
         }
 
         if ($last_arm->conds === null || $last_arm->conds === []) {

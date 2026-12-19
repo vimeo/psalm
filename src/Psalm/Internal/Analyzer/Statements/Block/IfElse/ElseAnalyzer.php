@@ -140,7 +140,7 @@ final class ElseAnalyzer
         $else_context->possibly_assigned_var_ids = [];
 
         if ($else) {
-            if ($statements_analyzer->analyze(
+            if ($statements_analyzer->analyzeBranch(
                 $else->stmts,
                 $else_context,
             ) === false

@@ -142,15 +142,20 @@ final class StaticPropertyFetchAnalyzer
             if ($context->check_classes
                 && !ClassLikeAnalyzer::checkTraitMemberAccess($statements_analyzer, $fq_class_name, $stmt->class)
             ) {
-                if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                $class_exists = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                     $statements_analyzer,
                     $fq_class_name,
                     new CodeLocation($statements_analyzer->getSource(), $stmt->class),
                     $context,
                     $statements_analyzer->getSuppressedIssues(),
                     new ClassLikeNameOptions(context: $context, required_at_runtime: true),
-                ) !== true) {
-                    // the property of a class that is missing is mixed
+                );
+
+                if ($class_exists === false) {
+                    return false;
+                }
+
+                if ($class_exists === null) {
                     return self::analyzeName($statements_analyzer, $stmt->name, $context);
                 }
             }

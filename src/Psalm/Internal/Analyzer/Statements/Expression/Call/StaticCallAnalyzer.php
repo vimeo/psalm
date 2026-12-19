@@ -271,7 +271,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                         }
                     }
 
-                    return true;
+                    return $does_class_exist !== false;
                 }
             }
 
