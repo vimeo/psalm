@@ -1841,6 +1841,28 @@ final class Analyzer
     }
 
     /**
+     * A callable of a method may be called with anything: no type is inferred for its params.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function addMethodCallable(Codebase $codebase, MethodIdentifier $method_id): void
+    {
+        if (!$codebase->infer_types_from_usage) {
+            return;
+        }
+
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id === null || !$codebase->methods->hasStorage($declaring_method_id)) {
+            return;
+        }
+
+        foreach ($codebase->methods->getStorage($declaring_method_id)->params as $offset => $_) {
+            $this->addPossibleMethodParamType($codebase, $declaring_method_id, $offset, Type::getMixed());
+        }
+    }
+
+    /**
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function combinePossibleParamTypes(?Union $possible_type, Union $type, Codebase $codebase): Union
