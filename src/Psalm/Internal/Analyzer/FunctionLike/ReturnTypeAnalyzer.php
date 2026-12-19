@@ -890,7 +890,10 @@ final class ReturnTypeAnalyzer
             )) {
                 // a return type written in a trait applies to every class using it, the inferred one only to this class
                 $can_be_narrowed = !CallAnalyzer::isInTrait($source)
-                    && !($function_like_storage instanceof MethodStorage && $function_like_storage->inheritdoc);
+                    && !($function_like_storage instanceof MethodStorage
+                        && ($function_like_storage->inheritdoc
+                            // an override may return any value of the declared type
+                            || $function_like_storage->overridden_somewhere));
 
                 if ($codebase->alter_code) {
                     if ($can_be_narrowed && $codebase->shouldFixIssueType(
