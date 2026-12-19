@@ -116,6 +116,9 @@ final class OrAnalyzer
                 $left_referenced_var_ids = $if_conditional_scope->cond_referenced_var_ids;
                 $left_assigned_var_ids = $if_conditional_scope->assigned_in_conditional_var_ids;
 
+                // so an enclosing `&&` sees the assignments of the left operand
+                $context->assigned_var_ids = [...$context->assigned_var_ids, ...$left_assigned_var_ids];
+
                 if (self::isOr($stmt->left)) {
                     $post_leaving_if_context = clone $context;
                 }
@@ -420,8 +423,7 @@ final class OrAnalyzer
             $context->updateChecks($right_context);
         }
 
-        $context->intersectNullArrayOffsets($right_context);
-        $context->intersectReleasedReferences($right_context);
+        $context->intersectNullArrayOffsetsAndReleasedReferences($right_context);
 
         $context->cond_referenced_var_ids = [
             ...$right_context->cond_referenced_var_ids,

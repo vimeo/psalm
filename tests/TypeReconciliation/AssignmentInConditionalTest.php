@@ -1641,6 +1641,60 @@ final class AssignmentInConditionalTest extends TestCase
                         /** @psalm-check-type-exact $b = int|null */
                     }',
             ],
+            'variableReassignedInAnOrNestedTwoAndsDeepKeepsItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(bool $x, bool $y, bool $z): void {
+                        if (($tag = get("a")) === null) {
+                            echo 1;
+                        } elseif (((($x && ($tag = get("b")) === "q") || $z) && $y) && $tag === null) {
+                            echo 2;
+                        }
+                    }',
+            ],
+            'variableReassignedInAnOrOneAndDeepKeepsItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(bool $x, bool $z): void {
+                        if (($tag = get("a")) === null) {
+                            echo 1;
+                        } elseif ((($x && ($tag = get("b")) === "q") || $z) && $tag === null) {
+                            echo 2;
+                        }
+                    }',
+            ],
+            'variableReassignedInANegatedOrNestedTwoAndsDeepKeepsItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(bool $x, bool $y, bool $z): void {
+                        if (($tag = get("a")) === null) {
+                            echo 1;
+                        } elseif (!(($x && ($tag = get("b")) === "q") || $z) && $y && $tag === null) {
+                            echo 2;
+                        }
+                    }',
+            ],
+            'reassignedInLeftOperandOfAndKeepsItsNewTypeInTheNextOperand' => [
+                'code' => '<?php
+                    /** @param int|string $v */
+                    function f($v): void {
+                        if (($ok = is_string($v) && $v !== \'\') && strlen($v) > 1) {
+                            echo 1;
+                        }
+                    }',
+            ],
             'variableAssignedInAMiddleOperandOfALogicalOrChainIsTypedInTheNextOperands' => [
                 'code' => '<?php
                     final class User {
@@ -2167,6 +2221,22 @@ final class AssignmentInConditionalTest extends TestCase
                         return $b && !($c && ($x = $s) === "b") && $x === "a";
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableReassignedInAnOrNestedTwoAndsDeepStillReportsAGenuineContradiction' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(bool $x, bool $y, bool $z): void {
+                        if (($tag = get("a")) === null) {
+                            echo 1;
+                        } elseif (((($x && ($tag = "q") === "q") || $z) && $y) && $tag === null) {
+                            echo 2;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainNull',
             ],
             'variableAssignedInAMiddleOperandOfALogicalOrChainIsCheckedInTheNextOperands' => [
                 'code' => '<?php

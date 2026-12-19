@@ -26,6 +26,7 @@ use function array_diff_assoc;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
+use function array_flip;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -157,24 +158,19 @@ final class AndAnalyzer
             }
         }
 
-        $context_clauses = array_merge($left_context->clauses, $left_clauses);
+        $left_context_clauses = self::getLeftContextClauses(
+            $context->clauses,
+            $left_context->clauses,
+            $left_assigned_var_ids,
+        );
+
+        $context_clauses = array_merge($left_context_clauses, $left_clauses);
 
         if ($left_context->reconciled_expression_clauses) {
-            $reconciled_expression_clauses = $left_context->reconciled_expression_clauses;
-
-            $context_clauses = array_values(
-                array_filter(
-                    $context_clauses,
-                    static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
-                ),
+            $context_clauses = self::removeReconciledExpressionClauses(
+                $left_context->reconciled_expression_clauses,
+                $context_clauses,
             );
-
-            if (count($context_clauses) === 1
-                && $context_clauses[0]->wedge
-                && !$context_clauses[0]->possibilities
-            ) {
-                $context_clauses = [];
-            }
         }
 
         $simplified_clauses = Algebra::simplifyCNF($context_clauses);
@@ -235,7 +231,7 @@ final class AndAnalyzer
         ];
 
         $partitioned_clauses = AlgebraAnalyzer::removeReconciledClauses(
-            [...$left_context->clauses, ...$left_clauses],
+            [...$left_context_clauses, ...$left_clauses],
             $changed_var_ids,
             $right_context->vars_in_scope,
             $statements_analyzer,
@@ -480,6 +476,65 @@ final class AndAnalyzer
     {
         return $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd;
+    }
+
+    /**
+     * @param list<string|int> $reconciled_expression_clauses
+     * @param list<Clause> $context_clauses
+     * @return list<Clause>
+     * @psalm-pure
+     */
+    private static function removeReconciledExpressionClauses(
+        array $reconciled_expression_clauses,
+        array $context_clauses,
+    ): array {
+        $context_clauses = array_values(
+            array_filter(
+                $context_clauses,
+                static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
+            ),
+        );
+
+        if (count($context_clauses) === 1
+            && $context_clauses[0]->wedge
+            && !$context_clauses[0]->possibilities
+        ) {
+            return [];
+        }
+
+        return $context_clauses;
+    }
+
+    /**
+     * The clauses of the left side that its assignments did not make stale. A clause from before the left side that
+     * it made stale is about the variable's old value; the clauses the left side itself produced are about the new one.
+     *
+     * @param list<Clause> $pre_clauses the clauses from before the left side
+     * @param list<Clause> $left_clauses the clauses the left side leaves
+     * @param array<string, int> $left_assigned_var_ids
+     * @return list<Clause>
+     * @psalm-pure
+     */
+    private static function getLeftContextClauses(
+        array $pre_clauses,
+        array $left_clauses,
+        array $left_assigned_var_ids,
+    ): array {
+        if (!$left_assigned_var_ids) {
+            return $left_clauses;
+        }
+
+        $pre_clause_hashes = array_flip(array_map(
+            static fn(Clause $c): string => $c->hash,
+            $pre_clauses,
+        ));
+
+        return array_values(array_filter(
+            $left_clauses,
+            static fn(Clause $c): bool => !isset($pre_clause_hashes[$c->hash])
+                || count(self::removeAssignedVarIds($c->possibilities, $left_assigned_var_ids))
+                    === count($c->possibilities),
+        ));
     }
 
     /**
