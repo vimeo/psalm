@@ -821,16 +821,17 @@ final class IfAnalyzer
      * left out when only the statements of the branch are given, as the assignments the condition records are
      *
      * @param array<PhpParser\Node> $nodes
-     * @param bool $or_holder whether assigning what holds the variable (`$a` for `$a['k']`) counts too
+     * @param bool $or_holder_or_item whether assigning what holds the variable (`$a` for `$a['k']`),
+     *     or part of it, counts too
      */
     public static function mayAssignAsAWhole(
         array $nodes,
         string $var_id,
         StatementsAnalyzer $statements_analyzer,
-        bool $or_holder = false,
+        bool $or_holder_or_item = false,
     ): bool {
         $is_target = static fn(?PhpParser\Node\Expr $expr): bool
-            => self::isTarget($expr, $var_id, $statements_analyzer, $or_holder);
+            => self::isTarget($expr, $var_id, $statements_analyzer, $or_holder_or_item);
 
         return (new PhpParser\NodeFinder())->findFirst(
             array_filter($nodes, static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt),
@@ -873,11 +874,11 @@ final class IfAnalyzer
         ?PhpParser\Node\Expr $expr,
         string $var_id,
         StatementsAnalyzer $statements_analyzer,
-        bool $or_holder,
+        bool $or_holder_or_item,
     ): bool {
         if ($expr instanceof PhpParser\Node\Expr\List_ || $expr instanceof PhpParser\Node\Expr\Array_) {
             foreach ($expr->items as $item) {
-                if ($item && self::isTarget($item->value, $var_id, $statements_analyzer, $or_holder)) {
+                if ($item && self::isTarget($item->value, $var_id, $statements_analyzer, $or_holder_or_item)) {
                     return true;
                 }
             }
@@ -894,8 +895,11 @@ final class IfAnalyzer
             : null;
 
         return $target_id === $var_id
-            || ($or_holder
+            || ($or_holder_or_item
                 && $target_id !== null
-                && (str_starts_with($var_id, $target_id . '[') || str_starts_with($var_id, $target_id . '->')));
+                && (str_starts_with($var_id, $target_id . '[')
+                    || str_starts_with($var_id, $target_id . '->')
+                    || str_starts_with($target_id, $var_id . '[')
+                    || str_starts_with($target_id, $var_id . '->')));
     }
 }
