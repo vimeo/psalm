@@ -1436,8 +1436,7 @@ final class AtomicPropertyFetchAnalyzer
         $taints = 0;
 
         foreach ($enum_cases as $enum_case) {
-            $case_value = $enum_case->getValue($statements_analyzer->getCodebase()->classlikes);
-            $case_values[] = $case_value ?? new TMixed();
+            $case_values[] = $enum_case->getValueType($statements_analyzer->getCodebase()->classlikes);
             $taints |= $enum_case->taint_source_types;
         }
 
