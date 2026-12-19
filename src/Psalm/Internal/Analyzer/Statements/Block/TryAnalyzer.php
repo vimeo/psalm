@@ -570,7 +570,7 @@ final class TryAnalyzer
 
             $catch_context->assigned_var_ids = [];
 
-            $statements_analyzer->analyze($catch->stmts, $catch_context);
+            $statements_analyzer->analyzeBranch($catch->stmts, $catch_context);
 
             // recalculate in case there's a no-return clause
             $catch_actions[$i] = ScopeAnalyzer::getControlActions(

@@ -167,7 +167,7 @@ final class IfAnalyzer
         $if_context->assigned_var_ids = [];
         $if_context->possibly_assigned_var_ids = [];
 
-        if ($statements_analyzer->analyze(
+        if ($statements_analyzer->analyzeBranch(
             $stmt->stmts,
             $if_context,
         ) === false

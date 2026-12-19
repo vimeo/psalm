@@ -290,7 +290,7 @@ final class ElseIfAnalyzer
         $pre_stmts_possibly_assigned_var_ids = $elseif_context->possibly_assigned_var_ids;
         $elseif_context->possibly_assigned_var_ids = [];
 
-        if ($statements_analyzer->analyze(
+        if ($statements_analyzer->analyzeBranch(
             $elseif->stmts,
             $elseif_context,
         ) === false

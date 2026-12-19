@@ -35,10 +35,8 @@ final class ThrowAnalyzer
         Context $context,
     ): bool {
         $context->inside_throw = true;
-        if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context) === false) {
-            $context->has_returned = true;
-            return false;
-        }
+        // nothing runs after it in its scope, so what is thrown doesn't have to be known
+        ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context);
         $context->inside_throw = false;
         $context->has_returned = true;
 

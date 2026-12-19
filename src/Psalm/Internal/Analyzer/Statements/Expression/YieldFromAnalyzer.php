@@ -55,7 +55,7 @@ final class YieldFromAnalyzer
             $key_type = null;
             $value_type = null;
             $always_non_empty_array = true;
-            ForeachAnalyzer::checkIteratorType(
+            if (ForeachAnalyzer::checkIteratorType(
                 $statements_analyzer,
                 $stmt->expr,
                 $stmt_expr_type,
@@ -65,7 +65,12 @@ final class YieldFromAnalyzer
                 $value_type,
                 $always_non_empty_array,
                 forwards_send: true,
-            );
+            ) === false
+            ) {
+                $context->inside_call = $was_inside_call;
+
+                return false;
+            }
 
             self::checkForwardedSendType($statements_analyzer, $stmt, $stmt_expr_type);
 

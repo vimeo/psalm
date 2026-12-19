@@ -445,6 +445,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         if (!$does_class_exist) {
+            $result->has_missing_class = $result->has_missing_class || $does_class_exist === false;
+
             return;
         }
 

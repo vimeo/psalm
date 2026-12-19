@@ -310,8 +310,8 @@ final class ClassConstAnalyzer
                             context: $context,
                             required_at_runtime: !$is_class_name,
                         ),
-                    ) === false) {
-                        return true;
+                    ) === false && !$is_class_name) {
+                        return false;
                     }
                 }
             }
