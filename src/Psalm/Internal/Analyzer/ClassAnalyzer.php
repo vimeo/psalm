@@ -2698,13 +2698,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         StatementsSource $source,
         bool $docblock_only = false,
     ): void {
+        $codebase = $project_analyzer->getCodebase();
+        $inferred_type = TemplateInferredTypeReplacer::replaceGeneratedTemplates($inferred_type, $codebase);
+
+        // a template generated for a mixed parameter is no mixed type before it is replaced
+        if ($inferred_type->hasMixed()) {
+            return;
+        }
+
         $manipulator = PropertyDocblockManipulator::getForProperty(
             $project_analyzer,
             $source->getFilePath(),
             $property,
         );
-
-        $codebase = $project_analyzer->getCodebase();
 
         $allow_native_type = !$docblock_only
             && $codebase->analysis_php_version_id >= 7_04_00

@@ -271,18 +271,18 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         ) {
             $static_class_is_final = $codebase->classlike_storage_provider->get($static_type->value)->final;
 
-            if (!self::isStaticOfTraitUser(
+            if (self::isStaticOfTraitUser(
                 $statements_analyzer,
                 $context,
                 $static_type->value,
                 $static_type->is_static,
             )) {
-                $template_result->static_class_type = $static_type;
-                $template_result->static_class_is_final = $static_class_is_final;
+                $template_result->trait_user_static_type = $static_type;
             } else {
-                $template_result->trait_user_static_class_type = $static_type;
-                $template_result->static_class_is_final = $static_class_is_final;
+                $template_result->static_class_type = $static_type;
             }
+
+            $template_result->static_class_is_final = $static_class_is_final;
         }
 
         // what is read from a `*` receiver is as unknown as the receiver, and what is written to it is never
@@ -295,6 +295,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         );
 
         $is_first_class_callable = $stmt->isFirstClassCallable();
+
+        if ($is_first_class_callable) {
+            $codebase->analyzer->addMethodCallable($codebase, $method_id);
+        }
 
         $overload = null;
 
