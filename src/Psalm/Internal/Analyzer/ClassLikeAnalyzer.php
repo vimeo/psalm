@@ -1528,7 +1528,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                             IssueBuffer::maybeAdd(
                                 new InvalidTemplateParam(
                                     'Extended template param ' . $template_name
-                                        . ' must include at least ' . Capabilities::toString($lower_bound)
+                                        . ' must include at least ' . Capabilities::toShortString($lower_bound)
                                         . ', ' . $extended_type->getId() . ' given',
                                     $code_location,
                                 ),

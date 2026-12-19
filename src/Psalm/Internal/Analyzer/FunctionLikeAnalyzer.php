@@ -598,7 +598,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             );
         }
 
-        $context->capabilities = Capabilities::forBody($storage->capabilities, $storage->has_mutations_annotation);
+        $context->capabilities = Capabilities::forBody(
+            $storage->capabilities,
+            $storage->has_mutations_annotation && !$storage->capabilities_excluded,
+        );
         if ($storage instanceof MethodStorage) {
             if (
                 // Allow constructors to mutate (override immutability)
@@ -986,12 +989,21 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && $storage->has_mutations_annotation
                 && !Capabilities::allowsAnyOf($storage->containing_class_capabilities, $storage->capabilities)
             ) {
+                $class_excluded = $storage->defining_fqcln !== null
+                    && $codebase->classlike_storage_provider->get($storage->defining_fqcln)->capabilities_excluded;
+
                 IssueBuffer::maybeAdd(
                     new ImpureFunctionCall(
                         $storage->cased_name . ' is marked @'
-                            . Capabilities::toFunctionAnnotation($storage->capabilities)
-                            . ' but its containing class allows fewer capabilities'
-                        .', @'.Capabilities::toClassAnnotation($storage->containing_class_capabilities),
+                            . Capabilities::toDeclaredFunctionAnnotation(
+                                $storage->capabilities,
+                                $storage->capabilities_excluded,
+                            )
+                            . ' but its containing class allows fewer capabilities, @'
+                            . Capabilities::toDeclaredClassAnnotation(
+                                $storage->containing_class_capabilities,
+                                $class_excluded,
+                            ),
                         $storage->location,
                     ),
                     $storage->suppressed_issues,

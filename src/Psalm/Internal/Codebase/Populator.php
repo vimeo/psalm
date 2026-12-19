@@ -11,6 +11,8 @@ use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
+use Psalm\Internal\PhpVisitor\Reflector\CapabilitiesExpressionResolver;
+use Psalm\Internal\PhpVisitor\Reflector\ClassLikeNodeScanner;
 use Psalm\Internal\PhpVisitor\Reflector\FunctionLikeDocblockScanner;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
@@ -26,6 +28,7 @@ use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\Issue\CircularReference;
+use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\UndefinedTrait;
 use Psalm\IssueBuffer;
 use Psalm\Progress\Progress;
@@ -369,7 +372,9 @@ final class Populator
             return;
         }
 
-        $storage->capabilities = $this->resolveCapabilitiesType($storage->capabilities_type) & $storage->capabilities;
+        $resolved = $this->resolveCapabilitiesType($storage->capabilities_type);
+        $storage->capabilities = $resolved->capabilities & $storage->capabilities;
+        $storage->capabilities_excluded = $storage->capabilities_excluded || $resolved->excluded;
         $storage->capabilities_type = null;
     }
 
@@ -394,6 +399,59 @@ final class Populator
         }
 
         $storage->template_types = $template_types;
+    }
+
+    /**
+     * Rejects the lower bounds of purity templates naming imported type aliases of sets excluding capabilities, which
+     * the scanner could not tell
+     */
+    private function checkTemplateLowerBoundAliases(ClassLikeStorage $storage): void
+    {
+        foreach ($storage->template_lower_bound_aliases as $purity_template => [$lower, $written_lower]) {
+            if ($storage->location !== null && $this->excludesCapabilities($lower->getAtomicTypes())) {
+                $storage->docblock_issues[] = new InvalidDocblock(
+                    ClassLikeNodeScanner::getExcludedLowerBoundMessage($purity_template, $written_lower)
+                        . ' in docblock for ' . $storage->name,
+                    $storage->location,
+                );
+            }
+        }
+
+        $storage->template_lower_bound_aliases = [];
+    }
+
+    /**
+     * Whether a purity type excludes capabilities, looking into each imported type alias on its own: a union of
+     * them keeps one of the capability sets with the same capabilities, which may not be the one excluding some
+     *
+     * @param array<Atomic> $atomic_types
+     * @psalm-mutation-free
+     */
+    private function excludesCapabilities(array $atomic_types, int $depth = 0): bool
+    {
+        foreach ($atomic_types as $atomic) {
+            if ($atomic instanceof TTypeAlias) {
+                try {
+                    $alias = $depth < 10
+                        ? $this->classlike_storage_provider->get($atomic->declaring_fq_classlike_name)
+                            ->type_aliases[$atomic->alias_name] ?? null
+                        : null;
+                } catch (InvalidArgumentException) {
+                    // reported as an invalid import
+                    continue;
+                }
+
+                if ($alias instanceof ClassTypeAlias
+                    && $this->excludesCapabilities($alias->replacement_atomic_types, $depth + 1)
+                ) {
+                    return true;
+                }
+            } elseif (CapabilitiesExpressionResolver::excludes(new Union([$atomic]))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -883,42 +941,44 @@ final class Populator
     }
 
     /**
-     * @return CapabilitySet
+     * The capability set a purity type denotes, excluding capabilities if any of its parts does
+     *
      * @psalm-mutation-free
      */
-    private function resolveCapabilitiesType(Union $type, int $depth = 0): int
+    private function resolveCapabilitiesType(Union $type, int $depth = 0): TCapabilities
     {
         $capabilities = Capabilities::NONE;
+        $excluded = false;
 
         foreach ($type->getAtomicTypes() as $atomic) {
-            if ($atomic instanceof TCapabilities) {
-                $capabilities |= $atomic->capabilities;
-            } elseif ($atomic instanceof TTemplateParam) {
-                $capabilities |= $this->resolveCapabilitiesType($atomic->as, $depth);
+            if ($atomic instanceof TTemplateParam) {
+                $atomic = $this->resolveCapabilitiesType($atomic->as, $depth);
             } elseif ($atomic instanceof TTypeAlias && $depth < 10) {
                 try {
                     $alias_storage = $this->classlike_storage_provider->get($atomic->declaring_fq_classlike_name);
                 } catch (InvalidArgumentException) {
-                    return Capabilities::ALL;
+                    return new TCapabilities(Capabilities::ALL);
                 }
 
                 $alias = $alias_storage->type_aliases[$atomic->alias_name] ?? null;
 
                 if (!$alias instanceof ClassTypeAlias || $alias->replacement_atomic_types === []) {
-                    return Capabilities::ALL;
+                    return new TCapabilities(Capabilities::ALL);
                 }
 
-                $capabilities |= $this->resolveCapabilitiesType(
-                    new Union($alias->replacement_atomic_types),
-                    $depth + 1,
-                );
-            } else {
-                // not a set of capabilities: the most conservative reading
-                return Capabilities::ALL;
+                $atomic = $this->resolveCapabilitiesType(new Union($alias->replacement_atomic_types), $depth + 1);
             }
+
+            if (!$atomic instanceof TCapabilities) {
+                // not a set of capabilities: the most conservative reading
+                return new TCapabilities(Capabilities::ALL);
+            }
+
+            $capabilities |= $atomic->capabilities;
+            $excluded = $excluded || $atomic->excluded;
         }
 
-        return $capabilities;
+        return new TCapabilities($capabilities, false, $excluded);
     }
 
     private function populateClassLikeStorage(ClassLikeStorage $storage, array $dependent_classlikes = []): void
@@ -1074,6 +1134,7 @@ final class Populator
 
         $this->resolveDeferredCapabilities($storage);
         $this->resolveTemplateBoundAliases($storage);
+        $this->checkTemplateLowerBoundAliases($storage);
 
         if ($storage->is_interface
             && !$storage->has_mutations_annotation

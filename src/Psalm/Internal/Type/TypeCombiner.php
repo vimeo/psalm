@@ -1805,6 +1805,7 @@ final class TypeCombiner
             $combination->value_types['capabilities'] = new TCapabilities(
                 $type->capabilities | ($existing instanceof TCapabilities ? $existing->capabilities : 0),
                 $type->from_docblock,
+                $type->excluded || ($existing instanceof TCapabilities && $existing->excluded),
             );
 
             return null;

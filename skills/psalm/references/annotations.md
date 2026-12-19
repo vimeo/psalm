@@ -163,6 +163,10 @@ function make(string $class): object { … }
 - `@psalm-capabilities read-props|io` lists the side effects a function may have (replaces
   `@psalm-mutation-free` and `@psalm-external-mutation-free`, which still work). See
   `docs/annotating_code/purity_model.md`.
+- `@psalm-capabilities !write-globals` allows every side effect but writing global state, including
+  those later Psalm versions add. Join exclusions with `&`: `!write-globals` still allows calling code
+  declaring `write-caches`, `!write-globals&!write-caches` forbids that too. Unlike the equivalent list
+  naming `write-caches`, it doesn't let the body itself write global state.
 
 ## Dead-code annotations
 

@@ -355,6 +355,15 @@ final class FunctionLikeDocblockParser
             $info->has_mutations_annotation = true;
 
             foreach ($parsed_docblock->tags['psalm-capabilities'] as $capabilities_line) {
+                if (CapabilitiesExpressionResolver::isExclusionTag(
+                    $capabilities_line,
+                    count($parsed_docblock->tags['psalm-capabilities']),
+                )) {
+                    $info->capabilities_expressions[] = trim($capabilities_line);
+
+                    continue;
+                }
+
                 try {
                     $info->capabilities |= Capabilities::fromList($capabilities_line);
                 } catch (CapabilitiesParseException) {
