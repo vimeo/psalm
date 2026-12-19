@@ -225,6 +225,94 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'offsetOfATemplateWithoutOffsetsIsSkippedLikeItsBoundInACoalesce' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T|string $s
+                     */
+                    function boundInt($s): string {
+                        $c = $s[0] ?? "x";
+                        /** @psalm-check-type-exact $c = string */;
+
+                        return $c;
+                    }
+
+                    /**
+                     * @template T of int|float
+                     * @param T|array<string, string> $s
+                     */
+                    function boundNumber($s): string {
+                        $c = $s["k"] ?? "x";
+                        /** @psalm-check-type-exact $c = string */;
+
+                        return $c;
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @param T $s
+                     */
+                    function boundIntOrString($s): string {
+                        $c = $s[0] ?? "x";
+                        /** @psalm-check-type-exact $c = string */;
+
+                        return $c;
+                    }
+
+                    /**
+                     * @template T of array-key
+                     * @param T $s
+                     */
+                    function boundArrayKeyInIsset($s): string {
+                        if (isset($s[0])) {
+                            $c = $s[0];
+                            /** @psalm-check-type-exact $c = string */;
+
+                            return $c;
+                        }
+
+                        return "x";
+                    }
+
+                    /**
+                     * @template T of int|float
+                     * @param T|string $s
+                     */
+                    function boundNumberInIsset($s): string {
+                        if (isset($s[0])) {
+                            $c = $s[0];
+                            /** @psalm-check-type-exact $c = string */;
+
+                            return $c;
+                        }
+
+                        return "x";
+                    }
+
+                    /**
+                     * @template T of array<int, bool>
+                     * @param T|string $s
+                     */
+                    function boundArray($s): void {
+                        $c = $s[0] ?? "x";
+                        /** @psalm-check-type-exact $c = bool|string */;
+                    }
+
+                    /**
+                     * @template T of ArrayAccess<int, float>
+                     * @param T|string $s
+                     */
+                    function boundArrayAccess($s): void {
+                        if (isset($s[0])) {
+                            $c = $s[0];
+                            /** @psalm-check-type $c = float|null|string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'genericObjectAGenericAtomOfTheUnionDoesNotTakeBindsTheBareTemplate' => [
                 'code' => '<?php
                     /** @template T */
@@ -9375,6 +9463,32 @@ final class FunctionTemplateTest extends TestCase
 
                     map(fn($i) => $i->foo(), $ints);',
                 'error_message' => 'InvalidMethodCall',
+            ],
+            'offsetOfATemplateWithoutOffsetsIsStillPossiblyInvalidOutsideOfIsset' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|float
+                     * @param T|string $s
+                     */
+                    function boundNumber($s): string {
+                        return $s[0];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'offsetOfATemplateBoundedByAnObjectWithoutOffsetsIsStillPossiblyInvalidInIsset' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|stdClass
+                     * @param T|string $s
+                     */
+                    function boundObject($s): bool {
+                        return isset($s[0]);
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'selfBoundedTemplateRejectsAnObjectWhoseClassTemplatesAreSwappedInWhatItComparesTo' => [
                 'code' => '<?php

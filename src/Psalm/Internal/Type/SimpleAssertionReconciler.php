@@ -2800,6 +2800,33 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
+     * Whether every type of the bound of a template can have the offset, so that the template needs no narrowing
+     */
+    private static function boundHoldsOnlyTypesWithOffsets(
+        Codebase $codebase,
+        TTemplateParam $template,
+        bool $int_key,
+    ): bool {
+        // the offsets of a callable are read through the callable itself
+        if ($template->as->getCallableTypes()) {
+            return true;
+        }
+
+        $bound_types = AtomicParts::splitKinds(
+            AtomicParts::splitIterablesAndCallables($template->as->getAtomicTypes(), $codebase),
+        );
+
+        return array_all(
+            $bound_types,
+            static fn(Atomic $bound): bool => $bound instanceof TMixed
+                || $bound instanceof TTemplateParam
+                || ($int_key
+                    ? $bound->isArrayAccessibleWithIntOrStringKey($codebase)
+                    : $bound->isArrayAccessibleWithStringKey($codebase)),
+        );
+    }
+
+    /**
      * @param   string[]  $suppressed_issues
      * @param Reconciler::RECONCILIATION_* $failed_reconciliation
      */
@@ -2861,7 +2888,26 @@ final class SimpleAssertionReconciler extends Reconciler
                     $array_types[] = $type;
                 }
             } elseif ($type instanceof TTemplateParam) {
-                $array_types[] = $type;
+                // the template stays with the part of its bound that can hold the key
+                $bound_failed_reconciliation = Reconciler::RECONCILIATION_OK;
+
+                $bound = self::reconcileStringArrayAccess(
+                    $assertion,
+                    $codebase,
+                    $type->as,
+                    null,
+                    false,
+                    null,
+                    $suppressed_issues,
+                    $bound_failed_reconciliation,
+                    $inside_loop,
+                );
+
+                if ($bound_failed_reconciliation !== Reconciler::RECONCILIATION_EMPTY) {
+                    $array_types[] = self::boundHoldsOnlyTypesWithOffsets($codebase, $type, false)
+                        ? $type
+                        : $type->replaceAs($bound);
+                }
             }
         }
 
@@ -2937,7 +2983,26 @@ final class SimpleAssertionReconciler extends Reconciler
                     $array_types[] = $type;
                 }
             } elseif ($type instanceof TTemplateParam) {
-                $array_types[] = $type;
+                // the template stays with the part of its bound that can hold the key
+                $bound_failed_reconciliation = Reconciler::RECONCILIATION_OK;
+
+                $bound = self::reconcileIntArrayAccess(
+                    $assertion,
+                    $codebase,
+                    $type->as,
+                    null,
+                    false,
+                    null,
+                    $suppressed_issues,
+                    $bound_failed_reconciliation,
+                    $inside_loop,
+                );
+
+                if ($bound_failed_reconciliation !== Reconciler::RECONCILIATION_EMPTY) {
+                    $array_types[] = self::boundHoldsOnlyTypesWithOffsets($codebase, $type, true)
+                        ? $type
+                        : $type->replaceAs($bound);
+                }
             }
         }
 
