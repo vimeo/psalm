@@ -1109,7 +1109,13 @@ final class TryAnalyzer
                     return PhpParser\NodeVisitor::DONT_TRAVERSE_CHILDREN;
                 }
 
-                if ($node instanceof PhpParser\Node\Stmt\Return_ || $node instanceof PhpParser\Node\Expr\Throw_) {
+                // a generator destroyed while suspended at a yield runs the finally too
+                if ($node instanceof PhpParser\Node\Stmt\Return_
+                    || $node instanceof PhpParser\Node\Expr\Throw_
+                    || $node instanceof PhpParser\Node\Expr\Yield_
+                    || $node instanceof PhpParser\Node\Expr\YieldFrom
+                    || $node instanceof PhpParser\Node\Stmt\Goto_
+                ) {
                     $this->leaves = true;
                 } elseif ($node instanceof PhpParser\Node\Stmt\Break_
                     || $node instanceof PhpParser\Node\Stmt\Continue_
