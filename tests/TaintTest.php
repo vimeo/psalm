@@ -14099,6 +14099,15 @@ final class TaintTest extends TestCase
                         sleep($n);
                     }',
             ],
+            'sleepSinkNotTaintedByAnIntCappedBeforeAFunctionThatSleeps' => [
+                'code' => '<?php
+                    /** @psalm-impure */
+                    function wait(int $seconds): void {
+                        sleep($seconds);
+                    }
+
+                    wait(min((int) $_GET["a"], 5));',
+            ],
             'htmlSinkNotTaintedThroughNumericParam' => [
                 'code' => '<?php
                     /** @psalm-taint-sink html $s */
@@ -43281,6 +43290,12 @@ final class TaintTest extends TestCase
             'curlSpeedLimitSurvivesAnIntCappedFromAbove' => [
                 'code' => '<?php // --taint-analysis
                     curl_setopt(curl_init(), CURLOPT_MAX_RECV_SPEED_LARGE, min((int) $_GET["speed"], 100000));',
+                'error_message' => 'TaintedSleep',
+            ],
+            'curlSpeedLimitSurvivesAnIntCappedToAFewBytes' => [
+                'code' => '<?php // --taint-analysis
+                    $speed = min((int) $_GET["speed"], 50);
+                    curl_setopt(curl_init(), CURLOPT_MAX_SEND_SPEED_LARGE, $speed);',
                 'error_message' => 'TaintedSleep',
             ],
             'sleepSurvivesIntval' => [

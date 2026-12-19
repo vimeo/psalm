@@ -69,6 +69,7 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
@@ -2494,10 +2495,37 @@ final class ArgumentAnalyzer
             new AddRemoveCallTaintsEvent($codebase, $cased_method_id, $argument_offset, $input_type, $arg_location),
         );
 
+        // an int the code capped to a delay (min($seconds, 5)) can't make a call wait for as long as the client
+        // chooses, but a speed limit given to curl_setopt() is the slowest when it is the smallest
+        if (strtolower($cased_method_id) !== 'curl_setopt' && self::isCappedDelay($input_type)) {
+            $removed_taints |= TaintKind::INPUT_SLEEP;
+        }
+
         return [
             $added_taints | $call_added_taints,
             $removed_taints | $call_removed_taints | $input_type->getTaintsToRemove($codebase->getInputTaints()),
         ];
+    }
+
+    /**
+     * Whether an int is capped to a delay: a range with a bound above a minute, or one that arithmetic left
+     * (`& 0xFFFF`), is not such a cap
+     *
+     * @psalm-pure
+     */
+    private static function isCappedDelay(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic->isFromTypeVariable()
+                || !$atomic instanceof TIntRange
+                || $atomic->max_bound === null
+                || $atomic->max_bound > 60
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
