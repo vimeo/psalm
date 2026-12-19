@@ -942,9 +942,12 @@ final class ArrayAssignmentAnalyzer
                     return;
                 }
 
+                // the item it held is not there when it was null
                 $array_type = $array_type->getBuilder();
                 $array_type->removeType('null');
-                $array_type = $array_type->isUnionEmpty() ? Type::getEmptyArray() : $array_type->freeze();
+                $array_type = $array_type->isUnionEmpty()
+                    ? Type::getEmptyArray()
+                    : Type::combineUnionTypes($array_type->freeze(), Type::getEmptyArray(), $codebase);
             }
 
             $key_values = self::getKeyValuesOfOffset($context, $key);

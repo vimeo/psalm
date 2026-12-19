@@ -608,6 +608,23 @@ final class ReferenceTest extends TestCase
                     '$index===' => 'array{a: array{b: 5, z: float(1.5)}}',
                 ],
             ],
+            'writeThroughReferenceUnderANullableItemKeepsItsItemsOnlyAsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @var array{a: array{z: float}|null} $index */
+                    $index = unserialize("");
+                    $entry = &$index["a"]["b"];
+                    $entry = 5;
+                    unset($entry);
+
+                    /** @var array{a: array{z: float}|null} $plain */
+                    $plain = unserialize("");
+                    $plain["a"]["b"] = 5;
+                ',
+                'assertions' => [
+                    '$index===' => 'array{a: array{b: 5, z?: float}}',
+                    '$plain===' => 'array{a: array{b: 5, z?: float}}',
+                ],
+            ],
             'nestedItemBoundByReferenceHoldsWhatWasWrittenToItBefore' => [
                 'code' => '<?php
                     /** @param list<string> $words */
