@@ -41006,6 +41006,27 @@ final class TaintTest extends TestCase
                 'error_message' => 'TaintedHtml',
                 'php_version' => '8.1',
             ],
+            'rekeyedUnpackedArrayAfterPrefixWithArraySliceReportsTaintAtOffsetZero' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param list<string> $tainted */
+                    function run(array $tainted): void {
+                        $a = array_slice(["safe", ...$tainted], 1);
+                        echo $a[0];
+                    }
+                    run([(string) ($_GET["x"] ?? "")]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'rekeyedUnpackedArrayAfterPrefixWithArrayShiftReportsTaintAtOffsetZero' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param list<string> $tainted */
+                    function run(array $tainted): void {
+                        $a = ["safe", ...$tainted];
+                        array_shift($a);
+                        echo $a[0];
+                    }
+                    run([(string) ($_GET["x"] ?? "")]);',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintThroughSpreadOfAnArrayWithAMaybeMissingTaintedItemAndAStringKey' => [
                 'code' => '<?php
                     function f(bool $cond, string $safe): void {
