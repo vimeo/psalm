@@ -116,6 +116,7 @@ use Psalm\Type\Union;
 use ReflectionClass;
 use UnexpectedValueException;
 
+use function array_diff_key;
 use function array_filter;
 use function array_key_first;
 use function array_keys;
@@ -1855,7 +1856,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             // ignore oldstyle constructors and classes without any declared properties
             if (isset($constructor_class_storage->methods['__construct'])
                 && (($constructor_class_storage->user_defined && !$constructor_class_storage->stubbed)
-                    || self::hasStubbedUserlandConstructor($constructor_class_storage, $config))
+                    || (self::hasStubbedUserlandConstructor($constructor_class_storage, $config)
+                        // Initializer plugins (e.g. PHPUnit setUp) opt classes out of the missing
+                        // constructor check. Preserve that behavior only for plugin-added entries.
+                        && !in_array(
+                            'MissingConstructor',
+                            array_diff_key($storage->suppressed_issues, $storage->docblock_suppressed_issues),
+                            true,
+                        )))
             ) {
                 if (!$reports_property_not_set) {
                     return;
