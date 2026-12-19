@@ -326,6 +326,13 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                         continue;
                     }
 
+                    ClosureAnalyzer::resetInferredParamTypesInRange(
+                        $codebase,
+                        $trait_analyzer->getFilePath(),
+                        $trait_stmt->getStartFilePos(),
+                        $trait_stmt->getEndFilePos(),
+                    );
+
                     $method_analyzer->analyze(
                         $context,
                         new NodeDataProvider(),

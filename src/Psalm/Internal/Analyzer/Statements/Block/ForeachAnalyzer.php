@@ -28,6 +28,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\AssignmentMapVisitor;
 use Psalm\Internal\ReferenceConstraint;
@@ -327,6 +328,8 @@ final class ForeachAnalyzer
         // nothing is iterated: the item is never, and what the body does with it is not reported
         $iterates_nothing = $value_type->isNever() || $key_type?->isNever() === true;
 
+        $function_fixes_before = FunctionDocblockManipulator::getManipulators();
+
         if ($iterates_nothing) {
             IssueBuffer::startRecording();
         }
@@ -463,6 +466,8 @@ final class ForeachAnalyzer
 
         if ($iterates_nothing) {
             self::reportWhatIsNotDueToANeverItem();
+            // the types the closures of the body return are made of the item
+            FunctionDocblockManipulator::setManipulators($function_fixes_before);
         }
 
         if ($loop_result === false) {
@@ -510,6 +515,12 @@ final class ForeachAnalyzer
             $loop_scope,
             $vars_possibly_in_scope_before_loop,
         );
+
+        $context->mergeVariableChecks($inner_loop_context);
+
+        if ($loop_scope->jumps_skip_variable_checks) {
+            $context->check_variables = false;
+        }
 
         if ($context->collect_exceptions) {
             $context->mergeExceptions($foreach_context);
@@ -2790,8 +2801,8 @@ final class ForeachAnalyzer
     }
 
     /**
-     * The type of the values a non-Traversable ArrayAccess object gives, from its ArrayAccess<TKey, TValue>
-     * parameters, or null if it doesn't give them.
+     * The type of the values an ArrayAccess object gives, from its ArrayAccess<TKey, TValue> parameters, or null if it
+     * doesn't give them.
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
@@ -2805,7 +2816,7 @@ final class ForeachAnalyzer
 
         $storage = $codebase->classlike_storage_provider->get($atomic_type->value);
 
-        if (!isset($storage->template_extended_params['ArrayAccess'])) {
+        if ($storage->name !== 'ArrayAccess' && !isset($storage->template_extended_params['ArrayAccess'])) {
             return null;
         }
 
@@ -2813,7 +2824,7 @@ final class ForeachAnalyzer
             'TValue',
             'ArrayAccess',
             $storage->name,
-            $storage->template_extended_params,
+            $storage->template_extended_params ?? [],
             $storage->template_types,
             $atomic_type instanceof TGenericObject ? $atomic_type->type_params : null,
         );

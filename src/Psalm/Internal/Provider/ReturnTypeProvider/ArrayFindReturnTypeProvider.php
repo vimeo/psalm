@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -82,7 +83,7 @@ final class ArrayFindReturnTypeProvider implements FunctionReturnTypeProviderInt
                 $statements_source,
                 $event->getContext(),
                 $callback_arg,
-                $found_type,
+                $is_key ? ArrayAnalyzer::getReadKeyType($found_type) : $found_type,
                 $is_key ? 1 : 0,
                 !$is_key,
                 false,

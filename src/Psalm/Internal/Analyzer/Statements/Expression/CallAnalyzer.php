@@ -330,6 +330,14 @@ abstract class CallAnalyzer
 
                 $context->calling_method_id = $old_calling_method_id;
 
+                // the properties the method initialized are assigned by the call (a finally block hands them to the
+                // returns of the constructor it runs for)
+                foreach ($context->vars_in_scope as $var => $type) {
+                    if (str_starts_with($var, '$this->') && $type->initialized && !isset($local_vars_in_scope[$var])) {
+                        $context->assigned_var_ids[$var] ??= 0;
+                    }
+                }
+
                 foreach ($local_vars_in_scope as $var => $type) {
                     $context->vars_in_scope[$var] = $type;
                 }
@@ -455,6 +463,57 @@ abstract class CallAnalyzer
     }
 
     /**
+     * The items of an array that are references share their value with the variable they were bound to, so the callee
+     * that gets the array may write that variable
+     */
+    public static function forgetVarsBoundByReferenceInto(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $arg,
+    ): void {
+        if ($context->references_in_scope === [] && $context->references_possibly_bound_to === []) {
+            return;
+        }
+
+        $arg_id = ExpressionIdentifier::getExtendedVarId($arg, $statements_analyzer->getFQCLN(), $statements_analyzer);
+
+        if ($arg_id === null) {
+            return;
+        }
+
+        $item_prefix = $arg_id . '[';
+        $bound_ids = [];
+
+        foreach ($context->references_in_scope as $item_id => $referenced_id) {
+            if (str_starts_with($item_id, $item_prefix)) {
+                $bound_ids[$referenced_id] = true;
+            }
+
+            // the variable was bound to the item: `$e = &$context['k']`
+            if (str_starts_with($referenced_id, $item_prefix)) {
+                $bound_ids[$item_id] = true;
+            }
+        }
+
+        foreach ($context->references_possibly_bound_to as $item_id => $referenced_ids) {
+            if (str_starts_with($item_id, $item_prefix)) {
+                $bound_ids += $referenced_ids;
+            }
+        }
+
+        foreach ($bound_ids as $bound_id => $_) {
+            if (!isset($context->vars_in_scope[$bound_id])) {
+                continue;
+            }
+
+            $bound_type = $context->vars_in_scope[$bound_id];
+
+            $context->removeDescendents($bound_id, $bound_type, null, $statements_analyzer);
+            $context->vars_in_scope[$bound_id] = $bound_type->isArray() ? Type::getArray() : Type::getMixed();
+        }
+    }
+
+    /**
      * Forgets what the methods of the objects a builtin function changes returned
      *
      * @param list<PhpParser\Node\Arg> $args
@@ -485,15 +544,22 @@ abstract class CallAnalyzer
     }
 
     /**
-     * Forgets what is known of the properties that calling the closures $callable may be writes of the objects held by
-     * the variables they captured
+     * Forgets what is known of the properties that calling what $callable may be writes: those of the objects held by
+     * the variables a closure captured, and of the object of a method (`[$object, 'method']`, `$object->method(...)`)
      */
-    public static function forgetCapturedPropertiesWrittenByClosure(
+    public static function forgetPropertiesWrittenByCallable(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         PhpParser\Node\Expr $callable,
     ): void {
         foreach ($statements_analyzer->node_data->getType($callable)?->getAtomicTypes() ?? [] as $closure) {
+            if ($closure instanceof TKeyedArray
+                || ($closure instanceof TClosure && !str_ends_with($closure->callable_id ?? '', ':-:closure'))
+            ) {
+                self::forgetPropertiesWrittenByCallableMethod($statements_analyzer, $context, $callable, $closure);
+                continue;
+            }
+
             if (!$closure instanceof TClosure || $closure->callable_id === null) {
                 continue;
             }
@@ -509,8 +575,11 @@ abstract class CallAnalyzer
 
             if (($storage->capabilities & Capabilities::WRITE_PROPS) !== 0) {
                 foreach ($storage->captured_vars as $var_name => $_) {
-                    // the closure may unset a property of the object, itself or through what it passes it to
-                    $context->forgetFoundProperty('$' . $var_name . '->{}');
+                    // the closure may unset a property of the object, itself or through what it passes it to: any
+                    // closure can reach `$this`, which says nothing of what it does to it
+                    if ($var_name !== 'this') {
+                        $context->forgetFoundProperty('$' . $var_name . '->{}');
+                    }
                 }
             }
 
@@ -521,9 +590,74 @@ abstract class CallAnalyzer
             );
 
             foreach ($written as $var_name => $mutations) {
+                // a property the constructor initialised stays initialised
+                if ($var_name === 'this' && $context->collect_initializations) {
+                    continue;
+                }
+
                 self::forgetWrittenProperties($statements_analyzer, $context, '$' . $var_name, $mutations);
             }
         }
+    }
+
+    /**
+     * The object of the method is the one $callable names. Of a callable held by a variable, only its class is known:
+     * it may be `$this`.
+     */
+    private static function forgetPropertiesWrittenByCallableMethod(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $callable,
+        TKeyedArray|TClosure $callable_type,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+        $callable_id = $callable_type instanceof TKeyedArray
+            ? (string) CallableTypeComparator::getCallableMethodIdFromTKeyedArray($callable_type, $codebase)
+            : $callable_type->callable_id ?? '';
+
+        $storage = str_contains($callable_id, '::')
+            ? ObjectHandOffAnalyzer::getCallableStorage($statements_analyzer, $callable_id)
+            : null;
+
+        if (!$storage instanceof MethodStorage) {
+            return;
+        }
+
+        if ($callable instanceof PhpParser\Node\Expr\MethodCall) {
+            $object = $callable->var;
+        } elseif ($callable instanceof PhpParser\Node\Expr\Array_) {
+            $object = $callable->items[0]->value ?? null;
+        } else {
+            $object = null;
+        }
+
+        if ($object !== null) {
+            $object_id = ExpressionIdentifier::getExtendedVarId(
+                $object,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+        } else {
+            $class_name = MethodIdentifier::wrap($callable_id)->fq_class_name;
+            $object_id = isset($context->vars_in_scope['$this'])
+                && $context->self !== null
+                && (strtolower($context->self) === strtolower($class_name)
+                    || $codebase->classExtendsOrImplements($context->self, $class_name))
+                    ? '$this'
+                    : null;
+        }
+
+        // a property the constructor initialised stays initialised
+        if ($object_id === null || ($object_id === '$this' && $context->collect_initializations)) {
+            return;
+        }
+
+        self::forgetWrittenProperties(
+            $statements_analyzer,
+            $context,
+            $object_id,
+            ParamPropertyMutationResolver::getReceiverPropertyMutations($statements_analyzer, $storage),
+        );
     }
 
     /**
@@ -788,7 +922,109 @@ abstract class CallAnalyzer
             );
         }
 
+        if ($method_storage !== null) {
+            self::bindThrownTemplates(
+                $statements_analyzer,
+                $context,
+                $method_storage,
+                $code_location,
+                $template_result,
+                $codebase,
+            );
+        }
+
         return true;
+    }
+
+    /**
+     * A call throws what it binds the templates its callee declares as thrown to (`@throws E`), not their bound
+     */
+    public static function bindThrownTemplates(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        FunctionLikeStorage $storage,
+        CodeLocation $code_location,
+        TemplateResult $template_result,
+        Codebase $codebase,
+    ): void {
+        $hash = $code_location->getHash();
+
+        $throw_templates = $storage->throw_templates;
+
+        foreach ($storage->inherited_throw_templates as $bound_class => $templates) {
+            $throw_templates[$bound_class] = [...($throw_templates[$bound_class] ?? []), ...$templates];
+        }
+
+        foreach ($throw_templates as $bound_class => $templates) {
+            if (!isset($context->possibly_thrown_exceptions[$bound_class][$hash])) {
+                continue;
+            }
+
+            $thrown_classes = [];
+
+            foreach ($templates as [$template_name, $defining_entity]) {
+                $lower_bounds = $template_result->lower_bounds[$template_name][$defining_entity] ?? null;
+                $template_classes = $lower_bounds !== null
+                    ? self::getThrownClasses(
+                        TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($lower_bounds, $codebase),
+                    )
+                    : null;
+
+                if ($template_classes === null) {
+                    continue 2;
+                }
+
+                $thrown_classes = [...$thrown_classes, ...$template_classes];
+            }
+
+            unset($context->possibly_thrown_exceptions[$bound_class][$hash]);
+
+            if ($context->possibly_thrown_exceptions[$bound_class] === []) {
+                unset($context->possibly_thrown_exceptions[$bound_class]);
+            }
+
+            foreach ($thrown_classes as [$thrown_class, $thrown_templates]) {
+                $context->possibly_thrown_exceptions[$thrown_class][$hash] = $code_location;
+
+                foreach ($thrown_templates as [$template_name, $defining_entity]) {
+                    $statements_analyzer->markThrownAsTemplate($hash, $thrown_class, $template_name, $defining_entity);
+                }
+            }
+        }
+    }
+
+    /**
+     * The classes of the exceptions of the given type, those of the bound of a template included, each with the
+     * templates met on the way to it; null when it isn't only objects of classes
+     *
+     * @param list<array{string, string}> $templates the templates the type is the bound of
+     * @return list<array{string, list<array{string, string}>}>|null
+     * @psalm-pure
+     */
+    private static function getThrownClasses(Union $type, array $templates = []): ?array
+    {
+        $classes = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TTemplateParam) {
+                $bound = self::getThrownClasses(
+                    $atomic->as,
+                    [...$templates, [$atomic->param_name, $atomic->defining_class]],
+                );
+
+                if ($bound === null) {
+                    return null;
+                }
+
+                $classes = [...$classes, ...$bound];
+            } elseif ($atomic instanceof TNamedObject) {
+                $classes[] = [$atomic->value, $templates];
+            } else {
+                return null;
+            }
+        }
+
+        return $classes;
     }
 
     /**
@@ -1125,7 +1361,10 @@ abstract class CallAnalyzer
         $class_arg = $callable_arg->items[0]->value;
         $method_name_arg = $callable_arg->items[1]->value;
 
-        if (!$method_name_arg instanceof PhpParser\Node\Scalar\String_) {
+        // no identifier holds an empty name, and the ids are split on `::` and `&`
+        if (!$method_name_arg instanceof PhpParser\Node\Scalar\String_
+            || preg_match('/^$|::|&/D', $method_name_arg->value)
+        ) {
             return [];
         }
 
@@ -1345,9 +1584,9 @@ abstract class CallAnalyzer
         // unaffected), but a native function introduced in a later PHP version is undefined when
         // analysing an older version without a polyfill. The issue is reported without treating
         // the call as unknown, so its stubbed signature is still used for the rest of analysis.
-        try {
-            $function_storage = $codebase->functions->getStorage($statements_analyzer, $function_id);
-        } catch (UnexpectedValueException) {
+        $function_storage = $codebase->functions->findStorage($statements_analyzer, $function_id);
+
+        if ($function_storage === null) {
             return true;
         }
 
@@ -2992,9 +3231,10 @@ abstract class CallAnalyzer
 
     /**
      * The methods a call names with an expression (`$object->$name()`, `A::$name()`) whose value is one of known
-     * strings, as the names a call of each of them would have; null when the name isn't such an expression.
+     * strings, as the names a call of each of them would have; null when the name isn't such an expression. An empty
+     * string, which no identifier can hold, stays the expression.
      *
-     * @return non-empty-list<Identifier>|null
+     * @return non-empty-list<Identifier|PhpParser\Node\Expr>|null
      */
     public static function getLiteralMethodNames(
         StatementsAnalyzer $statements_analyzer,
@@ -3017,7 +3257,9 @@ abstract class CallAnalyzer
                 return null;
             }
 
-            $names[] = new VirtualIdentifier($atomic->value, $stmt->name->getAttributes());
+            $names[] = $atomic->value === ''
+                ? $stmt->name
+                : new VirtualIdentifier($atomic->value, $stmt->name->getAttributes());
         }
 
         return $names;
