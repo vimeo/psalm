@@ -560,6 +560,15 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                     }
 
                     /**
+                     * @template T
+                     * @param T $value
+                     * @return Box<T>
+                     */
+                    function make(mixed $value): Box {
+                        return new Box($value);
+                    }
+
+                    /**
                      * @param Closure[_](): int $f
                      */
                     function same(Closure $f) {
@@ -571,12 +580,35 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                      */
                     function box(Closure $f) {
                         return new Box($f);
+                    }
+
+                    /**
+                     * @param Closure[_](): int $f
+                     */
+                    function viaCall(Closure $f) {
+                        return make($f);
+                    }
+
+                    /**
+                     * @param Box<Closure[_](): int> $box
+                     */
+                    function keep(Box $box) {
+                        return $box;
                     }',
                 'output' => '<?php
                     /** @template T */
                     final class Box {
                         /** @param T $value */
                         public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Box<T>
+                     */
+                    function make(mixed $value): Box {
+                        return new Box($value);
                     }
 
                     /**
@@ -595,6 +627,22 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                      */
                     function box(Closure $f): Box {
                         return new Box($f);
+                    }
+
+                    /**
+                     * @param Closure[_](): int $f
+                     *
+                     * @psalm-return Box<Closure[impure]():int>
+                     */
+                    function viaCall(Closure $f): Box {
+                        return make($f);
+                    }
+
+                    /**
+                     * @param Box<Closure[_](): int> $box
+                     */
+                    function keep(Box $box) {
+                        return $box;
                     }',
                 'php_version' => '8.0',
                 'issues_to_fix' => ['MissingReturnType'],
