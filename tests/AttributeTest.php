@@ -116,6 +116,39 @@ final class AttributeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'getAttributesAsAFirstClassCallableIsAClosure' => [
+                'code' => '<?php
+                    final class Jobs
+                    {
+                        public function getAttributes(string $name): array
+                        {
+                            return [$name];
+                        }
+                    }
+
+                    /** @param ReflectionClass<object> $reflection */
+                    function readers(ReflectionClass $reflection, Jobs $jobs): array
+                    {
+                        $of_reflection = $reflection->getAttributes(...);
+                        $of_jobs = $jobs->getAttributes(...);
+
+                        return [$of_reflection, $of_jobs];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesAppliedPartiallyIsAClosure' => [
+                'code' => '<?php
+                    /** @param ReflectionClass<object> $reflection */
+                    function reader(ReflectionClass $reflection): Closure
+                    {
+                        return $reflection->getAttributes(?);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
+            ],
             'getAttributesOfAUnionOfReflectorsOnlyNeedsOneMemberToAcceptTheAttribute' => [
                 'code' => '<?php
                     #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
