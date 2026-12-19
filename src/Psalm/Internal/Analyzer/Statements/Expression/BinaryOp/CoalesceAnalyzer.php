@@ -90,15 +90,25 @@ final class CoalesceAnalyzer
     ): bool {
         $left_expr = $stmt->left;
 
-        // an offset of a mixed item of an array is not a mixed access on the left side, whether an earlier assertion
-        // tracks the item (`$v['ca']` after `isset($v['ca']['tls'])`) or not. An offset of a mixed variable still is,
-        // as are the offsets `??=` writes
+        // where an earlier assertion left an item of an array in scope as mixed (`$v['ca']` after the false
+        // `isset($v['ca']['tls'])`), the isset() clause of the left side is dropped for it, so its offsets are read as
+        // ones of a mixed value: they are no mixed access, as when the item isn't tracked. An offset of a mixed
+        // variable still is, as are the offsets `??=` writes
         $chain = $left_expr->getAttribute('coalesceAssignmentTarget') === true ? null : $left_expr;
 
         while ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch
             && $chain->var instanceof PhpParser\Node\Expr\ArrayDimFetch
         ) {
-            $chain->setAttribute(self::COALESCED_OFFSET_ATTRIBUTE, true);
+            $item_id = ExpressionIdentifier::getExtendedVarId(
+                $chain->var,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($item_id !== null && ($context->vars_in_scope[$item_id] ?? null)?->isMixed()) {
+                $chain->setAttribute(self::COALESCED_OFFSET_ATTRIBUTE, true);
+            }
+
             $chain = $chain->var;
         }
 
