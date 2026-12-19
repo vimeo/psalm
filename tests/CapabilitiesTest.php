@@ -9965,6 +9965,28 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'boundOfAnOverriddenWildcardIsPrintedAsAPlainStringable' => [
+                'code' => '<?php
+                    interface Log {
+                        /**
+                         * @param string|Stringable[_] $message
+                         * @psalm-pure
+                         */
+                        public function info(string|Stringable $message): void;
+                    }
+
+                    final class StringLog implements Log {
+                        /**
+                         * @param string $message
+                         * @psalm-pure
+                         */
+                        #[Override]
+                        public function info(string|Stringable $message): void {}
+                    }',
+                'error_message' => 'MoreSpecificImplementedParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:64 - Argument 1 of StringLog::info has the more specific type \'string\', expecting \'Stringable|string\' as defined by Log::info',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'implicitToStringFollowsTheConditionalCapabilitiesOfAClassTemplateBoundToAnotherType' => [
                 'code' => '<?php
                     /** @template T */

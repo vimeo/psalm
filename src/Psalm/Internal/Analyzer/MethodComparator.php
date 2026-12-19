@@ -1818,6 +1818,16 @@ final class MethodComparator
             !$guide_classlike_storage->user_defined,
             $union_comparison_results,
         ) || $union_comparison_results->to_string_cast) {
+            // the bounds of the templates replaced above are written as a use of the class without them would be
+            // (`Stringable`, not `Stringable[impure]`)
+            $guide_param_type_id = TypeExpander::expandUnion(
+                $codebase,
+                $guide_method_storage_param_type,
+                null,
+                null,
+                null,
+            )->getId();
+
             // is the declared return type more specific than the inferred one?
             if ($union_comparison_results->type_coerced && !$union_comparison_results->to_string_cast) {
                 if ($guide_classlike_storage->user_defined) {
@@ -1826,7 +1836,7 @@ final class MethodComparator
                             'Argument ' . ($i + 1) . ' of ' . $cased_implementer_method_id
                                 . ' has the more specific type \'' .
                                 $implementer_method_storage_param_type->getId() . '\', expecting \'' .
-                                $guide_method_storage_param_type->getId() . '\' as defined by ' .
+                                $guide_param_type_id . '\' as defined by ' .
                                 $cased_guide_method_id,
                             $implementer_method_storage->params[$i]->location
                                 ?: $code_location,
@@ -1847,7 +1857,7 @@ final class MethodComparator
                             'Argument ' . ($i + 1) . ' of ' . $cased_implementer_method_id
                             . ' has the more specific type \'' .
                             $implementer_method_storage_param_type->getId() . '\', expecting \'' .
-                            $guide_method_storage_param_type->getId() . '\' as defined by ' .
+                            $guide_param_type_id . '\' as defined by ' .
                             $cased_guide_method_id,
                             $implementer_method_storage->params[$i]->location
                                 ?: $code_location,
@@ -1860,7 +1870,7 @@ final class MethodComparator
                             'Argument ' . ($i + 1) . ' of ' . $cased_implementer_method_id
                             . ' has wrong type \'' .
                             $implementer_method_storage_param_type->getId() . '\' in @method annotation, expecting \'' .
-                            $guide_method_storage_param_type->getId() . '\'',
+                            $guide_param_type_id . '\'',
                             $implementer_method_storage->params[$i]->location
                                 ?: $code_location,
                         ),
@@ -1872,7 +1882,7 @@ final class MethodComparator
                             'Argument ' . ($i + 1) . ' of ' . $cased_implementer_method_id
                             . ' has wrong type \'' .
                             $implementer_method_storage_param_type->getId() . '\', expecting \'' .
-                            $guide_method_storage_param_type->getId() . '\' as defined by ' .
+                            $guide_param_type_id . '\' as defined by ' .
                             $cased_guide_method_id,
                             $implementer_method_storage->params[$i]->location
                                 ?: $code_location,
