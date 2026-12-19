@@ -116,6 +116,7 @@ final class TValueOf extends Atomic
                 && !$type instanceof TPropertiesOf
                 && !$type instanceof TNamedObject
                 && !$type instanceof TTypeAlias
+                && !$type instanceof TIndexedAccess
             ) {
                 return false;
             }
