@@ -1859,10 +1859,11 @@ class Reconciler
      * The type of a variable or of an offset of one that the known types give: mixed where nothing is known of it,
      * null for an offset of something other than an array (an ArrayAccess), whose value isn't known either
      *
+     * @internal
      * @param array<string, Union> $existing_types
      * @psalm-external-mutation-free
      */
-    private static function getPathType(string $path, array $existing_types): ?Union
+    public static function getPathType(string $path, array $existing_types): ?Union
     {
         if (isset($existing_types[$path])) {
             return $existing_types[$path];

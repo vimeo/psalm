@@ -1976,6 +1976,79 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArgument'],
             ],
+            'mixedArrayItemCheckedInElseifDoesNotNarrowAfterIf' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
+                            $c["i"] = 1;
+                            return [];
+                        } elseif (is_int($c["i"])) {
+                            echo 1;
+                        }
+
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedArrayItemAssignedInIfKeepsTheAssignedType' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function direct(array $c): void {
+                        if (is_string($c["i"])) {
+                            $c["i"] = 1;
+                        }
+
+                        $after = $c["i"];
+                        /** @psalm-check-type-exact $after = 1|mixed */
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function reference(array $c): void {
+                        if (is_string($c["i"])) {
+                            $r = &$c["i"];
+                            $r = 1;
+                        }
+
+                        $after = $c["i"];
+                        /** @psalm-check-type-exact $after = 1|mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'mixedArrayAccessItemCheckedInIfDoesNotNarrowAfterIf' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, mixed> $c */
+                    function f(ArrayAccess $c): array {
+                        if (is_string($c["i"])) {
+                            echo 1;
+                        }
+
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedArrayItemKnownNotEmptyInEveryBranchStaysNotEmpty' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $m */
+                    function needs($m): void {
+                        echo gettype($m);
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function f(array $c, string $k): void {
+                        if (is_array($c[$k]) && $c[$k]) {
+                            echo 1;
+                        } elseif (!$c[$k]) {
+                            return;
+                        }
+
+                        needs($c[$k]);
+                    }',
+                'assertions' => [],
+            ],
             'mixedArgumentTakesTheExpandedNativeParamType' => [
                 'code' => '<?php
                     class A {
