@@ -2408,6 +2408,145 @@ final class ClosureTest extends TestCase
                         $run();
                     }',
             ],
+            'nullCapturedByRefInTheValueItIsThenAssigned' => [
+                'code' => '<?php
+                    /** @param callable():void $callback */
+                    function addTimer(callable $callback): string {
+                        $callback();
+
+                        return "id";
+                    }
+
+                    function f(): string {
+                        $timer = null;
+                        $timer = addTimer(function () use (&$timer): void {
+                            if ($timer !== null) {
+                                echo $timer;
+                            }
+                        });
+
+                        return $timer;
+                    }',
+            ],
+            'nullCapturedByRefThenAssignedTheResultOfACall' => [
+                'code' => '<?php
+                    final class Foo {
+                        public const NAME = "foo";
+
+                        public function name(): string {
+                            return "a";
+                        }
+
+                        public static function make(): self {
+                            return new self();
+                        }
+
+                        /** @return static */
+                        public function chain(): static {
+                            $name = null;
+                            $constant = null;
+                            $get = function () use (&$name, &$constant): ?string {
+                                return $name ?? $constant;
+                            };
+                            $name = $this->name();
+                            $constant = self::NAME;
+                            $get();
+
+                            return $this;
+                        }
+                    }
+
+                    function name(): string {
+                        return "a";
+                    }
+
+                    function f(Foo $foo): string {
+                        $function = null;
+                        $method = null;
+                        $static = null;
+                        $native = null;
+                        $get = function () use (&$function, &$method, &$static, &$native): string {
+                            return ($function ?? "")
+                                . ($method ?? "")
+                                . ($static !== null ? $static->name() : "")
+                                . ($native ?? "");
+                        };
+                        $function = name();
+                        $method = $foo->name();
+                        $static = Foo::make();
+                        $native = strtoupper($function);
+
+                        return $get();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullCapturedByRefThenPassedByReference' => [
+                'code' => '<?php
+                    /** @param-out int $out */
+                    function fill(?int &$out): void {
+                        $out = 1;
+                    }
+
+                    function f(string $s): int {
+                        $matches = null;
+                        $filled = null;
+                        $get = function () use (&$matches, &$filled): int {
+                            return ($matches !== null ? 1 : 0) + ($filled !== null ? $filled : 0);
+                        };
+                        preg_match("/a/", $s, $matches);
+                        fill($filled);
+
+                        return $get();
+                    }',
+            ],
+            'nullCapturedByRefThenWrittenThroughAnAliasMadeBefore' => [
+                'code' => '<?php
+                    function f(): int {
+                        $value = null;
+                        $alias = &$value;
+                        $get = function () use (&$value): int {
+                            return $value !== null ? 1 : 0;
+                        };
+                        $alias = 5;
+
+                        return $get();
+                    }',
+            ],
+            'nullCapturedByRefThenAssignedAnArrayGivenMoreOffsets' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        $list = null;
+                        $shape = null;
+                        $either = null;
+                        $counts = null;
+                        $get = function () use (&$list, &$shape, &$either, &$counts): int {
+                            if ($list) {
+                                return 1;
+                            }
+
+                            return (isset($shape["b"]) ? 1 : 0)
+                                + (is_array($either) ? 1 : 0)
+                                + (isset($counts["a"]) ? 1 : 0);
+                        };
+                        $list = [];
+                        $list[] = 1;
+                        $shape = ["a" => 1];
+                        $shape["b"] = 2;
+                        if ($b) {
+                            $either = "s";
+                        } else {
+                            $either[] = 1;
+                        }
+                        $counts["a"] = 1;
+                        $counts["a"]++;
+
+                        return $get();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
             'nullCapturedByRefThenCaught' => [
                 'code' => '<?php
                     function f(callable $c): string {
@@ -5978,6 +6117,40 @@ final class ClosureTest extends TestCase
                         $get();
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33',
+            ],
+            'nullCapturedByRefThenPassedByValueOrDecremented' => [
+                'code' => '<?php
+                    function show(?int $value): void {
+                        echo $value ?? 0;
+                    }
+
+                    function f(): void {
+                        $value = null;
+                        $get = function () use (&$value): void {
+                            if ($value !== null) {
+                                echo "set";
+                            }
+                        };
+                        show($value);
+                        $value--;
+                        $get();
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33',
+            ],
+            'nullCapturedByRefInTheBodyOfTheCatchThatDefinesIt' => [
+                'code' => '<?php
+                    function f(callable $c): void {
+                        try {
+                            $c();
+                        } catch (RuntimeException $e) {
+                            $e = null;
+                            $get = function () use (&$e): void {
+                                echo $e->getMessage();
+                            };
+                            $get();
+                        }
+                    }',
+                'error_message' => 'NullReference',
             ],
             'nullCapturedByRefThenAssignedMayStillBeNull' => [
                 'code' => '<?php

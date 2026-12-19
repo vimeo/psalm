@@ -12,7 +12,8 @@ use PhpParser\Node\Stmt;
 /**
  * Finds the nodes that may write a variable between the creation of a closure that captures it by reference and a
  * call of that closure: those of the scope of the variable that run after the closure is created, and those of the
- * other closures sharing the variable, which may be called at any time.
+ * other closures sharing the variable, which may be called at any time. A call that is passed the variable is one of
+ * them, as it may take it by reference.
  *
  * @internal
  */
@@ -32,8 +33,11 @@ final class SharedVariableWritesVisitor extends PhpParser\NodeVisitorAbstract
     /**
      * @psalm-mutation-free
      */
-    private function __construct(private readonly string $var_name, private readonly Expr\Closure $closure)
-    {
+    private function __construct(
+        private readonly string $var_name,
+        private readonly int $closure_start,
+        private readonly int $closure_end,
+    ) {
     }
 
     /**
@@ -42,7 +46,7 @@ final class SharedVariableWritesVisitor extends PhpParser\NodeVisitorAbstract
      */
     public static function getWrites(array $stmts, string $var_name, Expr\Closure $closure): array
     {
-        $visitor = new self($var_name, $closure);
+        $visitor = new self($var_name, $closure->getStartFilePos(), $closure->getEndFilePos());
 
         $traverser = new PhpParser\NodeTraverser();
         $traverser->addVisitor($visitor);
@@ -51,9 +55,6 @@ final class SharedVariableWritesVisitor extends PhpParser\NodeVisitorAbstract
         return $visitor->writes;
     }
 
-    /**
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
     #[Override]
     public function enterNode(PhpParser\Node $node): ?int
     {
@@ -67,8 +68,8 @@ final class SharedVariableWritesVisitor extends PhpParser\NodeVisitorAbstract
             ++$this->repeated_depth;
         }
 
-        if (($this->repeated_depth > 0 || $node->getStartFilePos() > $this->closure->getStartFilePos())
-            && $this->isWrite($node)
+        if ($this->isReferenceTo($node)
+            || ($this->isWrite($node) && ($this->repeated_depth > 0 || $this->runsAfterTheClosureIsMade($node)))
         ) {
             $this->writes[] = $node;
         }
@@ -76,9 +77,6 @@ final class SharedVariableWritesVisitor extends PhpParser\NodeVisitorAbstract
         return null;
     }
 
-    /**
-     * @psalm-external-mutation-free
-     */
     #[Override]
     public function leaveNode(PhpParser\Node $node): ?int
     {
@@ -90,8 +88,15 @@ final class SharedVariableWritesVisitor extends PhpParser\NodeVisitorAbstract
     }
 
     /**
-     * @psalm-mutation-free
+     * An assignment whose value contains the closure (`$x = run(function () use (&$x) {})`) writes the variable once
+     * the closure is made, a catch before its body runs
      */
+    private function runsAfterTheClosureIsMade(PhpParser\Node $node): bool
+    {
+        return ($node instanceof Stmt\Catch_ ? $node->getStartFilePos() : $node->getEndFilePos())
+            > $this->closure_start;
+    }
+
     private function isRepeated(PhpParser\Node $node): bool
     {
         if ($node instanceof Stmt\For_
@@ -99,20 +104,16 @@ final class SharedVariableWritesVisitor extends PhpParser\NodeVisitorAbstract
             || $node instanceof Stmt\While_
             || $node instanceof Stmt\Do_
         ) {
-            return $node->getStartFilePos() <= $this->closure->getStartFilePos()
-                && $node->getEndFilePos() >= $this->closure->getEndFilePos();
+            return $node->getStartFilePos() <= $this->closure_start && $node->getEndFilePos() >= $this->closure_end;
         }
 
         return $this->isOtherClosureSharingTheVariable($node);
     }
 
-    /**
-     * @psalm-mutation-free
-     */
     private function isOtherClosureSharingTheVariable(PhpParser\Node $node): bool
     {
         // the body of the closure itself is analysed with what it writes
-        if (!$node instanceof Expr\Closure || $node->getStartFilePos() === $this->closure->getStartFilePos()) {
+        if (!$node instanceof Expr\Closure || $node->getStartFilePos() === $this->closure_start) {
             return false;
         }
 
@@ -134,16 +135,16 @@ final class SharedVariableWritesVisitor extends PhpParser\NodeVisitorAbstract
             return $this->isTarget($node->var);
         }
 
-        if ($node instanceof Expr\AssignRef) {
-            return $this->isTarget($node->var) || $this->isVariable($node->expr);
+        if ($node instanceof Expr\AssignRef || $node instanceof Expr\PreInc || $node instanceof Expr\PostInc) {
+            return $this->isTarget($node->var);
         }
 
-        if ($node instanceof Expr\PreInc
-            || $node instanceof Expr\PostInc
-            || $node instanceof Expr\PreDec
-            || $node instanceof Expr\PostDec
-            || $node instanceof Stmt\Catch_
-        ) {
+        // decrementing null leaves it null
+        if ($node instanceof Expr\PreDec || $node instanceof Expr\PostDec) {
+            return $node->var instanceof Expr\ArrayDimFetch && $this->isTarget($node->var);
+        }
+
+        if ($node instanceof Stmt\Catch_) {
             return $this->isVariable($node->var);
         }
 
@@ -151,8 +152,26 @@ final class SharedVariableWritesVisitor extends PhpParser\NodeVisitorAbstract
             return $this->isTarget($node->valueVar) || $this->isVariable($node->keyVar);
         }
 
-        // `[&$x]`: what is written to the item is written to the variable
-        return $node instanceof PhpParser\Node\ArrayItem && $node->byRef && $this->isVariable($node->value);
+        if ($node instanceof Expr\CallLike && !$node->isFirstClassCallable()) {
+            foreach ($node->getArgs() as $arg) {
+                if ($this->isVariable($arg->value)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * `$alias = &$x` and `[&$x]`: the variable can then be written through something else, whenever it is bound
+     *
+     * @psalm-mutation-free
+     */
+    private function isReferenceTo(PhpParser\Node $node): bool
+    {
+        return ($node instanceof Expr\AssignRef && $this->isVariable($node->expr))
+            || ($node instanceof PhpParser\Node\ArrayItem && $node->byRef && $this->isVariable($node->value));
     }
 
     /**
