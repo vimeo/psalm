@@ -1764,6 +1764,34 @@ final class ForTest extends TestCase
                     PHP,
                 'error_message' => 'UndefinedVariable',
             ],
+            'codeAfterASwitchWhoseContinuingCaseHasALoopWithASwitchLeavingItIsReachable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param list<int> $xs
+                     * @param list<int> $ys
+                     */
+                    function f(array $xs, array $ys): void {
+                        foreach ($xs as $x) {
+                            switch ($x) {
+                                case 0:
+                                    foreach ($ys as $y) {
+                                        switch ($y) {
+                                            case 1:
+                                                break 3;
+                                        }
+                                    }
+                                    continue 2;
+                                default:
+                                    continue 2;
+                            }
+
+                            echo $undefined;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'UndefinedVariable',
+            ],
             'countClauseOnAPropertyAMethodCalledInANestedLoopOnlyReadsIsStillParadoxical' => [
                 'code' => '<?php
                     final class C {
