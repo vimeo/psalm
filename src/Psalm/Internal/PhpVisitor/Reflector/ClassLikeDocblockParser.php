@@ -12,6 +12,7 @@ use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Codebase\TaintSourceParams;
 use Psalm\Internal\Scanner\ClassLikeDocblockComment;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Storage\Capabilities;
@@ -255,6 +256,10 @@ final class ClassLikeDocblockParser
             }
 
             $info->taint_property_bag = $matches[1];
+        }
+
+        foreach ($parsed_docblock->tags['psalm-taint-source-params'] ?? [] as $taint_source_params) {
+            $info->taint_source_params[] = TaintSourceParams::getTagText($taint_source_params);
         }
 
         if (isset($parsed_docblock->tags['psalm-override-property-visibility'])) {

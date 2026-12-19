@@ -296,6 +296,23 @@ final class ClassLikeStorage implements HasAttributesInterface
     public ?string $taint_property_bag = null;
 
     /**
+     * The taints the parameters of the actions of the classes extending or implementing the class-like are sources of
+     * (`@psalm-taint-source-params <taint-type>`, see TaintSourceParams)
+     *
+     * @internal
+     */
+    public int $taint_source_params = 0;
+
+    /**
+     * The methods of the classes extending or implementing the class-like that aren't actions
+     * (`@psalm-taint-source-params <taint-type> except <method>, <prefix>*`)
+     *
+     * @internal
+     * @var list<lowercase-string>
+     */
+    public array $taint_source_params_except = [];
+
+    /**
      * Whether the methods of the class only run from the command line (`@psalm-cli-only`): what they print goes to a
      * terminal, not to an HTML response
      */

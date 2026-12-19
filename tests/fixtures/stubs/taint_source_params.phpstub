@@ -1,0 +1,9 @@
+<?php
+
+namespace Framework;
+
+/** @psalm-taint-source-params html except middleware */
+abstract class Controller
+{
+    public function callAction(string $method, array $parameters): void {}
+}

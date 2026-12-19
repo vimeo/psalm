@@ -49,6 +49,7 @@ use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\Codebase\Scanner;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
+use Psalm\Internal\Codebase\TaintSourceParams;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\TaintedCall;
@@ -320,6 +321,13 @@ final class Codebase
 
     public bool $diff_methods = false;
 
+    /**
+     * What addTaintSourceParams() and addTaintAction() registered
+     *
+     * @internal
+     */
+    public readonly TaintSourceParams $taint_source_params;
+
     /** whether or not we only checked a part of the codebase */
     public bool $diff_run = false;
 
@@ -438,6 +446,7 @@ final class Codebase
         $this->file_reference_provider = $providers->file_reference_provider;
         $this->statements_provider = $providers->statements_provider;
         $this->code_use_graph = $providers->file_reference_provider->code_use_graph;
+        $this->taint_source_params = new TaintSourceParams();
 
         self::$stubbed_constants = [];
         self::$unresolved_stubbed_constants = [];
@@ -1192,6 +1201,7 @@ final class Codebase
         // the classes scanned again may make other `new`
         $this->constructor_argument_starts = null;
         $this->populator->populateCodebase();
+        $this->taint_source_params->forgetResolvedActions();
         // the files scanned again may declare other constants
         $this->global_constant_types_by_wildcard = [];
         $this->global_constant_names = null;
@@ -1424,6 +1434,8 @@ final class Codebase
             // the classes scanned again may make other `new`
             $this->constructor_argument_starts = null;
             $this->populator->populateCodebase(share_equal_values: $threads === 1);
+            // the methods addTaintAction() names may now be declared elsewhere
+            $this->taint_source_params->forgetResolvedActions();
             // the files scanned again may declare other constants
             $this->global_constant_types_by_wildcard = [];
             $this->global_constant_names = null;
@@ -3394,6 +3406,49 @@ final class Codebase
         array $phantom_classes = [],
     ): void {
         $this->scanner->queueClassLikeForScanning($fq_classlike_name, $analyze_too, $store_failure, $phantom_classes);
+    }
+
+    /**
+     * Makes the parameters of the actions of the classes extending or implementing the class or interface
+     * $fq_classlike_name sources in their bodies, as `@psalm-taint-source-params` on it does, e.g. for a base class
+     * the project declares, which a stub can't add the annotation to. The methods $except names (`callAction`, or
+     * `updated*` for those whose name starts with `updated`) aren't actions. Several calls add up. Call it before the
+     * analysis, e.g. from an AfterCodebasePopulatedInterface handler.
+     *
+     * @api
+     * @param ?int $taints the taints of the sources, those of user input (see getInputTaints()) if null
+     * @param list<string> $except
+     * @return bool false if there is no such class or interface
+     * @throws InvalidArgumentException if $except holds something else than method names
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function addTaintSourceParams(string $fq_classlike_name, ?int $taints = null, array $except = []): bool
+    {
+        return $this->taint_source_params->addClassLike(
+            $this,
+            $fq_classlike_name,
+            $taints ?? $this->getInputTaints(),
+            $except,
+        );
+    }
+
+    /**
+     * Makes the method $method_id (`Class::method`) an action, as if it were one of a class below a class-like with
+     * `@psalm-taint-source-params`: for a controller that extends no such class, like one a route names. Its
+     * parameters are sources in its body, but not those `@psalm-taint-source-params none` names or whose native type
+     * takes objects. The `except` lists of the class-likes above it don't leave it out, but
+     * `@psalm-taint-source-params none` on the method does. Call it before the analysis, e.g. from an
+     * AfterCodebasePopulatedInterface handler.
+     *
+     * @api
+     * @param ?int $taints the taints of the sources, those of user input (see getInputTaints()) if null
+     * @return bool false if there is no such method, or it can't be an action: one that is static, isn't public, is
+     *              magic but `__invoke()`, or has no body that Psalm analyses
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function addTaintAction(string $method_id, ?int $taints = null): bool
+    {
+        return $this->taint_source_params->addAction($this, $method_id, $taints ?? $this->getInputTaints());
     }
 
     /**
