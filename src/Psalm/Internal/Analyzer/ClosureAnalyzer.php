@@ -10,9 +10,12 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\PhpVisitor\SharedVariableVisitor;
 use Psalm\Internal\PhpVisitor\ShortClosureVisitor;
+use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\FinallyScope;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\TypeVisitor\CapturedValueVisitor;
@@ -515,7 +518,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
      * @param array<string, Union> $types
      * @psalm-pure
      */
-    private static function holdsCreationTypes(array $types, TClosure $closure): bool
+    public static function holdsCreationTypes(array $types, TClosure $closure): bool
     {
         foreach ($closure->byref_use_creation_types as $use_name => $creation_type) {
             if (!isset($types['$' . $use_name]) || $types['$' . $use_name]->getId() !== $creation_type->getId()) {
@@ -633,6 +636,109 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         $widened_type = $type->setTypes($widened);
 
         return $type->isFromTypeVariable() ? $widened_type->setFromTypeVariable(true) : $widened_type;
+    }
+
+    /**
+     * The type of a variable that is null when a closure that tests it captures it by reference, joined with the types
+     * it may be given before the closure is called: null says nothing about them, unlike the type of another value.
+     */
+    private static function addTypesWrittenToSharedVariable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Closure $stmt,
+        string $var_name,
+        Union $type,
+        Context $context,
+    ): Union {
+        // elsewhere, not knowing what the variable is given would only hide what is known of it
+        if (!SharedVariableVisitor::isTested($stmt, $var_name)) {
+            return $type;
+        }
+
+        // its body is analysed with what it writes, which an unknown value would hide
+        $closure_fills_it = false;
+
+        foreach (SharedVariableVisitor::getWrites($stmt->stmts, $var_name, $stmt) as $write) {
+            if (!$write instanceof PhpParser\Node\Expr\CallLike
+                && !self::getWrittenType($statements_analyzer, $write, $context)->isNull()
+            ) {
+                $closure_fills_it = true;
+                break;
+            }
+        }
+
+        $scope = $statements_analyzer;
+        $function = $scope->getSource();
+
+        // a closure that captured the variable by reference shares it with the scope it was made in
+        while ($function instanceof self
+            && $function->storage instanceof FunctionStorage
+            && isset($function->storage->byref_uses[$var_name])
+            && $function->source instanceof StatementsAnalyzer
+        ) {
+            $scope = $function->source;
+            $function = $scope->getSource();
+        }
+
+        $writes = SharedVariableVisitor::getWrites(
+            $function instanceof FunctionLikeAnalyzer
+                ? $function->function->getStmts() ?? []
+                : $scope->getOutermostStatements(),
+            $var_name,
+            $stmt,
+        );
+
+        $is_passed_to_call = false;
+
+        foreach ($writes as $write) {
+            if ($write instanceof PhpParser\Node\Expr\CallLike) {
+                $is_passed_to_call = true;
+                continue;
+            }
+
+            $written_type = self::getWrittenType($statements_analyzer, $write, $context);
+
+            if (!$closure_fills_it || !$written_type->isMixed()) {
+                $type = Type::combineUnionTypes($type, $written_type, $statements_analyzer->getCodebase());
+            }
+        }
+
+        // the call may take it by reference, which only matters when nothing else writes it
+        return $is_passed_to_call && !$closure_fills_it && $type->isNull() ? Type::getMixed() : $type;
+    }
+
+    /**
+     * What the node leaves in the variable it writes, as far as it can be told before the node is analysed
+     */
+    private static function getWrittenType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node $write,
+        Context $context,
+    ): Union {
+        if ((!$write instanceof PhpParser\Node\Expr\Assign && !$write instanceof PhpParser\Node\Expr\AssignOp\Coalesce)
+            || !$write->var instanceof PhpParser\Node\Expr\Variable
+        ) {
+            return Type::getMixed();
+        }
+
+        if ($write->expr instanceof PhpParser\Node\Expr\Closure) {
+            return new Union([new TNamedObject('Closure')]);
+        }
+
+        // `new self` is not resolved
+        if ($write->expr instanceof PhpParser\Node\Expr\New_
+            && $write->expr->class instanceof PhpParser\Node\Name
+            && $write->expr->class->isSpecialClassName()
+        ) {
+            return Type::getMixed();
+        }
+
+        return SimpleTypeInferer::infer(
+            $statements_analyzer->getCodebase(),
+            new NodeDataProvider(),
+            $write->expr,
+            $statements_analyzer->getAliases(),
+            fq_classlike_name: $context->self,
+        ) ?? Type::getMixed();
     }
 
     /**
@@ -865,6 +971,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 $use_context,
                 $context->self,
                 $statements_analyzer->getParentFQCLN(),
+                false,
             );
         }
 
@@ -911,7 +1018,15 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
                     $captured_type = $use_context->vars_in_scope[$use_var_id];
                     $use_context->vars_in_scope[$use_var_id] = self::widenLiteralsOfByRefCapture(
-                        $captured_type,
+                        $captured_type->isNull()
+                            ? self::addTypesWrittenToSharedVariable(
+                                $statements_analyzer,
+                                $stmt,
+                                $use->var->name,
+                                $captured_type,
+                                $context,
+                            )
+                            : $captured_type,
                     )->setProperties(['by_ref' => true]);
 
                     if ($use_context->vars_in_scope[$use_var_id]->getId() !== $captured_type->getId()) {

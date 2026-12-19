@@ -61,7 +61,6 @@ use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
-use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
@@ -731,7 +730,7 @@ final class NewAnalyzer extends CallAnalyzer
         MethodIdentifier $method_id,
         PhpParser\Node\Expr\New_ $stmt,
         Context $context,
-    ): ?FunctionLikeStorage {
+    ): ?MethodStorage {
         $codebase = $statements_analyzer->getCodebase();
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
         $declaring_storage = $declaring_method_id ? $codebase->methods->getStorage($declaring_method_id) : null;
@@ -1889,13 +1888,7 @@ final class NewAnalyzer extends CallAnalyzer
 
             if ($lhs_type_part instanceof TTemplateParamClass) {
                 if (!$statements_analyzer->node_data->getType($stmt)) {
-                    $new_type_part = new TTemplateParam(
-                        $lhs_type_part->param_name,
-                        $lhs_type_part->as_type
-                            ? new Union([$lhs_type_part->as_type])
-                            : Type::getObject(),
-                        $lhs_type_part->defining_class,
-                    );
+                    $new_type_part = $lhs_type_part->getTemplateParam();
 
                     if (!$lhs_type_part->as_type) {
                         IssueBuffer::maybeAdd(

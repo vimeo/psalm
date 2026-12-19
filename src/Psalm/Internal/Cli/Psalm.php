@@ -1070,7 +1070,7 @@ final class Psalm
         string $current_dir,
         ?string $init_source_dir,
         string $vendor_dir,
-    ): void {
+    ): never {
         $issues_by_file = IssueBuffer::getIssuesData();
 
         if (!$issues_by_file) {

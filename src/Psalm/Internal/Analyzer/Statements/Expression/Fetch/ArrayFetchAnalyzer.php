@@ -2363,15 +2363,7 @@ final class ArrayFetchAnalyzer
                         [],
                         [
                             $type->param_name => [
-                                'class-string-map' => new Union([
-                                    new TTemplateParam(
-                                        $offset_type_part->param_name,
-                                        $offset_type_part->as_type
-                                            ? new Union([$offset_type_part->as_type])
-                                            : Type::getObject(),
-                                        $offset_type_part->defining_class,
-                                    ),
-                                ]),
+                                'class-string-map' => new Union([$offset_type_part->getTemplateParam()]),
                             ],
                         ],
                     );
@@ -3189,10 +3181,15 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * What offsetGet() of the object is declared to return, with the type arguments of the object
+     * The return type the offsetGet() of an object declares, with the type arguments of the object, as a call would
+     * have them. Without an analyzer, a method that only has a signature return type gives the docblock type of the
+     * method it overrides.
      */
-    public static function getDeclaredOffsetGetType(Codebase $codebase, TNamedObject $type): ?Union
-    {
+    public static function getDeclaredOffsetGetType(
+        Codebase $codebase,
+        TNamedObject $type,
+        ?StatementsAnalyzer $statements_analyzer = null,
+    ): ?Union {
         $get_method_id = new MethodIdentifier($type->value, 'offsetget');
 
         if (!$codebase->methods->methodExists($codebase, $get_method_id)) {
@@ -3200,7 +3197,12 @@ final class ArrayFetchAnalyzer
         }
 
         $self_class = $type->value;
-        $return_type = $codebase->methods->getMethodReturnType($codebase, $get_method_id, $self_class);
+        $return_type = $codebase->methods->getMethodReturnType(
+            $codebase,
+            $get_method_id,
+            $self_class,
+            $statements_analyzer,
+        );
 
         if ($return_type === null) {
             return null;
@@ -3214,14 +3216,26 @@ final class ArrayFetchAnalyzer
             $type,
         );
 
-        if ($class_template_params === null) {
-            return $return_type;
+        if ($class_template_params !== null) {
+            $return_type = TemplateInferredTypeReplacer::replace(
+                $return_type,
+                new TemplateResult([], $class_template_params),
+                $codebase,
+            );
         }
 
-        return TemplateInferredTypeReplacer::replace(
-            $return_type,
-            new TemplateResult([], $class_template_params),
+        $receiver_storage = $codebase->classlike_storage_provider->get($type->value);
+
+        return TypeExpander::expandUnion(
             $codebase,
+            $return_type,
+            $self_class,
+            $type,
+            $codebase->classlike_storage_provider->get($self_class ?? $type->value)->parent_class,
+            evaluate_class_constants: true,
+            evaluate_conditional_types: false,
+            final: $receiver_storage->final,
+            expand_generic: true,
         );
     }
 
