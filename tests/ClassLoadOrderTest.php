@@ -309,6 +309,14 @@ final class ClassLoadOrderTest extends TestCase
                         define("A", 1);
                     }',
             ],
+            'constantOfANamespaceWrittenInAnotherCase' => [
+                'code' => '<?php
+                    namespace App\Config;
+
+                    const LIMIT = 1;
+
+                    echo \APP\config\LIMIT;',
+            ],
             'deferredReferenceDefinedWithDefine' => [
                 'code' => '<?php
                     class B {
@@ -738,6 +746,36 @@ final class ClassLoadOrderTest extends TestCase
 
                     const A = 5;',
                 'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:26 - Const A is used before its declaration',
+            ],
+            'invalidDeferredFetchOfAConstantWhoseNameDiffersOnlyInCase' => [
+                'code' => '<?php
+                    const LIMIT = 1;
+
+                    echo LIMIT;
+                    echo limit;
+
+                    const limit = 2;',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:26 - Const limit is used before its declaration',
+            ],
+            'invalidDeferredFetchOfAConstantWhoseNameDiffersOnlyInCaseWithDefine' => [
+                'code' => '<?php
+                    define("LIMIT", 1);
+
+                    echo LIMIT;
+                    echo limit;
+
+                    define("limit", 2);',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:26 - Const limit is used before its declaration',
+            ],
+            'invalidDeferredFetchOfAConstantDefinedInALoopUnderANameOfAnotherCase' => [
+                'code' => '<?php
+                    foreach ([1, 2] as $_) {
+                        define("LIMIT", 1);
+                        echo limit;
+                    }
+
+                    const limit = 2;',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30 - Const limit is used before its declaration',
             ],
             'invalidDeferredGlobalConstantFetchFromNamespace' => [
                 'code' => '<?php
