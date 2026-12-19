@@ -20,18 +20,22 @@ use function array_reduce;
 use function array_slice;
 use function count;
 use function ctype_space;
+use function explode;
 use function implode;
 use function is_string;
 use function ltrim;
 use function preg_match;
 use function reset;
 use function rtrim;
+use function sort;
 use function str_replace;
 use function str_split;
 use function strlen;
 use function strpos;
 use function strrpos;
+use function strtolower;
 use function substr;
+use function trim;
 
 /**
  * @internal
@@ -61,6 +65,8 @@ final class FunctionDocblockManipulator
     private ?string $new_php_return_type = null;
 
     private bool $return_type_is_php_compatible = false;
+
+    private bool $keep_php_return_type = false;
 
     private ?string $new_phpdoc_return_type = null;
 
@@ -289,6 +295,7 @@ final class FunctionDocblockManipulator
     /**
      * Sets the new return type
      *
+     * @param ?string $old_php_type the current native type, printed the same way as $php_type
      * @psalm-external-mutation-free
      */
     public function setReturnType(
@@ -297,6 +304,7 @@ final class FunctionDocblockManipulator
         string $phpdoc_type,
         bool $is_php_compatible,
         ?string $description,
+        ?string $old_php_type,
     ): void {
         $new_type = str_replace(['<mixed, mixed>', '<array-key, mixed>'], '', $new_type);
 
@@ -305,6 +313,30 @@ final class FunctionDocblockManipulator
         $this->new_psalm_return_type = $new_type;
         $this->return_type_is_php_compatible = $is_php_compatible;
         $this->return_type_description = $description;
+        $this->keep_php_return_type = $php_type !== null
+            && $old_php_type !== null
+            && self::normalizePhpType($php_type) === self::normalizePhpType($old_php_type);
+    }
+
+    /**
+     * The members of a native type, whatever their order and the case of the names
+     *
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function normalizePhpType(string $php_type): array
+    {
+        $members = [];
+
+        foreach (explode('|', strtolower($php_type)) as $member) {
+            $classes = explode('&', trim($member, '()'));
+            sort($classes);
+            $members[] = implode('&', $classes);
+        }
+
+        sort($members);
+
+        return $members;
     }
 
     /**
@@ -548,7 +580,9 @@ final class FunctionDocblockManipulator
         $file_manipulations = [];
 
         foreach (self::$manipulators[$file_path] as $manipulator) {
-            if ($manipulator->new_php_return_type) {
+            if ($manipulator->keep_php_return_type) {
+                // the type is already declared, possibly written in another way
+            } elseif ($manipulator->new_php_return_type) {
                 if ($manipulator->return_typehint_start && $manipulator->return_typehint_end) {
                     $file_manipulations[$manipulator->return_typehint_start] = new FileManipulation(
                         $manipulator->return_typehint_start,
