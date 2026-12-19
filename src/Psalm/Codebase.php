@@ -94,6 +94,7 @@ use ReflectionType;
 use RuntimeException;
 use UnexpectedValueException;
 
+use function array_change_key_case;
 use function array_combine;
 use function array_diff_key;
 use function array_fill_keys;
@@ -1152,13 +1153,17 @@ final class Codebase
 
         $removed_class_aliases = $this->removed_class_aliases;
         $this->removed_class_aliases = [];
-        $class_alias_users = $project_analyzer->getReferencedFilesFromDiff(
-            array_keys(array_filter($removed_class_aliases)),
-            false,
-        );
+        // the classes extending a name that a removed class_alias() gave: only their own `extends` resolved it
+        $class_alias_users = [];
+        foreach (array_keys(array_filter($removed_class_aliases)) as $file_path) {
+            $class_alias_users += array_fill_keys(
+                $this->file_reference_provider->getFilesInheritingFromFile($file_path),
+                true,
+            );
+        }
 
         foreach ([...$deleted_files, ...$created_again_files] as $file_path) {
-            $this->file_reference_provider->forgetAnalysisOfFilesReferencing($file_path);
+            $this->file_reference_provider->forgetReferencesFromFile($file_path);
         }
 
         foreach ($referenced_files as $referenced_file_path) {
@@ -2137,6 +2142,23 @@ final class Codebase
 
         foreach ($file_storage->classlike_aliases as $alias_name => $fq_classlike_name) {
             $this->classlikes->removeClassAlias($fq_classlike_name, $alias_name);
+        }
+
+        // a name that another file declares as well stays an alias, of the class-like that file names
+        if ($file_storage->classlike_aliases) {
+            $removed_names_lc = array_change_key_case($file_storage->classlike_aliases);
+
+            foreach (FileStorageProvider::getAll() as $other_file_storage) {
+                if ($other_file_storage === $file_storage) {
+                    continue;
+                }
+
+                foreach ($other_file_storage->classlike_aliases as $alias_name => $fq_classlike_name) {
+                    if (isset($removed_names_lc[strtolower($alias_name)])) {
+                        $this->classlikes->addClassAlias($fq_classlike_name, $alias_name);
+                    }
+                }
+            }
         }
 
         $this->removed_class_aliases[$file_path] = $file_storage->classlike_aliases;

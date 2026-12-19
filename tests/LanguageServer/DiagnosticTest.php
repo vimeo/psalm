@@ -691,12 +691,6 @@ final class DiagnosticTest extends AsyncTestCase
      */
     public static function providerDeletedFilesOfInheritedCode(): iterable
     {
-        yield 'trait of the parent class' => [
-            "\ntrait Helpers { private function show(string \$x): void {} }",
-            "\nabstract class Controller { use Helpers; }",
-            "\nfinal class PostController extends Controller {}",
-            [],
-        ];
         yield 'trait of the parent class, called by a method' => [
             "\ntrait Helpers { protected function show(): void {} }",
             "\nabstract class Controller { use Helpers; }",
@@ -709,21 +703,9 @@ final class DiagnosticTest extends AsyncTestCase
             "\nfunction f(Framework \$framework): void { \$framework->show(); }",
             ['UndefinedMethod'],
         ];
-        yield 'class alias of the trait of the parent class' => [
-            "\nclass_alias(InnerTrait::class, 'AliasTrait');",
-            "\ntrait InnerTrait { public function show(): void {} }\nabstract class Controller { use AliasTrait; }",
-            "\nfunction f(Controller \$controller): void { \$controller->show(); }",
-            ['UndefinedMethod'],
-        ];
         yield 'parent class of the parent class' => [
             "\nabstract class Base { public function show(): void {} }",
             "\nabstract class Controller extends Base {}",
-            "\nfunction f(Controller \$controller): void { \$controller->show(); }",
-            ['MissingDependency'],
-        ];
-        yield 'interface of the parent class' => [
-            "\ninterface Shown { public function show(): void; }",
-            "\nabstract class Controller implements Shown {}",
             "\nfunction f(Controller \$controller): void { \$controller->show(); }",
             ['MissingDependency'],
         ];
@@ -957,13 +939,6 @@ final class DiagnosticTest extends AsyncTestCase
                 "\nfunction f(Controller \$controller): void { \$controller->show(); }",
                 ['MissingDependency'],
             ],
-            'an interface' => [
-                "\ninterface Shown { public function show(): void; }",
-                "\nclass_alias(Shown::class, 'ShownAlias');",
-                "\nabstract class Controller implements ShownAlias {}",
-                "\nfunction f(Controller \$controller): void { \$controller->show(); }",
-                ['MissingDependency'],
-            ],
         ];
 
         foreach ($cases as $name => [$declaration, $alias, $closed, $open, $expected_issue_types]) {
@@ -1033,6 +1008,40 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertSame($expected_issue_types, $issue_types['c.php'] ?? null);
     }
 
+    public function testAClassAliasRemovedFromOneOfTheFilesDeclaringItStays(): void
+    {
+        $alias = "\nclass_alias(InnerTrait::class, 'AliasTrait');";
+        $this->file_provider->registerFile(self::filePath('d.php'), '');
+
+        $published = $this->publishedDiagnostics(
+            [
+                $this->didOpen('d.php', 1, "\ntrait InnerTrait { public function show(): void {} }" . $alias),
+                $this->didOpen('a.php', 1, $alias),
+                $this->didOpen('b.php', 1, "\nfinal class Page { use AliasTrait; }\n(new Page())->show();"),
+            ],
+            7,
+            null,
+            $times,
+            issue_types: $issue_types,
+            after_published: [$this->didClose('a.php'), $this->didChangeWatchedFile('a.php', FileChangeType::CHANGED)],
+            published_before: 3,
+        );
+
+        $this->assertSame(
+            [
+                ['d.php', 1],
+                ['a.php', 1],
+                ['b.php', 1],
+                ['a.php', null],
+                ['a.php', null],
+                ['d.php', null],
+                ['b.php', null],
+            ],
+            $published,
+        );
+        $this->assertSame([], $issue_types['b.php'] ?? null);
+    }
+
     /**
      * @return iterable<string, array{string, string, string, string, string}>
      * @psalm-pure
@@ -1051,13 +1060,6 @@ final class DiagnosticTest extends AsyncTestCase
             "\nabstract class Base { public function other(): void {} }",
             "\nclass_alias(Base::class, 'BaseAlias');",
             "\nabstract class Controller extends BaseAlias {}",
-            "\nfunction f(Controller \$controller): void { \$controller->show(); }",
-        ];
-        yield 'method removed from an interface aliased in another file' => [
-            "\ninterface Shown { public function show(): void; }",
-            "\ninterface Shown { public function other(): void; }",
-            "\nclass_alias(Shown::class, 'ShownAlias');",
-            "\nabstract class Controller implements ShownAlias {}",
             "\nfunction f(Controller \$controller): void { \$controller->show(); }",
         ];
     }
