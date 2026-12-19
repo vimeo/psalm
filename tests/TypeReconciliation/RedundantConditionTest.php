@@ -48,70 +48,70 @@ final class RedundantConditionTest extends TestCase
         yield 'parenthesised operands' => [
             $header . 'if (($num <= 20) && ($num >= 0)) {return 1;}' . $footer,
             [
-                '8:26 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
-                '8:26 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '[($num <= 20) && ($num >= 0)] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
             ],
         ];
         yield 'parenthesised left operand' => [
             $header . 'if (($num <= 20) && $num >= 0) {return 1;}' . $footer,
             [
-                '8:26 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
-                '8:26 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '[($num <= 20) && $num >= 0] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
             ],
         ];
         yield 'parenthesised right operand' => [
             $header . 'if ($num <= 20 && ($num >= 0)) {return 1;}' . $footer,
             [
-                '8:25 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
-                '8:25 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+                '[$num <= 20 && ($num >= 0)] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
             ],
         ];
         yield 'operands without parentheses' => [
             $header . 'if ($num <= 20 && $num >= 0) {return 1;}' . $footer,
             [
-                '8:25 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
-                '8:25 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+                '[$num <= 20 && $num >= 0] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
             ],
         ];
         yield 'only the left operand is redundant' => [
             $header . 'if (($num <= 20) && ($num >= 5)) {return 1;}' . $footer,
             [
-                '8:26 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
             ],
         ];
         yield 'three parenthesised operands' => [
             $header . 'if (($num <= 20) && ($num >= 0) && ($num < 30)) {return 1;}' . $footer,
             [
-                '8:26 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always < 30',
-                '8:26 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
-                '8:26 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '[($num <= 20) && ($num >= 0) && ($num < 30)] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always < 30',
+                '[($num <= 20) && ($num >= 0)] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
             ],
         ];
         yield 'comparison with null' => [
             $header . 'if ((null !== $col_type) && ($other !== $col_type)) {return 1;}' . $footer,
             [
-                '8:26 RedundantConditionGivenDocblockType Docblock-defined type string can never be null',
+                '[null !== $col_type] RedundantConditionGivenDocblockType Docblock-defined type string can never be null',
             ],
         ];
         yield 'or in parentheses' => [
             $header . 'if ((is_object($object) || class_exists($object)) && method_exists($object, $method)) {return 1;}'
                 . $footer,
             [
-                '8:26 RedundantConditionGivenDocblockType Docblock-defined type object for $object is always object',
+                '[is_object($object)] RedundantConditionGivenDocblockType Docblock-defined type object for $object is always object',
             ],
         ];
         yield 'elseif' => [
             $header . 'if ($c) {return 1;} elseif (($num <= 20) && ($num >= 0)) {return 2;}' . $footer,
             [
-                '8:50 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
-                '8:50 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '[($num <= 20) && ($num >= 0)] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
             ],
         ];
         yield 'ternary' => [
             $header . 'return (($num <= 20) && ($num >= 0)) ? 1 : 2;' . $footer,
             [
-                '8:30 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
-                '8:30 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '[($num <= 20) && ($num >= 0)] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
             ],
         ];
     }
@@ -131,8 +131,8 @@ final class RedundantConditionTest extends TestCase
         $this->analyzeFile($file_path, new Context());
 
         $issues = array_map(
-            static fn(IssueData $issue): string => $issue->line_from . ':' . $issue->column_from . ' '
-                . $issue->type . ' ' . $issue->message,
+            static fn(IssueData $issue): string => '[' . $issue->selected_text . '] ' . $issue->type . ' '
+                . $issue->message,
             array_filter(
                 IssueBuffer::getIssuesDataForFile($file_path),
                 static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Redundant'),

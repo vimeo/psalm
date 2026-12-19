@@ -7,7 +7,6 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\FileSource;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
@@ -19,6 +18,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Node\Stmt\VirtualExpression;
 use Psalm\Node\Stmt\VirtualIf;
+use Psalm\Storage\Assertion;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -27,12 +27,15 @@ use function array_diff_assoc;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
+use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_values;
 use function count;
+use function implode;
 use function in_array;
+use function sort;
 use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
@@ -42,6 +45,11 @@ use function str_starts_with;
  */
 final class AndAnalyzer
 {
+    /**
+     * The assertions of the left operand that the `&&` checked against the types before it, by variable
+     */
+    public const CHECKED_LEFT_ASSERTIONS = 'checkedLeftAssertions';
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\BinaryOp $stmt,
@@ -203,8 +211,12 @@ final class AndAnalyzer
             [$right_context->vars_in_scope, $right_context->references_in_scope] =
                 Reconciler::reconcileKeyedTypes(
                     $left_type_assertions,
-                    // the types of the variables the condition assigns already assume the part before it
-                    self::removeAssignedVarIds($active_left_assertions, $left_changed_var_ids),
+                    self::checkLeftAssertions(
+                        $stmt,
+                        // the types of the variables the condition assigns already assume the part before it
+                        self::removeAssignedVarIds($active_left_assertions, $left_changed_var_ids),
+                        $left_referenced_var_ids,
+                    ),
                     $right_context->vars_in_scope,
                     $context->references_in_scope,
                     $changed_var_ids,
@@ -212,10 +224,12 @@ final class AndAnalyzer
                     $statements_analyzer,
                     $statements_analyzer->getTemplateTypeMap() ?: [],
                     $context->inside_loop,
-                    self::getConditionLocation($statements_analyzer->getSource(), $stmt->left),
+                    new CodeLocation($statements_analyzer->getSource(), $stmt->left),
                     $context->inside_negation,
                 );
         } else {
+            $stmt->setAttribute(self::CHECKED_LEFT_ASSERTIONS, []);
+
             $right_context = clone $left_context;
 
             foreach ($vars_assigned_in_left as $var_id => $type) {
@@ -542,29 +556,66 @@ final class AndAnalyzer
     }
 
     /**
-     * The location of a condition from its first operand of `&&` on, whatever parentheses enclose it: each pass that
-     * reconciles the operands of an `&&` (the one of each `&&` and the one of the whole condition) reports its issues
-     * at the same position, where they are deduplicated
+     * Records the assertions of the left operand that the `&&` checks, which the pass of the whole condition
+     * (IfAnalyzer) leaves to it, and gives those it reports: an `&&` on the left reported its own left operand already
+     *
+     * @param array<string, array<int, array<int, Assertion>>> $active_left_assertions
+     * @param array<string, bool> $left_referenced_var_ids
+     * @return array<string, array<int, array<int, Assertion>>>
      */
-    public static function getConditionLocation(
-        FileSource $file_source,
-        PhpParser\Node\Expr $cond,
-        ?CodeLocation $previous_location = null,
-    ): CodeLocation {
-        $first_operand = $cond;
+    private static function checkLeftAssertions(
+        PhpParser\Node\Expr\BinaryOp $stmt,
+        array $active_left_assertions,
+        array $left_referenced_var_ids,
+    ): array {
+        $stmt->setAttribute(
+            self::CHECKED_LEFT_ASSERTIONS,
+            array_intersect_key($active_left_assertions, $left_referenced_var_ids),
+        );
 
-        while ($first_operand instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
-            || $first_operand instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+        return self::removeAssertionsCheckedByTheAnd($stmt->left, $active_left_assertions);
+    }
+
+    /**
+     * The active assertions of a condition without those of the left operand of its `&&` that the `&&` checked
+     * already, at that operand
+     *
+     * @param array<string, array<int, array<int, Assertion>>> $active_assertions
+     * @return array<string, array<int, array<int, Assertion>>>
+     */
+    public static function removeAssertionsCheckedByTheAnd(PhpParser\Node\Expr $cond, array $active_assertions): array
+    {
+        if (!$cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            && !$cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
         ) {
-            $first_operand = $first_operand->left;
+            return $active_assertions;
         }
 
-        if ($first_operand->getStartFilePos() !== $cond->getStartFilePos()) {
-            $cond = clone $cond;
-            $cond->setAttribute('startFilePos', $first_operand->getStartFilePos());
-            $cond->setAttribute('startLine', $first_operand->getStartLine());
+        /** @var array<string, array<int, array<int, Assertion>>> $checked_assertions */
+        $checked_assertions = $cond->getAttribute(self::CHECKED_LEFT_ASSERTIONS, []);
+
+        foreach ($checked_assertions as $var_id => $checked_orred_assertions) {
+            $checked_ids = array_map(self::getOrredAssertionsId(...), $checked_orred_assertions);
+
+            foreach ($active_assertions[$var_id] ?? [] as $offset => $orred_assertions) {
+                if (in_array(self::getOrredAssertionsId($orred_assertions), $checked_ids, true)) {
+                    unset($active_assertions[$var_id][$offset]);
+                }
+            }
         }
 
-        return new CodeLocation($file_source, $cond, $previous_location);
+        return $active_assertions;
+    }
+
+    /**
+     * @param array<int, Assertion> $orred_assertions
+     * @psalm-mutation-free
+     */
+    private static function getOrredAssertionsId(array $orred_assertions): string
+    {
+        $ids = array_map(static fn(Assertion $assertion): string => (string) $assertion, $orred_assertions);
+        sort($ids);
+
+        return implode('|', $ids);
     }
 }

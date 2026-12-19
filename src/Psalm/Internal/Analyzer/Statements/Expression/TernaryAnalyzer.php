@@ -133,7 +133,7 @@ final class TernaryAnalyzer
         if ($reconcilable_if_types) {
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_if_types,
-                $active_if_types,
+                AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
                 $if_context->vars_in_scope,
                 $if_context->references_in_scope,
                 $changed_var_ids,
@@ -141,7 +141,7 @@ final class TernaryAnalyzer
                 $statements_analyzer,
                 $statements_analyzer->getTemplateTypeMap() ?: [],
                 $if_context->inside_loop,
-                AndAnalyzer::getConditionLocation($statements_analyzer->getSource(), $stmt->cond),
+                new CodeLocation($statements_analyzer->getSource(), $stmt->cond),
             );
 
             if ($changed_var_ids) {
