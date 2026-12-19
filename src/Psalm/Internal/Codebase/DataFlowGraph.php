@@ -22,6 +22,7 @@ use function substr;
 
 /**
  * @internal
+ * @psalm-inheritors CombinedFlowGraph|TaintFlowGraph|VariableUseGraph
  * @psalm-capabilities read-props|write-this-props|write-props|write-refs
  */
 abstract class DataFlowGraph
@@ -121,6 +122,16 @@ abstract class DataFlowGraph
      */
     private array $paths = [];
 
+    /** The taints the paths made (see getPath()) add, with those of the graphs merged into this one (see addPathsOf()) */
+    private int $added_taints = 0;
+
+    /**
+     * The sets of taints the paths made that add none remove, as $added_taints
+     *
+     * @var array<int, true>
+     */
+    private array $removals = [];
+
     abstract public function addNode(DataFlowNode $node): void;
 
     /**
@@ -179,7 +190,51 @@ abstract class DataFlowGraph
     ): Path {
         $key = $type . "\0" . $length . "\0" . $added_taints . "\0" . $removed_taints . "\0" . $restored_taints;
 
-        return $this->paths[$key] ??= new Path($type, $length, $added_taints, $removed_taints, $restored_taints);
+        $path = $this->paths[$key] ?? null;
+
+        if ($path === null) {
+            $path = $this->paths[$key] = new Path($type, $length, $added_taints, $removed_taints, $restored_taints);
+            $this->added_taints |= $added_taints;
+
+            if ($added_taints === 0) {
+                $this->removals[$removed_taints] = true;
+            }
+        }
+
+        return $path;
+    }
+
+    /**
+     * The taints a path of this graph may add: none adds others, since an edge has a path made by getPath()
+     *
+     * @psalm-mutation-free
+     */
+    protected function getAddedTaints(): int
+    {
+        return $this->added_taints;
+    }
+
+    /**
+     * The sets of taints a path of this graph adding none may remove, as getAddedTaints()
+     *
+     * @return array<int, true>
+     * @psalm-mutation-free
+     */
+    protected function getRemovals(): array
+    {
+        return $this->removals;
+    }
+
+    /**
+     * Adds the taints the paths of the graph $other add and remove (see getAddedTaints()), as its edges are merged
+     * into this one
+     *
+     * @psalm-external-mutation-free
+     */
+    protected function addPathsOf(self $other): void
+    {
+        $this->added_taints |= $other->added_taints;
+        $this->removals += $other->removals;
     }
 
     /**
@@ -191,13 +246,12 @@ abstract class DataFlowGraph
         string $expression_type,
         array $previous_path_types,
     ): bool {
-        $el = strlen($expression_type);
-
         // arraykey-fetch requires a matching arraykey-assignment at the same level
         // otherwise the tainting is not valid
         if (str_starts_with($path_type, $expression_type . '-fetch-')
             || ($path_type === 'arraykey-fetch' && $expression_type === 'arrayvalue')
         ) {
+            $el = strlen($expression_type);
             $fetch_nesting = 0;
 
             for ($x = count($previous_path_types)-1; $x >= 0; $x--) {

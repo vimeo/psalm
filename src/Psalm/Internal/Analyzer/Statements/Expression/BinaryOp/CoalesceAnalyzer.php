@@ -9,6 +9,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Node\Expr\VirtualIsset;
@@ -61,15 +62,15 @@ final class CoalesceAnalyzer
 
     /**
      * The name of a variable as issue messages show it: the temporary variable of a left operand that is not a
-     * variable is shown as the code of the operand
+     * variable is shown as the code of the operand, and that of the receiver of a nullsafe operator as the code of the
+     * receiver
      *
      * @return ($var_id is null ? null : string)
-     * @psalm-capabilities read-globals
      */
     public static function getDisplayName(?string $var_id, CodeLocation $code_location): ?string
     {
         if ($var_id === null || !str_starts_with($var_id, self::TEMPORARY_VAR_PREFIX)) {
-            return $var_id;
+            return NullsafeAnalyzer::getDisplayName($var_id, $code_location->file_path);
         }
 
         $offset = (int) substr($var_id, strlen(self::TEMPORARY_VAR_PREFIX));
@@ -135,6 +136,7 @@ final class CoalesceAnalyzer
             }
 
             $has_fetch_chain = $fetch_root !== $left_expr;
+            NullsafeAnalyzer::markIssetChain($left_expr);
             $context->inside_isset = $was_inside_isset
                 || $has_fetch_chain
                 || ($fetch_root instanceof PhpParser\Node\Expr\NullsafeMethodCall
@@ -187,7 +189,13 @@ final class CoalesceAnalyzer
             $stmt->getAttributes(),
         );
 
+        // the right operand is read normally even in isset mode: `($a ?? $b->c)->d ?? 1` warns for a null `$b`
+        $was_inside_isset = $context->inside_isset;
+        $context->inside_isset = false;
+
         ExpressionAnalyzer::analyze($statements_analyzer, $ternary, $context);
+
+        $context->inside_isset = $was_inside_isset;
 
         $ternary_type = $statements_analyzer->node_data->getType($ternary) ?? Type::getMixed();
 
@@ -205,6 +213,7 @@ final class CoalesceAnalyzer
             && $left_operand_type
             && !$left_operand_type->possibly_undefined
             && !$left_operand_type->possibly_undefined_from_try
+            && !$left_operand_type->possibly_missing_offset
             && !Reconciler::mayHoldNull($left_operand_type)
         ) {
             $ternary_type = $left_type;

@@ -11,18 +11,20 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
+use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DynamicPropertyTaints;
+use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
-use Psalm\Issue\ImpurePropertyAssignment;
-use Psalm\Issue\ImpurePropertyFetch;
 use Psalm\Issue\InvalidPropertyFetch;
 use Psalm\Issue\MixedPropertyFetch;
 use Psalm\Issue\NullPropertyFetch;
@@ -30,8 +32,11 @@ use Psalm\Issue\PossiblyInvalidPropertyFetch;
 use Psalm\Issue\PossiblyNullPropertyFetch;
 use Psalm\Issue\UninitializedProperty;
 use Psalm\IssueBuffer;
-use Psalm\Storage\Capabilities;
 use Psalm\Type;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TClassStringMap;
+use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -95,6 +100,8 @@ final class InstancePropertyFetchAnalyzer
         Context $context,
         bool $in_assignment = false,
         bool $is_static_access = false,
+        bool $other_parts_are_valid = false,
+        ?string $name_in_messages = null,
     ): bool {
         NullsafeChainState::reset($stmt);
 
@@ -138,12 +145,19 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
         );
+        $stmt_var_name = NullsafeAnalyzer::getDisplayName($stmt_var_id, $statements_analyzer->getFilePath());
+        $name_in_message = $name_in_messages ?? ExpressionIdentifier::getNameForMessage($stmt_var_name, $stmt->var);
+        $var_id_in_message = $name_in_messages ?? $stmt_var_name;
 
-        $var_id = ExpressionIdentifier::getExtendedVarId(
-            $stmt,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
+        if ($stmt->name instanceof PhpParser\Node\Identifier) {
+            $var_id = $stmt_var_id !== null ? $stmt_var_id . '->' . $stmt->name->name : null;
+        } else {
+            $var_id = ExpressionIdentifier::getExtendedVarId(
+                $stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+        }
 
         if ($var_id && $context->hasVariable($var_id)) {
             self::handleScopedProperty(
@@ -155,6 +169,11 @@ final class InstancePropertyFetchAnalyzer
                 $stmt_var_id,
                 $in_assignment,
             );
+
+            // the target of an assignment is written, and a `$object::$property` read is StaticPropertyFetchAnalyzer's
+            if (!$in_assignment && !$is_static_access) {
+                AtomicPropertyFetchAnalyzer::addPluginTaints($statements_analyzer, $stmt, $context);
+            }
 
             return true;
         }
@@ -177,11 +196,24 @@ final class InstancePropertyFetchAnalyzer
         $stmt_var_type = TypeVariableResolver::resolveTopLevel($stmt_var_type, $codebase);
         $stmt_var_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $stmt_var_type);
 
+        if ($stmt_var_type->isNull() && $other_parts_are_valid) {
+            IssueBuffer::maybeAdd(
+                new PossiblyNullPropertyFetch(
+                    'Cannot get property on possibly null variable ' . $name_in_message . ' of type null',
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+
+            $statements_analyzer->node_data->setType($stmt, Type::getNull());
+
+            return true;
+        }
+
         if ($stmt_var_type->isNull()) {
             return !IssueBuffer::accepts(
                 new NullPropertyFetch(
-                    'Cannot get property on null variable '
-                        . ExpressionIdentifier::getNameForMessage($stmt_var_id, $stmt->var),
+                    'Cannot get property on null variable ' . $name_in_message,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -194,7 +226,7 @@ final class InstancePropertyFetchAnalyzer
 
             return !IssueBuffer::accepts(
                 new MixedPropertyFetch(
-                    'Cannot fetch property on empty var ' . $stmt_var_id,
+                    'Cannot fetch property on empty var ' . $stmt_var_name,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -213,7 +245,7 @@ final class InstancePropertyFetchAnalyzer
 
             IssueBuffer::maybeAdd(
                 new MixedPropertyFetch(
-                    'Cannot fetch property on mixed var ' . $stmt_var_id,
+                    'Cannot fetch property on mixed var ' . $var_id_in_message,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -234,24 +266,23 @@ final class InstancePropertyFetchAnalyzer
 
         $statements_analyzer->countMixed($context, false);
 
-        if ($stmt_var_type->isNullable() && !$stmt_var_type->ignore_nullable_issues) {
-            // we can only be sure that the variable is possibly null if we know the var_id
-            if (!$context->inside_isset && $stmt->name instanceof PhpParser\Node\Identifier) {
-                // the null of a `?->` short-circuit is added to the result below, it is not a fetch on null
-                if (!$receiver_state->isNullOnlyByShortCircuit()) {
-                    IssueBuffer::maybeAdd(
-                        new PossiblyNullPropertyFetch(
-                            'Cannot get property on possibly null variable '
-                            . ExpressionIdentifier::getNameForMessage($stmt_var_id, $stmt->var)
-                            . ' of type ' . $stmt_var_type,
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
-            } elseif ($receiver_state === NullsafeChainState::None) {
-                $statements_analyzer->node_data->setType($stmt, Type::getNull());
-            }
+        $may_be_null = $stmt_var_type->isNullable() && !$stmt_var_type->ignore_nullable_issues;
+
+        // we can only be sure that the variable is possibly null if we know the var_id
+        if ($may_be_null
+            && !$context->inside_isset
+            && $stmt->name instanceof PhpParser\Node\Identifier
+            // the null of a `?->` short-circuit is added to the result below, it is not a fetch on null
+            && !$receiver_state->isNullOnlyByShortCircuit()
+        ) {
+            IssueBuffer::maybeAdd(
+                new PossiblyNullPropertyFetch(
+                    'Cannot get property on possibly null variable ' . $name_in_message
+                    . ' of type ' . $stmt_var_type,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
         }
 
         if ($prop_names === [] || $prop_names === ['']) {
@@ -293,7 +324,8 @@ final class InstancePropertyFetchAnalyzer
         }
 
         $invalid_fetch_types = [];
-        $has_valid_fetch_type = false;
+        // a static fetch is analysed in parts: the other types of the variable it is on may be objects
+        $has_valid_fetch_type = $other_parts_are_valid;
         $missing_in_isset = false;
 
         // a name that is one of several literals reads the property of each of them
@@ -344,14 +376,17 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
         }
 
-        // a member of the union (or a name) that has no such property gives null to isset(), whatever the others give
-        if ($missing_in_isset
-            && (!$stmt_var_type->isSingleAtomic() || count($prop_names) > 1)
+        // a member of the union (or a name) that has no such property gives null to isset(), whatever the others give,
+        // and so does an object that may be null or not set; a property none of them declares stays unknown
+        if ((($missing_in_isset && (!$stmt_var_type->isSingleAtomic() || count($prop_names) > 1))
+                || ($context->inside_isset
+                    && ($stmt_var_type->possibly_undefined
+                        || ($may_be_null && $receiver_state === NullsafeChainState::None))))
             && $stmt_type
             && !$stmt_type->isNullable()
             && !$stmt_type->hasMixed()
         ) {
-            $stmt_type = $stmt_type->getBuilder()->addType(new TNull)->freeze();
+            $stmt_type = Type::combineUnionTypes($stmt_type, Type::getNull());
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
         }
 
@@ -364,9 +399,9 @@ final class InstancePropertyFetchAnalyzer
         // isset()/empty()/`??` only skip the null of the fetch itself, the `?->` short-circuit stays in the result
         if ($stmt_var_type->isNullable()
             && ($short_circuit_null || !$context->inside_isset)
-            && ($stmt_type || $short_circuit_null)
+            && $stmt_type
         ) {
-            $stmt_type = $stmt_type ? $stmt_type->getBuilder()->addType(new TNull) : Type::getNull()->getBuilder();
+            $stmt_type = $stmt_type->getBuilder()->addType(new TNull);
 
             if ($stmt_var_type->ignore_nullable_issues) {
                 $stmt_type->ignore_nullable_issues = true;
@@ -405,7 +440,8 @@ final class InstancePropertyFetchAnalyzer
             if ($has_valid_fetch_type) {
                 IssueBuffer::maybeAdd(
                     new PossiblyInvalidPropertyFetch(
-                        'Cannot fetch property on possible non-object ' . $stmt_var_id . ' of type ' . $lhs_type_part,
+                        'Cannot fetch property on possible non-object ' . $var_id_in_message . ' of type '
+                            . $lhs_type_part,
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -413,7 +449,7 @@ final class InstancePropertyFetchAnalyzer
             } else {
                 IssueBuffer::maybeAdd(
                     new InvalidPropertyFetch(
-                        'Cannot fetch property on non-object ' . $stmt_var_id . ' of type ' . $lhs_type_part,
+                        'Cannot fetch property on non-object ' . $var_id_in_message . ' of type ' . $lhs_type_part,
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -427,10 +463,31 @@ final class InstancePropertyFetchAnalyzer
                 || !($stmt->name instanceof PhpParser\Node\Identifier
                     && self::isUndeclaredInterfaceProperty($codebase, $stmt_var_type, $stmt->name->name)))
         ) {
-            $context->vars_in_scope[$var_id] = $statements_analyzer->node_data->getType($stmt) ?? Type::getMixed();
+            $context->vars_in_scope[$var_id] = self::keepInitializedByIsset(
+                $context,
+                $var_id,
+                $statements_analyzer->node_data->getType($stmt) ?? Type::getMixed(),
+            );
+        }
+
+        if (!$in_assignment && !$is_static_access) {
+            AtomicPropertyFetchAnalyzer::addPluginTaints($statements_analyzer, $stmt, $context);
         }
 
         return true;
+    }
+
+    /**
+     * isset() on a property doesn't initialize it where it is false: the branch where it is true does (see
+     * SimpleAssertionReconciler), so the context keeps what it knew
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function keepInitializedByIsset(Context $context, string $var_id, Union $type): Union
+    {
+        return $context->inside_isset && isset($context->vars_in_scope[$var_id])
+            ? $type->setProperties(['initialized' => $context->vars_in_scope[$var_id]->initialized])
+            : $type;
     }
 
     /**
@@ -556,6 +613,37 @@ final class InstancePropertyFetchAnalyzer
         return $has_interface;
     }
 
+    /**
+     * The members of the type an array created by writing one of its offsets can be
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getArrayParts(Union $type): ?Union
+    {
+        $array_types = [];
+        $changed = false;
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TArray || $atomic instanceof TKeyedArray || $atomic instanceof TClassStringMap) {
+                $array_types[] = $atomic;
+            } elseif ($atomic instanceof TIterable) {
+                $array_types[] = new TArray([
+                    ArrayType::refineKeyType($atomic->type_params[0]),
+                    $atomic->type_params[1],
+                ]);
+                $changed = true;
+            } else {
+                $changed = true;
+            }
+        }
+
+        if ($array_types === [] || !$changed) {
+            return null;
+        }
+
+        return $type->getBuilder()->setTypes($array_types)->freeze();
+    }
+
     private static function handleScopedProperty(
         Context $context,
         string $var_id,
@@ -566,6 +654,19 @@ final class InstancePropertyFetchAnalyzer
         bool $in_assignment,
     ): void {
         $stmt_type = $context->vars_in_scope[$var_id];
+
+        // writing an offset of a property that is still uninitialized creates an array; a type combined from several
+        // branches is not from_property, and may hold what one of them assigned, and a closure may run once it is set
+        if ($stmt_var_id === '$this'
+            && $in_assignment
+            && $statements_analyzer->getSource() instanceof MethodAnalyzer
+            && !$stmt_type->initialized
+            && $stmt_type->from_property
+            && ($array_type = self::getArrayParts($stmt_type)) !== null
+        ) {
+            $stmt_type = $array_type;
+            $context->vars_in_scope[$var_id] = $stmt_type;
+        }
 
         // we don't need to check anything
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
@@ -609,9 +710,9 @@ final class InstancePropertyFetchAnalyzer
                 && !$context->inside_unset
             ) {
                 if ($context->inside_isset
-                    // PHP creates an uninitialized array property when an offset of it is written, not a readonly one
+                    // writing an offset creates an uninitialized property that accepts an array, unless it is readonly
                     || ($in_assignment
-                        && $stmt_type->isArray()
+                        && ($stmt_type->hasArray() || $stmt_type->hasIterable())
                         && $codebase->properties->hasStorage($property_id)
                         && !$codebase->properties->getStorage($property_id)->native_readonly
                     )
@@ -620,9 +721,10 @@ final class InstancePropertyFetchAnalyzer
                         && $context->vars_in_scope[$var_id]->isNullable()
                     )
                 ) {
+                    // only the type of the expression: the context keeps the property uninitialized where isset() is
+                    // false, the branch where it holds is narrowed by SimpleAssertionReconciler
                     $stmt_type = $stmt_type->setProperties(['initialized' => true, 'ignore_isset' => true]);
                     $statements_analyzer->node_data->setType($stmt, $stmt_type);
-                    $context->vars_in_scope[$var_id] = $stmt_type;
                 } else {
                     IssueBuffer::maybeAdd(
                         new UninitializedProperty(
@@ -716,7 +818,49 @@ final class InstancePropertyFetchAnalyzer
                         $in_assignment,
                     );
 
-                    $context->vars_in_scope[$var_id] = $stmt_type;
+                    // a property read through __get() holds what the call returns, whatever narrowed its type
+                    if (!$in_assignment
+                        && $statements_analyzer->data_flow_graph
+                        && !isset($class_storage->pseudo_property_get_types['$' . $stmt->name->name])
+                        && ($codebase->properties->propertyExists($codebase, $property_id, true)
+                            ? PropertyAccessAnalyzer::isInaccessibleFromOutside(
+                                $statements_analyzer,
+                                $stmt,
+                                $context,
+                                $property_id,
+                                $lhs_type_part->value,
+                                $stmt_var_id,
+                                false,
+                            )
+                            : !PropertyAccessAnalyzer::isPropertyOfSelfOnChild(
+                                $statements_analyzer,
+                                $stmt,
+                                $context,
+                                $lhs_type_part->value,
+                                $stmt->name->name,
+                                false,
+                            ))
+                        && PropertyAccessAnalyzer::magicMethodExists(
+                            $statements_analyzer,
+                            $stmt,
+                            $context,
+                            new MethodIdentifier($lhs_type_part->value, '__get'),
+                        )
+                    ) {
+                        $getter_type = AtomicPropertyFetchAnalyzer::analyzeMagicGetterCall(
+                            $statements_analyzer,
+                            $stmt,
+                            $context,
+                            $lhs_type_part,
+                            $stmt->name->name,
+                        );
+
+                        if ($getter_type) {
+                            $stmt_type = $stmt_type->addParentNodes($getter_type->parent_nodes);
+                        }
+                    }
+
+                    $context->vars_in_scope[$var_id] = self::keepInitializedByIsset($context, $var_id, $stmt_type);
                     $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
                     $declaring_property_class = $codebase->properties->getDeclaringClassForProperty(
@@ -802,6 +946,7 @@ final class InstancePropertyFetchAnalyzer
                                 $stmt,
                                 $property_id,
                                 $declaring_class_storage->properties[$stmt->name->name],
+                                $declaring_class_storage,
                                 $context,
                                 $stmt_var_type->reference_free && $stmt_var_type->allow_mutations,
                                 $stmt->getAttribute(UnsetAnalyzer::TARGET_ATTRIBUTE) !== true,
@@ -809,29 +954,119 @@ final class InstancePropertyFetchAnalyzer
                         }
                     }
 
-                    if (!AtomicPropertyFetchAnalyzer::isFreeToAccess($statements_analyzer, $stmt, $class_storage)) {
-                        if (UnsetAnalyzer::writesFetchedProperty($context, $stmt, $stmt_type)) {
-                            $statements_analyzer->signalMutation(
-                                $stmt_var_id === '$this'
-                                    ? Capabilities::WRITE_THIS_PROPS
-                                    : Capabilities::WRITE_PROPS,
-                                $context,
-                                'unsetting a property on a mutable object',
-                                ImpurePropertyAssignment::class,
-                                $stmt,
-                            );
-                        } else {
-                            $statements_analyzer->signalMutation(
-                                Capabilities::READ_PROPS,
-                                $context,
-                                'accessing a property on a mutable object',
-                                ImpurePropertyFetch::class,
-                                $stmt,
-                            );
-                        }
-                    }
+                    AtomicPropertyFetchAnalyzer::signalFetchMutation(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $stmt_var_id,
+                        $stmt_type,
+                        $class_storage,
+                        false,
+                    );
                 }
             }
         }
+
+        // the type in scope keeps where the value came from, the read itself is still a source, also of what a
+        // reference to the property takes
+        if (!$in_assignment && $statements_analyzer->taint_flow_graph) {
+            $stmt_type = self::addDeclaredSources($statements_analyzer, $stmt, $context, $stmt_var_id, $stmt_type);
+
+            $statements_analyzer->node_data->setType($stmt, $stmt_type);
+            $context->vars_in_scope[$var_id] = $stmt_type;
+        }
+    }
+
+    /**
+     * Adds the sources of the declared properties a read of a property in scope reads (`@psalm-taint-source`), not of
+     * those an object reads through __get() instead
+     */
+    private static function addDeclaredSources(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        Context $context,
+        ?string $stmt_var_id,
+        Union $stmt_type,
+    ): Union {
+        $prop_name = self::getPropertyName($statements_analyzer, $stmt);
+        $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
+
+        if ($prop_name === null || $stmt_var_type === null) {
+            return $stmt_type;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $lhs_type_parts = [];
+
+        foreach ($stmt_var_type->getAtomicTypes() as $atomic) {
+            // the object of a template type is one of its bound
+            foreach ($atomic instanceof TTemplateParam ? $atomic->as->getAtomicTypes() : [$atomic] as $object_type) {
+                if (!$object_type instanceof TNamedObject) {
+                    continue;
+                }
+
+                // of an intersection, the read is of the class declaring the property, as in
+                // AtomicPropertyFetchAnalyzer::analyze(), or else of the first type declaring it
+                $members = [$object_type, ...$object_type->getIntersectionTypes()];
+                $lhs_type_part = AtomicPropertyFetchAnalyzer::findClassWithProperty($codebase, $members, $prop_name);
+
+                foreach ($lhs_type_part === null ? $members : [] as $member) {
+                    if (!$member instanceof TNamedObject) {
+                        continue;
+                    }
+
+                    $member_storage = $codebase->classlikes->getStorageFor($member->value);
+
+                    if (isset($member_storage->declaring_property_ids[$prop_name])) {
+                        $lhs_type_part = $member;
+                        break;
+                    }
+                }
+
+                $lhs_type_parts[] = $lhs_type_part ?? $object_type;
+            }
+        }
+
+        foreach ($lhs_type_parts as $lhs_type_part) {
+            if (!($class_storage = $codebase->classlikes->getStorageFor($lhs_type_part->value))) {
+                continue;
+            }
+
+            // an interface without the property has it through its mixin
+            if ($class_storage->is_interface && !isset($class_storage->declaring_property_ids[$prop_name])) {
+                $mixin = AtomicPropertyFetchAnalyzer::findMixinWithProperty($codebase, $lhs_type_part, $prop_name);
+                $class_storage = $mixin !== null ? $codebase->classlikes->getStorageFor($mixin->value) : null;
+
+                if ($class_storage === null) {
+                    continue;
+                }
+            }
+
+            if (isset($class_storage->declaring_method_ids['__get'])
+                && isset($class_storage->declaring_property_ids[$prop_name])
+                && PropertyAccessAnalyzer::isInaccessibleFromOutside(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $class_storage->name . '::$' . $prop_name,
+                    $class_storage->name,
+                    $stmt_var_id,
+                    false,
+                )
+            ) {
+                continue;
+            }
+
+            $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
+                $statements_analyzer,
+                $stmt,
+                $stmt_type,
+                $class_storage,
+                $prop_name,
+                $context,
+            );
+        }
+
+        return $stmt_type;
     }
 }

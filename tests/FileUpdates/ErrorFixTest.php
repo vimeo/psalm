@@ -21,6 +21,7 @@ use Psalm\Tests\TestConfig;
 use function array_keys;
 use function count;
 use function getcwd;
+use function str_replace;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -38,7 +39,7 @@ final class ErrorFixTest extends TestCase
 
         $providers = new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             null,
             null,
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -49,7 +50,7 @@ final class ErrorFixTest extends TestCase
             $config,
             $providers,
         );
-        $this->project_analyzer->setPhpVersion('7.3', 'tests');
+        $this->project_analyzer->setPhpVersion('7.4', 'tests');
     }
 
     /**
@@ -133,6 +134,79 @@ final class ErrorFixTest extends TestCase
         $codebase->reloadFiles($this->project_analyzer, [$src . 'A.php']);
         $codebase->addFilesToAnalyze([$src . 'B.php' => $src . 'B.php']);
         $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame([], IssueBuffer::clear());
+    }
+
+    public function testAMethodWhoseAnalysisIsKeptKeepsItsParameterUses(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $codebase->reportUnusedCode();
+
+        $file = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php';
+        $contents = '<?php
+            /** @api */
+            class A {
+                public function show(int $count): void {
+                    echo $count;
+                }
+
+                public function other(): void {
+                    echo "a";
+                }
+            }
+
+            $a = new A();
+            $a->show(1);
+            $a->other();';
+
+        $this->file_provider->registerFile($file, $contents);
+        $codebase->addFilesToAnalyze([$file => $file]);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
+
+        $this->assertSame([], IssueBuffer::clear());
+
+        // only other() is analysed again
+        $this->file_provider->registerFile($file, str_replace('echo "a";', 'echo "b";', $contents));
+        $codebase->reloadFiles($this->project_analyzer, [$file]);
+        $codebase->addFilesToAnalyze([$file => $file]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
+
+        $this->assertSame([], IssueBuffer::clear());
+    }
+
+    public function testAMethodOfARequiredFileWhoseAnalysisIsKeptKeepsItsParameterUses(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $codebase->reportUnusedCode();
+
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $this->file_provider->registerFile($src . 'A.php', '<?php
+            /** @api */
+            class A {
+                public function show(int $count): void {
+                    echo $count;
+                }
+            }');
+        $main = '<?php
+            require __DIR__ . "/A.php";
+
+            (new A())->show(1);';
+        $this->file_provider->registerFile($src . 'main.php', $main);
+
+        $codebase->addFilesToAnalyze([$src . 'main.php' => $src . 'main.php']);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
+
+        $this->assertSame([], IssueBuffer::clear());
+
+        $this->file_provider->registerFile($src . 'main.php', $main . ' // changed');
+        $codebase->reloadFiles($this->project_analyzer, [$src . 'main.php']);
+        $codebase->addFilesToAnalyze([$src . 'main.php' => $src . 'main.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
 
         $this->assertSame([], IssueBuffer::clear());
     }
@@ -545,6 +619,74 @@ final class ErrorFixTest extends TestCase
                     ],
                 ],
                 'error_counts' => [2, 2],
+            ],
+            'closureAnUnchangedConstructorReachesNoLongerReturns' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            final class A {
+                                private int $a;
+
+                                public function __construct(?int $a) {
+                                    $this->init($a);
+                                }
+
+                                private function init(?int $a): void {
+                                    $fail = function () { B::fail(); };
+
+                                    if ($a === null) {
+                                        $fail();
+                                    } else {
+                                        $this->a = $a;
+                                    }
+                                }
+
+                                public function getA(): int {
+                                    return $this->a;
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            final class B {
+                                /** @return void */
+                                public static function fail() {
+                                    echo "no";
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            final class A {
+                                private int $a;
+
+                                public function __construct(?int $a) {
+                                    $this->init($a);
+                                }
+
+                                private function init(?int $a): void {
+                                    $fail = function () { B::fail(); };
+
+                                    if ($a === null) {
+                                        $fail();
+                                    } else {
+                                        $this->a = $a;
+                                    }
+                                }
+
+                                public function getA(): int {
+                                    return $this->a;
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            final class B {
+                                /** @return never */
+                                public static function fail() {
+                                    throw new Exception("no");
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [1, 0],
+                'ignored_issues' => ['MissingClosureReturnType' => Config::REPORT_SUPPRESS],
             ],
             'missingConstructorForInheritedProperties' => [
                 'files' => [

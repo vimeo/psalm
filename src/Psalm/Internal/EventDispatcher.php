@@ -316,6 +316,19 @@ final class EventDispatcher
     }
 
     /**
+     * Whether scanning a file may call a handler
+     *
+     * @psalm-mutation-free
+     */
+    public function hasScanHandlers(): bool
+    {
+        return $this->after_visit_classlikes !== []
+            || $this->string_interpreters !== []
+            || $this->before_add_issue !== []
+            || $this->file_path_provider_interface !== [];
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function hasAfterMethodCallAnalysisHandlers(): bool
@@ -580,6 +593,12 @@ final class EventDispatcher
                 throw $e;
             }
         }
+    }
+
+    /** @psalm-mutation-free */
+    public function hasBeforeAddIssueHandlers(): bool
+    {
+        return $this->before_add_issue !== [];
     }
 
     public function dispatchBeforeAddIssue(BeforeAddIssueEvent $event): ?bool
