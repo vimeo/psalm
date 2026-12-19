@@ -153,7 +153,7 @@ final class HardcodedSecretSearch
      */
     private const MAC_DATA_PARAMS = ['hash_hmac' => 1];
 
-    private readonly WrittenCode $code;
+    private WrittenCode $code;
 
     private readonly ProjectAnalyzer $project_analyzer;
 
@@ -283,6 +283,17 @@ final class HardcodedSecretSearch
         }
 
         return $found;
+    }
+
+    /**
+     * Lets go of the code read so far (see WrittenCode): the searches after read it again where they need it, which
+     * keeps the memory to the files read last, as with a new HardcodedSecretSearch
+     *
+     * @psalm-external-mutation-free
+     */
+    public function forgetWrittenCode(): void
+    {
+        $this->code = new WrittenCode($this->codebase);
     }
 
     /**
@@ -427,7 +438,7 @@ final class HardcodedSecretSearch
      */
     private static function areOuterKeys(array $keys): bool
     {
-        return count($keys) === 1 && $keys[0][0] === self::OUTER_KEYS;
+        return count($keys) === 1 && str_starts_with($keys[0], self::OUTER_KEYS);
     }
 
     /**
@@ -1055,7 +1066,7 @@ final class HardcodedSecretSearch
             }
             array_pop($keys);
             if ($key === '' || $key[0] === '@') {
-                if ($top[0] === self::UNKNOWN_KEY || in_array($top, self::NO_KEYS, true)) {
+                if (str_starts_with($top, self::UNKNOWN_KEY) || in_array($top, self::NO_KEYS, true)) {
                     return null;
                 }
                 $keys[] = self::UNKNOWN_KEY . $key . '|' . $top;
@@ -1064,7 +1075,7 @@ final class HardcodedSecretSearch
             }
         } elseif (str_starts_with($path_type, 'arrayvalue-fetch')) {
             $key = substr($path_type, strlen('arrayvalue-fetch'));
-            if ($top !== null && $top[0] === self::UNKNOWN_KEY) {
+            if ($top !== null && str_starts_with($top, self::UNKNOWN_KEY)) {
                 // only the same loop has the item under the key
                 if ($key === '' || $key[0] !== '@' || !str_starts_with($top, self::UNKNOWN_KEY . $key . '|')) {
                     return null;
@@ -1746,7 +1757,7 @@ final class HardcodedSecretSearch
             }
             $item_value = $value->with($item->value);
             foreach ($keys ?? [] as $i => $key) {
-                if ($key === self::WHOLE || $key[0] === self::OUTER_KEYS) {
+                if ($key === self::WHOLE || str_starts_with($key, self::OUTER_KEYS)) {
                     continue;
                 }
                 if ($key === self::ANY_KEY) {

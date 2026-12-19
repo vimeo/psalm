@@ -26,7 +26,7 @@ final class InArrayTest extends TestCase
                 function f(): array {
                     return ["1"];
                 }
-                $ret = in_array("1", f());
+                $ret = in_array("1", f(), false);
             ',
             'assertions' => ['$ret' => 'bool'],
         ];
@@ -39,7 +39,7 @@ final class InArrayTest extends TestCase
                 function f(): array {
                     return ["1"];
                 }
-                $ret = in_array(1, f());
+                $ret = in_array(1, f(), false);
             ',
             'assertions' => ['$ret' => 'bool'],
         ];
