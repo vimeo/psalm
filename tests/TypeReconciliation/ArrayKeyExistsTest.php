@@ -1595,6 +1595,65 @@ final class ArrayKeyExistsTest extends TestCase
                         return $seen;
                     }',
             ],
+            'notSetOffsetOfAPropertyANestedArrayOrAVariableKeyCanHoldOnlyNullWhereItExists' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array<string, ?int> */
+                        public array $a = [];
+
+                        public function prop(): ?int {
+                            $seen = $this->a["k"];
+
+                            if (!isset($this->a["k"])) {
+                                if (array_key_exists("k", $this->a)) {
+                                    $v = $this->a["k"];
+                                    /** @psalm-check-type-exact $v = null */;
+                                }
+                            }
+
+                            return $seen;
+                        }
+                    }
+
+                    /** @param array<string, array<string, ?int>> $a */
+                    function nested(array $a): ?int {
+                        $seen = $a["x"]["k"];
+
+                        if (!isset($a["x"]["k"])) {
+                            if (isset($a["x"]) && array_key_exists("k", $a["x"])) {
+                                $v = $a["x"]["k"];
+                                /** @psalm-check-type-exact $v = null */;
+                            }
+                        }
+
+                        return $seen;
+                    }
+
+                    /** @param array<string, ?int> $a */
+                    function variableKey(array $a, string $k, string $other): ?int {
+                        $seen = $a[$other];
+
+                        if (!isset($a[$k])) {
+                            if (array_key_exists($k, $a)) {
+                                $v = $a[$k];
+                                /** @psalm-check-type-exact $v = null */;
+                                $w = $a[$other];
+                                /** @psalm-check-type-exact $w = int|null */;
+                            }
+                        }
+
+                        return $seen;
+                    }
+
+                    /** @param array<string, null> $a */
+                    function ofNulls(array $a): ?string {
+                        if ($a["k"] === null) {
+                            /** @psalm-check-type-exact $a = array<string, null> */;
+                        }
+
+                        return array_key_first($a);
+                    }',
+            ],
             'offsetOfAListComparedWithAValueLeavesTheOtherOffsetsAsTheyWere' => [
                 'code' => '<?php
                     /**
