@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\PhpVisitor\AssignmentMapVisitor;
 use Psalm\Internal\PhpVisitor\NodeCleanerVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -52,6 +53,7 @@ use UnexpectedValueException;
 
 use function array_any;
 use function array_diff_key;
+use function array_fill_keys;
 use function array_filter;
 use function array_flip;
 use function array_intersect_key;
@@ -319,6 +321,7 @@ final class LoopAnalyzer
                 }
             }
 
+            $edits_before_loop = FileManipulationBuffer::getEdits();
             IssueBuffer::startRecording();
 
             // what the condition writes is recorded by the passes below, which start with the values before the loop
@@ -679,6 +682,8 @@ final class LoopAnalyzer
 
                 $analyzer->setMixedCountsForFile($statements_analyzer->getFilePath(), $original_mixed_counts);
                 $bounds_at_kept_pass_start = $type_variable_tracker->snapshotBounds();
+                // like their issues, the edits of the passes before the last one are dropped
+                FileManipulationBuffer::restoreEdits($edits_before_loop);
                 IssueBuffer::startRecording();
 
                 // what a pass computed of the condition (the assertions of its operands too) and of the body is no
@@ -898,6 +903,12 @@ final class LoopAnalyzer
                     && !$data_flow_pass_added
                     && $statements_analyzer->data_flow_graph
                     && self::hasNewParentNodes($vars_at_pass_start, $continue_context->vars_in_scope)
+                    // the variables each pass starts over are the same at the start of the next one
+                    && self::hasChangesBesides(
+                        $always_assigned_before_loop_body_vars,
+                        $vars_at_pass_start,
+                        $continue_context->vars_in_scope,
+                    )
                 ) {
                     ++$max_passes;
                     $data_flow_pass_added = true;
@@ -1427,6 +1438,22 @@ final class LoopAnalyzer
     }
 
     /**
+     * Whether a variable other than $var_ids has another type, or a new data flow node, in $after than in $before
+     *
+     * @param array<string> $var_ids
+     * @param array<string, Union> $before
+     * @param array<string, Union> $after
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function hasChangesBesides(array $var_ids, array $before, array $after): bool
+    {
+        $after = array_diff_key($after, array_flip($var_ids));
+
+        return self::hasNewParentNodes($before, $after)
+            || self::getChangedVarIds(array_fill_keys(array_keys($after), true), $before, $after) !== [];
+    }
+
+    /**
      * Whether a loop condition is a literal that is always truthy (`true`, `1`): the loop is then only left by a break
      */
     public static function isAlwaysTruthyCondition(
@@ -1629,6 +1656,12 @@ final class LoopAnalyzer
             }
         } elseif ($pre_context) {
             $context->vars_possibly_in_scope = $pre_context->vars_possibly_in_scope;
+        }
+
+        $context->mergeVariableChecks($inner_loop_context);
+
+        if ($loop_scope->jumps_skip_variable_checks) {
+            $context->check_variables = false;
         }
 
         // nothing after the loop runs if no break leaves it, or if it is always entered and its body always returns or
