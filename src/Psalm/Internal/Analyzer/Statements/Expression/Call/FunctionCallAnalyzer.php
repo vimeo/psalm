@@ -2022,9 +2022,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             return [];
         }
 
-        try {
-            $storage = $codebase->functions->getStorage($statements_analyzer, $function_id);
-        } catch (UnexpectedValueException) {
+        $storage = $codebase->functions->findStorage($statements_analyzer, $function_id);
+
+        if ($storage === null) {
             return [];
         }
 
