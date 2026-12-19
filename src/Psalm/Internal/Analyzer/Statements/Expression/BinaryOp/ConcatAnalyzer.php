@@ -579,7 +579,7 @@ final class ConcatAnalyzer
      * The refinements (see getRefinements()) of a type made only of ints, floats and strings made of refinements, which
      * need no comparison of types, or null for another type
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getScalarRefinements(Union $type): ?int
     {
@@ -591,14 +591,14 @@ final class ConcatAnalyzer
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             $refinements = match (true) {
-                $atomic_type::class === TLiteralString::class,
-                $atomic_type::class === TLiteralInt::class
-                    => self::getLiteralRefinements((string) $atomic_type->value),
+                $atomic_type instanceof TLiteralString,
+                $atomic_type instanceof TLiteralInt => self::getLiteralRefinements((string) $atomic_type->value),
+                $atomic_type instanceof TString => StringRefinement::get($atomic_type),
+                $atomic_type instanceof TIntRange,
                 $atomic_type::class === TInt::class
-                    => StringRefinement::NON_EMPTY | StringRefinement::NUMERIC | StringRefinement::LOWERCASE,
+                    => StringRefinement::NON_EMPTY | StringRefinement::NUMERIC | StringRefinement::LOWERCASE
+                        | ($atomic_type->isTruthy() ? StringRefinement::NON_FALSY : 0),
                 $atomic_type::class === TFloat::class => StringRefinement::NON_EMPTY | StringRefinement::NUMERIC,
-                $atomic_type instanceof TString && !$atomic_type instanceof TLiteralString
-                    => StringRefinement::get($atomic_type),
                 default => null,
             };
 
