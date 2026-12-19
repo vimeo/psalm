@@ -166,6 +166,35 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => false,
             ],
+            'dontAddMixedTypeOfAConditionalParam80' => [
+                'input' => '<?php
+                    class A {
+                        public $v;
+
+                        /**
+                         * @return ($x is int ? true : bool)
+                         */
+                        public function set(mixed $x): bool {
+                            $this->v = $x;
+                            return is_int($x);
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public $v;
+
+                        /**
+                         * @return ($x is int ? true : bool)
+                         */
+                        public function set(mixed $x): bool {
+                            $this->v = $x;
+                            return is_int($x);
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => false,
+            ],
             'addMissingNullableType56' => [
                 'input' => '<?php
                     class A {

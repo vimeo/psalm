@@ -143,6 +143,18 @@ final class ReturnTypeTest extends TestCase
                  */
                 function wider(array $values): array {
                     return $values;
+                }
+
+                /**
+                 * @param int|string $x
+                 * @return ($x is int ? array{int|string, int} : array{int|string, int})
+                 */
+                function narrowed($x): array {
+                    $original = $x;
+                    if (is_int($x)) {
+                        return [$original, $x];
+                    }
+                    exit;
                 }',
         );
 

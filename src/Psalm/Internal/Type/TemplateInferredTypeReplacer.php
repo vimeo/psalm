@@ -152,8 +152,15 @@ final class TemplateInferredTypeReplacer
         $generated_templates = [];
 
         foreach ($type->getTemplateTypes() as $template_type) {
-            if (str_starts_with($template_type->param_name, 'TGeneratedFromParam')) {
-                $generated_templates[$template_type->param_name][$template_type->defining_class] = $template_type->as;
+            $name = $template_type->param_name;
+
+            if (str_starts_with($name, 'TGeneratedFromParam')) {
+                // a parameter narrowed in between has the same template with another bound
+                $generated_templates[$name][$template_type->defining_class] = Type::combineUnionTypes(
+                    $generated_templates[$name][$template_type->defining_class] ?? null,
+                    $template_type->as,
+                    $codebase,
+                );
             }
         }
 

@@ -221,6 +221,35 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => false,
             ],
+            'noParamTypeWhenAMixedConditionalParamIsPassed' => [
+                'input' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    /**
+                     * @return ($x is int ? true : bool)
+                     */
+                    function pass(mixed $x): bool {
+                        (new C)->fooFoo($x);
+                        return is_int($x);
+                    }',
+                'output' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    /**
+                     * @return ($x is int ? true : bool)
+                     */
+                    function pass(mixed $x): bool {
+                        (new C)->fooFoo($x);
+                        return is_int($x);
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
             'noParamTypeWhenAMixedArgumentIsPassedBetweenOthers' => [
                 'input' => '<?php
                     class C {
