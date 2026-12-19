@@ -185,17 +185,7 @@ final class MethodCallReturnTypeFetcher
 
         $class_storage = $codebase->methods->getClassLikeStorageForMethod($method_id);
         $method_storage = ($class_storage->methods[$method_id->method_name] ?? null);
-        // A trait has no parent. `parent` in one of its methods is the parent of the
-        // class the method appears in.
-        $parent_class = $class_storage->parent_class;
-        if ($class_storage->is_trait) {
-            $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
-            if ($appearing_method_id !== null) {
-                $parent_class = $codebase->classlike_storage_provider
-                    ->get($appearing_method_id->fq_class_name)
-                    ->parent_class;
-            }
-        }
+        $parent_class = $codebase->methods->getParentClassInSignature($method_id);
         $final_receiver = self::bindsStaticToReceiverClass($codebase, $static_type);
 
         if ($stmt->isFirstClassCallable()) {
@@ -330,7 +320,7 @@ final class MethodCallReturnTypeFetcher
                 $parent_class,
                 true,
                 false,
-                false,
+                $final_receiver,
                 true,
             );
         } else {
