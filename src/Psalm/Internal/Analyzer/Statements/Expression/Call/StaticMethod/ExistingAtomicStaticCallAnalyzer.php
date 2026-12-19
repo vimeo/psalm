@@ -141,6 +141,7 @@ final class ExistingAtomicStaticCallAnalyzer
         }
 
         $template_result = new TemplateResult($class_template_types, $class_lower_bounds);
+        $template_result->receiver_bindings = $found_generic_params ?? [];
 
         if ($class_template_types) {
             $template_result->constructed_class = $class_storage->name;
@@ -161,18 +162,7 @@ final class ExistingAtomicStaticCallAnalyzer
         )?->template_types;
 
         if ($method_template_types !== null && $method_template_types !== []) {
-            // the `as` types of the method's templates name the class templates, which take the receiver's bindings
-            if ($found_generic_params !== null && $found_generic_params !== []) {
-                $receiver_template_result = new TemplateResult([], $found_generic_params);
-
-                foreach ($method_template_types as $template_name => $type_map) {
-                    foreach ($type_map as $defining_id => $as_type) {
-                        $method_template_types[$template_name][$defining_id]
-                            = TemplateInferredTypeReplacer::replace($as_type, $receiver_template_result, $codebase);
-                        $template_result->receiver_bound_template_types[$template_name][$defining_id] = true;
-                    }
-                }
-            }
+            $method_template_types = $template_result->bindReceiverTemplatesInBounds($method_template_types, $codebase);
 
             // a template of the method may have the name of one of the class
             foreach ($method_template_types as $template_name => $type_map) {
@@ -589,7 +579,7 @@ final class ExistingAtomicStaticCallAnalyzer
             if ($lhs_type_part instanceof TTemplateParam) {
                 $assertion_static_type = $lhs_type_part;
             } elseif ($lhs_type_part instanceof TTemplateParamClass) {
-                $assertion_static_type = self::getTemplateParamOfClass($lhs_type_part);
+                $assertion_static_type = $lhs_type_part->getTemplateParam();
             } elseif ($assertion_static_class === 'static' && $context->self !== null) {
                 $self_storage = $codebase->classlike_storage_provider->get($context->self);
                 $assertion_static_type = ClassAnalyzer::getThisObjectType($self_storage, $context->self)
@@ -804,16 +794,15 @@ final class ExistingAtomicStaticCallAnalyzer
                 $return_type_candidate,
             );
 
-            // the constants in the offsets of `T[...]` are read in the class the call is for, and `parent::` in the
-            // parent of the class the signature is in
+            $parent_class = $codebase->methods->getParentClassInSignature($method_id);
+
+            // the constants in the offsets of `T[...]` are read in the class the call is for
             if ($template_result->lower_bounds) {
                 (new IndexedAccessOffsetExpander(
                     $codebase,
                     $self_fq_class_name,
                     $static_type,
-                    $self_fq_class_name !== null
-                        ? $codebase->classlike_storage_provider->get($self_fq_class_name)->parent_class
-                        : $class_storage->parent_class,
+                    $parent_class,
                     $final,
                 ))->traverse($return_type_candidate);
             }
@@ -833,7 +822,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $return_type_candidate,
                 $self_fq_class_name,
                 $static_type,
-                $class_storage->parent_class,
+                $parent_class,
                 true,
                 false,
                 $final,
@@ -849,20 +838,6 @@ final class ExistingAtomicStaticCallAnalyzer
         }
 
         return $return_type_candidate;
-    }
-
-    /**
-     * The template a `class-string<T>` names
-     *
-     * @psalm-pure
-     */
-    private static function getTemplateParamOfClass(TTemplateParamClass $class_string): TTemplateParam
-    {
-        return new TTemplateParam(
-            $class_string->param_name,
-            $class_string->as_type ? new Union([$class_string->as_type]) : Type::getObject(),
-            $class_string->defining_class,
-        );
     }
 
     /**
@@ -885,7 +860,7 @@ final class ExistingAtomicStaticCallAnalyzer
         if ($lhs_type_part instanceof TTemplateParam) {
             $static_type = $lhs_type_part;
         } elseif ($lhs_type_part instanceof TTemplateParamClass) {
-            $static_type = self::getTemplateParamOfClass($lhs_type_part);
+            $static_type = $lhs_type_part->getTemplateParam();
         } elseif ($stmt->class instanceof PhpParser\Node\Name
             && count($stmt->class->getParts()) === 1
             && in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)

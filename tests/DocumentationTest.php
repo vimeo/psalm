@@ -289,8 +289,14 @@ final class DocumentationTest extends TestCase
 
         $this->project_analyzer->getConfig()->ensure_array_string_offsets_exist = $is_array_offset_test;
         $this->project_analyzer->getConfig()->ensure_array_int_offsets_exist = $is_array_offset_test;
+        $this->project_analyzer->getConfig()->ensure_string_offsets_exist
+            = $error_message === 'PossiblyUndefinedStringOffset';
 
         $this->project_analyzer->getConfig()->ensure_override_attribute = $error_message === 'MissingOverrideAttribute';
+
+        if ($error_message === 'LooseEqualityComparison') {
+            $this->project_analyzer->getConfig()->setCustomErrorLevel($error_message, Config::REPORT_ERROR);
+        }
 
         // reported only for a project with a composer.json
         if ($error_message === 'MissingExtensionRequirement') {
