@@ -8,6 +8,7 @@ use Override;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Codebase\Methods;
+use Psalm\Internal\Type\PurityWildcard;
 use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Storage\MethodStorage;
@@ -26,6 +27,7 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function array_key_first;
+use function in_array;
 
 /**
  * Gives the overriding method the templates of an overridden method that the types it inherits name, as if it repeated
@@ -148,6 +150,14 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
         $template_types = $this->storage->template_types ?? [];
         $template_types[$name][$new_defining_class] = $bound;
         $this->storage->template_types = $template_types;
+
+        // the `_` of a parameter also makes the method take its purity from it
+        if (PurityWildcard::isTemplateName($name)
+            && in_array($name, $this->overridden_storage->purity_from_templates, true)
+            && !in_array($name, $this->storage->purity_from_templates, true)
+        ) {
+            $this->storage->purity_from_templates[] = $name;
+        }
 
         if (isset($this->overridden_storage->template_defaults[$name])
             && !isset($this->storage->template_defaults[$name])

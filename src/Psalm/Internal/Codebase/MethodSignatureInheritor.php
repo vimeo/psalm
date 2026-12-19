@@ -7,8 +7,13 @@ namespace Psalm\Internal\Codebase;
 use Psalm\Codebase;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\PurityArguments;
+use Psalm\Internal\Type\PurityWildcard;
+use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\OverriddenTemplateReplacer;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
@@ -25,7 +30,8 @@ use function strtolower;
 /**
  * Gives the parameters a method doesn't document the types the methods it overrides document for them, once every
  * class-like is populated: the nearest method documenting each of them, the one documenting the whole signature of a
- * method without a docblock (see Populator), and none when unrelated methods document it differently.
+ * method without a docblock (see Populator), and none when unrelated methods document it differently. A parameter
+ * documented with that type without its purity arguments gets them too.
  *
  * A method with a docblock of its own then has what it would have if it repeated, for these parameters, the `@param`,
  * `@param-out` and `@template` tags of the overridden method, and its `@psalm-assert` tags naming these templates
@@ -80,6 +86,7 @@ final class MethodSignatureInheritor
         $storage->setParams($own_signature->params);
         $storage->template_types = $own_signature->template_types;
         $storage->template_defaults = $own_signature->template_defaults;
+        $storage->purity_from_templates = $own_signature->purity_from_templates;
         $storage->assertions = $own_signature->assertions;
         $storage->if_true_assertions = $own_signature->if_true_assertions;
         $storage->if_false_assertions = $own_signature->if_false_assertions;
@@ -136,6 +143,41 @@ final class MethodSignatureInheritor
                 }
             }
         }
+    }
+
+    /**
+     * The type with the templates of its `_` purities declared by no function-like, to compare it with the same type
+     * of another method
+     */
+    private function withoutWildcardOwners(Union $type): Union
+    {
+        $collector = new TemplateTypeCollector();
+        $collector->traverse($type);
+        $owners = [];
+
+        foreach ($collector->getTemplateTypes() as $template) {
+            if (PurityWildcard::isTemplateName($template->param_name)) {
+                $owners[$template->param_name][$template->defining_class]
+                    = new Union([new TTemplateParam($template->param_name, $template->as, '')]);
+            }
+        }
+
+        return $owners === []
+            ? $type
+            : TemplateInferredTypeReplacer::replace($type, new TemplateResult([], $owners), $this->codebase);
+    }
+
+    /**
+     * Whether a type is another one with the purity arguments of its objects left out
+     *
+     * @psalm-mutation-free
+     */
+    private static function isWithoutPurityArgumentsOf(Union $type, Union $other): bool
+    {
+        return !PurityArguments::hasPurityArguments($type)
+            && PurityArguments::hasPurityArguments($other)
+            && PurityArguments::getIdWithoutPurityArguments($type)
+                === PurityArguments::getIdWithoutPurityArguments($other);
     }
 
     /**
@@ -209,7 +251,7 @@ final class MethodSignatureInheritor
         $params = $storage->params;
 
         foreach ($params as $i => $param) {
-            if ($param->has_docblock_type) {
+            if ($param->has_docblock_type && $param->type === null) {
                 continue;
             }
 
@@ -237,8 +279,11 @@ final class MethodSignatureInheritor
                     $this->codebase->classlike_storage_provider->get($method_id->fq_class_name)->name,
                 );
 
-                // unrelated ancestors that disagree give no type
-                if ($inherited_type !== null && $inherited_type->getId() !== $type->getId()) {
+                // unrelated ancestors that disagree give no type; the `_` of each is the override's own anyway
+                if ($inherited_type !== null
+                    && $this->withoutWildcardOwners($inherited_type)->getId()
+                        !== $this->withoutWildcardOwners($type)->getId()
+                ) {
                     continue 2;
                 }
 
@@ -248,6 +293,12 @@ final class MethodSignatureInheritor
             }
 
             if ($inherited_type === null || $inherited_param === null || $inherited_method_id === null) {
+                continue;
+            }
+
+            // a parameter documented with the inherited type but its purity arguments (`string|\Stringable` for
+            // `string|\Stringable[_]`) keeps them; any other documented type is its own
+            if ($param->has_docblock_type && !self::isWithoutPurityArgumentsOf($param->type, $inherited_type)) {
                 continue;
             }
 
@@ -313,7 +364,9 @@ final class MethodSignatureInheritor
 
             $params[$i] = clone $param;
             $params[$i]->type = $inherited_type;
-            $params[$i]->type_location = $inherited_param->type_location;
+            $params[$i]->type_location = $param->has_docblock_type
+                ? $param->type_location
+                : $inherited_param->type_location;
             $params[$i]->has_docblock_type = true;
             $params[$i]->out_type = $out_type;
         }

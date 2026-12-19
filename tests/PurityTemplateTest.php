@@ -1376,6 +1376,24 @@ final class PurityTemplateTest extends TestCase
                         }
                     }',
             ],
+            'inheritedWildcardPurityLetsTheOverrideCallTheClosure' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /**
+                         * @param Closure[_](int): int $g
+                         * @psalm-pure
+                         */
+                        abstract public function run(Closure $g): int;
+                    }
+
+                    final class Child extends Base {
+                        /** @psalm-pure */
+                        #[Override]
+                        public function run(Closure $g): int {
+                            return $g(2);
+                        }
+                    }',
+            ],
             'classPurityTemplateLowerBound' => [
                 'code' => '<?php
                     final class Box {
@@ -2932,6 +2950,33 @@ final class PurityTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'MoreSpecificImplementedParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:53 - Argument 1 of Child::run has the more specific type \'Closure[pure](int):int\', expecting \'Closure[impure](int):int\' as defined by Base::run',
+            ],
+            'inheritedWildcardPurityChargesTheCallersOfTheOverride' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /**
+                         * @param Closure[_](int): int $g
+                         * @psalm-pure
+                         */
+                        abstract public function run(Closure $g): int;
+                    }
+
+                    final class Child extends Base {
+                        /** @psalm-pure */
+                        #[Override]
+                        public function run(Closure $g): int {
+                            return $g(2);
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function callIt(Child $c): int {
+                        return $c->run(function (int $x): int {
+                            echo "x";
+                            return $x;
+                        });
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:32',
             ],
             'pureClosureParamInOverrideOfPurityTemplateOneIsComparedWithTheTemplatesBound' => [
                 'code' => '<?php

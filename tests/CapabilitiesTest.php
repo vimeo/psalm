@@ -2404,6 +2404,41 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'overrideDocumentingAWiderParameterKeepsItsType' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    interface Sink {
+                        /**
+                         * @param Stringable[_]&Marker $message
+                         * @psalm-capabilities io
+                         */
+                        public function write(Stringable $message): void;
+                    }
+
+                    final class AnySink implements Sink {
+                        /**
+                         * @param Stringable $message
+                         * @psalm-capabilities io
+                         */
+                        #[Override]
+                        public function write(Stringable $message): void {}
+                    }
+
+                    final class Plain {
+                        /** @psalm-pure */
+                        public function __toString(): string {
+                            return "x";
+                        }
+                    }
+
+                    function useIt(AnySink $sink): void {
+                        $sink->write(new Plain());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'comparisonInfersPurityInAnArrowFunction' => [
                 'code' => '<?php
                     final class Name {

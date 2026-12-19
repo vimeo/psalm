@@ -8,12 +8,15 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
 use function array_slice;
 use function array_values;
 use function count;
+use function implode;
 use function reset;
+use function sort;
 
 /**
  * The purity arguments of a generic object type: the arguments of the purity templates of its
@@ -155,6 +158,57 @@ final class PurityArguments
         }
 
         return [...$type_args, ...$purity_args];
+    }
+
+    /**
+     * An id of the type without the purity arguments of its objects (`Stringable` for `Stringable[_]`), whatever
+     * the order of the members of its intersections
+     *
+     * @psalm-mutation-free
+     */
+    public static function getIdWithoutPurityArguments(Union $type): string
+    {
+        $ids = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            $members = $atomic instanceof TNamedObject
+                ? [$atomic->setIntersectionTypes([]), ...array_values($atomic->extra_types)]
+                : [$atomic];
+            $member_ids = [];
+
+            foreach ($members as $member) {
+                $member_ids[] = $member instanceof TGenericObject && self::split($member->type_params)[0] === []
+                    ? (new TNamedObject($member->value))->getId()
+                    : $member->getId();
+            }
+
+            sort($member_ids);
+            $ids[] = implode('&', $member_ids);
+        }
+
+        sort($ids);
+
+        return implode('|', $ids);
+    }
+
+    /**
+     * Whether the type has purity arguments
+     *
+     * @psalm-pure
+     */
+    public static function hasPurityArguments(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            $members = $atomic instanceof TNamedObject ? [$atomic, ...array_values($atomic->extra_types)] : [$atomic];
+
+            foreach ($members as $member) {
+                if ($member instanceof TGenericObject && self::split($member->type_params)[1] !== []) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
