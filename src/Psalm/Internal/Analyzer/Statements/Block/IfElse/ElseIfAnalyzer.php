@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
@@ -263,7 +264,7 @@ final class ElseIfAnalyzer
                 $statements_analyzer,
                 $statements_analyzer->getTemplateTypeMap() ?: [],
                 $elseif_context->inside_loop,
-                new CodeLocation(
+                AndAnalyzer::getConditionLocation(
                     $statements_analyzer->getSource(),
                     $elseif->cond instanceof PhpParser\Node\Expr\BooleanNot
                         ? $elseif->cond->expr

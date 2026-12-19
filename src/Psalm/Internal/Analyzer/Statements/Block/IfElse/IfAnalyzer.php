@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Block\IfElse;
 
 use PhpParser;
-use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -123,7 +123,7 @@ final class IfAnalyzer
                 $statements_analyzer->getTemplateTypeMap() ?: [],
                 $if_context->inside_loop,
                 $outer_context->check_variables
-                    ? new CodeLocation(
+                    ? AndAnalyzer::getConditionLocation(
                         $statements_analyzer->getSource(),
                         $stmt->cond instanceof PhpParser\Node\Expr\BooleanNot
                             ? $stmt->cond->expr
