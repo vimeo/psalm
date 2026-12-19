@@ -1393,6 +1393,158 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['LessSpecificReturnType'],
                 'safe_types' => false,
             ],
+            'fixLessSpecificReturnTypeWithTheBoundOfTheUnderscorePurity' => [
+                'input' => '<?php
+                    /**
+                     * @param iterable[_]<int> $numbers
+                     * @return Generator<int, int>
+                     * @psalm-pure
+                     */
+                    function each(iterable $numbers): Generator
+                    {
+                        foreach ($numbers as $number) {
+                            yield $number;
+                        }
+                    }
+
+                    /**
+                     * @param Closure[_](): int $f
+                     * @return Closure
+                     * @psalm-pure
+                     */
+                    function same(Closure $f): Closure
+                    {
+                        return $f;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param iterable[_]<int> $numbers
+                     *
+                     * @psalm-pure
+                     *
+                     * @psalm-return Generator[impure]<int, int, mixed, null>
+                     */
+                    function each(iterable $numbers): Generator
+                    {
+                        foreach ($numbers as $number) {
+                            yield $number;
+                        }
+                    }
+
+                    /**
+                     * @param Closure[_](): int $f
+                     *
+                     * @return Closure
+                     *
+                     * @psalm-pure
+                     *
+                     * @psalm-return Closure[impure]():int
+                     */
+                    function same(Closure $f): Closure
+                    {
+                        return $f;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'keepReturnTypeWithTheBoundOfTheUnderscorePurity' => [
+                'input' => '<?php
+                    /**
+                     * @param Closure[_](): int $f
+                     * @return Closure(): int
+                     */
+                    function same(Closure $f): Closure
+                    {
+                        return $f;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param Closure[_](): int $f
+                     * @return Closure(): int
+                     */
+                    function same(Closure $f): Closure
+                    {
+                        return $f;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'keepReturnTypeWhenTheUnderscorePurityIsThatOfAClosureParam' => [
+                'input' => '<?php
+                    /**
+                     * @param Closure(Closure[_](): int): int $f
+                     * @return Closure
+                     */
+                    function same(Closure $f): Closure
+                    {
+                        return $f;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param Closure(Closure[_](): int): int $f
+                     * @return Closure
+                     */
+                    function same(Closure $f): Closure
+                    {
+                        return $f;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'fixInvalidReturnTypeWithTheBoundOfTheUnderscorePurity' => [
+                'input' => '<?php
+                    /**
+                     * @param Closure[_](): int $f
+                     */
+                    function same(Closure $f): string
+                    {
+                        return $f;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param Closure[_](): int $f
+                     *
+                     * @psalm-return Closure[impure]():int
+                     */
+                    function same(Closure $f): Closure
+                    {
+                        return $f;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'addMissingClosureReturnTypeWithTheBoundOfTheUnderscorePurity' => [
+                'input' => '<?php
+                    /**
+                     * @param Closure[_](): int $f
+                     */
+                    function foo(Closure $f): void {
+                        $g = function () use ($f) {
+                            return $f;
+                        };
+                        $g();
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param Closure[_](): int $f
+                     */
+                    function foo(Closure $f): void {
+                        $g = /**
+                         * @psalm-return Closure[impure]():int
+                         */
+                        function () use ($f): Closure {
+                            return $f;
+                        };
+                        $g();
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingClosureReturnType'],
+                'safe_types' => false,
+            ],
             'fixLessSpecificReturnTypeKeepsNativeTypeOfTemplate' => [
                 'input' => '<?php
                     class A {}
