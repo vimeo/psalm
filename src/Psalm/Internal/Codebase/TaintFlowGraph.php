@@ -2679,7 +2679,7 @@ final class TaintFlowGraph extends DataFlowGraph
         Perf\Collector::step('taint.prepare.despecialize');
         $this->despecializeImpureCalls($codebase);
 
-        if ($this->generator_sends) {
+        if ($this->hasSendFromOutsideGenerators()) {
             Perf\Collector::step('taint.prepare.reverse_edges');
             $reverse = $this->getReverseEdges();
             Perf\Collector::step('taint.prepare.generator_sends');
@@ -3623,6 +3623,33 @@ final class TaintFlowGraph extends DataFlowGraph
 
         return $row !== null
             && ($this->table->hasLocation($row) || (str_starts_with($id, 'dispatch of ') && !str_contains($id, '#')));
+    }
+
+    /**
+     * Whether something is sent to a generator. A `yield from` only passes on what its own generator is sent: without
+     * a call of Generator::send(), the links of linkGeneratorSends() carry no taint, and their specializations would
+     * only make isETag() see unspecialized calls. HardcodedSecretSearch follows the links from the strings written in
+     * the code that are sent.
+     *
+     * @psalm-mutation-free
+     */
+    private function hasSendFromOutsideGenerators(): bool
+    {
+        if ($this->generator_sends === []) {
+            return false;
+        }
+
+        if ($this->literal_generator_sends !== []) {
+            return true;
+        }
+
+        $sent_ids = [];
+
+        foreach ($this->generator_sent_nodes as $sent_node) {
+            $sent_ids[$sent_node->id] = true;
+        }
+
+        return array_diff_key($this->generator_sends, $sent_ids) !== [];
     }
 
     /**
