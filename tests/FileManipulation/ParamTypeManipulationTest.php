@@ -221,6 +221,44 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => false,
             ],
+            'addMissingParamTypeWithTheBoundOfTheUnderscorePurity' => [
+                'input' => '<?php
+                    class C {
+                        public function call($a): void {}
+
+                        public function accept($a): void {}
+                    }
+
+                    /**
+                     * @param Closure[_](): int $f
+                     * @param Closure(Closure[_](): int): int $g
+                     */
+                    function pass(Closure $f, Closure $g): void {
+                        (new C)->call($f);
+                        (new C)->accept($g);
+                    }',
+                'output' => '<?php
+                    class C {
+                        /**
+                         * @psalm-param Closure[impure]():int $a
+                         */
+                        public function call(Closure $a): void {}
+
+                        public function accept($a): void {}
+                    }
+
+                    /**
+                     * @param Closure[_](): int $f
+                     * @param Closure(Closure[_](): int): int $g
+                     */
+                    function pass(Closure $f, Closure $g): void {
+                        (new C)->call($f);
+                        (new C)->accept($g);
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
             'noParamTypeWhenAMixedConditionalParamIsPassed' => [
                 'input' => '<?php
                     class C {

@@ -14,6 +14,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\IntMaskComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\TimingComparisonAnalyzer;
@@ -199,18 +200,10 @@ final class SwitchCaseAnalyzer
 
         $case_equality_expr = null;
 
-        $fake_switch_condition = false;
-
-        if ($switch_var_id && str_starts_with($switch_var_id, '$__tmp_switch__')) {
-            $switch_condition = new VirtualVariable(
-                substr($switch_var_id, 1),
-                $stmt->cond->getAttributes(),
-            );
-
-            $fake_switch_condition = true;
-        } else {
-            $switch_condition = $stmt->cond;
-        }
+        // a call is compared through a temporary variable holding its value
+        $switch_condition = $switch_var_id !== null && str_starts_with($switch_var_id, '$__tmp_switch__')
+            ? new VirtualVariable(substr($switch_var_id, 1), $stmt->cond->getAttributes())
+            : $stmt->cond;
 
         if ($case->cond) {
             $was_inside_conditional = $case_context->inside_conditional;
@@ -239,55 +232,15 @@ final class SwitchCaseAnalyzer
                 $case->cond,
             );
 
-            $traverser = new PhpParser\NodeTraverser;
-            $traverser->addVisitor(
-                new ConditionCloningVisitor(
-                    $statements_analyzer->node_data,
-                ),
+            [$switch_condition, $case_equality_expr] = self::getCaseComparison(
+                $statements_analyzer,
+                $stmt,
+                $switch_var_id,
+                $switch_condition,
+                $case->cond,
+                $context,
+                $case_context,
             );
-
-            /** @var PhpParser\Node\Expr */
-            $switch_condition = $traverser->traverse([$switch_condition])[0];
-
-            if ($fake_switch_condition) {
-                $statements_analyzer->node_data->setType(
-                    $switch_condition,
-                    $switch_var_id === null
-                        ? Type::getMixed()
-                        : ($case_context->vars_in_scope[$switch_var_id] ?? Type::getMixed()),
-                );
-            }
-
-            if ($switch_condition instanceof PhpParser\Node\Expr\Variable
-                && is_string($switch_condition->name)
-                && isset($context->vars_in_scope['$' . $switch_condition->name])
-            ) {
-                $dependent_type_condition = self::getDependentTypeCondition(
-                    $context->vars_in_scope['$' . $switch_condition->name],
-                    $stmt->cond->getAttributes(),
-                );
-
-                if ($dependent_type_condition) {
-                    $switch_condition = $dependent_type_condition;
-
-                    if ($fake_switch_condition) {
-                        $statements_analyzer->node_data->setType(
-                            $switch_condition,
-                            $switch_var_id === null
-                                ? Type::getMixed()
-                                : ($case_context->vars_in_scope[$switch_var_id] ?? Type::getMixed()),
-                        );
-                    }
-                }
-            }
-
-            if ($switch_condition instanceof PhpParser\Node\Expr\ConstFetch
-                && $switch_condition->name->getParts() === ['true']
-            ) {
-                $case_equality_expr = $case->cond;
-            } else {
-                $case_equality_expr = self::getCaseEqualityExpr($statements_analyzer, $switch_condition, $case->cond);
-            }
         }
 
         $label_key = null;
@@ -1094,13 +1047,88 @@ final class SwitchCaseAnalyzer
     }
 
     /**
+     * The switch condition as the case $case_cond compares with it (a copy of $switch_condition, or what a condition
+     * on the type of a variable depends on), and the comparison
+     *
+     * @return array{PhpParser\Node\Expr, PhpParser\Node\Expr}
+     */
+    private static function getCaseComparison(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Switch_ $stmt,
+        ?string $switch_var_id,
+        PhpParser\Node\Expr $switch_condition,
+        PhpParser\Node\Expr $case_cond,
+        Context $context,
+        Context $case_context,
+    ): array {
+        $fake_switch_condition = $switch_condition !== $stmt->cond;
+
+        $traverser = new PhpParser\NodeTraverser;
+        $traverser->addVisitor(
+            new ConditionCloningVisitor(
+                $statements_analyzer->node_data,
+            ),
+        );
+
+        /** @var PhpParser\Node\Expr */
+        $switch_condition = $traverser->traverse([$switch_condition])[0];
+
+        if ($fake_switch_condition) {
+            $statements_analyzer->node_data->setType(
+                $switch_condition,
+                $switch_var_id === null
+                    ? Type::getMixed()
+                    : ($case_context->vars_in_scope[$switch_var_id] ?? Type::getMixed()),
+            );
+        }
+
+        if ($switch_condition instanceof PhpParser\Node\Expr\Variable
+            && is_string($switch_condition->name)
+            && isset($context->vars_in_scope['$' . $switch_condition->name])
+        ) {
+            $dependent_type_condition = self::getDependentTypeCondition(
+                $context->vars_in_scope['$' . $switch_condition->name],
+                $stmt->cond->getAttributes(),
+            );
+
+            if ($dependent_type_condition) {
+                $switch_condition = $dependent_type_condition;
+
+                if ($fake_switch_condition) {
+                    $statements_analyzer->node_data->setType(
+                        $switch_condition,
+                        $switch_var_id === null
+                            ? Type::getMixed()
+                            : ($case_context->vars_in_scope[$switch_var_id] ?? Type::getMixed()),
+                    );
+                }
+            }
+        }
+
+        if ($switch_condition instanceof PhpParser\Node\Expr\ConstFetch
+            && $switch_condition->name->getParts() === ['true']
+        ) {
+            return [$switch_condition, $case_cond];
+        }
+
+        return [
+            $switch_condition,
+            self::getCaseEqualityExpr($statements_analyzer, $case_context, $stmt->cond, $switch_condition, $case_cond),
+        ];
+    }
+
+    /**
      * @return null|false
      */
     /**
      * The comparison of a case with the switch condition: `===` where `==` compares the same way, `==` otherwise.
+     * A `==` between an object and a string calls the `__toString()` of the object, which for the switch is the value
+     * of $switch_cond itself, even where $switch_condition is a temporary variable holding it.
      */
     private static function getCaseEqualityExpr(
         StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $switch_cond,
         PhpParser\Node\Expr $switch_condition,
         PhpParser\Node\Expr $case_cond,
     ): VirtualIdentical|VirtualEqual {
@@ -1114,6 +1142,18 @@ final class SwitchCaseAnalyzer
                 $case_cond_type,
                 $statements_analyzer->getCodebase()->analysis_php_version_id,
             );
+
+        if (!$is_identical && $switch_condition_type && $case_cond_type) {
+            BinaryOpAnalyzer::signalImplicitToStringComparison(
+                $context,
+                $statements_analyzer,
+                $switch_cond,
+                $case_cond,
+                $switch_condition_type,
+                $case_cond_type,
+                $case_cond,
+            );
+        }
 
         $case_equality_expr = $is_identical
             ? new VirtualIdentical($switch_condition, $case_cond, $case_cond->getAttributes())
