@@ -85,7 +85,7 @@ final class IssueSuppressionTest extends TestCase
     public function testUnusedSuppressionAfterTwoOthersIsReportedWhereItsNameIs(): void
     {
         $this->expectException(CodeException::class);
-        $this->expectExceptionMessage('UnusedPsalmSuppress - tests' . DIRECTORY_SEPARATOR . 'somefile.php:2:73 -');
+        $this->expectExceptionMessage('somefile.php:2:73 - This suppression is never used');
 
         $this->addFile(
             (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php',
