@@ -1136,7 +1136,6 @@ final class MethodCallPurityAnalyzer
      * or `Ancestor::method()`
      *
      * @param ClassLikeStorage $class_storage the class of the caller
-     * @param array<string, array<string, Union>> $class_template_params
      */
     public static function forgetWhatAncestorMethodWrites(
         StatementsAnalyzer $statements_analyzer,
@@ -1145,7 +1144,6 @@ final class MethodCallPurityAnalyzer
         MethodIdentifier $method_id,
         MethodStorage $method_storage,
         ClassLikeStorage $class_storage,
-        array $class_template_params,
     ): void {
         $ancestor_storage = $codebase->classlike_storage_provider->get(
             $codebase->methods->getAppearingMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name,
@@ -1167,21 +1165,37 @@ final class MethodCallPurityAnalyzer
             false,
         );
 
+        // the initialization pass follows the writes to the properties of `$this` itself
+        if ($context->collect_initializations) {
+            return;
+        }
+
         // a builtin given `$this` changes what the methods return, not the properties user code declares
         unset($this_property_mutations[ParamPropertyMutationResolver::UNKNOWN_PROPERTY]);
 
-        foreach ($this_property_mutations ?? [] as $path => $_) {
+        foreach ($this_property_mutations ?? [] as $path => $writes_last) {
             $name = explode('->', $path, 2)[0];
-            $own_declaring_class = $class_storage->declaring_property_ids[$name] ?? null;
-            $written_class = $ancestor_storage->declaring_property_ids[$name] ?? null;
 
-            // the caller does not see a private property of an ancestor, and may have its own of the same name
-            if (($own_declaring_class === null && !isset($context->vars_in_scope['$this->' . $name]))
-                || ($written_class !== null
-                    && $written_class !== $own_declaring_class
-                    && ($codebase->classlike_storage_provider->get($written_class)->properties[$name]->visibility
-                        ?? null) === ClassLikeAnalyzer::VISIBILITY_PRIVATE)
+            if (self::isPrivateToAncestor($codebase, $ancestor_storage, $class_storage, $name)) {
+                unset($this_property_mutations[$path]);
+
+                continue;
+            }
+
+            if ($context->inside_conditional) {
+                $context->assigned_var_ids['$this->' . $path] ??= 0;
+            }
+
+            // a read gives the type with the templates of the caller, which getDeclaredPropertyType() does not keep
+            if ($class_storage->template_types
+                && self::getPropertyStorage($codebase, $class_storage, $name)?->type?->getTemplateTypes()
             ) {
+                if ($writes_last && $path === $name) {
+                    $context->forgetAssignedProperty('$this->' . $name);
+                } else {
+                    $context->forgetPropertyOfHeldObject('$this->' . $name);
+                }
+
                 unset($this_property_mutations[$path]);
             }
         }
@@ -1199,15 +1213,50 @@ final class MethodCallPurityAnalyzer
             $this_property_mutations,
             ParamPropertyMutationResolver::getThisPropertyMutationsOfCalls($statements_analyzer, $method_storage),
             $class_storage,
-            $class_template_params,
+            [],
             false,
         );
+    }
 
-        if ($context->inside_conditional) {
-            foreach ($this_property_mutations as $name => $_) {
-                $context->assigned_var_ids['$this->' . $name] ??= 0;
+    /**
+     * Whether the property a method of the ancestor writes is a private one of the ancestor or of a class it extends,
+     * which the class does not see, and of which it may have another one of the same name
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isPrivateToAncestor(
+        Codebase $codebase,
+        ClassLikeStorage $ancestor_storage,
+        ClassLikeStorage $class_storage,
+        string $name,
+    ): bool {
+        foreach ([$ancestor_storage->name, ...$ancestor_storage->parent_classes] as $writing_class) {
+            $writing_storage = $codebase->classlike_storage_provider->get($writing_class);
+
+            if (isset($writing_storage->appearing_property_ids[$name])) {
+                return $writing_storage->appearing_property_ids[$name]
+                        !== ($class_storage->appearing_property_ids[$name] ?? null)
+                    && self::getPropertyStorage($codebase, $writing_storage, $name)?->visibility
+                        === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
             }
         }
+
+        return false;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function getPropertyStorage(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $name,
+    ): ?PropertyStorage {
+        $declaring_class = $class_storage->declaring_property_ids[$name] ?? null;
+
+        return $declaring_class === null
+            ? null
+            : $codebase->classlike_storage_provider->get($declaring_class)->properties[$name] ?? null;
     }
 
     /**
