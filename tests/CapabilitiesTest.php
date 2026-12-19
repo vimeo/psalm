@@ -2258,6 +2258,36 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'switchOnACallReturningThisCostsWhatTheComparisonCosts' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $n = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->n++;
+                            return "x";
+                        }
+
+                        /** @psalm-capabilities read-props */
+                        public function pick(int $i): static {
+                            return $this;
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function check(): bool {
+                            switch ($this->pick(1)) {
+                                case "x":
+                                    return true;
+                            }
+
+                            return $this->pick(2) == "y";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'cachingIteratorToStringOfAPureIterator' => [
                 'code' => '<?php
                     /**
