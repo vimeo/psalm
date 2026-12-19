@@ -11,7 +11,9 @@ use function str_pad;
 use const STR_PAD_LEFT;
 
 /**
- * @internal
+ * An issue as reports and the plugins of `AfterAnalysisInterface` receive it.
+ *
+ * @api
  */
 final class IssueData
 {
@@ -22,13 +24,22 @@ final class IssueData
 
     public readonly string $link;
 
-    /** The message without the lines that follow it to explain a type mismatch, when it has them */
+    /**
+     * The message without the lines that follow it to explain a type mismatch, when it has them
+     *
+     * @internal
+     */
     public ?string $headline = null;
 
-    /** The headline with the entries of the value's array shape left out, when those lines name each one that fails */
+    /**
+     * The headline with the entries of the value's array shape left out, when those lines name each one that fails
+     *
+     * @internal
+     */
     public ?string $headline_outline = null;
 
     /**
+     * @internal
      * @param self::SEVERITY_* $severity
      * @param ?list<DataFlowNodeData|array{label: string, entry_path_type: string}> $taint_trace
      * @param ?list<DataFlowNodeData> $other_references
