@@ -30,6 +30,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -4446,12 +4447,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
 
             // `self` in the signature is the class the closure is written in (the using class, in a trait), wherever
-            // the closure is called from, and `static` (that a call in a trait leaves in the types it gives the
-            // parameters) the class of its `$this`
+            // the closure is called from, and in a trait `static` (that a call there leaves in the types it gives the
+            // parameters, see CallAnalyzer::isStaticOfTraitUser()) the class of its `$this`
             $closure_params = [];
-            $self_is_final = $context->self !== null
-                && $codebase->classlike_storage_provider->has($context->self)
-                && $codebase->classlike_storage_provider->get($context->self)->final;
+            $static_class = $context->self !== null && CallAnalyzer::isInTrait($this) ? $context->self : null;
+            $static_is_final = $static_class !== null
+                && $codebase->classlike_storage_provider->has($static_class)
+                && $codebase->classlike_storage_provider->get($static_class)->final;
 
             foreach ($storage->params as $param) {
                 $closure_params[] = $param->type
@@ -4459,9 +4461,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $codebase,
                         $param->type,
                         $context->self,
-                        $context->self,
+                        $static_class,
                         $this->getParentFQCLN(),
-                        final: $self_is_final,
+                        final: $static_is_final,
                     ))
                     : $param;
             }
