@@ -12,12 +12,16 @@ use Psalm\NodeTypeProvider;
 use function array_any;
 use function array_diff;
 use function array_filter;
-use function array_intersect;
 use function array_key_last;
+use function array_keys;
+use function array_slice;
 use function array_unique;
 use function array_values;
 use function count;
 use function in_array;
+use function str_starts_with;
+use function strlen;
+use function substr;
 
 /**
  * @internal
@@ -28,9 +32,45 @@ final class ScopeAnalyzer
     public const ACTION_BREAK = 'BREAK';
     public const ACTION_CONTINUE = 'CONTINUE';
     public const ACTION_LEAVE_SWITCH = 'LEAVE_SWITCH';
+    /** with the number of switches inside the one it leaves, as `LEAVE_ENCLOSING_SWITCH:1` */
+    private const ACTION_LEAVE_ENCLOSING_SWITCH = 'LEAVE_ENCLOSING_SWITCH';
     public const ACTION_LEAVE_LOOP = 'LEAVE_LOOP';
     public const ACTION_NONE = 'NONE';
     public const ACTION_RETURN = 'RETURN';
+
+    /**
+     * @psalm-pure
+     */
+    private static function leavesAnEnclosingSwitch(string $action): bool
+    {
+        return str_starts_with($action, self::ACTION_LEAVE_ENCLOSING_SWITCH . ':');
+    }
+
+    /**
+     * The actions of the cases of a switch as the statements around the switch see them: one that leaves the switch
+     * around it leaves that switch's case
+     *
+     * @param array<string> $actions
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function outOfTheSwitch(array $actions): array
+    {
+        $outer_actions = [];
+
+        foreach ($actions as $action) {
+            if (self::leavesAnEnclosingSwitch($action)) {
+                $switches_inside = (int) substr($action, strlen(self::ACTION_LEAVE_ENCLOSING_SWITCH) + 1) - 1;
+                $action = $switches_inside === 0
+                    ? self::ACTION_LEAVE_SWITCH
+                    : self::ACTION_LEAVE_ENCLOSING_SWITCH . ':' . $switches_inside;
+            }
+
+            $outer_actions[] = $action;
+        }
+
+        return array_values(array_unique($outer_actions));
+    }
 
     /**
      * Whether a goto is somewhere in the statements: it is no control action, but it leaves the code around it, so
@@ -50,7 +90,7 @@ final class ScopeAnalyzer
      * @param bool $return_is_exit Exit and Throw statements are treated differently from return if this is false
      * @param bool $skip_impossible_else treat the missing else of an if whose conditions matched every value
      *                                   (see NodeDataProvider::isImplicitElseImpossible()) as leaving
-     * @return list<self::ACTION_*>
+     * @return list<string> the ACTION_* constants, and an action that leaves a switch around the innermost one
      * @psalm-suppress ComplexMethod nothing much we can do
      */
     public static function getControlActions(
@@ -114,7 +154,15 @@ final class ScopeAnalyzer
 
                 if ($break_types && $index !== null && $index >= 0) {
                     if ($break_types[$index] === 'switch') {
-                        return [...$control_actions, self::ACTION_LEAVE_SWITCH];
+                        // the switches inside the one it leaves pass it on, one level each
+                        $switches_inside = count(array_keys(array_slice($break_types, $index + 1), 'switch', true));
+
+                        return [
+                            ...$control_actions,
+                            $switches_inside === 0
+                                ? self::ACTION_LEAVE_SWITCH
+                                : self::ACTION_LEAVE_ENCLOSING_SWITCH . ':' . $switches_inside,
+                        ];
                     }
 
                     // `continue N` of a switch leaves it like `break N`, beyond the switch of the case
@@ -229,13 +277,16 @@ final class ScopeAnalyzer
                     $case_action_map[$case_index] = $case_actions;
                     $escaping_case_actions = array_values(array_unique([
                         ...$escaping_case_actions,
-                        ...array_intersect($case_actions, [
-                            self::ACTION_LEAVE_LOOP,
-                            self::ACTION_BREAK,
-                            self::ACTION_CONTINUE,
-                            self::ACTION_END,
-                            self::ACTION_RETURN,
-                        ]),
+                        ...array_filter(
+                            $case_actions,
+                            static fn(string $action): bool => in_array($action, [
+                                self::ACTION_LEAVE_LOOP,
+                                self::ACTION_BREAK,
+                                self::ACTION_CONTINUE,
+                                self::ACTION_END,
+                                self::ACTION_RETURN,
+                            ], true) || self::leavesAnEnclosingSwitch($action),
+                        ),
                     ]));
                 }
 
@@ -249,7 +300,9 @@ final class ScopeAnalyzer
                         // Other cases may exit an enclosing loop or return.
                         $control_actions = array_values(array_unique([
                             ...$control_actions,
-                            ...array_diff([...$all_case_actions, ...$escaping_case_actions], [self::ACTION_NONE]),
+                            ...self::outOfTheSwitch(
+                                array_diff([...$all_case_actions, ...$escaping_case_actions], [self::ACTION_NONE]),
+                            ),
                         ]));
 
                         continue 2;
@@ -260,9 +313,13 @@ final class ScopeAnalyzer
                     }
 
                     // a case that leaves through an enclosing loop or switch never reaches the end of this one
-                    $case_does_end = !array_diff(
+                    $case_does_end = !array_filter(
                         $case_actions,
-                        [self::ACTION_END, self::ACTION_RETURN, self::ACTION_BREAK, self::ACTION_CONTINUE],
+                        static fn(string $action): bool => !in_array(
+                            $action,
+                            [self::ACTION_END, self::ACTION_RETURN, self::ACTION_BREAK, self::ACTION_CONTINUE],
+                            true,
+                        ) && !self::leavesAnEnclosingSwitch($action),
                     );
 
                     if ($case_does_end) {
@@ -277,7 +334,9 @@ final class ScopeAnalyzer
                     if (!$case_does_end && !$has_ended) {
                         $control_actions = array_values(array_unique([
                             ...$control_actions,
-                            ...array_diff([...$all_case_actions, ...$escaping_case_actions], [self::ACTION_NONE]),
+                            ...self::outOfTheSwitch(
+                                array_diff([...$all_case_actions, ...$escaping_case_actions], [self::ACTION_NONE]),
+                            ),
                         ]));
                         continue 2;
                     }
@@ -287,10 +346,10 @@ final class ScopeAnalyzer
                     }
                 }
 
-                $all_case_actions = array_values(array_unique(array_filter(
+                $all_case_actions = self::outOfTheSwitch(array_values(array_unique(array_filter(
                     [...$all_case_actions, ...$escaping_case_actions],
                     static fn(string $action): bool => $action !== self::ACTION_NONE,
-                )));
+                ))));
 
                 if ($has_default_terminator || $stmt->getAttribute('allMatched', false)) {
                     return array_values(array_unique([...$control_actions, ...$all_case_actions]));
