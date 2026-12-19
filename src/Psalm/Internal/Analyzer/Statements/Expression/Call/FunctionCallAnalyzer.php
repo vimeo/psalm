@@ -699,7 +699,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 && ($call_var_id = ExpressionIdentifier::getFunctionCallId($stmt)) !== null
                 && self::isMemoizable($statements_analyzer, $codebase, $stmt, $stmt_type, $function_call_info, $context)
             ) {
-                if (isset($context->vars_in_scope[$call_var_id])) {
+                // a result remembered in a try body that may throw before the call's conditions says nothing
+                // about this path
+                if (isset($context->vars_in_scope[$call_var_id])
+                    && !$context->vars_in_scope[$call_var_id]->possibly_undefined_from_try
+                ) {
                     // both types describe the same value: the remembered one keeps what conditions told about it,
                     // this one what they told about the arguments since, and the data flow of this call
                     $stmt_type = (Type::intersectUnionTypes(
