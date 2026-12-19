@@ -2233,6 +2233,44 @@ final class CapabilitiesTest extends TestCase
                     '$compare===' => 'Closure[io](Name):bool',
                 ],
             ],
+            'implicitToStringFollowsTheConditionalCapabilitiesOfAClassTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public readonly mixed $value) {}
+
+                        /** @psalm-capabilities (T is int ? pure : io) */
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @param Box<int> $box
+                     * @psalm-pure
+                     */
+                    function render(Box $box): string {
+                        return (string) $box . $box . "$box" . ($box == "x" ? "" : "");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'cachingIteratorToStringOfAPureIterator' => [
+                'code' => '<?php
+                    /**
+                     * @param CachingIterator[pure]<int, int, Iterator[pure]<int, int>> $it
+                     * @psalm-pure
+                     */
+                    function render(CachingIterator $it): string {
+                        return (string) $it;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'noToStringInStrictOrNonStringSearch' => [
                 'code' => '<?php
                     final class Name {
@@ -9412,13 +9450,39 @@ final class CapabilitiesTest extends TestCase
             ],
             'cachingIteratorToStringUsesItsPurityTemplate' => [
                 'code' => '<?php
-                    /** @param CachingIterator[io]<int, int, Iterator[io]<int, int>> $it
+                    /**
+                     * @param CachingIterator[io]<int, int, Iterator[io]<int, int>> $it
                      * @psalm-pure
                      */
                     function render(CachingIterator $it): string {
                         return (string) $it;
                     }',
-                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:41 - The context is pure but possibly-mutating method CachingIterator::__toString requires io',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'implicitToStringFollowsTheConditionalCapabilitiesOfAClassTemplateBoundToAnotherType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public readonly mixed $value) {}
+
+                        /** @psalm-capabilities (T is int ? pure : io) */
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @param Box<string> $box
+                     * @psalm-pure
+                     */
+                    function render(Box $box): string {
+                        return (string) $box;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:41 - The context is pure but possibly-mutating method Box::__toString requires io',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

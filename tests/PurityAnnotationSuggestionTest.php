@@ -113,12 +113,7 @@ final class PurityAnnotationSuggestionTest extends TestCase
 
     public function testToStringCastInfersUnannotatedCallerLikeExplicitCall(): void
     {
-        $this->testConfig->throw_exception = false;
-        $this->testConfig->suggest_purity_annotations = true;
-
-        $file_path = self::$src_dir_path . 'somefile.php';
-        $this->addFile(
-            $file_path,
+        $file_path = $this->addSuggestionFile(
             '<?php
                 final class Name {
                     public function __toString(): string {
@@ -135,26 +130,54 @@ final class PurityAnnotationSuggestionTest extends TestCase
                 }',
         );
 
-        $this->analyzeFile($file_path, new Context());
-        $this->project_analyzer->consolidateAnalyzedData();
-
-        $suggestions = array_values(array_filter(
-            IssueBuffer::getIssuesDataForFile($file_path),
-            static fn($issue): bool => $issue->type === 'MissingPureAnnotation',
-        ));
-
-        self::assertStringStartsWith('viaCast could be marked @psalm-pure', $suggestions[0]->message);
-        self::assertStringStartsWith('viaCall could be marked @psalm-pure', $suggestions[1]->message);
+        self::assertSame(
+            [
+                '__toString could be marked @psalm-pure to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+                'viaCall could be marked @psalm-pure to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+                'viaCast could be marked @psalm-pure to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+            ],
+            $this->getPureSuggestions($file_path),
+        );
     }
 
-    public function testToStringCastOfAPrivateToStringInfersUnannotatedCaller(): void
+    public function testConcatenationAndComparisonInferUnannotatedCallerLikeExplicitCall(): void
     {
-        $this->testConfig->throw_exception = false;
-        $this->testConfig->suggest_purity_annotations = true;
+        $file_path = $this->addSuggestionFile(
+            '<?php
+                final class Name {
+                    public function __toString(): string {
+                        return "x";
+                    }
+                }
 
-        $file_path = self::$src_dir_path . 'somefile.php';
-        $this->addFile(
-            $file_path,
+                function viaConcatenation(Name $n): string {
+                    return $n . "!";
+                }
+
+                function viaComparison(Name $n): bool {
+                    return $n == "x";
+                }
+
+                function viaCall(Name $n): string {
+                    return $n->__toString();
+                }',
+        );
+
+        self::assertSame(
+            [
+                '__toString could be marked @psalm-pure to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+                'viaCall could be marked @psalm-pure to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+                'viaComparison could be marked @psalm-pure to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+                'viaConcatenation could be marked @psalm-pure to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+            ],
+            $this->getPureSuggestions($file_path),
+        );
+    }
+
+    public function testToStringCastOfAPrivateToStringOfANonFinalClassLeavesTheCallerUninferred(): void
+    {
+        // a subclass may declare a public __toString, which the conversion calls instead
+        $file_path = $this->addSuggestionFile(
             '<?php
                 class Name {
                     private function __toString(): string {
@@ -167,14 +190,73 @@ final class PurityAnnotationSuggestionTest extends TestCase
                 }',
         );
 
+        self::assertSame(
+            [
+                '__toString could be marked @psalm-pure to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+            ],
+            $this->getPureSuggestions($file_path),
+        );
+    }
+
+    public function testToStringCastOfAReceiverThatMayTakeTheWildcardInfersUnannotatedCallerLikeExplicitCall(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        // what the purity template of the iterator is bound to is left to the callers, with a `_`
+        $file_path = $this->addSuggestionFile(
+            '<?php
+                /**
+                 * @param CachingIterator<int, int, Iterator<int, int>> $it
+                 */
+                function viaCast(CachingIterator $it): string {
+                    return (string) $it;
+                }
+
+                /**
+                 * @param CachingIterator<int, int, Iterator<int, int>> $it
+                 */
+                function viaCall(CachingIterator $it): string {
+                    return $it->__toString();
+                }',
+        );
+
+        self::assertSame(
+            [
+                'viaCall could be marked @psalm-pure, with the _ purity for $it (Closure[_], Traversable[_], ...), to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+                'viaCast could be marked @psalm-pure, with the _ purity for $it (Closure[_], Traversable[_], ...), to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+            ],
+            $this->getPureSuggestions($file_path),
+        );
+    }
+
+    private function addSuggestionFile(string $code): string
+    {
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->suggest_purity_annotations = true;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+
+        return $file_path;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function getPureSuggestions(string $file_path): array
+    {
         $this->analyzeFile($file_path, new Context());
         $this->project_analyzer->consolidateAnalyzedData();
 
-        $suggestions = array_values(array_filter(
-            IssueBuffer::getIssuesDataForFile($file_path),
-            static fn($issue): bool => $issue->type === 'MissingPureAnnotation',
-        ));
+        $messages = array_column(
+            array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn($issue): bool => $issue->type === 'MissingPureAnnotation',
+            ),
+            'message',
+        );
+        sort($messages);
 
-        self::assertStringStartsWith('viaCast could be marked @psalm-pure', $suggestions[0]->message);
+        return $messages;
     }
 }
