@@ -2560,11 +2560,14 @@ final class ClassLikes
                             $method_id,
                         );
 
+                        // psalter never removes a constructor: it may initialize properties, or restrict `new`
                         self::reportOrRemoveUnused(
                             $issue,
                             $method_storage->suppressed_issues,
                             $method_storage->stmt_location,
-                            !$declaring_classlike_storage->is_trait && !$has_variable_calls,
+                            !$declaring_classlike_storage->is_trait
+                                && !$has_variable_calls
+                                && $method_name !== '__construct',
                             'PossiblyUnusedMethod',
                         );
                     }
@@ -2723,7 +2726,9 @@ final class ClassLikes
 
                     if ($possible_param_types) {
                         foreach ($possible_param_types as $offset => $possible_type) {
-                            if (!isset($method_storage->params[$offset])) {
+                            if (!isset($method_storage->params[$offset])
+                                || $method_storage->params[$offset]->type !== null
+                            ) {
                                 continue;
                             }
 
@@ -3373,7 +3378,8 @@ final class ClassLikes
                 ? ($constant_storage->type?->from_docblock
                     ? $constant_storage->type
                     : $constant_storage->signature_type ?? $constant_storage->type)
-                : ($constant_storage->inferred_type ?? null);
+                // a value no inferrer understands still defines the constant
+                : ($constant_storage->inferred_type ?? $constant_storage->type);
 
             if ($constant_type === null) {
                 continue;

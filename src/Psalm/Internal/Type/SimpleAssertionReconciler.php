@@ -3142,7 +3142,7 @@ final class SimpleAssertionReconciler extends Reconciler
     /**
      * The object itself when it has __invoke(), else the object as a callable one, null when it can't be callable
      */
-    private static function getCallableNamedObject(Codebase $codebase, TNamedObject $type): ?Atomic
+    private static function getCallableNamedObject(Codebase $codebase, TNamedObject $type): ?TNamedObject
     {
         $invoke_member = CallableTypeComparator::getInvokeMember($codebase, $type);
         if ($invoke_member !== null

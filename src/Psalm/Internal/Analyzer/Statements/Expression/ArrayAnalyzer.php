@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeCombiner;
@@ -22,6 +23,7 @@ use Psalm\Issue\DuplicateArrayKey;
 use Psalm\Issue\InvalidArrayOffset;
 use Psalm\Issue\InvalidOperand;
 use Psalm\Issue\MixedArrayOffset;
+use Psalm\Issue\PossiblyInvalidOperand;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type;
@@ -54,10 +56,12 @@ use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_map;
 use function array_push;
 use function array_shift;
 use function array_unshift;
+use function array_values;
 use function count;
 use function filter_var;
 use function is_int;
@@ -170,7 +174,7 @@ final class ArrayAnalyzer
         PhpParser\Node\Expr\Array_ $stmt,
         Codebase $codebase,
     ): TArray|TKeyedArray|null {
-        IssueBuffer::startRecording();
+        $edits_before = IssueBuffer::startDiscardedRecording();
         $shape_array_types = array_map(
             static fn(ArrayCreationInfo $shape_creation_info): TArray|TKeyedArray => self::getAtomicArrayType(
                 $statements_analyzer,
@@ -180,8 +184,7 @@ final class ArrayAnalyzer
             ),
             $shape_creation_infos,
         );
-        IssueBuffer::clearRecordingLevel();
-        IssueBuffer::stopRecording();
+        IssueBuffer::stopDiscardedRecording($edits_before);
 
         $shape_array_type = TypeCombiner::combine($shape_array_types, $codebase);
         if (!$shape_array_type->isSingleAtomic()) {
@@ -918,7 +921,7 @@ final class ArrayAnalyzer
         }
 
         $shape_creation_infos = [];
-        IssueBuffer::startRecording();
+        $edits_before = IssueBuffer::startDiscardedRecording();
         foreach ($previous_creation_infos as $previous_creation_info) {
             foreach ($unpacked_shape_types as $unpacked_shape_type) {
                 $shape_creation_info = clone $previous_creation_info;
@@ -932,8 +935,7 @@ final class ArrayAnalyzer
                 $shape_creation_infos[] = $shape_creation_info;
             }
         }
-        IssueBuffer::clearRecordingLevel();
-        IssueBuffer::stopRecording();
+        IssueBuffer::stopDiscardedRecording($edits_before);
 
         return $shape_creation_infos;
     }
@@ -954,7 +956,7 @@ final class ArrayAnalyzer
         Union $item_value_type,
         Codebase $codebase,
     ): void {
-        IssueBuffer::startRecording();
+        $edits_before = IssueBuffer::startDiscardedRecording();
         foreach ($shape_creation_infos as $shape_creation_info) {
             $shape_item_key = self::addItemKey(
                 $statements_analyzer,
@@ -983,8 +985,7 @@ final class ArrayAnalyzer
                 $codebase,
             );
         }
-        IssueBuffer::clearRecordingLevel();
-        IssueBuffer::stopRecording();
+        IssueBuffer::stopDiscardedRecording($edits_before);
     }
 
     /**
@@ -1273,7 +1274,14 @@ final class ArrayAnalyzer
         $string_key_reported = false;
         $has_items_at_unknown_keys = false;
 
-        foreach ($unpacked_array_type->getAtomicTypes() as $unpacked_atomic_type) {
+        // a callable is unpacked as the array it may be: its string and its object are the invalid parts
+        $unpacked_atomic_types = AtomicParts::splitCallables(array_values($unpacked_array_type->getAtomicTypes()));
+        $has_iterable_part = array_any(
+            $unpacked_atomic_types,
+            static fn(Atomic $atomic): bool => $atomic->isIterable($codebase),
+        );
+
+        foreach ($unpacked_atomic_types as $unpacked_atomic_type) {
             $unpacked_shape_properties = null;
             if ($unpacked_atomic_type instanceof TKeyedArray) {
                 [$shape_int_offsets_unknown, $combined_int_value] = $array_creation_info->int_offset_known
@@ -1388,10 +1396,15 @@ final class ArrayAnalyzer
 
             if (!$unpacked_atomic_type->isIterable($codebase)) {
                 IssueBuffer::maybeAdd(
-                    new InvalidOperand(
-                        "Cannot use spread operator on non-iterable type {$unpacked_array_type->getId()}",
-                        new CodeLocation($statements_analyzer->getSource(), $item->value),
-                    ),
+                    $has_iterable_part
+                        ? new PossiblyInvalidOperand(
+                            "Cannot use spread operator on possibly non-iterable type {$unpacked_array_type->getId()}",
+                            new CodeLocation($statements_analyzer->getSource(), $item->value),
+                        )
+                        : new InvalidOperand(
+                            "Cannot use spread operator on non-iterable type {$unpacked_array_type->getId()}",
+                            new CodeLocation($statements_analyzer->getSource(), $item->value),
+                        ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
 

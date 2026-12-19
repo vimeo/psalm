@@ -134,11 +134,11 @@ final class TemplateResult
     public bool $static_class_is_final = false;
 
     /**
-     * `static` of a call in a trait on the class using it, which the arguments are not checked with (see
-     * CallAnalyzer::isStaticOfTraitUser()): the conditional return types are decided with it, as the closures written
-     * in the trait take it for `static`
+     * `static` of a call in a trait on the class using it (see CallAnalyzer::isStaticOfTraitUser()), which is not a
+     * $static_class_type: the arguments are still checked with its type arguments, and the conditional return types
+     * are decided with it, as the closures written in the trait take it for `static`
      */
-    public string|TNamedObject|null $trait_user_static_class_type = null;
+    public ?TNamedObject $trait_user_static_type = null;
 
     /**
      * The class the called method appears in (the class using it, for a method of a trait): `self` in its template
@@ -383,7 +383,7 @@ final class TemplateResult
 
         $instance->static_class_type = $result->static_class_type;
         $instance->static_class_is_final = $result->static_class_is_final;
-        $instance->trait_user_static_class_type = $result->trait_user_static_class_type;
+        $instance->trait_user_static_type = $result->trait_user_static_type;
         $instance->self_class = $result->self_class;
 
         return $instance;
