@@ -88,7 +88,7 @@ final class StaticPropertyFetchAnalyzer
                 $fq_class_name = $statements_analyzer->getParentFQCLN();
 
                 if ($fq_class_name === null) {
-                    return !IssueBuffer::accepts(
+                    return !IssueBuffer::acceptsOrRecords(
                         new ParentNotFound(
                             'Cannot check property fetch on parent as this class does not extend another',
                             new CodeLocation($statements_analyzer->getSource(), $stmt),

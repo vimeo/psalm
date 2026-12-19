@@ -425,6 +425,7 @@ final class ReturnAnalyzer
                     $local_return_type = $source->getLocalReturnType(
                         $declared_return_type,
                         $storage instanceof MethodStorage && $storage->final,
+                        $context->self,
                     );
 
                     if ($storage instanceof MethodStorage) {
@@ -507,8 +508,8 @@ final class ReturnAnalyzer
                         $local_return_type = TypeExpander::expandUnion(
                             $codebase,
                             $storage->signature_return_type,
-                            $source->getFQCLN(),
-                            $source->getFQCLN(),
+                            $context->self ?? $source->getFQCLN(),
+                            $context->self ?? $source->getFQCLN(),
                             $source->getParentFQCLN(),
                             true,
                             true,

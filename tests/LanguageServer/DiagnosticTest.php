@@ -1198,6 +1198,7 @@ final class DiagnosticTest extends AsyncTestCase
         $this->file_reference_cache->setCachedMethodParamUses([]);
         $this->file_reference_cache->setTypeCoverage([]);
         $this->file_reference_cache->setCachedClassLikeFiles([]);
+        $this->file_reference_cache->setCachedClassLikeAliases([]);
 
         $this->publishedDiagnostics(
             [$this->didOpen('a.php', 1, "\nclass A { public function f(): void { \$unused = 1; } }")],
