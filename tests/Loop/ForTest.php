@@ -100,6 +100,28 @@ final class ForTest extends TestCase
                         }
                     }',
             ],
+            'codeAfterASwitchWhoseCasesContinueAfterANestedSwitchLeavingItselfIsUnreachable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<int> $xs */
+                    function f(array $xs, int $y): void {
+                        foreach ($xs as $x) {
+                            switch ($x) {
+                                case 0:
+                                    switch ($y) {
+                                        case 1:
+                                            break;
+                                    }
+                                    continue 2;
+                                default:
+                                    continue 2;
+                            }
+
+                            echo $undefined;
+                        }
+                    }
+                    PHP,
+            ],
             'varAssignedBeforeAContinueOfALoopFromASwitchWhoseOtherCaseReturnsIsDefinedAfterIt' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1667,6 +1689,108 @@ final class ForTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'codeAfterASwitchWhoseContinuingCaseHasANestedSwitchLeavingItIsReachable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<int> $xs */
+                    function f(array $xs, int $y): void {
+                        foreach ($xs as $x) {
+                            switch ($x) {
+                                case 0:
+                                    switch ($y) {
+                                        case 1:
+                                            break 2;
+                                    }
+                                    continue 2;
+                                default:
+                                    continue 2;
+                            }
+
+                            echo $undefined;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'UndefinedVariable',
+            ],
+            'codeAfterASwitchWhoseContinuingCaseHasANestedSwitchContinuingItIsReachable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<int> $xs */
+                    function f(array $xs, int $y): void {
+                        foreach ($xs as $x) {
+                            switch ($x) {
+                                case 0:
+                                    switch ($y) {
+                                        case 1:
+                                            continue 2;
+                                    }
+                                    continue 2;
+                                default:
+                                    continue 2;
+                            }
+
+                            echo $undefined;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'UndefinedVariable',
+                'error_levels' => ['ContinueTargetingSwitch'],
+            ],
+            'codeAfterASwitchWhoseContinuingCaseHasTwoNestedSwitchesLeavingItIsReachable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<int> $xs */
+                    function f(array $xs, int $y, int $z): void {
+                        foreach ($xs as $x) {
+                            switch ($x) {
+                                case 0:
+                                    switch ($y) {
+                                        case 1:
+                                            switch ($z) {
+                                                case 2:
+                                                    break 3;
+                                            }
+                                            continue 3;
+                                    }
+                                    continue 2;
+                                default:
+                                    continue 2;
+                            }
+
+                            echo $undefined;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'UndefinedVariable',
+            ],
+            'codeAfterASwitchWhoseContinuingCaseHasALoopWithASwitchLeavingItIsReachable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param list<int> $xs
+                     * @param list<int> $ys
+                     */
+                    function f(array $xs, array $ys): void {
+                        foreach ($xs as $x) {
+                            switch ($x) {
+                                case 0:
+                                    foreach ($ys as $y) {
+                                        switch ($y) {
+                                            case 1:
+                                                break 3;
+                                        }
+                                    }
+                                    continue 2;
+                                default:
+                                    continue 2;
+                            }
+
+                            echo $undefined;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'UndefinedVariable',
             ],
             'countClauseOnAPropertyAMethodCalledInANestedLoopOnlyReadsIsStillParadoxical' => [
                 'code' => '<?php
