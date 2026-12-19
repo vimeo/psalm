@@ -14,6 +14,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -1498,11 +1499,12 @@ final class AtomicTypeComparator
 
         $has_template = false;
         // a template that is an argument stands for one type: what it is compared with in each invariant position (a
-        // covariant one may hold a subtype of it). Only a bare template is tracked, not one in a union (`T|null`)
+        // covariant or contravariant one may hold a subtype or a supertype of it). Only a bare template is tracked, not
+        // one in a union (`T|null`)
         $types_of_templates = [];
-        $template_covariants = $codebase->classlike_storage_provider->has($type1_part->value)
-            ? $codebase->classlike_storage_provider->get($type1_part->value)->template_covariants ?? []
-            : [];
+        $class_storage = $codebase->classlike_storage_provider->has($type1_part->value)
+            ? $codebase->classlike_storage_provider->get($type1_part->value)
+            : null;
 
         foreach ($type1_part->type_params as $i => $param) {
             $other_param = $type2_part->type_params[$i];
@@ -1514,7 +1516,7 @@ final class AtomicTypeComparator
                 return false;
             }
 
-            if ($template_covariants[$i] ?? false) {
+            if ($class_storage !== null && $class_storage->getTemplateVariance($i) !== TemplateVariance::Invariant) {
                 continue;
             }
 
