@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -13,6 +14,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TLiteralString;
 
 use function array_column;
+use function array_map;
 use function mb_internal_encoding;
 use function sort;
 
@@ -109,6 +111,49 @@ final class ReturnTypeTest extends TestCase
         self::assertSame(
             ['InvalidReturnStatement', 'InvalidReturnStatement', 'InvalidReturnType', 'InvalidToString'],
             $types,
+        );
+    }
+
+    public function testParamOfAConditionalReturnTypeIsNotMoreSpecificThanTheDeclaredType(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->restrict_return_types = true;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @param list<int> $values
+                 * @return ($values is non-empty-list ? non-empty-list<int> : list<int>)
+                 */
+                function fill(array $values): array {
+                    if (rand(0, 1)) {
+                        return $values;
+                    }
+
+                    return [1, 2];
+                }
+
+                /**
+                 * @param list<int> $values
+                 * @return ($values is non-empty-list ? array<int> : array<string>)
+                 */
+                function wider(array $values): array {
+                    return $values;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [['LessSpecificReturnType', 16]],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
         );
     }
 

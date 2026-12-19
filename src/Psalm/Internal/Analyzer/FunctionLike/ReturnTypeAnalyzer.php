@@ -74,8 +74,6 @@ use function in_array;
 use function str_starts_with;
 use function strtolower;
 
-use const ARRAY_FILTER_USE_KEY;
-
 /**
  * @internal
  */
@@ -886,7 +884,8 @@ final class ReturnTypeAnalyzer
             } elseif (!UnionTypeComparator::isContainedBy(
                 $codebase,
                 $declared_return_type,
-                $inferred_return_type,
+                // a docblock can't name a generated template, only its bound
+                TemplateInferredTypeReplacer::replaceGeneratedTemplates($inferred_return_type, $codebase),
                 false,
                 false,
             )) {
@@ -897,14 +896,6 @@ final class ReturnTypeAnalyzer
                         $suppressed_issues,
                     )
                         && !($function_like_storage instanceof MethodStorage && $function_like_storage->inheritdoc)
-                        // the type written has the bound of a generated template, which may not be more specific
-                        && !UnionTypeComparator::isContainedBy(
-                            $codebase,
-                            $declared_return_type,
-                            self::replaceGeneratedTemplates($codebase, $inferred_return_type, $function_like_storage),
-                            false,
-                            false,
-                        )
                     ) {
                         self::addOrUpdateReturnType(
                             $function,
@@ -1414,10 +1405,9 @@ final class ReturnTypeAnalyzer
                 || !$function instanceof PhpParser\Node\Stmt\ClassMethod
             );
 
-        $inferred_return_type = self::replaceGeneratedTemplates(
-            $codebase,
+        $inferred_return_type = TemplateInferredTypeReplacer::replaceGeneratedTemplates(
             $inferred_return_type,
-            $function_like_storage,
+            $codebase,
         );
 
         $php_type = null;
@@ -1432,10 +1422,13 @@ final class ReturnTypeAnalyzer
 
             $signature_return_type = $function_like_storage?->signature_return_type;
 
-            // an empty string removes the native type, which is only needed if it doesn't accept the inferred type
-            if ($php_type === null
-                && ($signature_return_type === null
-                    || !self::isContainedBySignatureType(
+            if ($php_type === null) {
+                $comparison_result = new TypeComparisonResult();
+
+                // an empty string removes the native type, which is only needed if it doesn't accept the inferred
+                // type as it is, without a coercion
+                $keeps_native_type = $signature_return_type !== null
+                    && UnionTypeComparator::isContainedBy(
                         $codebase,
                         $inferred_return_type,
                         TypeExpander::expandUnion(
@@ -1445,9 +1438,12 @@ final class ReturnTypeAnalyzer
                             $fqcln,
                             $source->getParentFQCLN(),
                         ),
-                    ))
-            ) {
-                $php_type = '';
+                        union_comparison_result: $comparison_result,
+                        allow_float_int_equality: false,
+                    )
+                    && !$comparison_result->to_string_cast;
+
+                $php_type = $keeps_native_type ? null : '';
             }
         }
 
@@ -1468,25 +1464,6 @@ final class ReturnTypeAnalyzer
             $inferred_return_type->canBeFullyExpressedInPhp($codebase->analysis_php_version_id),
             $function_like_storage->return_type_description ?? null,
         );
-    }
-
-    /**
-     * Replaces the templates generated for the parameters that conditional types are about with their bounds
-     */
-    private static function replaceGeneratedTemplates(
-        Codebase $codebase,
-        Union $type,
-        ?FunctionLikeStorage $storage,
-    ): Union {
-        $generated_templates = array_filter(
-            $storage->template_types ?? [],
-            static fn(string $template_name): bool => str_starts_with($template_name, 'TGeneratedFromParam'),
-            ARRAY_FILTER_USE_KEY,
-        );
-
-        return $generated_templates === []
-            ? $type
-            : TemplateInferredTypeReplacer::replace($type, new TemplateResult([], $generated_templates), $codebase);
     }
 
     /**

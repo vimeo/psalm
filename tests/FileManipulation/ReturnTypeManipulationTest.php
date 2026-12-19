@@ -891,6 +891,122 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => false,
             ],
+            'fixLessSpecificClosureReturnTypeWithTheBoundOfAnOuterParameter' => [
+                'input' => '<?php
+                    /**
+                     * @param list<int> $values
+                     * @return ($values is non-empty-list ? non-empty-list<int> : list<int>)
+                     */
+                    function foo(array $values): array {
+                        $f = function () use ($values): array {
+                            return $values;
+                        };
+                        return $f();
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param list<int> $values
+                     * @return ($values is non-empty-list ? non-empty-list<int> : list<int>)
+                     */
+                    function foo(array $values): array {
+                        $f = /**
+                         * @return int[]
+                         *
+                         * @psalm-return list<int>
+                         */
+                        function () use ($values): array {
+                            return $values;
+                        };
+                        return $f();
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'addMissingClosureReturnTypeWithTheBoundOfAnOuterParameter' => [
+                'input' => '<?php
+                    /**
+                     * @param list<int> $values
+                     * @return ($values is non-empty-list ? non-empty-list<int> : list<int>)
+                     */
+                    function foo(array $values): array {
+                        $f = fn() => $values;
+                        return $f();
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param list<int> $values
+                     * @return ($values is non-empty-list ? non-empty-list<int> : list<int>)
+                     */
+                    function foo(array $values): array {
+                        $f = /**
+                         * @return int[]
+                         *
+                         * @psalm-return list<int>
+                         */
+                        fn(): array => $values;
+                        return $f();
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingClosureReturnType'],
+                'safe_types' => false,
+            ],
+            'fixLessSpecificReturnTypeRemovesNativeTypeThatCoercesTemplate' => [
+                'input' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $i
+                     */
+                    function foo(int $i): float {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @template T of int
+                     *
+                     * @param T $i
+                     *
+                     * @return int
+                     *
+                     * @psalm-return T
+                     */
+                    function foo(int $i) {
+                        return $i;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'fixInvalidReturnTypeRemovesNativeStringThatRejectsStringableTemplate' => [
+                'input' => '<?php
+                    declare(strict_types=1);
+
+                    /**
+                     * @template T of Stringable
+                     * @param T $s
+                     */
+                    function foo(Stringable $s): string {
+                        return $s;
+                    }',
+                'output' => '<?php
+                    declare(strict_types=1);
+
+                    /**
+                     * @template T of Stringable
+                     *
+                     * @param T $s
+                     *
+                     * @return Stringable
+                     *
+                     * @psalm-return T
+                     */
+                    function foo(Stringable $s) {
+                        return $s;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
             'fixInvalidIntReturnTypeJustInPhpDoc' => [
                 'input' => '<?php
                     class A {

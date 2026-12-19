@@ -2705,6 +2705,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         );
 
         $codebase = $project_analyzer->getCodebase();
+        $inferred_type = TemplateInferredTypeReplacer::replaceGeneratedTemplates($inferred_type, $codebase);
 
         $allow_native_type = !$docblock_only
             && $codebase->analysis_php_version_id >= 7_04_00
