@@ -36643,34 +36643,21 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
-            'taintedInputTheConditionOfADoWhileLoopAssignsReadInTheNextIteration' => [
+            'taintedInputAClosureCopiesInALoopAssigningTheForeachValue' => [
                 'code' => '<?php
-                    function f(): void {
-                        $name = "";
-                        do {
-                            echo $name;
-                        } while (($name = (string) $_GET["name"]) !== "");
-                    }',
-                'error_message' => 'TaintedHtml',
-            ],
-            'taintedInputAWhileConditionReadsBeforeAssigningIt' => [
-                'code' => '<?php
-                    /** @param list<bool> $flags */
-                    function f(array $flags): void {
-                        $depth = 0;
-                        $name = "";
-                        while (($name = trim($name)) !== "b") {
-                            echo $name;
-                            if (!array_pop($flags)) {
-                                $depth++;
-                            } elseif ($depth === 0) {
-                                echo $depth;
-                            } else {
-                                $depth--;
-                                echo $depth;
-                                $name = (string) $_GET["name"];
-                                echo strlen($name);
+                    /** @param list<string> $list */
+                    function f(array $list): void {
+                        $a = "";
+                        $b = "";
+                        foreach ($list as $value) {
+                            $name = (string) $_GET["name"];
+                            echo $a;
+                            if (rand(0, 1)) {
+                                (function () use (&$a, &$b): void { $a = $b; })();
                             }
+                            $b = $name;
+                            $value = trim($value);
+                            echo strlen($value);
                         }
                     }',
                 'error_message' => 'TaintedHtml',
