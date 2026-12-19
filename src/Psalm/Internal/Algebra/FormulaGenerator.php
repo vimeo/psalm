@@ -81,6 +81,8 @@ use const ARRAY_FILTER_USE_KEY;
  */
 final class FormulaGenerator
 {
+    private const MAX_TERNARIES_NESTED_IN_AN_EXPANDED_CONDITION = 8;
+
      /**
      * @return list<Clause>
      */
@@ -1977,6 +1979,17 @@ final class FormulaGenerator
             || self::getAssignedVarIds($ternary->cond, $this_class_name, self::getNodeData($source))
         ) {
             return null;
+        }
+
+        // the condition is expanded with and without its negation, so each ternary nested in it doubles the work
+        $condition = $ternary->cond;
+
+        for ($nested = 0; ($condition_ternary = self::getTernary($condition, $source)) !== null; $nested++) {
+            if ($nested === self::MAX_TERNARIES_NESTED_IN_AN_EXPANDED_CONDITION) {
+                return null;
+            }
+
+            $condition = $condition_ternary->cond;
         }
 
         // past an arm that never returns, the condition already holds (or doesn't) in the context
