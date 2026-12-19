@@ -53,6 +53,7 @@ use UnexpectedValueException;
 
 use function array_any;
 use function array_diff_key;
+use function array_fill_keys;
 use function array_filter;
 use function array_flip;
 use function array_intersect_key;
@@ -901,13 +902,12 @@ final class LoopAnalyzer
                 if ($i + 1 === $max_passes
                     && !$data_flow_pass_added
                     && $statements_analyzer->data_flow_graph
-                    && self::hasNewParentNodes(
+                    && self::hasNewParentNodes($vars_at_pass_start, $continue_context->vars_in_scope)
+                    // the variables each pass starts over are the same at the start of the next one
+                    && self::hasChangesBesides(
+                        $always_assigned_before_loop_body_vars,
                         $vars_at_pass_start,
-                        // every pass starts them over
-                        array_diff_key(
-                            $continue_context->vars_in_scope,
-                            array_flip($always_assigned_before_loop_body_vars),
-                        ),
+                        $continue_context->vars_in_scope,
                     )
                 ) {
                     ++$max_passes;
@@ -1435,6 +1435,22 @@ final class LoopAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * Whether a variable other than $var_ids has another type, or a new data flow node, in $after than in $before
+     *
+     * @param array<string> $var_ids
+     * @param array<string, Union> $before
+     * @param array<string, Union> $after
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function hasChangesBesides(array $var_ids, array $before, array $after): bool
+    {
+        $after = array_diff_key($after, array_flip($var_ids));
+
+        return self::hasNewParentNodes($before, $after)
+            || self::getChangedVarIds(array_fill_keys(array_keys($after), true), $before, $after) !== [];
     }
 
     /**
