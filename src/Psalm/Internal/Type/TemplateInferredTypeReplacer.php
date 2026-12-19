@@ -1562,12 +1562,59 @@ final class TemplateInferredTypeReplacer
             return true;
         }
 
+        // between a shape with a fallback (a list, or an unsealed shape) and a generic array the branch is only
+        // chosen when one contains the other: this keeps the conservative answer of the comparison, as the values of
+        // both can still be the same (`[1]` is a `non-empty-list<int|string>` and an `array<int, int>`)
+        foreach ($overlapping_atomic_types as $offset => $conditional_atomic_type) {
+            if (self::isShapeWithFallback($candidate) && $conditional_atomic_type instanceof TArray
+                || $candidate instanceof TArray && self::isShapeWithFallback($conditional_atomic_type)
+            ) {
+                $candidate_result = new TypeComparisonResult();
+                $conditional_result = new TypeComparisonResult();
+
+                if (AtomicTypeComparator::isContainedBy(
+                    $codebase,
+                    $candidate,
+                    $conditional_atomic_type,
+                    false,
+                    false,
+                    $candidate_result,
+                )
+                    || AtomicTypeComparator::isContainedBy(
+                        $codebase,
+                        $conditional_atomic_type,
+                        $candidate,
+                        false,
+                        false,
+                        $conditional_result,
+                    )
+                    || ($candidate_result->type_coerced && $conditional_result->type_coerced)
+                ) {
+                    return false;
+                }
+
+                unset($overlapping_atomic_types[$offset]);
+            }
+        }
+
+        if (!$overlapping_atomic_types) {
+            return true;
+        }
+
         return !UnionTypeComparator::canExpressionTypesBeIdentical(
             $codebase,
             new Union([$candidate]),
             new Union($overlapping_atomic_types),
             false,
         );
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isShapeWithFallback(Atomic $type): bool
+    {
+        return $type instanceof TKeyedArray && $type->fallback_params !== null;
     }
 
     /**
