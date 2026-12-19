@@ -368,6 +368,40 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * The input as the atoms of the union match it
+     *
+     * @psalm-external-mutation-free
+     */
+    private static function getInputToMatch(?Union $input_type, Union $union_type, Codebase $codebase): ?Union
+    {
+        if (!$input_type) {
+            return null;
+        }
+
+        // a bare `T` takes the variable of a `Coll<`_0>` a call returned; `Coll<T>`, `class-string<T>` and `T|null`
+        // match what that variable holds
+        if (!($union_type->isSingleAtomic() && $union_type->hasTemplate())) {
+            $input_type = TypeVariableResolver::resolveTopLevel($input_type, $codebase, from_call: true);
+        }
+
+        $atomic_types = $union_type->getAtomicTypes();
+
+        // `bool` is `true|false`: a `false` or `true` atom of the union takes its half, the template the other
+        if ($input_type->hasType('bool')
+            && !isset($atomic_types['bool'])
+            && isset($atomic_types['false']) !== isset($atomic_types['true'])
+        ) {
+            $builder = $input_type->getBuilder();
+            $builder->removeType('bool');
+            $builder->addType(isset($atomic_types['false']) ? new TTrue() : new TFalse());
+
+            return $builder->freeze();
+        }
+
+        return $input_type;
+    }
+
+    /**
      * This replaces template types in unions with standins (normally the template as type)
      *
      * $input_type here is normally the argument passed to a templated function or method.
@@ -397,29 +431,12 @@ final class TemplateStandinTypeReplacer
 
         $original_atomic_types = $union_type->getAtomicTypes();
 
-        // a bare `T` takes the variable of a `Coll<`_0>` a call returned; `Coll<T>`, `class-string<T>` and `T|null`
-        // match what that variable holds
-        if ($input_type && !($union_type->isSingleAtomic() && $union_type->hasTemplate())) {
-            $input_type = TypeVariableResolver::resolveTopLevel($input_type, $codebase, from_call: true);
-        }
+        $input_type = self::getInputToMatch($input_type, $union_type, $codebase);
 
         // input atoms that share a key with a union atom are matched by that atom, so they
         // never become part of the type inferred for the other atoms, e.g. `null` for `T|null`
         $other_input_type = $input_type;
         $matched_input_type = null;
-
-        // `bool` is `true|false`: a `false` or `true` atom of the union takes its half, the template the other
-        if ($input_type
-            && $input_type->hasType('bool')
-            && !isset($original_atomic_types['bool'])
-            && isset($original_atomic_types['false']) !== isset($original_atomic_types['true'])
-        ) {
-            $bool_split_input = $input_type->getBuilder();
-            $bool_split_input->removeType('bool');
-            $bool_split_input->addType(isset($original_atomic_types['false']) ? new TTrue() : new TFalse());
-            $input_type = $bool_split_input->freeze();
-            $other_input_type = $input_type;
-        }
 
         if ($input_type && !$input_type->isSingleAtomic()) {
             $new_input_type = $input_type->getBuilder();
