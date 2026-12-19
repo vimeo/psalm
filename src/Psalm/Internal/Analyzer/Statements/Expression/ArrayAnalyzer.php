@@ -170,7 +170,7 @@ final class ArrayAnalyzer
         PhpParser\Node\Expr\Array_ $stmt,
         Codebase $codebase,
     ): TArray|TKeyedArray|null {
-        IssueBuffer::startRecording();
+        $edits_before = IssueBuffer::startDiscardedRecording();
         $shape_array_types = array_map(
             static fn(ArrayCreationInfo $shape_creation_info): TArray|TKeyedArray => self::getAtomicArrayType(
                 $statements_analyzer,
@@ -180,8 +180,7 @@ final class ArrayAnalyzer
             ),
             $shape_creation_infos,
         );
-        IssueBuffer::clearRecordingLevel();
-        IssueBuffer::stopRecording();
+        IssueBuffer::stopDiscardedRecording($edits_before);
 
         $shape_array_type = TypeCombiner::combine($shape_array_types, $codebase);
         if (!$shape_array_type->isSingleAtomic()) {
@@ -918,7 +917,7 @@ final class ArrayAnalyzer
         }
 
         $shape_creation_infos = [];
-        IssueBuffer::startRecording();
+        $edits_before = IssueBuffer::startDiscardedRecording();
         foreach ($previous_creation_infos as $previous_creation_info) {
             foreach ($unpacked_shape_types as $unpacked_shape_type) {
                 $shape_creation_info = clone $previous_creation_info;
@@ -932,8 +931,7 @@ final class ArrayAnalyzer
                 $shape_creation_infos[] = $shape_creation_info;
             }
         }
-        IssueBuffer::clearRecordingLevel();
-        IssueBuffer::stopRecording();
+        IssueBuffer::stopDiscardedRecording($edits_before);
 
         return $shape_creation_infos;
     }
@@ -954,7 +952,7 @@ final class ArrayAnalyzer
         Union $item_value_type,
         Codebase $codebase,
     ): void {
-        IssueBuffer::startRecording();
+        $edits_before = IssueBuffer::startDiscardedRecording();
         foreach ($shape_creation_infos as $shape_creation_info) {
             $shape_item_key = self::addItemKey(
                 $statements_analyzer,
@@ -983,8 +981,7 @@ final class ArrayAnalyzer
                 $codebase,
             );
         }
-        IssueBuffer::clearRecordingLevel();
-        IssueBuffer::stopRecording();
+        IssueBuffer::stopDiscardedRecording($edits_before);
     }
 
     /**

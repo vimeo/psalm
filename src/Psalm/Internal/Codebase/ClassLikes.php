@@ -2726,7 +2726,9 @@ final class ClassLikes
 
                     if ($possible_param_types) {
                         foreach ($possible_param_types as $offset => $possible_type) {
-                            if (!isset($method_storage->params[$offset])) {
+                            if (!isset($method_storage->params[$offset])
+                                || $method_storage->params[$offset]->type !== null
+                            ) {
                                 continue;
                             }
 

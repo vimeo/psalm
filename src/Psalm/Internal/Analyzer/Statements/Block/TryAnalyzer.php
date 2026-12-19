@@ -745,13 +745,12 @@ final class TryAnalyzer
 
                 if ($finally_assigned_var_ids !== []) {
                     $statements_analyzer->node_data->startTrial();
-                    IssueBuffer::startRecording();
+                    $edits_before = IssueBuffer::startDiscardedRecording();
 
                     try {
                         $statements_analyzer->analyze($stmt->finally->stmts, $post_try_context);
                     } finally {
-                        IssueBuffer::clearRecordingLevel();
-                        IssueBuffer::stopRecording();
+                        IssueBuffer::stopDiscardedRecording($edits_before);
                         $statements_analyzer->node_data->rollbackTrial();
                     }
                 }
