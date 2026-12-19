@@ -616,7 +616,7 @@ final class AndAnalyzer
 
     /**
      * @param array<int, Assertion> $orred_assertions
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getOrredAssertionsId(array $orred_assertions): string
     {
