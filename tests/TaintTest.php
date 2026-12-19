@@ -12017,6 +12017,26 @@ final class TaintTest extends TestCase
 
                     echo store_get("other");',
             ],
+            'keyedStoreKeyOfMagicConstantsKeepsTheCaseOfAMagicMethod' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    final class Cached {
+                        public function __Construct(string $id) {
+                            self::remember(__METHOD__ . $id, (string) $_GET["x"]);
+                        }
+
+                        private static function remember(string $key, string $value): void {
+                            store_set($key, $value);
+                        }
+                    }
+
+                    echo store_get("Cached::__construct1");',
+            ],
             'keyedStoreKeyStartOfEveryReturnOfAMethodDoesNotReachOtherKeys' => [
                 'code' => '<?php
                     /** @psalm-flow ($value) -> Store::$data[$key] */
