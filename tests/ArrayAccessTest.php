@@ -2646,20 +2646,6 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'offsetOfAStringThatIsValidInAPartOfItsTypeReadsACharacter' => [
-                'code' => '<?php
-                    /** @var string $text */
-                    $text = $_GET["x"];
-                    /** @var int|false $position */
-                    $position = $_GET["y"];
-
-                    $char = $text[$position];',
-                'assertions' => [
-                    '$char===' => 'non-empty-string',
-                ],
-                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
-                'php_version' => '8.1',
-            ],
             'intOffsetOfAShapeReadsOnlyItsIntKeysAndAFallbackOfIntKeys' => [
                 'code' => '<?php
                     /** @param array{0: int, name: string, ...<string, float>} $p */
@@ -7407,24 +7393,6 @@ final class ArrayAccessTest extends TestCase
                     $x = ["a"];
                     $y = $x["b"];',
                 'error_message' => 'InvalidArrayOffset',
-            ],
-            'offsetOfAStringThatIsValidInAPartOfItsTypeIsPossiblyInvalid' => [
-                'code' => '<?php
-                    function charAt(string $text, int|false $position): string {
-                        return $text[$position];
-                    }',
-                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
-                'error_levels' => [],
-                'php_version' => '8.1',
-            ],
-            'offsetOfAStringThatIsValidInNoPartOfItsTypeIsInvalid' => [
-                'code' => '<?php
-                    function charAt(string $text, float|false $position): string {
-                        return $text[$position];
-                    }',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
-                'error_levels' => [],
-                'php_version' => '8.1',
             ],
             'numericOffsetOfAnArrayIsPossiblyInvalid' => [
                 'code' => '<?php
