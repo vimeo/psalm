@@ -53,7 +53,6 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
-use function array_pop;
 use function array_values;
 use function count;
 use function is_float;
@@ -936,7 +935,7 @@ final class BinaryOpAnalyzer
     }
 
     /**
-     * A loose comparison of an object with a string converts the object with its `__toString()`.
+     * A loose comparison of an object with a value that may be a string converts the object with its `__toString()`.
      */
     public static function signalImplicitToStringComparison(
         Context $context,
@@ -951,11 +950,11 @@ final class BinaryOpAnalyzer
             [$left_type, $right, $right_type],
             [$right_type, $left, $left_type],
         ] as [$string_type, $object_expr, $object_type]) {
-            if (!self::canBeString($string_type)) {
+            if (!CastAnalyzer::mayBeString($string_type)) {
                 continue;
             }
 
-            foreach (self::getObjectsOf($object_type) as $object) {
+            foreach (CastAnalyzer::getStringConvertedObjects(array_values($object_type->getAtomicTypes())) as $object) {
                 MethodCallPurityAnalyzer::signalImplicitToStringCall(
                     $statements_analyzer,
                     $context,
@@ -965,55 +964,6 @@ final class BinaryOpAnalyzer
                 );
             }
         }
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function canBeString(Union $type): bool
-    {
-        if ($type->hasString()) {
-            return true;
-        }
-
-        foreach ($type->getAtomicTypes() as $atomic) {
-            if ($atomic instanceof TTemplateParam && self::canBeString($atomic->as)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * The classes a value of $type may be an object of: those of its objects, of the types they are intersected with,
-     * and of the bounds of its templates (with what the templates are intersected with)
-     *
-     * @return list<TNamedObject>
-     * @psalm-pure
-     */
-    private static function getObjectsOf(Union $type): array
-    {
-        $objects = [];
-        $atomic_types = array_values($type->getAtomicTypes());
-
-        while ($atomic_types) {
-            $atomic_type = array_pop($atomic_types);
-
-            if ($atomic_type instanceof TTemplateParam) {
-                $atomic_types = [...$atomic_types, ...CastAnalyzer::getTemplateBoundAtomics($atomic_type)];
-            } elseif ($atomic_type instanceof TNamedObject) {
-                $objects[] = $atomic_type;
-
-                foreach ($atomic_type->extra_types as $extra_type) {
-                    if ($extra_type instanceof TNamedObject) {
-                        $objects[] = $extra_type;
-                    }
-                }
-            }
-        }
-
-        return $objects;
     }
 
     /**

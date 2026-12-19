@@ -46,7 +46,6 @@ use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLowercaseNumericString;
 use Psalm\Type\Atomic\TLowercaseString;
-use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyLowercaseNumericString;
 use Psalm\Type\Atomic\TNonFalsyString;
@@ -889,20 +888,14 @@ final class ConcatAnalyzer
                 );
             }
 
-            foreach ($operand_atomic_types as $atomic_type) {
-                if ($atomic_type instanceof TNamedObject) {
-                    foreach ([$atomic_type, ...array_values($atomic_type->extra_types)] as $object_type) {
-                        if ($object_type instanceof TNamedObject) {
-                            MethodCallPurityAnalyzer::signalImplicitToStringCall(
-                                $statements_analyzer,
-                                $context,
-                                $operand,
-                                $object_type,
-                                $operand,
-                            );
-                        }
-                    }
-                }
+            foreach (CastAnalyzer::getStringConvertedObjects([$operand_type_part]) as $object_type) {
+                MethodCallPurityAnalyzer::signalImplicitToStringCall(
+                    $statements_analyzer,
+                    $context,
+                    $operand,
+                    $object_type,
+                    $operand,
+                );
             }
         }
 

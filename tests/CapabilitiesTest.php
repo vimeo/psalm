@@ -2288,6 +2288,52 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'comparisonWithANonStringTemplateCallsNoToString' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @template T as int
+                     * @param T $i
+                     * @psalm-pure
+                     */
+                    function compare(Name $n, $i): bool {
+                        return $n == $i || $n < $i || ($n <=> $i) === 0;
+                    }',
+            ],
+            'noToStringInComparisonsWithoutAString' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function compare(Name $n, Name $other): bool {
+                        switch ($n) {
+                            case 1:
+                                return true;
+                        }
+
+                        return $n === "x"
+                            || $n !== "x"
+                            || $n == 1
+                            || $n == null
+                            || $n != null
+                            || $n == $other
+                            || ($n <=> 1) === 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType', 'RedundantCondition'],
+            ],
             'cachingIteratorToStringOfAPureIterator' => [
                 'code' => '<?php
                     /**
@@ -9593,6 +9639,36 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:41',
             ],
+            'objectShapeIntersectionChargesToStringInComparison' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /**
+                     * @param object{foo:int}&Name $n
+                     * @psalm-pure
+                     */
+                    function compare(object $n): bool {
+                        return $n == "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32 - The context is pure but possibly-mutating method Name::__toString requires io',
+            ],
+            'objectShapeIntersectionChargesToStringInConcatenation' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /**
+                     * @param object{foo:int}&Name $n
+                     * @psalm-pure
+                     */
+                    function render(object $n): string {
+                        return $n . "!";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32 - The context is pure but possibly-mutating method Name::__toString requires io',
+            ],
             'switchObjectWithStringCaseChargesToString' => [
                 'code' => '<?php
                     final class Name {
@@ -13650,6 +13726,73 @@ final class CapabilitiesTest extends TestCase
             ],
             $issues,
         );
+    }
+
+    public function testComparisonWithAValueThatMayBeAStringCallsToString(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Name {
+                /** @psalm-capabilities io */
+                public function __toString(): string { echo "x"; return "x"; }
+            }
+
+            /**
+             * @param scalar $v
+             * @psalm-pure
+             */
+            function scalarEqual(Name $n, $v): bool { return $n == $v; }
+            /**
+             * @param mixed $v
+             * @psalm-pure
+             */
+            function mixedEqual(Name $n, $v): bool { return $v == $n; }
+            /**
+             * @param scalar $v
+             * @psalm-pure
+             */
+            function scalarSmaller(Name $n, $v): bool { return $n < $v; }
+            /**
+             * @param mixed $v
+             * @psalm-pure
+             */
+            function mixedSmaller(Name $n, $v): bool { return $v < $n; }
+            /**
+             * @param scalar $v
+             * @psalm-pure
+             */
+            function scalarSpaceship(Name $n, $v): int { return $n <=> $v; }
+            /**
+             * @param mixed $v
+             * @psalm-pure
+             */
+            function mixedSpaceship(Name $n, $v): int { return $v <=> $n; }
+            /**
+             * @param scalar $v
+             * @psalm-pure
+             */
+            function scalarCase(Name $n, $v): bool { switch ($n) { case $v: return true; } return false; }
+            /**
+             * @param mixed $v
+             * @psalm-pure
+             */
+            function mixedCase(Name $n, $v): bool { switch ($v) { case $n: return true; } return false; }
+        ');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $lines = array_map(
+            static fn(IssueData $issue): int => $issue->line_from,
+            array_values(array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => $issue->type === 'ImpureMethodCall'
+                    && $issue->message === 'The context is pure but possibly-mutating method Name::__toString requires io',
+            )),
+        );
+        sort($lines);
+
+        self::assertSame([11, 16, 21, 26, 31, 36, 41, 46], $lines);
     }
 
     public function testATypeArgumentTooManyIsNotAPurityArgument(): void

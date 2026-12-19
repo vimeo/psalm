@@ -44,6 +44,7 @@ use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TClosure;
@@ -384,6 +385,44 @@ final class CastAnalyzer
         }
 
         return $intersected_types;
+    }
+
+    /**
+     * The objects whose `__toString()` converts a value of the types $atomic_types to a string: its objects and the
+     * objects they are intersected with (`object{foo:int}&Name`), read through the bounds of templates
+     *
+     * @param list<Atomic> $atomic_types
+     * @return list<TNamedObject>
+     * @psalm-pure
+     */
+    public static function getStringConvertedObjects(array $atomic_types): array
+    {
+        $objects = [];
+
+        foreach ($atomic_types as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam) {
+                $objects = [
+                    ...$objects,
+                    ...self::getStringConvertedObjects(self::getTemplateBoundAtomics($atomic_type)),
+                ];
+
+                continue;
+            }
+
+            if ($atomic_type instanceof TNamedObject) {
+                $objects[] = $atomic_type;
+            } elseif (!$atomic_type instanceof TObjectWithProperties && !$atomic_type instanceof TCallableObject) {
+                continue;
+            }
+
+            foreach ($atomic_type->extra_types as $extra_type) {
+                if ($extra_type instanceof TNamedObject) {
+                    $objects[] = $extra_type;
+                }
+            }
+        }
+
+        return $objects;
     }
 
     /**
@@ -797,6 +836,16 @@ final class CastAnalyzer
             if ($atomic_type instanceof TNamedObject
                 || $atomic_type instanceof TObjectWithProperties
             ) {
+                foreach (self::getStringConvertedObjects([$atomic_type]) as $object) {
+                    MethodCallPurityAnalyzer::signalImplicitToStringCall(
+                        $statements_analyzer,
+                        $context,
+                        $stmt,
+                        $object,
+                        $stmt,
+                    );
+                }
+
                 $intersection_types = [$atomic_type];
 
                 if ($atomic_type->extra_types) {
@@ -823,14 +872,6 @@ final class CastAnalyzer
                                 $intersection_method_id,
                                 $self_class,
                             ) ?? Type::getString();
-
-                            MethodCallPurityAnalyzer::signalImplicitToStringCall(
-                                $statements_analyzer,
-                                $context,
-                                $stmt,
-                                $intersection_type,
-                                $stmt,
-                            );
                         }
                     }
 
