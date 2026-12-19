@@ -13,6 +13,7 @@ use Psalm\Internal\Type\StringRefinement;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -45,12 +46,14 @@ use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
+use Psalm\Type\Atomic\TPropertiesOf;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
+use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TValueOf;
@@ -695,6 +698,26 @@ final class AtomicTypeComparator
                 if (!self::isContainedBy(
                     $codebase,
                     $array_key_atomic,
+                    $container_type_part,
+                    $allow_interface_equality,
+                    $allow_float_int_equality,
+                    $atomic_comparison_result?->stopRecordingReasons(),
+                )) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        // the properties of T are at most those of its bound: a T may be a subclass declaring more
+        if ($input_type_part instanceof TTemplatePropertiesOf
+            && !$container_type_part instanceof TTemplatePropertiesOf
+        ) {
+            foreach (self::getPropertiesOfBound($codebase, $input_type_part) as $properties_atomic) {
+                if (!self::isContainedBy(
+                    $codebase,
+                    $properties_atomic,
                     $container_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
@@ -1981,5 +2004,34 @@ final class AtomicTypeComparator
         }
 
         return $primary->setIntersectionTypes($extra_types);
+    }
+
+    /**
+     * @return non-empty-list<Atomic>
+     */
+    private static function getPropertiesOfBound(Codebase $codebase, TTemplatePropertiesOf $properties_of): array
+    {
+        $atomics = [];
+
+        foreach ($properties_of->as->as->getAtomicTypes() as $bound_atomic) {
+            $expanded = [];
+
+            if ($bound_atomic instanceof TNamedObject) {
+                $bound_properties_of = new TPropertiesOf($bound_atomic, $properties_of->visibility_filter);
+                $expanded = TypeExpander::expandAtomic($codebase, $bound_properties_of, null, null, null);
+            }
+
+            // an object of no known class, or of one not scanned yet, may have any property
+            foreach ($expanded as $expanded_atomic) {
+                if ($expanded_atomic instanceof TPropertiesOf) {
+                    $expanded = [];
+                    break;
+                }
+            }
+
+            $atomics = [...$atomics, ...($expanded ?: [new TArray([Type::getString(), Type::getMixed()])])];
+        }
+
+        return $atomics;
     }
 }
