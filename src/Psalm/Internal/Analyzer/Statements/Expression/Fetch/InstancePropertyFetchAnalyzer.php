@@ -213,8 +213,6 @@ final class InstancePropertyFetchAnalyzer
         }
 
         if ($stmt_var_type->isNull()) {
-            $statements_analyzer->node_data->setType($stmt, Type::getNull());
-
             IssueBuffer::maybeAdd(
                 new NullPropertyFetch(
                     'Cannot get property on null variable ' . $name_in_message,
@@ -380,8 +378,8 @@ final class InstancePropertyFetchAnalyzer
 
         $stmt_type = $statements_analyzer->node_data->getType($stmt);
 
-        // no receiver tells what the property holds
-        if ($has_missing_class && $stmt_type === null && !$in_assignment && !$context->inside_isset) {
+        // one missing class is enough for what the property holds to be unknown
+        if ($has_missing_class && !$in_assignment && !$context->inside_isset) {
             return false;
         }
 

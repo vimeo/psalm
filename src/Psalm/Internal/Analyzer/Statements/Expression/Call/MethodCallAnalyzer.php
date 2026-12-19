@@ -299,12 +299,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType($codebase, $context, $result);
 
-        // no receiver tells what the call returns
-        if ($result->has_missing_class
-            && $result->return_type === null
-            && !$result->existent_method_ids
-            && !$result->has_mixed_method_call
-        ) {
+        // one missing class is enough for what the call returns to be unknown
+        if ($result->has_missing_class) {
             return false;
         }
 

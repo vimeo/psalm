@@ -251,7 +251,7 @@ final class CloneAnalyzer
     }
 
     /**
-     * Whether the class of the object is missing, which is reported
+     * Whether a class the object may be of is missing, which is reported
      */
     private static function isOfAMissingClass(
         StatementsAnalyzer $statements_analyzer,
@@ -259,22 +259,27 @@ final class CloneAnalyzer
         CodeLocation $location,
         Union $type,
     ): bool {
-        $atomic_type = $type->isSingle() ? $type->getSingleAtomic() : null;
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TNamedObject
+                && !$context->isPhantomClass($atomic_type->value)
+                && ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                    $statements_analyzer,
+                    $atomic_type->value,
+                    $location,
+                    $context,
+                    $statements_analyzer->getSuppressedIssues(),
+                    new ClassLikeNameOptions(
+                        true,
+                        from_docblock: $atomic_type->from_docblock,
+                        context: $context,
+                    ),
+                ) === false
+            ) {
+                return true;
+            }
+        }
 
-        return $atomic_type instanceof TNamedObject
-            && !$context->isPhantomClass($atomic_type->value)
-            && ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
-                $statements_analyzer,
-                $atomic_type->value,
-                $location,
-                $context,
-                $statements_analyzer->getSuppressedIssues(),
-                new ClassLikeNameOptions(
-                    true,
-                    from_docblock: $atomic_type->from_docblock,
-                    context: $context,
-                ),
-            ) === false;
+        return false;
     }
 
     /**

@@ -30,13 +30,16 @@ final class UnanalyzedCodeReferences
     private const PREFIX = '?';
 
     /**
-     * An expression that a `return` or a `throw` takes, and that isn't analysed: the variables it reads are used
+     * An expression that a `return` or a `throw` takes, and that isn't analysed: the variables it reads are used, and
+     * the analysis goes on
      */
     public static function addExitExpression(
         StatementsAnalyzer $statements_analyzer,
         Expr $expr,
         Context $context,
     ): void {
+        // nothing runs after it in its scope, so its value doesn't have to be known
+        $statements_analyzer->analysis_stopped = false;
         $statements_analyzer->unanalyzed_exit_expressions[] = $expr;
 
         if ($statements_analyzer->variable_use_graph === null) {

@@ -80,6 +80,7 @@ use function str_contains;
 use function str_starts_with;
 use function strcspn;
 use function strrpos;
+use function strtolower;
 use function substr;
 
 use const ARRAY_FILTER_USE_KEY;
@@ -249,7 +250,7 @@ final class LoopAnalyzer
             );
 
             // a body that always breaks never gets to the condition or the post-expressions
-            if (self::analyzeLoopEnd(
+            self::analyzeLoopEnd(
                 $statements_analyzer,
                 $pre_conditions,
                 $pre_condition_clauses,
@@ -260,9 +261,7 @@ final class LoopAnalyzer
                 $inner_do_context,
                 $condition_written_var_ids,
                 $forgets_mixed_items,
-            ) === false) {
-                return false;
-            }
+            );
 
             $loop_parent_context->vars_possibly_in_scope += $continue_context->vars_possibly_in_scope;
 
@@ -2771,8 +2770,7 @@ final class LoopAnalyzer
      * @param  array<int, list<Clause>> $pre_condition_clauses
      * @param  PhpParser\Node\Expr[] $post_expressions
      * @param  array<string, Union> $written_var_ids
-     * @return list<string>|false the variables the condition of a do-while always assigns, false when an expression
-     *                            can't be analysed
+     * @return list<string> the variables the condition of a do-while always assigns
      */
     private static function analyzeLoopEnd(
         StatementsAnalyzer $statements_analyzer,
@@ -2810,9 +2808,9 @@ final class LoopAnalyzer
             }
         }
 
-        foreach ($post_expressions as $post_expression) {
+        foreach (array_values($post_expressions) as $offset => $post_expression) {
             if (ExpressionAnalyzer::analyze($statements_analyzer, $post_expression, $context) === false) {
-                self::forgetWhatIsWrittenIn($post_expressions, $context);
+                self::forgetWhatIsWrittenIn(array_slice($post_expressions, $offset), $context);
 
                 break;
             }
@@ -3984,7 +3982,7 @@ final class LoopAnalyzer
             || $node instanceof PhpParser\Node\Expr\Eval_
             || ($node instanceof PhpParser\Node\Expr\FuncCall
                 && $node->name instanceof PhpParser\Node\Name
-                && $node->name->toLowerString() === 'extract')
+                && strtolower($node->name->name) === 'extract')
             || ($node instanceof PhpParser\Node\Expr\Assign
                 && $node->var instanceof PhpParser\Node\Expr\Variable
                 && !is_string($node->var->name));
