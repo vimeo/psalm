@@ -32,7 +32,16 @@ jobs:
         env:
           fail-fast: true
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      # git waits 5 minutes for a server that doesn't answer, with no setting to change it
+      - name: Check out the code
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        timeout-minutes: 1
+        continue-on-error: true
+
+      - name: Check out the code again if it failed
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Get Composer Cache Directories
         id: composer-cache
@@ -92,7 +101,16 @@ jobs:
         env:
           fail-fast: true
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      # git waits 5 minutes for a server that doesn't answer, with no setting to change it
+      - name: Check out the code
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        timeout-minutes: 1
+        continue-on-error: true
+
+      - name: Check out the code again if it failed
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Run composer install
         run: composer install -o
@@ -137,7 +155,16 @@ jobs:
         env:
           fail-fast: true
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      # git waits 5 minutes for a server that doesn't answer, with no setting to change it
+      - name: Check out the code
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        timeout-minutes: 1
+        continue-on-error: true
+
+      - name: Check out the code again if it failed
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Get Composer Cache Directories
         id: composer-cache
@@ -208,7 +235,16 @@ jobs:
         env:
           fail-fast: true
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      # git waits 5 minutes for a server that doesn't answer, with no setting to change it
+      - name: Check out the code
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        timeout-minutes: 1
+        continue-on-error: true
+
+      - name: Check out the code again if it failed
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Get Composer Cache Directories
         id: composer-cache
@@ -267,7 +303,16 @@ jobs:
         env:
           fail-fast: true
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      # git waits 5 minutes for a server that doesn't answer, with no setting to change it
+      - name: Check out the code
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        timeout-minutes: 1
+        continue-on-error: true
+
+      - name: Check out the code again if it failed
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Get Composer Cache Directories
         id: composer-cache
