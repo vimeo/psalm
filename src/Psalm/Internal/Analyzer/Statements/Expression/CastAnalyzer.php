@@ -185,9 +185,13 @@ final class CastAnalyzer
                 self::keepCast($statements_analyzer, $stmt);
             }
 
+            $resolved_type = $maybe_type
+                ? self::resolveOperandType($maybe_type, $statements_analyzer->getCodebase())
+                : null;
+
             $statements_analyzer->node_data->setType($stmt, self::stripCastTaints(
                 $statements_analyzer,
-                self::getBoolCastType($maybe_type),
+                self::cantExist($resolved_type) ? Type::getNever() : self::getBoolCastType($resolved_type),
                 $stmt,
                 $maybe_type->parent_nodes ?? [],
                 'bool',
@@ -243,7 +247,7 @@ final class CastAnalyzer
                     self::keepCast($statements_analyzer, $stmt);
                 }
 
-                $type = self::getObjectCastType($stmt_expr_type);
+                $type = self::cantExist($stmt_expr_type) ? Type::getNever() : self::getObjectCastType($stmt_expr_type);
             } else {
                 self::keepCast($statements_analyzer, $stmt);
             }
@@ -275,6 +279,10 @@ final class CastAnalyzer
             }
 
             $type = self::getArrayCastType($statements_analyzer, $stmt_expr_type, $stmt);
+
+            if (self::cantExist($stmt_expr_type)) {
+                $type = Type::getNever()->setParentNodes($type->parent_nodes);
+            }
 
             $statements_analyzer->node_data->setType($stmt, $type);
 
@@ -329,6 +337,17 @@ final class CastAnalyzer
         );
 
         return false;
+    }
+
+    /**
+     * Whether the value can't exist, which a cast of it can't either: not a `never` from a type variable, which stands
+     * for any value a function the object was passed to may have added (see Atomic::$from_type_variable)
+     *
+     * @psalm-pure
+     */
+    public static function cantExist(?Union $type): bool
+    {
+        return $type !== null && $type->isNever() && !$type->isFromTypeVariable();
     }
 
     /**
@@ -421,6 +440,10 @@ final class CastAnalyzer
         // a bare class-template type variable stands for the shape inferred at
         // its construction site; that shape is what is being cast
         $stmt_type = TypeVariableResolver::resolveTopLevel($stmt_type, $codebase);
+
+        if (self::cantExist($stmt_type)) {
+            return Type::getNever()->setParentNodes($stmt_type->parent_nodes);
+        }
 
         $atomic_types = $stmt_type->getAtomicTypes();
 
@@ -732,6 +755,10 @@ final class CastAnalyzer
         $array_strings = [];
 
         $stmt_type = self::resolveOperandType($stmt_type, $codebase);
+
+        if (self::cantExist($stmt_type)) {
+            return Type::getNever()->setParentNodes($stmt_type->parent_nodes);
+        }
 
         $atomic_types = $stmt_type->getAtomicTypes();
 
@@ -1392,6 +1419,10 @@ final class CastAnalyzer
             'null' => Type::getNull(),
             default => null,
         };
+
+        if ($type !== null && !$type->isNull() && self::cantExist($operand_type)) {
+            $type = Type::getNever()->setParentNodes($type->parent_nodes);
+        }
 
         if ($type === null || $type->parent_nodes === [] || !($graph = $statements_analyzer->data_flow_graph)) {
             return $type;
