@@ -384,14 +384,24 @@ final class IfConditionalAnalyzer
             $if_conditional_scope->pre_condition_vars_in_scope,
         );
 
+        $entry_clauses = $context->clauses;
+
+        // the clauses the condition's own assignments added are about the new value, even one that was there before
+        $cond_added_clauses = $assigned_in_conditional_var_ids === []
+            ? []
+            : self::getClausesAddedByCondition($cond, $pre_cond_clauses, $entry_clauses);
+
         $kept_pre_cond_hashes = [];
 
-        foreach (FormulaGenerator::withoutClausesOfVarsAssignedIn(
-            $pre_cond_clauses,
-            $cond,
-            $context->self,
-            $statements_analyzer->node_data,
-        ) as $kept_clause) {
+        foreach ([
+            ...$cond_added_clauses,
+            ...FormulaGenerator::withoutClausesOfVarsAssignedIn(
+                $pre_cond_clauses,
+                $cond,
+                $context->self,
+                $statements_analyzer->node_data,
+            ),
+        ] as $kept_clause) {
             $kept_pre_cond_hashes[$kept_clause->hash] = true;
         }
 
@@ -401,19 +411,11 @@ final class IfConditionalAnalyzer
             }
         }
 
-        $entry_clauses = $context->clauses;
-
         // what the earlier conditions said of a variable the condition assigns is not true of the new value: the
-        // body does not get those clauses (the paradox check below drops them per operand by itself). The clauses
-        // the condition's own assignments added are about the new value.
+        // body does not get those clauses (the paradox check below drops them per operand by itself)
         if ($assigned_in_conditional_var_ids === []) {
             $body_entry_clauses = $entry_clauses;
         } else {
-            $cond_added_clauses = self::getClausesAddedByCondition(
-                $cond,
-                $pre_cond_clauses,
-                $entry_clauses,
-            );
             $body_entry_clauses = [];
 
             foreach ($entry_clauses as $c) {

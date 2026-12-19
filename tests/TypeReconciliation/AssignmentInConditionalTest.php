@@ -164,6 +164,51 @@ final class AssignmentInConditionalTest extends TestCase
                         }
                     }',
             ],
+            'clauseTheConditionMakesAgainOfTheVarItAssignsIsKeptInTheElseif' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    function f(?string $tag): void {
+                        $has = $tag !== null;
+                        if (($has = $tag !== null) && rand(0, 1)) {
+                            echo 1;
+                        } elseif ($has) {
+                            takesString($tag);
+                        }
+                    }',
+            ],
+            'clauseTheConditionMakesAgainOfTheVarItAssignsIsKeptInTheElse' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    function f(?string $tag): void {
+                        $has = $tag !== null;
+                        if (($has = $tag !== null) && rand(0, 1)) {
+                            echo 1;
+                        } else {
+                            if ($has) {
+                                takesString($tag);
+                            }
+                        }
+                    }',
+            ],
+            'clauseOfAVarAssignedInTheConditionIsNotKeptAfterAnIfThatReturns' => [
+                'code' => '<?php
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function andReturn(bool $x): void {
+                        $tag = get("a");
+                        $has = $tag !== null;
+                        if ($x && ($tag = get("b")) === "b") {
+                            return;
+                        }
+                        if ($has && $tag === null) {
+                            echo 2;
+                        }
+                    }',
+            ],
             'variableAssignedBeforeABreakInTheElseIsNotTypedByTheIf' => [
                 'code' => '<?php
                     /** @return list<string> */
