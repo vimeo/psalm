@@ -343,18 +343,15 @@ final class AssertionFinder
             return [];
         }
 
-        // `($a['k'] ?? false)` is truthy when `$a['k']` is set and truthy, as for `!empty($a['k'])`; the other falsy
-        // defaults (`?? 0`, `?? ''`, `?? []`) mean the same
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
-            && FormulaGenerator::isFalsyLiteral($conditional->right)
-            && ($coalesced_var_name = ExpressionIdentifier::getExtendedVarId(
-                $conditional->left,
+            && ($coalesce_assertions = self::getCoalesceAssertions(
+                $conditional,
                 $this_class_name,
                 $source,
+                $codebase,
             )) !== null
         ) {
-            // as `!empty($a['k'])`, which also holds for an item that may be missing
-            return [[$coalesced_var_name => [[new NonEmpty()]]]];
+            return $coalesce_assertions;
         }
 
         $string_length_assertions = self::getStringLengthAssertions($conditional, $this_class_name, $source);
@@ -832,6 +829,48 @@ final class AssertionFinder
         }
 
         return self::getOperandTypeComparisonAssertions($conditional, $this_class_name, $source, $codebase);
+    }
+
+    /**
+     * What `$a ?? D` being truthy says of `$a`
+     *
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>|null
+     */
+    private static function getCoalesceAssertions(
+        PhpParser\Node\Expr\BinaryOp\Coalesce $conditional,
+        ?string $this_class_name,
+        FileSource $source,
+        ?Codebase $codebase,
+    ): ?array {
+        // `($a['k'] ?? false)` is truthy when `$a['k']` is set and truthy, as for `!empty($a['k'])`; the other falsy
+        // defaults (`?? 0`, `?? ''`, `?? []`) mean the same
+        if (FormulaGenerator::isFalsyLiteral($conditional->right)) {
+            $coalesced_var_name = ExpressionIdentifier::getExtendedVarId(
+                $conditional->left,
+                $this_class_name,
+                $source,
+            );
+
+            // as `!empty($a['k'])`, which also holds for an item that may be missing
+            return $coalesced_var_name !== null ? [[$coalesced_var_name => [[new NonEmpty()]]]] : null;
+        }
+
+        // a bool `$a['k'] ?? true` is truthy where it is true, so it says what `($a['k'] ?? true) === true` does
+        if ($source instanceof StatementsAnalyzer
+            && ($coalesce_type = $source->node_data->getType($conditional)) !== null
+            && array_all($coalesce_type->getAtomicTypes(), static fn(Atomic $type): bool => $type instanceof TBool)
+            && ($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
+                $conditional,
+                [new IsType(new TTrue())],
+                $this_class_name,
+                $source,
+                $codebase,
+            )) !== null
+        ) {
+            return [[$coalesced_with_default[0] => $coalesced_with_default[1]]];
+        }
+
+        return null;
     }
 
     /**
