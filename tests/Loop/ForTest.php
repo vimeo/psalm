@@ -858,7 +858,7 @@ final class ForTest extends TestCase
                     }
                     $is_three = $s === "aaa";',
                 'assertions' => [
-                    '$s===' => 'non-empty-literal-string',
+                    '$s===' => 'literal-string&non-falsy-string',
                 ],
             ],
             'forStringWithAStartConcatenatedWithItself' => [
@@ -868,7 +868,7 @@ final class ForTest extends TestCase
                         $v = $v . "a";
                     }',
                 'assertions' => [
-                    '$v===' => 'non-empty-literal-string',
+                    '$v===' => 'literal-string&non-falsy-string',
                 ],
             ],
             'forStringPrefixedOnEveryIteration' => [
@@ -878,7 +878,17 @@ final class ForTest extends TestCase
                         $p = $w . $p;
                     }',
                 'assertions' => [
-                    '$p===' => 'non-empty-literal-string',
+                    '$p===' => 'literal-string&non-falsy-string',
+                ],
+            ],
+            'forStringThatMayBeZeroConcatenatedOnEveryIteration' => [
+                'code' => '<?php
+                    $z = "";
+                    for ($i = 0; $i < 3; $i++) {
+                        $z .= "0";
+                    }',
+                'assertions' => [
+                    '$z===' => 'non-empty-literal-string',
                 ],
             ],
             'forLiteralStringOfSqlPlaceholdersIsAcceptedWhereALiteralStringIsRequired' => [
