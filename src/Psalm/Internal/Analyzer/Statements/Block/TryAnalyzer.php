@@ -772,11 +772,20 @@ final class TryAnalyzer
                 $context->intersectReleasedReferences($finally_context);
                 $context->removeClausesOfVarsChangedIn($finally_context);
 
-                $context->constructor_exits?->applyFinally(
-                    $try_context->finally_scope,
-                    $finally_context->vars_in_scope,
-                    $finally_context->assigned_var_ids,
-                );
+                foreach ($try_context->finally_scope->returns as $pending_return) {
+                    $pending_return = $pending_return->afterFinally(
+                        $finally_context->vars_in_scope,
+                        $finally_context->assigned_var_ids,
+                    );
+
+                    if ($context->finally_scope !== null) {
+                        $context->finally_scope->returns[] = $pending_return;
+                    } else {
+                        $pending_return->record();
+                    }
+                }
+
+                $try_context->finally_scope->returns = [];
 
                 $finally_has_returned = $finally_context->has_returned;
 

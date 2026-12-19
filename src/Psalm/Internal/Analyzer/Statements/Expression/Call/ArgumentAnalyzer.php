@@ -166,6 +166,7 @@ final class ArgumentAnalyzer
         bool $specialize_taint,
         bool $in_call_map,
         bool $static_is_called_class = false,
+        bool $unpacked_position_known = true,
     ): void {
         if ($arg->getAttribute(self::NOT_PASSED) === true) {
             return;
@@ -320,6 +321,7 @@ final class ArgumentAnalyzer
             $specialize_taint,
             $in_call_map,
             $static_is_called_class,
+            $unpacked_position_known,
         );
     }
 
@@ -411,6 +413,7 @@ final class ArgumentAnalyzer
         bool $specialize_taint,
         bool $in_call_map,
         bool $static_is_called_class,
+        bool $unpacked_position_known,
     ): void {
         if (!$function_param->type) {
             if (!$codebase->infer_types_from_usage && !$statements_analyzer->data_flow_graph) {
@@ -479,34 +482,13 @@ final class ArgumentAnalyzer
             $arg_type_param = $arg_value_type;
 
             if ($arg->unpack) {
-                $arg_type_param = null;
-
-                foreach ($arg_value_type->getAtomicTypes() as $arg_atomic_type) {
-                    if ($arg_atomic_type instanceof TArray
-                        || $arg_atomic_type instanceof TKeyedArray
-                    ) {
-                        if ($arg_atomic_type instanceof TKeyedArray) {
-                            $arg_type_param = $arg_atomic_type->getGenericValueType();
-                        } else {
-                            $arg_type_param = $arg_atomic_type->type_params[1];
-                        }
-                    } elseif ($arg_atomic_type instanceof TIterable) {
-                        $arg_type_param = $arg_atomic_type->type_params[1];
-                    } elseif ($arg_atomic_type instanceof TNamedObject) {
-                        ForeachAnalyzer::getKeyValueParamsForTraversableObject(
-                            $arg_atomic_type,
-                            $codebase,
-                            $key_type,
-                            $arg_type_param,
-                        );
-                    }
-                }
-
-                if (!$arg_type_param) {
-                    $arg_type_param = new Union([
-                        new TMixed(),
-                    ], ['parent_nodes' => $arg_value_type->parent_nodes]);
-                }
+                $arg_type_param = self::getUnpackedTemplateArgType(
+                    $statements_analyzer,
+                    $function_param,
+                    $arg_value_type,
+                    $unpacked_argument_offset,
+                    $unpacked_position_known,
+                );
             }
 
             $param_type = TemplateStandinTypeReplacer::replace(
@@ -658,6 +640,60 @@ final class ArgumentAnalyzer
             $arg->name?->name,
             $unpacked_argument_offset,
         );
+    }
+
+    /**
+     * What an unpacked argument gives the parameter, for binding its templates
+     */
+    private static function getUnpackedTemplateArgType(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeParameter $function_param,
+        Union $arg_value_type,
+        int $unpacked_argument_offset,
+        bool $unpacked_position_known,
+    ): Union {
+        $codebase = $statements_analyzer->getCodebase();
+        $arg_type_param = null;
+
+        foreach ($arg_value_type->getAtomicTypes() as $arg_atomic_type) {
+            if ($arg_atomic_type instanceof TArray
+                || $arg_atomic_type instanceof TKeyedArray
+            ) {
+                if ($arg_atomic_type instanceof TKeyedArray) {
+                    $positional_shape = self::getPositionalShape($arg_atomic_type, $function_param);
+
+                    // the element the parameter takes, as when checking it, where its position is certain: after
+                    // an unpacked argument of unknown length, or in a shape without an order, any element can be it
+                    $arg_type_param = ($positional_shape instanceof TKeyedArray
+                        && ($function_param->is_variadic
+                            || ($unpacked_position_known && $positional_shape->is_list)
+                            || ($codebase->analysis_php_version_id >= 8_00_00
+                                && isset($positional_shape->properties[$function_param->name])))
+                        ? self::getUnpackedElementType(
+                            $statements_analyzer,
+                            $positional_shape,
+                            $function_param,
+                            $unpacked_argument_offset,
+                        )?->setPossiblyUndefined(false)
+                        : null) ?? $arg_atomic_type->getGenericValueType();
+                } else {
+                    $arg_type_param = $arg_atomic_type->type_params[1];
+                }
+            } elseif ($arg_atomic_type instanceof TIterable) {
+                $arg_type_param = $arg_atomic_type->type_params[1];
+            } elseif ($arg_atomic_type instanceof TNamedObject) {
+                ForeachAnalyzer::getKeyValueParamsForTraversableObject(
+                    $arg_atomic_type,
+                    $codebase,
+                    $key_type,
+                    $arg_type_param,
+                );
+            }
+        }
+
+        return $arg_type_param ?? new Union([
+            new TMixed(),
+        ], ['parent_nodes' => $arg_value_type->parent_nodes]);
     }
 
     private static function analyzeMixedUnpackedArgument(

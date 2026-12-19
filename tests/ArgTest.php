@@ -1441,6 +1441,151 @@ final class ArgTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templatesAreBoundByTheElementOfAnUnpackedShapeEachParameterTakes' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     * @param A $a
+                     * @param B $b
+                     * @return array{A, B}
+                     */
+                    function pair(mixed $a, mixed $b): array {
+                        return [$a, $b];
+                    }
+
+                    /** @return list{int, string} */
+                    function intAndString(): array {
+                        return [1, "a"];
+                    }
+
+                    /** @return list{string} */
+                    function aString(): array {
+                        return ["a"];
+                    }
+
+                    /** @return array{b: string, a: int} */
+                    function byName(): array {
+                        return ["b" => "a", "a" => 1];
+                    }
+
+                    /** @return array{1: string, 0: int} */
+                    function inTheOrderOfTheShape(): array {
+                        return [1 => "a", 0 => 1];
+                    }
+
+                    /** @return list{int, ...<string>} */
+                    function unsealed(): array {
+                        return [1, "a"];
+                    }
+
+                    /**
+                     * @template B
+                     * @param mixed $a
+                     * @param B $b
+                     * @param mixed $c
+                     * @return B
+                     */
+                    function second(mixed $a, mixed $b, mixed $c = null): mixed {
+                        return $b;
+                    }
+
+                    /** @return list{string, bool} */
+                    function aStringAndABool(): array {
+                        return ["a", true];
+                    }
+
+                    /**
+                     * @template A
+                     * @param A $a
+                     * @param A $b
+                     * @return A
+                     */
+                    function same(mixed $a, mixed $b): mixed {
+                        return $a;
+                    }
+
+                    /** @return array{0: int, ...<int, string>} */
+                    function unsealedWithoutAnOrder(): array {
+                        return [0 => 1, 5 => "a"];
+                    }
+
+                    /** @return list{0?: bool} */
+                    function maybeOne(): array {
+                        return random_int(0, 1) ? [true] : [];
+                    }
+
+                    /** @var list<int> $prefix */
+                    $prefix = [];
+
+                    $list = pair(...intAndString());
+                    $after_an_argument = pair(5, ...aString());
+                    $named = pair(...byName());
+                    $int_keys = pair(...inTheOrderOfTheShape());
+                    $unsealed_list = pair(...unsealed());
+                    $after_a_list_of_unknown_length = second(...$prefix, ...aStringAndABool());
+                    $without_an_order = same(...unsealedWithoutAnOrder());
+                    $after_an_optional_element = pair(...maybeOne(), ...intAndString());',
+                'assertions' => [
+                    '$list===' => 'list{int, string}',
+                    '$after_an_argument===' => 'list{5, string}',
+                    '$named===' => 'list{int, string}',
+                    '$int_keys===' => 'list{string, int}',
+                    '$unsealed_list===' => 'list{int, string}',
+                    '$after_a_list_of_unknown_length===' => 'bool|int|string',
+                    '$without_an_order===' => 'int|string',
+                    '$after_an_optional_element===' => 'list{bool, int|string}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalReturnOnAParamAnUnpackedListOfUnknownLengthMayGiveKeepsBothBranches' => [
+                'code' => '<?php
+                    /**
+                     * @template TValue
+                     */
+                    final class Items {
+                        /**
+                         * @param (callable(self<TValue>): int)|int|null $number
+                         * @return ($number is null ? TValue : list<TValue>)
+                         */
+                        public function random($number = null): mixed {
+                            throw new RuntimeException();
+                        }
+
+                        /** @param list<mixed> $args */
+                        public function pick(array $args): void {
+                            $picked = $this->random(...$args);
+                            /** @psalm-check-type-exact $picked = TValue|list<TValue> */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.0',
+            ],
+            'variadicTemplateIsBoundByAllTheElementsOfAnUnpackedShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T ...$values
+                     * @return array<T>
+                     */
+                    function all(mixed ...$values): array {
+                        return $values;
+                    }
+
+                    /** @return list{int, string} */
+                    function intAndString(): array {
+                        return [1, "a"];
+                    }
+
+                    $all = all(...intAndString());',
+                'assertions' => [
+                    '$all===' => 'array<array-key, int|string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nonEmptyScalarParamAcceptsTruthyScalars' => [
                 'code' => '<?php
                     /** @param non-empty-scalar $n */
