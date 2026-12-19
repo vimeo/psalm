@@ -1138,6 +1138,26 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'intsOrFloatsInAListAreOutsideAnArrayOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int|float>
+                     * @param T $a
+                     * @return (T is array<float> ? float : int)
+                     */
+                    function total(array $a): int|float {
+                        return (int) array_sum($a);
+                    }
+
+                    /** @var list<int|float> $mixed */
+                    $mixed = [];
+                    $total = total($mixed);',
+                'assertions' => [
+                    '$total===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'intIsOutsideAFloatConditionInTheElseBranchOfTheSplit' => [
                 'code' => '<?php
                     /** @template TKey of int */

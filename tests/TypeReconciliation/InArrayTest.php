@@ -80,6 +80,36 @@ final class InArrayTest extends TestCase
         );
     }
 
+    public function testStrictInArrayOfShapesOfFloatsIsNeverInArrayForAShapeOfInts(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @param array{a: int} $shape
+                 * @param list<array{a: float}> $shapes
+                 */
+                function f(array $shape, array $shapes): void {
+                    if (in_array($shape, $shapes, true)) {
+                        echo "never";
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'TypeDoesNotContainType') {
+                $messages[] = $issue->message;
+            }
+        }
+
+        $this->assertContains('Type array{a: int} for $shape is never in-array-array{a: float}', $messages);
+    }
+
     /**
      * @psalm-pure
      */
@@ -105,6 +135,18 @@ final class InArrayTest extends TestCase
 
                         if (in_array($fa, $fbs, true)) {
                             /** @psalm-check-type-exact $fa = array<never, never> */;
+                        }
+                    }',
+            ],
+            'strictInArrayOfListsOfFloatsMatchesOnlyTheEmptyListOfInts' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $ints
+                     * @param list<list<float>> $floatLists
+                     */
+                    function f(array $ints, array $floatLists): void {
+                        if (in_array($ints, $floatLists, true)) {
+                            /** @psalm-check-type-exact $ints = array<never, never> */;
                         }
                     }',
             ],
