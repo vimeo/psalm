@@ -30,14 +30,6 @@ use function preg_replace;
  */
 final class TaintShadows
 {
-    /** the taints with a shadow: `ssrf`, `file`, `url_path`, `redirect`, `url_scheme` and `url_component` */
-    public const SHADOWED = TaintKind::INPUT_SSRF
-        | TaintKind::INPUT_FILE
-        | TaintKind::INPUT_URL_PATH
-        | TaintKind::INPUT_REDIRECT
-        | TaintKind::INPUT_URL_SCHEME
-        | TaintKind::INPUT_URL_COMPONENT;
-
     public const ALL = TaintKind::SHADOW_SSRF
         | TaintKind::SHADOW_FILE
         | TaintKind::SHADOW_URL_PATH

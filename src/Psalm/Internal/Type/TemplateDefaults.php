@@ -613,7 +613,7 @@ final class TemplateDefaults
      */
     public static function getExpectedParamCount(ClassLikeStorage $storage): string
     {
-        $param_count = count($storage->template_types ?? []);
+        $param_count = PurityArguments::countTypeTemplates($storage);
         $required_param_count = $storage->getRequiredTemplateParamCount();
 
         return $required_param_count < $param_count

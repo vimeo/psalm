@@ -23,6 +23,7 @@ use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\FunctionPurityTemplateReplacer;
 use Psalm\Issue\ConstructorSignatureMismatch;
+use Psalm\Issue\DeprecatedMethod;
 use Psalm\Issue\ImmutableDependency;
 use Psalm\Issue\ImplementedParamTypeMismatch;
 use Psalm\Issue\ImplementedReturnTypeMismatch;
@@ -126,6 +127,34 @@ final class MethodComparator
             && $guide_since_php_version_id > $codebase->analysis_php_version_id
         ) {
             return null;
+        }
+
+        // the class that takes the method from a trait overrides the deprecated method too
+        $implementer_class_storage = $implementer_classlike_storage->is_trait
+            && $codebase->classlike_storage_provider->has($implementer_called_class_name)
+            ? $codebase->classlike_storage_provider->get($implementer_called_class_name)
+            : $implementer_classlike_storage;
+
+        // a method that has to be implemented is not a choice of the class implementing it
+        if ($guide_method_storage->deprecated
+            && !$guide_method_storage->abstract
+            && !$guide_classlike_storage->is_interface
+            && !$implementer_method_storage->deprecated
+            && !$implementer_classlike_storage->deprecated
+            && !$implementer_class_storage->deprecated
+            && $guide_method_storage->cased_name !== '__construct'
+            && self::isClosestOverriddenMethod($codebase, $implementer_called_class_name, $guide_method_storage)
+        ) {
+            IssueBuffer::maybeAdd(
+                new DeprecatedMethod(
+                    'Method ' . $cased_implementer_method_id . ' overrides the deprecated method '
+                        . $cased_guide_method_id,
+                    $code_location,
+                    strtolower($cased_guide_method_id),
+                ),
+                $suppressed_issues + $implementer_classlike_storage->suppressed_issues
+                    + $implementer_class_storage->suppressed_issues,
+            );
         }
 
         self::checkForObviousMethodMismatches(
@@ -401,6 +430,33 @@ final class MethodComparator
         }
 
         return null;
+    }
+
+    /**
+     * Whether the method is the one the parent of the class has, not one that parent overrides itself
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isClosestOverriddenMethod(
+        Codebase $codebase,
+        string $fq_class_name,
+        MethodStorage $guide_method_storage,
+    ): bool {
+        $parent_class = $codebase->classlike_storage_provider->has($fq_class_name)
+            ? $codebase->classlike_storage_provider->get($fq_class_name)->parent_class
+            : null;
+
+        if ($parent_class === null || $guide_method_storage->cased_name === null) {
+            return false;
+        }
+
+        $parent_method_id = $codebase->methods->getDeclaringMethodId(
+            new MethodIdentifier($parent_class, strtolower($guide_method_storage->cased_name)),
+        );
+
+        return $parent_method_id !== null
+            && $codebase->methods->hasStorage($parent_method_id)
+            && $codebase->methods->getStorage($parent_method_id) === $guide_method_storage;
     }
 
     /**
@@ -1604,7 +1660,7 @@ final class MethodComparator
 
             if ($codebase->analysis_php_version_id >= 8_00_00
                 || $guide_classlike_storage->is_trait === $implementer_classlike_storage->is_trait
-                || !in_array($guide_classlike_storage->name, $implementer_classlike_storage->used_traits)
+                || !in_array($guide_classlike_storage->name, $implementer_classlike_storage->used_traits, true)
                 || $implementer_method_storage->defining_fqcln !== $implementer_classlike_storage->name
                 || (!$implementer_method_storage->abstract
                     && !$guide_method_storage->abstract)
@@ -1770,7 +1826,7 @@ final class MethodComparator
                         ),
                         $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
                     );
-                } elseif ($guide_class_name == $implementer_called_class_name) {
+                } elseif ($guide_class_name === $implementer_called_class_name) {
                     IssueBuffer::maybeAdd(
                         new MismatchingDocblockParamType(
                             'Argument ' . ($i + 1) . ' of ' . $cased_implementer_method_id
@@ -1929,7 +1985,7 @@ final class MethodComparator
 
             if ($codebase->analysis_php_version_id >= 8_00_00
                       || $guide_classlike_storage->is_trait === $implementer_classlike_storage->is_trait
-                      || !in_array($guide_classlike_storage->name, $implementer_classlike_storage->used_traits)
+                      || !in_array($guide_classlike_storage->name, $implementer_classlike_storage->used_traits, true)
                       || $implementer_method_storage->defining_fqcln !== $implementer_classlike_storage->name
                       || (!$implementer_method_storage->abstract
                           && !$guide_method_storage->abstract)
@@ -2005,7 +2061,12 @@ final class MethodComparator
                     continue;
                 }
 
-                if (!UnionTypeComparator::canBeContainedBy($codebase, $guide_values, $condition)) {
+                if (!UnionTypeComparator::canBeContainedBy(
+                    $codebase,
+                    $guide_values,
+                    $condition,
+                    coerced_parts_match: true,
+                )) {
                     $atomic_types = [...$atomic_types, ...array_values($atomic_type->else_type->getAtomicTypes())];
                     $changed = true;
 
@@ -2199,7 +2260,7 @@ final class MethodComparator
                     ),
                     $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
                 );
-            } elseif ($guide_class_name == $implementer_called_class_name) {
+            } elseif ($guide_class_name === $implementer_called_class_name) {
                 IssueBuffer::maybeAdd(
                     new MismatchingDocblockReturnType(
                         'The inherited return type \'' . $guide_method_storage_return_type->getId()

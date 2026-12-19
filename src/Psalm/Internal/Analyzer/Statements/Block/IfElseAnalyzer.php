@@ -360,46 +360,14 @@ final class IfElseAnalyzer
             $if_scope->assigned_var_ids ?: [],
         );
 
-        foreach ($if_scope->unknown_offsets as $var_id => $_) {
-            unset($context->vars_in_scope[$var_id], $context->vars_possibly_in_scope[$var_id]);
-        }
-
-        if ($if_scope->new_vars) {
-            foreach ($if_scope->new_vars as $var_id => &$type) {
-                // a variable every branch assigns no longer holds what it held before: only the use of variables
-                // is tracked through the assignments made before then (a branch defining it by narrowing, like
-                // the implicit else of `if (empty($a)) { $a = 1; }`, keeps it, and its taints). What a branch
-                // assigns flows through the type it gives the variable
-                if (isset($vars_possibly_in_scope_before_if[$var_id])
-                    && $statements_analyzer->data_flow_graph
-                    && ($statements_analyzer->data_flow_graph instanceof VariableUseGraph
-                        || !isset($if_scope->assigned_var_ids[$var_id]))
-                ) {
-                    $type = $type->addParentNodes(
-                        $statements_analyzer->getParentNodesForPossiblyUndefinedVariable($var_id),
-                    );
-                }
-
-                $context->vars_in_scope[$var_id] = $type;
-            }
-            unset($type);
-        }
-
-        foreach ($if_scope->partial_new_vars as $var_id => $type) {
-            if (isset($context->vars_in_scope[$var_id])) {
-                continue;
-            }
-
-            if (isset($if_scope->untyped_new_vars[$var_id])) {
-                // what the branches that don't type it assigned flows to the uses too
-                $type = Type::getMixed()->setParentNodes([
-                    ...$type->parent_nodes,
-                    ...$if_scope->untyped_new_vars[$var_id],
-                ]);
-            }
-
-            $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
-        }
+        self::addNewVars(
+            $statements_analyzer,
+            $context,
+            $if_scope,
+            $pre_if_vars,
+            $vars_possibly_in_scope_before_if,
+            $assigned_in_conditional_var_ids,
+        );
 
         $vars_before_redefinitions = $context->vars_in_scope;
 
@@ -523,7 +491,71 @@ final class IfElseAnalyzer
     }
 
     /**
-     * @param array<string, bool> $assigned_var_ids
+     * Gives the context the variables that the branches reaching the end of the if type
+     *
+     * @param array<string, Union> $pre_if_vars
+     * @param array<string, bool> $vars_possibly_in_scope_before_if
+     * @param array<string, int> $assigned_in_conditional_var_ids
+     */
+    private static function addNewVars(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        IfScope $if_scope,
+        array $pre_if_vars,
+        array $vars_possibly_in_scope_before_if,
+        array $assigned_in_conditional_var_ids,
+    ): void {
+        foreach ($if_scope->unknown_offsets as $var_id => $_) {
+            unset($context->vars_in_scope[$var_id], $context->vars_possibly_in_scope[$var_id]);
+        }
+
+        if ($if_scope->new_vars) {
+            $new_vars = IfAnalyzer::typesOfCheckedMixedItems(
+                $if_scope->new_vars,
+                static fn(string $var_id): bool => isset($if_scope->new_vars_with_assignments[$var_id])
+                    || isset($assigned_in_conditional_var_ids[$var_id])
+                    || self::isUnderAssignedVar($var_id, $assigned_in_conditional_var_ids),
+                $pre_if_vars,
+            );
+
+            foreach ($new_vars as $var_id => $type) {
+                // a variable every branch assigns no longer holds what it held before: only the use of variables
+                // is tracked through the assignments made before then (a branch defining it by narrowing, like
+                // the implicit else of `if (empty($a)) { $a = 1; }`, keeps it, and its taints). What a branch
+                // assigns flows through the type it gives the variable
+                if (isset($vars_possibly_in_scope_before_if[$var_id])
+                    && $statements_analyzer->data_flow_graph
+                    && ($statements_analyzer->data_flow_graph instanceof VariableUseGraph
+                        || !isset($if_scope->assigned_var_ids[$var_id]))
+                ) {
+                    $type = $type->addParentNodes(
+                        $statements_analyzer->getParentNodesForPossiblyUndefinedVariable($var_id),
+                    );
+                }
+
+                $context->vars_in_scope[$var_id] = $type;
+            }
+        }
+
+        foreach ($if_scope->partial_new_vars as $var_id => $type) {
+            if (isset($context->vars_in_scope[$var_id])) {
+                continue;
+            }
+
+            if (isset($if_scope->untyped_new_vars[$var_id])) {
+                // what the branches that don't type it assigned flows to the uses too
+                $type = Type::getMixed()->setParentNodes([
+                    ...$type->parent_nodes,
+                    ...$if_scope->untyped_new_vars[$var_id],
+                ]);
+            }
+
+            $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
+        }
+    }
+
+    /**
+     * @param array<string, bool|int> $assigned_var_ids
      * @psalm-pure
      */
     private static function isUnderAssignedVar(string $var_id, array $assigned_var_ids): bool
@@ -987,6 +1019,7 @@ final class IfElseAnalyzer
             $codebase,
             $if_scope,
             $branch_point,
+            true,
         );
 
         $context->phantom_classes = [
