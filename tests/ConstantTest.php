@@ -15,6 +15,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use function defined;
 use function getcwd;
 use function str_repeat;
+use function str_starts_with;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -410,6 +411,41 @@ final class ConstantTest extends TestCase
         );
 
         $this->analyzeFile($file2, new Context());
+    }
+
+    public function testConstantsOfACircularClassConstantAreDefined(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        // the constants of other files are known without including them
+        $this->project_analyzer->getCodebase()->all_constants_global = true;
+        $this->testConfig->throw_exception = false;
+
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR;
+        $this->addFile($dir . 'a.php', '<?php
+            final class A {
+                const X = self::Y;
+                const Y = self::X;
+            }
+
+            const MODE = A::X;
+            define("DEFINED_MODE", A::X);');
+        $this->addFile($dir . 'b.php', '<?php
+            function f(): void { echo DEFINED_MODE; }
+            enum E: int { case V = MODE; }
+            final class C { const Z = MODE; }
+            echo C::Z;');
+        $this->analyzeFile($dir . 'b.php', new Context());
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($dir . 'b.php') as $issue) {
+            if (!str_starts_with($issue->type, 'Mixed')) {
+                $issues[] = $issue->type . ':' . $issue->line_from;
+            }
+        }
+
+        // only the enum case, whose value can't be mixed, is circular there
+        $this->assertSame(['CircularReference:3'], $issues);
     }
 
     #[DataProvider('providerUsesOfACircularGlobalConstant')]

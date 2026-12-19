@@ -964,7 +964,7 @@ final class Scanner
                 // known in every file, and a declaration that doesn't tell its type doesn't replace the constant
                 // defined in this process (native, or by the autoloader)
                 if ((!$all_constants_global && !str_contains($name, '\\'))
-                    || ($type->isMixed() && defined($name))
+                    || ($type->isMixed() && defined($name) && !isset($file_storage->unresolved_constants[$name]))
                 ) {
                     continue;
                 }

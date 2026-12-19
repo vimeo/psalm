@@ -272,6 +272,29 @@ final class AutoloadedFilesTest extends TestCase
             'AUTOLOADED_REMOVED_EARLIER',
             ['MixedReturnStatement', 'UndefinedConstant'],
         ];
+        yield 'deprecatedConstantOfAnotherConstant' => [
+            ['helpers.php' => 'define("AUTOLOADED_DOC_LENGTH", strlen(uniqid())); '
+                . '/** @deprecated */ const AUTOLOADED_DOC_OLD = AUTOLOADED_DOC_LENGTH;'],
+            [['helpers.php' => 'define("AUTOLOADED_DOC_LENGTH", strlen(uniqid("a"))); '
+                . '/** @deprecated */ const AUTOLOADED_DOC_OLD = AUTOLOADED_DOC_LENGTH;']],
+            'AUTOLOADED_DOC_OLD',
+            ['DeprecatedConstant'],
+        ];
+        yield 'constReadingADefineThatChanges' => [
+            ['helpers.php' => 'define("AUTOLOADED_CONST_BASE", 1); const AUTOLOADED_CONST_OF_A_DEFINE = AUTOLOADED_CONST_BASE;'],
+            [['helpers.php' => 'define("AUTOLOADED_CONST_BASE", "a"); '
+                . 'const AUTOLOADED_CONST_OF_A_DEFINE = AUTOLOADED_CONST_BASE;']],
+            'AUTOLOADED_CONST_OF_A_DEFINE',
+            $invalid_return,
+        ];
+        yield 'constReadingAClassConstantThatChanges' => [
+            ['helpers.php' => 'final class AutoloadedConstSource { const V = 1; } '
+                . 'const AUTOLOADED_CONST_OF_A_CLASS_CONSTANT = AutoloadedConstSource::V;'],
+            [['helpers.php' => 'final class AutoloadedConstSource { const V = "a"; } '
+                . 'const AUTOLOADED_CONST_OF_A_CLASS_CONSTANT = AutoloadedConstSource::V;']],
+            'AUTOLOADED_CONST_OF_A_CLASS_CONSTANT',
+            $invalid_return,
+        ];
         // older versions can't include a file with attributes on constants
         if (PHP_VERSION_ID >= 8_05_00) {
             yield 'deprecatedConstantOfAnUnknownType' => [

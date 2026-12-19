@@ -66,6 +66,26 @@ final class ClassLoadOrderTest extends TestCase
         $this->analyzeFile('main.php', new Context());
     }
 
+    public function testConstantDefinedByAnotherFileWithTheValueOfAClassConstantIsKnownBeforeItsDeclaration(): void
+    {
+        $this->addFile(
+            'other.php',
+            '<?php
+                final class A { public const V = 2; }
+
+                define("A_VALUE", A::V);',
+        );
+        $this->addFile(
+            'main.php',
+            '<?php
+                echo A_VALUE;
+
+                define("A_VALUE", 1);',
+        );
+
+        $this->analyzeFile('main.php', new Context());
+    }
+
     public function testConstantUsedBeforeItsDeclarationInAFileWithAnUppercasePath(): void
     {
         $this->addFile(

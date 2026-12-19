@@ -1285,7 +1285,7 @@ final class Codebase
 
             foreach (array_intersect_key($file_storage->constants, $changed_constants) as $const_id => $type) {
                 // the autoloader has the value of a constant whose type the scan can't tell
-                if ($type->isMixed() && defined($const_id)) {
+                if ($type->isMixed() && defined($const_id) && !isset($file_storage->unresolved_constants[$const_id])) {
                     continue;
                 }
 

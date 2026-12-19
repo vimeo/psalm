@@ -70,6 +70,7 @@ use UnitEnum;
 
 use function array_key_exists;
 use function ctype_digit;
+use function defined;
 use function is_array;
 use function is_float;
 use function is_int;
@@ -135,6 +136,7 @@ final class ConstantTypeResolver
     private static function inferExpression(
         Codebase $codebase,
         UnresolvedExpression $c,
+        ?StatementsAnalyzer $statements_analyzer,
         array $visited_constant_ids,
     ): ?Union {
         $c_id = spl_object_id($c);
@@ -162,7 +164,12 @@ final class ConstantTypeResolver
                 return $type;
             }
 
-            return self::resolveUnion($codebase->classlikes, $c->fallback, null, $visited_constant_ids);
+            return self::resolveUnion(
+                $codebase->classlikes,
+                $c->fallback,
+                $statements_analyzer,
+                $visited_constant_ids,
+            );
         } finally {
             unset(self::$inferring_expression_ids[$c_id]);
         }
@@ -294,20 +301,35 @@ final class ConstantTypeResolver
         }
 
         $type = null;
+        $cycle = null;
 
         foreach ($definitions as $definition) {
-            try {
-                $definition_type = $definition instanceof UnresolvedConstantComponent
-                    ? self::resolveUnion($codebase->classlikes, $definition, $statements_analyzer)
-                    : $definition;
-            } catch (CircularReferenceException) {
-                // reported where the constants are declared
+            // a definition that doesn't tell its type doesn't replace the constant defined in this process (by the
+            // autoloader), as in the registry
+            if ($definition === null || ($definition instanceof Union && $definition->isMixed() && defined($name))) {
                 continue;
             }
 
-            if ($definition_type !== null) {
-                $type = Type::combineUnionTypes($type, $definition_type);
+            try {
+                $type = Type::combineUnionTypes(
+                    $type,
+                    $definition instanceof UnresolvedConstantComponent
+                        ? self::resolveUnion($codebase->classlikes, $definition, $statements_analyzer)
+                        : $definition,
+                );
+            } catch (CircularReferenceException $e) {
+                $cycle = $e;
             }
+        }
+
+        if ($cycle !== null) {
+            // a constant whose every definition reads itself is circular for the expression reading it, as an enum
+            // case; one defined otherwise too may have any value
+            if ($type === null) {
+                throw $cycle;
+            }
+
+            $type = Type::getMixed();
         }
 
         return $type;
@@ -665,6 +687,7 @@ final class ConstantTypeResolver
             return self::inferExpression(
                 $statements_analyzer?->getCodebase() ?? ProjectAnalyzer::getInstance()->getCodebase(),
                 $c,
+                $statements_analyzer,
                 $visited_constant_ids,
             ) ?? Type::getMixed();
         }
@@ -752,10 +775,19 @@ final class ConstantTypeResolver
             $codebase = $statements_analyzer?->getCodebase() ?? ProjectAnalyzer::getInstance()->getCodebase();
             $names = self::getNamesInItsScope($c);
 
-            // the file fetching a class constant may not see a define() of the file declaring it
-            return self::resolveGlobalConstant($codebase, $names, $statements_analyzer)
-                ?? ($statements_analyzer ? self::resolveGlobalConstant($codebase, $names) : null)
-                ?? Type::getMixed();
+            if (!$statements_analyzer) {
+                return self::resolveGlobalConstant($codebase, $names) ?? Type::getMixed();
+            }
+
+            try {
+                // the file fetching a class constant may not see a define() of the file declaring it
+                return self::resolveGlobalConstant($codebase, $names, $statements_analyzer)
+                    ?? self::resolveGlobalConstant($codebase, $names)
+                    ?? Type::getMixed();
+            } catch (CircularReferenceException) {
+                // reported where the constants are declared, as for a fetch of the constant
+                return Type::getMixed();
+            }
         }
 
         if ($c instanceof EnumPropertyFetch) {

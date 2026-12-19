@@ -412,10 +412,11 @@ final class SimpleTypeInferer
                 }
             }
 
-            // while a file is scanned, only PHP's own constants are known: those that files declare are read once
-            // every file is scanned, see ConstantTypeResolver
+            // while a file is scanned, only PHP's own constants are known, unless a file gives one a value resolved
+            // later: those that files declare are read once every file is scanned, see ConstantTypeResolver
             if ($existing_class_constants !== null) {
                 return $codebase->config->isConstantOfPhp($name)
+                    && $codebase->getUnresolvedGlobalConstant($name) === null
                     ? ConstFetchAnalyzer::getGlobalConstType($codebase, $name, $name)
                     : null;
             }
