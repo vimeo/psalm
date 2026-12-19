@@ -16,6 +16,7 @@ use function dirname;
 use function file_exists;
 use function file_get_contents;
 use function glob;
+use function json_decode;
 use function preg_match;
 use function preg_match_all;
 use function preg_replace;
@@ -104,6 +105,28 @@ final class AgentSkillTest extends BaseTestCase
         $this->assertFalse(str_contains($gitattributes, '/skills '), 'skills/ must not be export-ignored');
         $composer = (string) file_get_contents(__DIR__ . '/../composer.json');
         $this->assertStringContainsString('"source": "skills"', $composer);
+        $this->assertStringContainsString('"llm/skills": "', $composer);
+
+        // without its manifest, Claude Code doesn't load the skill as a plugin
+        $this->assertStringNotContainsString('.claude-plugin', $gitattributes);
+        $this->assertFileExists(self::SKILL_DIR . '/.claude-plugin/plugin.json');
+    }
+
+    public function testThePluginStartsTheServersOfTheProject(): void
+    {
+        /** @var mixed $plugin */
+        $plugin = json_decode((string) file_get_contents(self::SKILL_DIR . '/.claude-plugin/plugin.json'), true);
+        $this->assertIsArray($plugin);
+        $this->assertSame(['psalm' => [
+            'command' => 'php',
+            'args' => ['${CLAUDE_PROJECT_DIR}/vendor/bin/psalm-mcp', '--root=${CLAUDE_PROJECT_DIR}'],
+        ]], $plugin['mcpServers'] ?? null);
+        $this->assertSame(['psalm' => [
+            'command' => 'php',
+            'args' => ['${CLAUDE_PROJECT_DIR}/vendor/bin/psalm-language-server', '--root=${CLAUDE_PROJECT_DIR}'],
+            'extensionToLanguage' => ['.php' => 'php'],
+            'startupTimeout' => 300_000,
+        ]], $plugin['lspServers'] ?? null);
     }
 
     /**

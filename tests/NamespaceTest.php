@@ -5,8 +5,15 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_filter;
+use function array_map;
+use function array_values;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -15,6 +22,59 @@ final class NamespaceTest extends TestCase
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
+    public function testWrongCasingOfAnImportedClassIsReportedAtTheUseStatement(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            <<<'PHP'
+                <?php
+                namespace Lib {
+                    final class Bar {}
+                    final class Baz {}
+                }
+
+                namespace Foo {
+                    use throwable;
+                    use countable as cnt;
+                    use Lib\{bar, Baz as qux};
+
+                    /** @param Throwable $documented */
+                    function a(Throwable $arg, $documented, Cnt $c, Bar $bar, Qux $q): ?Throwable {
+                        echo $documented->getMessage(), \count($c), $bar::class, $q::class;
+
+                        return $arg instanceof Throwable ? $arg : null;
+                    }
+
+                    function explicit(\exception $e): string {
+                        return $e->getMessage();
+                    }
+                }
+                PHP,
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                '8: Class, interface or enum throwable has wrong casing',
+                '9: Class, interface or enum countable has wrong casing',
+                '10: Class, interface or enum Lib\bar has wrong casing',
+                '19: Class, interface or enum exception has wrong casing',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->message,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'InvalidClass',
+                )),
+            ),
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -22,6 +82,153 @@ final class NamespaceTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'qualifiedNameStartingWithAClassKeywordIsNotTheKeyword' => [
+                'code' => '<?php
+                    namespace App\\Static {
+                        final class Page
+                        {
+                            public const NAME = "page";
+
+                            public function render(): string
+                            {
+                                return "rendered";
+                            }
+                        }
+                    }
+
+                    namespace App\\Parent {
+                        final class Guardian
+                        {
+                            public function name(): string
+                            {
+                                return "guardian";
+                            }
+                        }
+                    }
+
+                    namespace App\\Self {
+                        final class Portrait {}
+                    }
+
+                    namespace App {
+                        class Base {}
+
+                        final class Controller extends Base
+                        {
+                            public function handle(object $x): string
+                            {
+                                if ($x instanceof Static\\Page) {
+                                    return $x->render();
+                                }
+
+                                if ($x instanceof Parent\\Guardian) {
+                                    return $x->name();
+                                }
+
+                                return Static\\Page::NAME
+                                    . (new Static\\Page())->render()
+                                    . Static\\Page::class;
+                            }
+
+                            public function classConstant(): void
+                            {
+                                $name = Static\\Page::class;
+                                /** @psalm-check-type-exact $name = \\App\\Static\\Page::class */;
+                                echo $name;
+                            }
+
+                            public function typed(Static\\Page $page, Parent\\Guardian $guardian): Self\\Portrait
+                            {
+                                echo $page->render(), $guardian->name();
+
+                                return new Self\\Portrait();
+                            }
+
+                            public function keywords(object $x): static
+                            {
+                                if ($x instanceof self || $x instanceof static) {
+                                    return new static();
+                                }
+
+                                return $this;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unionOfQualifiedNamesStartingWithAClassKeywordHasNoDuplicate' => [
+                'code' => '<?php
+                    namespace App\\Static {
+                        final class Page {}
+                        final class Other {}
+                    }
+
+                    namespace App {
+                        function f(Static\\Page|Static\\Other $x): void {
+                            echo $x::class;
+                        }
+
+                        final class Holder {
+                            public Static\\Page|Static\\Other|null $held = null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'qualifiedConstantNamedLikeALiteralIsNotTheLiteral' => [
+                'code' => '<?php
+                    namespace App\\Null {
+                        const VALUE = 1;
+                    }
+
+                    namespace App {
+                        function assertedAgainst(?int $x): void {
+                            if ($x === Null\\VALUE) {
+                                /** @psalm-check-type-exact $x = 1 */;
+                            }
+                            if (Null\\VALUE === $x) {
+                                /** @psalm-check-type-exact $x = 1 */;
+                            }
+                        }
+
+                        function defaultValue(int $p = Null\\VALUE): void {
+                            /** @psalm-check-type-exact $p = int */;
+                            echo $p;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'relativeQualifiedConstantIsNotAGlobalOneOfTheSameName' => [
+                'code' => '<?php
+                    namespace Sub {
+                        const BAR = "global-sub";
+                    }
+
+                    namespace App\\Sub {
+                        const BAR = 1;
+                    }
+
+                    namespace App {
+                        final class C
+                        {
+                            public const X = Sub\\BAR;
+                        }
+
+                        function f(): void {
+                            $x = C::X;
+                            /** @psalm-check-type-exact $x = 1 */;
+                            echo $x;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'emptyNamespace' => [
                 'code' => '<?php
                     namespace A {
@@ -201,6 +408,17 @@ final class NamespaceTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'instanceofAQualifiedNameStartingWithAClassKeywordIsAnUndefinedClass' => [
+                'code' => '<?php
+                    namespace App {
+                        function f(object $x): void {
+                            if ($x instanceof Static\\Missing) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:47 - Class, interface or enum named App\\Static\\Missing does not exist',
+            ],
             'callNamespacedFunctionFromEmptyNamespace' => [
                 'code' => '<?php
                     namespace A {
@@ -218,7 +436,7 @@ final class NamespaceTest extends TestCase
                 'code' => '<?php
                     /** @return namespace\ */
                     function f() {}',
-                'error_message' => 'UndefinedDocblockClass',
+                'error_message' => 'InvalidDocblock',
             ],
             'callRootFunctionFromNamespace' => [
                 'code' => '<?php
@@ -232,6 +450,36 @@ final class NamespaceTest extends TestCase
                         \A\foo();
                     }',
                 'error_message' => 'UndefinedFunction',
+            ],
+            'callMissingImportedFunctionNamedLikeABuiltin' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function Safe\json_encode;
+
+                    echo json_encode([1]);',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:26 - Function Safe\json_encode does not exist',
+            ],
+            'callMissingFunctionImportedWithAnAliasNamedLikeABuiltin' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function Other\helper as strlen;
+
+                    echo strlen("abc");',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:26 - Function Other\helper does not exist',
+            ],
+            'callMissingImportedFunctionNamedLikeARootFunction' => [
+                'code' => '<?php
+                    namespace {
+                        function foo(): void {}
+                    }
+                    namespace A {
+                        use function Lib\foo;
+
+                        foo();
+                    }',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25 - Function Lib\foo does not exist',
             ],
             'duplicateUseInNamespaceBlock' => [
                 'code' => '<?php

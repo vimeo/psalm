@@ -147,7 +147,10 @@ final class GlobalAnalyzer
             if ($comment_type) {
                 $context->vars_in_scope[$var_id] = $comment_type;
                 $context->vars_possibly_in_scope[$var_id] = true;
-                $context->byref_constraints[$var_id] = new ReferenceConstraint($comment_type);
+                $context->byref_constraints[$var_id] = new ReferenceConstraint(
+                    $comment_type,
+                    declared_type: $comment_type,
+                );
             } else {
                 if ($var->name === 'argv' || $var->name === 'argc') {
                     $context->vars_in_scope[$var_id] =
@@ -227,11 +230,13 @@ final class GlobalAnalyzer
                 new CodeLocation($statements_analyzer, $var),
                 $context->branch_point,
             );
-            $statements_analyzer->getCodebase()->analyzer->addNodeReference(
-                $statements_analyzer->getFilePath(),
-                $var,
-                $var_id,
-            );
+            if ($codebase->store_node_types) {
+                $codebase->analyzer->addNodeReference(
+                    $statements_analyzer->getFilePath(),
+                    $var,
+                    $var_id,
+                );
+            }
 
             if ($global_context !== null && $global_context->hasVariable($var_id)) {
                 $global_context->referenced_globals[$var_id] = true;
@@ -318,25 +323,53 @@ final class GlobalAnalyzer
             $declared_type = $context->bound_globals[$var_id]
                 ?? VariableFetchAnalyzer::getGlobalType($var_id, $analysis_php_version_id);
 
-            // the callee may not write the global, and the variable may not reference it on every path: keep what it
-            // held (vanilla mixed already contains it)
-            $type = isset($context->vars_in_scope[$var_id]) && !$declared_type->isVanillaMixed()
-                ? Type::combineUnionTypes(
-                    $context->vars_in_scope[$var_id]->setProperties(['parent_nodes' => []]),
-                    $declared_type,
-                )
-                : $declared_type;
-
-            // the global may hold another object or array now: what is known of its properties and items is gone
-            if (isset($context->vars_in_scope[$var_id])) {
-                $context->removeDescendents($var_id, $context->vars_in_scope[$var_id], $type, $statements_analyzer);
-            } else {
-                $context->removeVarFromConflictingClauses($var_id, $type, $statements_analyzer);
-            }
-
-            $context->vars_in_scope[$var_id] = self::taintGlobalRead($statements_analyzer, $context, $var_id, $type);
+            self::forgetBoundGlobal($statements_analyzer, $context, $var_id, $declared_type);
             $context->vars_possibly_in_scope[$var_id] = true;
         }
+    }
+
+    /**
+     * While a generator or a fiber is suspended, the rest of the program runs and may write the globals bound in this
+     * scope: they hold what they held or the type this scope declares for them again.
+     */
+    public static function forgetGlobalsWhileSuspended(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+    ): void {
+        foreach ($context->bound_globals as $var_id => $declared_type) {
+            if (isset($context->vars_in_scope[$var_id])) {
+                self::forgetBoundGlobal($statements_analyzer, $context, $var_id, $declared_type);
+            }
+        }
+    }
+
+    /**
+     * What a global bound in this scope holds once something else may have written it: what it held or the type
+     * this scope declares for it, still linked to the `global` statement and to the node of the global
+     */
+    private static function forgetBoundGlobal(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $var_id,
+        Union $declared_type,
+    ): void {
+        $held_type = $context->vars_in_scope[$var_id] ?? null;
+
+        // the variable may not reference the global on every path: keep what it held (vanilla mixed already
+        // contains it)
+        $type = $held_type !== null && !$declared_type->isVanillaMixed()
+            ? Type::combineUnionTypes($held_type, $declared_type)
+            : $declared_type;
+
+        // the global may hold another object or array now: what is known of its properties and items is gone
+        if ($held_type !== null) {
+            $context->removeDescendents($var_id, $held_type, $type, $statements_analyzer);
+            $type = $type->setProperties(['parent_nodes' => $held_type->parent_nodes]);
+        } else {
+            $context->removeVarFromConflictingClauses($var_id, $type, $statements_analyzer);
+        }
+
+        $context->vars_in_scope[$var_id] = self::taintGlobalRead($statements_analyzer, $context, $var_id, $type);
     }
 
     /**
@@ -367,24 +400,10 @@ final class GlobalAnalyzer
             return $memoized;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
-        $global_variables = [];
-        $seen = new WeakMap();
-        $seen[$storage] = true;
-        $queue = [$storage];
+        $global_variables = $storage->global_variables;
 
-        while ($queue) {
-            $function_like_storage = array_pop($queue);
-            $global_variables += $function_like_storage->global_variables;
-
-            foreach ($function_like_storage->called_function_like_ids as $function_like_id => $_) {
-                $callee_storage = self::getCalleeStorage($codebase, $statements_analyzer, $function_like_id);
-
-                if ($callee_storage !== null && !isset($seen[$callee_storage])) {
-                    $seen[$callee_storage] = true;
-                    $queue[] = $callee_storage;
-                }
-            }
+        foreach (self::getFunctionLikesCalledBy($statements_analyzer, $storage) as $callee_storage) {
+            $global_variables += $callee_storage->global_variables;
         }
 
         self::$globals_written_by[$storage] = $global_variables;
@@ -393,9 +412,41 @@ final class GlobalAnalyzer
     }
 
     /**
+     * The other function-likes that the function-like of $storage calls by name, and those that they do
+     *
+     * @return list<FunctionLikeStorage>
+     */
+    public static function getFunctionLikesCalledBy(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeStorage $storage,
+    ): array {
+        $codebase = $statements_analyzer->getCodebase();
+        $callee_storages = [];
+        $seen = new WeakMap();
+        $seen[$storage] = true;
+        $queue = [$storage];
+
+        while ($queue) {
+            foreach (array_pop($queue)->called_function_like_ids as $function_like_id => $_) {
+                $callee_storage = self::getCalleeStorage($codebase, $statements_analyzer, $function_like_id);
+
+                if ($callee_storage !== null && !isset($seen[$callee_storage])) {
+                    $seen[$callee_storage] = true;
+                    $callee_storages[] = $callee_storage;
+                    $queue[] = $callee_storage;
+                }
+            }
+        }
+
+        return $callee_storages;
+    }
+
+    /**
+     * The function-like of an id of FunctionLikeStorage::$called_function_like_ids
+     *
      * @param lowercase-string $function_like_id
      */
-    private static function getCalleeStorage(
+    public static function getCalleeStorage(
         Codebase $codebase,
         StatementsAnalyzer $statements_analyzer,
         string $function_like_id,
@@ -415,6 +466,9 @@ final class GlobalAnalyzer
         }
 
         [$fq_class_name, $method_name] = $parts;
+
+        // a callee named through a class_alias is a method of the aliased class
+        $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
 
         if (!$codebase->classlike_storage_provider->has($fq_class_name)) {
             return null;

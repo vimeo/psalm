@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use DateTime;
+use Exception;
 use Override;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
@@ -53,7 +54,14 @@ final class DateTimeModifyReturnTypeProvider implements MethodReturnTypeProvider
                 return null;
             }
 
-            if (@(new DateTime())->modify($type_part->value) === false) {
+            try {
+                $modified = @(new DateTime())->modify($type_part->value);
+            } catch (Exception) {
+                // PHP 8.3+ throws instead of returning false
+                $modified = false;
+            }
+
+            if ($modified === false) {
                 $has_false = true;
             } else {
                 $has_date_time = true;
@@ -61,7 +69,9 @@ final class DateTimeModifyReturnTypeProvider implements MethodReturnTypeProvider
         }
 
         if ($has_false && !$has_date_time) {
-            return Type::getFalse();
+            return $statements_source->getCodebase()->analysis_php_version_id >= 8_03_00
+                ? Type::getNever()
+                : Type::getFalse();
         }
         if ($has_date_time && !$has_false) {
             return Type::parseString($event->getCalledFqClasslikeName() ?? $event->getFqClasslikeName());

@@ -133,13 +133,12 @@ final class ClassLikeStringComparator
             && $container_type_part->as === 'object'
             && !$container_type_part->as_type;
 
-        // a class name is not the name of an enum, nor of an interface when there is no bound
+        // a class name is not the name of an enum, nor of an interface
         if ($container_type_part instanceof TClassString
             && $input_type_part instanceof TLiteralClassString
             && (($container_type_part->is_enum
                     && !$codebase->classlikes->enumExists($input_type_part->value))
-                || ($is_unbounded
-                    && $container_type_part->is_interface
+                || ($container_type_part->is_interface
                     && !$codebase->classlikes->interfaceExists($input_type_part->value)))
         ) {
             return false;

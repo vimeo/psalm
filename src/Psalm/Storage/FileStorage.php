@@ -7,7 +7,9 @@ namespace Psalm\Storage;
 use Psalm\Aliases;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\TypeAlias;
+use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Issue\CodeIssue;
+use Psalm\Issue\LegacySyntax;
 use Psalm\Type\Union;
 
 /**
@@ -27,6 +29,14 @@ final class FileStorage
      * @var array<lowercase-string, string>
      */
     public array $referenced_classlikes = [];
+
+    /**
+     * The extensions whose stubs declare the functions the code calls, the constants it fetches and the symbols its
+     * strings name
+     *
+     * @var array<string, true>
+     */
+    public array $referenced_extensions = [];
 
     /**
      * @var array<lowercase-string, string>
@@ -93,6 +103,13 @@ final class FileStorage
     public array $docblock_issues = [];
 
     /**
+     * The LegacySyntax issues of the file's docblocks, each with the issues suppressed where it is
+     *
+     * @var list<array{LegacySyntax, array<array-key, string>}>
+     */
+    public array $legacy_syntax_issues = [];
+
+    /**
      * Issues found while scanning the file, reported when it is analysed
      *
      * @internal
@@ -106,9 +123,23 @@ final class FileStorage
     public array $type_aliases = [];
 
     /**
+     * Every `@psalm-import-type` of the file: two classes may import an alias of the same name
+     *
+     * @var list<LinkableTypeAlias>
+     */
+    public array $type_imports = [];
+
+    /**
      * @var array<string, string>
      */
     public array $classlike_aliases = [];
+
+    /**
+     * The class-likes the file declares under `if (false)`, for the tools that read the code: PHP never declares them
+     *
+     * @var array<lowercase-string, true>
+     */
+    public array $never_declared_classlikes = [];
 
     /**
      * The names a class_alias() call of the file gives a class, whatever it aliases, and even in code psalm skips

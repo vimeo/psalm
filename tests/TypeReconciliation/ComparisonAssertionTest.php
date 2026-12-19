@@ -117,6 +117,141 @@ final class ComparisonAssertionTest extends TestCase
                     '$kept===' => 'iterable<int, string>|null',
                 ],
             ],
+            'identicalIterableAndArrayOfUnrelatedInterfacesKeepBothValueTypes' => [
+                'code' => '<?php
+                    interface Reader {}
+                    interface Writer {}
+
+                    /** @var iterable<Reader> $readers */
+                    $readers = [];
+                    /** @var array<Writer> $writers */
+                    $writers = [];
+
+                    if ($readers === $writers) {
+                        $a = $readers;
+                        $b = $writers;
+                    }',
+                'assertions' => [
+                    '$a===' => 'array<array-key, Reader&Writer>',
+                    '$b===' => 'array<array-key, Reader&Writer>',
+                ],
+            ],
+            'identicalIterableAndListOfUnrelatedInterfacesKeepBothValueTypes' => [
+                'code' => '<?php
+                    interface Reader {}
+                    interface Writer {}
+
+                    /** @var iterable<Reader> $readers */
+                    $readers = [];
+                    /** @var list<Writer> $writers */
+                    $writers = [];
+
+                    if ($readers === $writers) {
+                        $a = $readers;
+                        $b = $writers;
+                    }',
+                'assertions' => [
+                    '$a===' => 'list<Reader&Writer>',
+                    '$b===' => 'list<Reader&Writer>',
+                ],
+            ],
+            'identicalIterableAndArrayOfASubInterfaceKeepsTheSubInterface' => [
+                'code' => '<?php
+                    interface Reader {}
+                    interface Seeker extends Reader {}
+
+                    /** @var iterable<Reader> $readers */
+                    $readers = [];
+                    /** @var array<Seeker> $seekers */
+                    $seekers = [];
+
+                    if ($readers === $seekers) {
+                        $a = $readers;
+                        $b = $seekers;
+                    }',
+                'assertions' => [
+                    '$a===' => 'array<array-key, Seeker>',
+                    '$b===' => 'array<array-key, Seeker>',
+                ],
+            ],
+            'identicalIterableAndGenericClassWithSwappedTemplatesIsNotNarrowedByIndex' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+                    interface C {}
+                    interface D {}
+
+                    /**
+                     * @template V
+                     * @template K
+                     * @implements IteratorAggregate<K, V>
+                     */
+                    final class Swapped implements IteratorAggregate {
+                        public function getIterator(): Iterator {
+                            return new ArrayIterator([]);
+                        }
+                    }
+
+                    /** @var iterable<A, B> $x */
+                    $x = [];
+                    /** @var Swapped<C, D> $y */
+                    $y = new Swapped();
+
+                    if ($x === $y) {
+                        $a = $x;
+                    }',
+                'assertions' => [
+                    '$a===' => 'Swapped<C, D>',
+                ],
+            ],
+            'identicalIterableAndGenericClassWithAFixedKeyIsNotNarrowedByIndex' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+                    interface C {}
+
+                    /**
+                     * @template T
+                     * @template U
+                     * @implements IteratorAggregate<int, T>
+                     */
+                    final class Foo implements IteratorAggregate {
+                        public function getIterator(): Iterator {
+                            return new ArrayIterator([]);
+                        }
+                    }
+
+                    /**
+                     * @param iterable<A> $x
+                     * @param Foo<B, C> $y
+                     * @return Foo<B, C>
+                     */
+                    function f(iterable $x, Foo $y): Foo {
+                        if ($x === $y) {
+                            return $x;
+                        }
+
+                        return $y;
+                    }',
+            ],
+            'identicalTemplatedIterableAndArrayKeepsTheArrayValueType' => [
+                'code' => '<?php
+                    interface B {}
+
+                    /**
+                     * @template T of object
+                     * @param iterable<T> $x
+                     * @param array<B> $y
+                     * @return array<B>
+                     */
+                    function f(iterable $x, array $y): array {
+                        if ($x === $y) {
+                            return $x;
+                        }
+
+                        return $y;
+                    }',
+            ],
             'instanceofAnInterfaceOfACallableIsNotAContradiction' => [
                 'code' => '<?php
                     interface ResetInterface {}
@@ -240,8 +375,8 @@ final class ComparisonAssertionTest extends TestCase
                     '$zeroOrFalseFromBool===' => '0|false|null',
                     '$fiveOrTrue===' => '5|null|true',
                     '$emptyOrNull===' => "''|1|null",
-                    '$zeroStringWithoutNull===' => "'0'|1",
-                    '$zeroStringOrFalse===' => "'0'|false|null",
+                    '$zeroStringWithoutNull===' => '1|numeric-string',
+                    '$zeroStringOrFalse===' => 'false|null|numeric-string',
                     '$nonFalsyString===' => "'a'|null",
                     '$zeroFloatOrNull===' => '1|float(0)|null',
                     '$unchanged===' => '0|false|null',
@@ -468,6 +603,136 @@ final class ComparisonAssertionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'assignedNullsafeCallNotIdenticalToNullNarrowsTheReceiver' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?string $s = null;
+                        public ?A $next = null;
+
+                        public function s(): ?string {
+                            return $this->s;
+                        }
+
+                        public function n(): ?A {
+                            return $this->next;
+                        }
+                    }
+
+                    function f(?A $a): void {
+                        if (($x = $a?->s()) !== null) {
+                            /** @psalm-check-type-exact $a = A */;
+                            echo $x, $a->i;
+                        } else {
+                            /** @psalm-check-type-exact $a = A|null */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assignedNullsafeCallIdenticalToNullNarrowsTheReceiverAfterAnEarlyReturn' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?string $s = null;
+                        public ?A $next = null;
+
+                        public function s(): ?string {
+                            return $this->s;
+                        }
+
+                        public function n(): ?A {
+                            return $this->next;
+                        }
+                    }
+
+                    function f(?A $a): void {
+                        if (($x = $a?->s()) === null) {
+                            return;
+                        }
+
+                        echo $x, $a->i;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assignedNullsafeCallPassedToATypeCheckNarrowsTheReceiver' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?string $s = null;
+                        public ?A $next = null;
+
+                        public function s(): ?string {
+                            return $this->s;
+                        }
+
+                        public function n(): ?A {
+                            return $this->next;
+                        }
+                    }
+
+                    function f(?A $a): void {
+                        if (is_string($x = $a?->s())) {
+                            echo $x, $a->i;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assignedNullsafeCallInstanceofNarrowsTheReceiver' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?string $s = null;
+                        public ?A $next = null;
+
+                        public function s(): ?string {
+                            return $this->s;
+                        }
+
+                        public function n(): ?A {
+                            return $this->next;
+                        }
+                    }
+
+                    function f(?A $a): void {
+                        if (($x = $a?->n()) instanceof A) {
+                            echo $x->i, $a->i;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assigningTheNullsafeResultToTheReceiverNarrowsTheNewValue' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?string $s = null;
+                        public ?A $next = null;
+
+                        public function s(): ?string {
+                            return $this->s;
+                        }
+
+                        public function n(): ?A {
+                            return $this->next;
+                        }
+                    }
+
+                    function f(?A $a): void {
+                        if (($a = $a?->n()) !== null) {
+                            /** @psalm-check-type-exact $a = A */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'nullsafePropertyIdenticalToNullDoesNotNarrowTheReceiver' => [
                 'code' => '<?php
                     final class A { public ?int $p = null; }
@@ -477,6 +742,57 @@ final class ComparisonAssertionTest extends TestCase
                             /** @psalm-check-type-exact $a = A|null */;
                         } else {
                             /** @psalm-check-type-exact $a = A */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeMethodCallIdenticalToAValueNarrowsTheReceiverWhereItIsIdentical' => [
+                'code' => '<?php
+                    final class Item {
+                        public function m(): int {
+                            return 1;
+                        }
+
+                        public function drop(?Item &$other): int {
+                            $other = null;
+                            return 1;
+                        }
+                    }
+
+                    function f(?Item $item): void {
+                        if ($item?->m() === 5) {
+                            /** @psalm-check-type-exact $item = Item */;
+                            echo $item->m();
+                        }
+                    }
+
+                    function g(?Item $item): int {
+                        if ($item?->m() !== 5) {
+                            /** @psalm-check-type-exact $item = Item|null */;
+                            return 0;
+                        }
+
+                        /** @psalm-check-type-exact $item = Item */;
+                        return $item->m();
+                    }
+
+                    function h(?Item $item): void {
+                        if (5 === $item?->m()) {
+                            /** @psalm-check-type-exact $item = Item */;
+                        }
+                    }
+
+                    function i(?Item $item, ?int $maybe): void {
+                        if ($item?->m() === $maybe) {
+                            /** @psalm-check-type-exact $item = Item|null */;
+                        }
+                    }
+
+                    function j(?Item $item): void {
+                        if ($item?->drop($item) === 1) {
+                            /** @psalm-check-type-exact $item = Item|null */;
                         }
                     }',
                 'assertions' => [],
@@ -657,13 +973,193 @@ final class ComparisonAssertionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'getDebugTypeComparedWithAStringThatIsNotATypeName' => [
+            'getDebugTypeClassNamedLikeAPseudoType' => [
+                'code' => '<?php
+                    class numeric {}
+
+                    function f(int|numeric $x): void {
+                        if (get_debug_type($x) === "numeric") {
+                            /** @psalm-check-type-exact $x = numeric */;
+                        }
+                    }
+
+                    function g(mixed $m): void {
+                        if (get_debug_type($m) === "Foo@anonymous") {}
+                        if (get_debug_type($m) !== "App\\Foo") {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeOfANonFinalClassIsTheExactClass' => [
+                'code' => '<?php
+                    class A {}
+                    final class B extends A {}
+
+                    function f(A $x): void {
+                        if (get_debug_type($x) === A::class) {
+                            /** @psalm-check-type-exact $x = A */;
+                        } else {
+                            /** @psalm-check-type-exact $x = A */;
+                        }
+                    }
+
+                    function g(A|int $x): void {
+                        if (get_debug_type($x) !== A::class) {
+                            /** @psalm-check-type-exact $x = A|int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getClassComparisonOfAClassNamedLikeAPseudoTypeNarrowsToTheClass' => [
+                'code' => '<?php
+                    final class scalar {
+                        public function foo(): void {}
+                    }
+
+                    function f(int|scalar $y): void {
+                        if (is_object($y) && get_class($y) === scalar::class) {
+                            $y->foo();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeComparisonOfAClassNamedLikeAPseudoTypeNarrowsToTheClass' => [
+                'code' => '<?php
+                    final class numeric {
+                        public function foo(): void {}
+                    }
+
+                    function f(int|numeric $x): void {
+                        if (get_debug_type($x) === "numeric") {
+                            $x->foo();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'enumCaseNarrowedToItsEnumIsStillThatCase' => [
+                'code' => '<?php
+                    enum E {
+                        case X;
+                        case Y;
+                        case Z;
+                    }
+
+                    enum F: string {
+                        case A = "a";
+                        case B = "b";
+                    }
+
+                    function viaGetClass(E $e): string {
+                        if (($e === E::X || $e === E::Y) && get_class($e) === E::class) {
+                            return match ($e) {
+                                E::X => "x",
+                                E::Y => "y",
+                            };
+                        }
+
+                        return "";
+                    }
+
+                    function viaGetDebugType(E|F $e): string {
+                        if ($e !== E::X && $e !== F::A) {
+                            return "";
+                        }
+
+                        if (get_debug_type($e) === F::class) {
+                            return match ($e) {
+                                F::A => "a",
+                            };
+                        }
+
+                        return match ($e) {
+                            E::X => "x",
+                        };
+                    }
+
+                    function viaIsA(?E $e): string {
+                        if (($e === E::X || $e === null) && is_a($e, E::class)) {
+                            return match ($e) {
+                                E::X => "x",
+                            };
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'getDebugTypeComparedWithSelfParentStaticClass' => [
+                'code' => '<?php
+                    class Base {}
+
+                    abstract class Child extends Base {
+                        public function isExactlyStatic(): bool {
+                            return get_debug_type($this) === static::class;
+                        }
+
+                        public function isExactlySelf(object $o): bool {
+                            if (get_debug_type($o) === self::class) {
+                                /** @psalm-check-type-exact $o = Child */
+                                return true;
+                            }
+
+                            return false;
+                        }
+
+                        public function isExactlyParent(object $o): bool {
+                            if (get_debug_type($o) === parent::class) {
+                                /** @psalm-check-type-exact $o = Base */
+                                return true;
+                            }
+
+                            return false;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeComparedWithSelfInTrait' => [
+                'code' => '<?php
+                    trait T {
+                        public function f(object $o): string {
+                            if (get_debug_type($o) === self::class) {
+                                return $o->onlyInClass();
+                            }
+
+                            return "";
+                        }
+                    }
+
+                    final class UsesT {
+                        use T;
+
+                        public function onlyInClass(): string {
+                            return "";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeSuppressedUnevaluatedCode' => [
                 'code' => '<?php
                     function f(mixed $m): void {
-                        if (get_debug_type($m) === "1") {}
-                        if (get_debug_type($m) !== "1") {}
-                        if (get_debug_type($m) === "") {}
-                        if (get_debug_type($m) !== "") {}
+                        /** @psalm-suppress UnevaluatedCode */
+                        if (get_debug_type($m) === "object") {}
+                    }
+
+                    function g(mixed $m): void {
+                        /** @psalm-suppress UnevaluatedCode */
+                        if (gettype($m) === "int") {}
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -765,6 +1261,71 @@ final class ComparisonAssertionTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['TypeDoesNotContainType'],
             ],
+            'countOfAnEmptyArrayIdenticalToANonEmptyOneIsTheCountOfThatOne' => [
+                'code' => '<?php
+                    function f(): void {
+                        $errors = [];
+
+                        if ($errors === ["name", "email"]) {
+                            echo count($errors);
+                            /** @psalm-check-type-exact $errors = list{"name", "email"} */;
+                        }
+                        /** @psalm-check-type-exact $errors = array<never, never> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
+            'recursiveCountOfAListSaysNothingOfItsItems' => [
+                'code' => '<?php
+                    /** @param list<list<int>> $x */
+                    function f(array $x): void {
+                        if (count($x, COUNT_RECURSIVE) === 2 && count($x) === 1) {
+                            echo "one list of one int";
+                        }
+                    }',
+            ],
+            'recursiveCountOfAShapeSaysNothingOfItsKeys' => [
+                'code' => '<?php
+                    /** @param array{a?: list{int}, b?: int, c?: int} $x */
+                    function f(array $x): void {
+                        if (count($x, COUNT_RECURSIVE) === 2 && count($x) === 1) {
+                            echo "a list of one int";
+                        }
+                    }',
+            ],
+            'recursiveCountOfAShapeIsAtLeastItsCount' => [
+                'code' => '<?php
+                    /** @return array{a: list<int>} */
+                    function f(): array {
+                        return ["a" => [1]];
+                    }
+
+                    $n = count(f(), COUNT_RECURSIVE);',
+                'assertions' => [
+                    '$n===' => 'int<1, max>',
+                ],
+            ],
+            'recursiveCountSaysWhetherAListIsEmpty' => [
+                'code' => '<?php
+                    /** @return list<list<int>> */
+                    function f(): array {
+                        return [];
+                    }
+
+                    $x = f();
+                    $non_empty = null;
+                    $empty = null;
+                    if (count($x, COUNT_RECURSIVE) > 0) {
+                        $non_empty = $x;
+                    }
+                    if (count($x, COUNT_RECURSIVE) === 0) {
+                        $empty = $x;
+                    }',
+                'assertions' => [
+                    '$non_empty===' => 'non-empty-list<list<int>>|null',
+                    '$empty===' => 'array<never, never>|null',
+                ],
+            ],
             'identicalToAUnionOfClassStringsKeepsEachOfThem' => [
                 'code' => '<?php
                     final class A {}
@@ -833,6 +1394,112 @@ final class ComparisonAssertionTest extends TestCase
                         return $callable === $command;
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'assignedNullsafeCallIdenticalToNullDoesNotNarrowTheReceiver' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?string $s = null;
+                        public ?A $next = null;
+
+                        public function s(): ?string {
+                            return $this->s;
+                        }
+
+                        public function n(): ?A {
+                            return $this->next;
+                        }
+                    }
+                    function f(?A $a): void {
+                        if (($x = $a?->s()) === null) {
+                            echo $a->i;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'assignedNullsafeCallThatEmptiesTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class Item {
+                        public function drop(?Item &$other): int {
+                            $other = null;
+                            return 1;
+                        }
+                    }
+
+                    function f(?Item $item): void {
+                        if (($x = $item?->drop($item)) !== null) {
+                            echo $x, $item->drop($item);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'assignedNullsafeFetchComparedWithACallThatEmptiesTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class A {
+                        public ?int $p = 1;
+
+                        public function foo(): void {}
+                    }
+
+                    function clear(?A &$a): int {
+                        $a = null;
+                        return 1;
+                    }
+
+                    function f(?A $a): void {
+                        if (($x = $a?->p) === clear($a)) {
+                            $a->foo();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeFetchComparedWithACallThatEmptiesTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class A {
+                        public ?int $p = 1;
+
+                        public function foo(): void {}
+                    }
+
+                    function clear(?A &$a): int {
+                        $a = null;
+                        return 1;
+                    }
+
+                    function f(?A $a): void {
+                        if ($a?->p === clear($a)) {
+                            $a->foo();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'assignedNullsafeCallReplacingTheRootOfTheReceiverDoesNotNarrowTheNewValue' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?A $b = null;
+
+                        public function n(): ?A {
+                            return $this->b;
+                        }
+                    }
+
+                    function f(A $a): void {
+                        if (($a = $a->b?->n()) !== null) {
+                            echo $a->b->i;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'nullsafePropertyNeverIdenticalToAValueStaysARedundantCondition' => [
                 'code' => '<?php
@@ -960,6 +1627,69 @@ final class ComparisonAssertionTest extends TestCase
                         if (gettype($m) !== "int") {}
                     }',
                 'error_message' => 'UnevaluatedCode',
+            ],
+            'getDebugTypeIdenticalToAPseudoType' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "object") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeIdenticalToAReservedNameInAnotherCase' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "OBJECT") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeIdenticalToANamespacedReservedName' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "App\\iterable") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getDebugTypeIdenticalToAKeywordInAnotherCase' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "Callable") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getDebugTypeIdenticalToAScalarNameInAnotherCase' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "INT") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeComparedWithAStringThatIsNotATypeName' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) !== "1") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeIdenticalToAnEmptyString' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'getClassIdenticalToAnUndefinedClass' => [
                 'code' => '<?php
@@ -1118,6 +1848,47 @@ final class ComparisonAssertionTest extends TestCase
                         if ($s != "") {}
                     }',
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
+            'getDebugTypeOfAFinalClassComparedWithItsClassIsRedundant' => [
+                'code' => '<?php
+                    final class F {}
+
+                    function f(F $x): void {
+                        if (get_debug_type($x) === F::class) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'enumCaseNarrowedToItsEnumNamedInAnotherCaseIsStillThatCase' => [
+                'code' => '<?php
+                    enum Status {
+                        case Open;
+                        case Closed;
+                    }
+
+                    function f(?Status $s): void {
+                        if ($s !== Status::Closed && is_a($s, "status")) {
+                            /** @psalm-trace $s */;
+                        }
+                    }',
+                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:51 - $s: enum(Status::Open',
+                'error_levels' => ['ArgumentTypeCoercion'],
+                'php_version' => '8.1',
+            ],
+            'getDebugTypeOfAnEnumComparedWithItsClassIsRedundant' => [
+                'code' => '<?php
+                    enum E {
+                        case X;
+                        case Y;
+                    }
+
+                    function g(E $e): void {
+                        if (get_debug_type($e) === E::class) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
         ];
     }

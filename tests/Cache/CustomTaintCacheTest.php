@@ -49,7 +49,7 @@ final class CustomTaintCacheTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|write-globals
      */
     #[Override]
     public function tearDown(): void
@@ -91,20 +91,29 @@ final class CustomTaintCacheTest extends TestCase
         );
     }
 
-    public function testImportIsNoOpOnceCustomTaintsAreRegistered(): void
+    public function testImportKeepsTheTaintsAlreadyRegistered(): void
     {
         $codebase = $this->project_analyzer->getCodebase();
 
         $graphql = $codebase->getOrRegisterTaint('graphql');
 
-        // Restoring must not clobber taints already registered in this run.
+        // Restoring must not clobber taints already registered in this run, and adds the others.
         $codebase->importCustomTaints([
-            'count' => TaintKind::BUILTIN_TAINT_COUNT + 1,
-            'custom' => [1 << TaintKind::BUILTIN_TAINT_COUNT => 'something-else'],
-            'map' => ['something-else' => 1 << TaintKind::BUILTIN_TAINT_COUNT],
+            'count' => TaintKind::BUILTIN_TAINT_COUNT + 3,
+            'custom' => [
+                1 << TaintKind::BUILTIN_TAINT_COUNT => 'something-else',
+                1 << (TaintKind::BUILTIN_TAINT_COUNT + 2) => 'other',
+            ],
+            'map' => [
+                'something-else' => 1 << TaintKind::BUILTIN_TAINT_COUNT,
+                'other' => 1 << (TaintKind::BUILTIN_TAINT_COUNT + 2),
+            ],
         ]);
 
         $this->assertSame($graphql, $codebase->getOrRegisterTaint('graphql'));
+        $this->assertSame(1 << (TaintKind::BUILTIN_TAINT_COUNT + 2), $codebase->getOrRegisterTaint('other'));
+        // a bit after all those of the mapping
+        $this->assertSame(1 << (TaintKind::BUILTIN_TAINT_COUNT + 3), $codebase->getOrRegisterTaint('something-else'));
     }
 
     public function testForkedWorkerRegistersTaintsThroughParentRegistry(): void
@@ -223,7 +232,7 @@ final class CustomTaintCacheTest extends TestCase
         // like the on-disk cache in a real invocation.
         $providers = new Providers(
             new FakeFileProvider(),
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             new FileStorageCacheProvider($config, '', CacheMode::Memory),
             new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -249,7 +258,7 @@ final class CustomTaintCacheTest extends TestCase
             $config,
             new Providers(
                 new FakeFileProvider(),
-                new ParserCacheProvider($config, '', CacheMode::Memory),
+                new ParserCacheProvider($config, CacheMode::Memory),
                 new FileStorageCacheProvider($config, '', CacheMode::Memory),
                 new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
                 new FileReferenceCacheProvider($config, '', CacheMode::Memory),

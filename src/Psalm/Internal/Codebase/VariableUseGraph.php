@@ -8,9 +8,9 @@ use Override;
 use Psalm\CodeLocation;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\DataFlow\Path;
+use Psalm\Internal\Perf;
 
 use function abs;
-use function count;
 use function str_starts_with;
 
 /**
@@ -18,6 +18,21 @@ use function str_starts_with;
  */
 final class VariableUseGraph extends DataFlowGraph
 {
+    /**
+     * The ids of the nodes only the taint graph needs: those of the closures (see ClosureAnalyzer) and of what calling
+     * them gives (see FunctionCallAnalyzer), and the nodes only they flow into, which aren't variables
+     *
+     * @var array<string, true>
+     */
+    private array $taint_only_ids = [];
+
+    /**
+     * How many layers of the graph a walk from an assignment goes through. Each assignment is walked from, so
+     * following all of a long chain would make the walks of a function quadratic in its length. Past those, the
+     * value counts as used and its origins as unknown.
+     */
+    private const MAX_DEPTH = 200;
+
     /** @var array<string, array<string, true>> */
     private array $backward_edges = [];
 
@@ -50,6 +65,20 @@ final class VariableUseGraph extends DataFlowGraph
     }
 
     /**
+     * $source, a source of the taint graph only (see $taint_only_ids)
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addTaintOnlySource(DataFlowNode $source): void
+    {
+        $source = $this->taint_flow_graph?->withoutSpeculativeSpecialization($source) ?? $source;
+
+        if (!isset($this->backward_edges[$source->id])) {
+            $this->taint_only_ids[$source->id] = true;
+        }
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     #[Override]
@@ -59,6 +88,8 @@ final class VariableUseGraph extends DataFlowGraph
         string $path_type,
         int $added_taints = 0,
         int $removed_taints = 0,
+        int $position_removed_taints = 0,
+        int $restored_taints = 0,
     ): void {
         if ($this->taint_flow_graph) {
             $from = $this->taint_flow_graph->withoutSpeculativeSpecialization($from);
@@ -71,6 +102,18 @@ final class VariableUseGraph extends DataFlowGraph
         if ($from_id === $to_id) {
             return;
         }
+
+        // what only they flow into uses no variable: left out, it doesn't count towards the complexity of the function
+        // (see StatementsAnalyzer::checkUnreferencedVars())
+        if (isset($this->taint_only_ids[$from_id])) {
+            if (!isset($this->backward_edges[$to_id]) && !str_starts_with($to_id, '$')) {
+                $this->taint_only_ids[$to_id] = true;
+            }
+
+            return;
+        }
+
+        unset($this->taint_only_ids[$to_id]);
 
         $length = 0;
 
@@ -114,7 +157,7 @@ final class VariableUseGraph extends DataFlowGraph
 
         $sources = [$this->taint_flow_graph?->withoutSpeculativeSpecialization($assignment_node) ?? $assignment_node];
 
-        for ($i = 0; count($sources) && $i < 200; $i++) {
+        for ($depth = 0; $sources && $depth < self::MAX_DEPTH; $depth++) {
             $new_child_nodes = [];
 
             foreach ($sources as $source) {
@@ -132,7 +175,11 @@ final class VariableUseGraph extends DataFlowGraph
             $sources = $new_child_nodes;
         }
 
-        return false;
+        if ($sources !== []) {
+            Perf\Collector::cap('variable_use_graph.depth');
+        }
+
+        return $sources !== [];
     }
 
     /**
@@ -154,7 +201,7 @@ final class VariableUseGraph extends DataFlowGraph
 
         $child_nodes = [$assignment_node];
 
-        for ($i = 0; count($child_nodes) && $i < 200; $i++) {
+        for ($depth = 0; $child_nodes && $depth < self::MAX_DEPTH; $depth++) {
             $new_parent_nodes = [];
 
             foreach ($child_nodes as $child_node) {
@@ -176,6 +223,11 @@ final class VariableUseGraph extends DataFlowGraph
             }
 
             $child_nodes = $new_parent_nodes;
+        }
+
+        if ($child_nodes) {
+            $origin_locations = [];
+            Perf\Collector::cap('variable_use_graph.depth');
         }
 
         $this->origin_locations_by_id[$assignment_node->id] = $origin_locations;
@@ -243,8 +295,8 @@ final class VariableUseGraph extends DataFlowGraph
 
     /**
      * @param array<string, bool> $visited_source_ids
-     * @param list<DataFlowNode> $new_parent_nodes
-     * @param-out list<DataFlowNode> $new_parent_nodes
+     * @param array<string, DataFlowNode> $new_parent_nodes
+     * @param-out array<string, DataFlowNode> $new_parent_nodes
      * @psalm-capabilities write-refs|read-props
      */
     private function getParentNodes(
@@ -263,7 +315,7 @@ final class VariableUseGraph extends DataFlowGraph
             }
 
             if (isset($this->nodes[$from_id])) {
-                $new_parent_nodes[] = $this->nodes[$from_id];
+                $new_parent_nodes[$from_id] = $this->nodes[$from_id];
                 $had = true;
             }
         }

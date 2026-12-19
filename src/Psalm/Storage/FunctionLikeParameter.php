@@ -33,10 +33,25 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public int $value_sinks = 0;
 
     /**
+     * The sinks of the values under literal keys of the array given to the parameter, by key
+     * (`@psalm-taint-sink <taint-type> $param['key']`): a value under another known key doesn't reach them
+     *
+     * @var array<array-key, int>
+     */
+    public array $key_sinks = [];
+
+    /**
      * Whether `@psalm-taint-sink` names the parameter, `@psalm-taint-sink none $param` included: its sinks then replace
      * those of the parameter of the method it implements or overrides
      */
     public bool $declares_sinks = false;
+
+    /**
+     * The taints the value the body of the function-like gets in the parameter is a source of (`@psalm-taint-source`)
+     *
+     * @internal
+     */
+    public int $taint_source_types = 0;
 
     public bool $assert_untainted = false;
 
@@ -45,6 +60,12 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public bool $expect_variable = false;
 
     public bool $promoted_property = false;
+
+    /**
+     * Whether the function-like may still hold the reference of a by-reference parameter once it has returned
+     * (`$this->foo = &$foo`): what the caller then assigns to its variable is written there too
+     */
+    public bool $may_keep_reference = false;
 
     /**
      * @var list<AttributeStorage>
@@ -78,8 +99,7 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public function getId(): string
     {
         return ($this->type ? $this->type->getId() : 'mixed')
-            . ($this->is_variadic ? '...' : '')
-            . ($this->is_optional ? '=' : '');
+            . ($this->is_variadic ? '...' : ($this->is_optional ? '=' : ''));
     }
 
     /** @psalm-mutation-free */
@@ -137,11 +157,10 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public static function visitMutable(MutableTypeVisitor $visitor, &$node, bool $cloned): bool
     {
         foreach (['type', 'signature_type', 'out_type', 'closure_this_type', 'default_type'] as $key) {
-            if (!$node->{$key} instanceof TypeNode) {
+            if (!$node->{$key} instanceof Union) {
                 continue;
             }
 
-            /** @var TypeNode */
             $value = $node->{$key};
             $value_orig = $value;
             $result = $visitor->traverse($value);

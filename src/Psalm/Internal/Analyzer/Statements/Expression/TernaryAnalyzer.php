@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Node\Expr\VirtualTernary;
 use Psalm\Node\Stmt\VirtualExpression;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
@@ -31,6 +32,7 @@ use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
 use function spl_object_id;
+use function str_contains;
 
 /**
  * @internal
@@ -42,10 +44,32 @@ final class TernaryAnalyzer
         PhpParser\Node\Expr\Ternary $stmt,
         Context $context,
     ): bool {
+        if ($stmt instanceof VirtualTernary) {
+            return self::analyzeTernary($statements_analyzer, $stmt, $context);
+        }
+
+        // a written ternary is only in isset mode at the root of a fetch chain (`(isset($a) ? $a : $b->c)->d ?? 1`),
+        // which PHP evaluates normally; the ternary made for a `?->` fetch keeps the mode
+        $was_inside_isset = $context->inside_isset;
+        $context->inside_isset = false;
+
+        try {
+            return self::analyzeTernary($statements_analyzer, $stmt, $context);
+        } finally {
+            $context->inside_isset = $was_inside_isset;
+        }
+    }
+
+    private static function analyzeTernary(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Ternary $stmt,
+        Context $context,
+    ): bool {
         $codebase = $statements_analyzer->getCodebase();
 
         $if_scope = new IfScope();
 
+        $context->calculateClauseNegations();
         $pre_cond_clauses = $context->clauses;
         $pre_cond_reconciled_clauses = $context->reconciled_expression_clauses;
         $pre_cond_remove_vars = $context->parent_remove_vars;
@@ -91,7 +115,7 @@ final class TernaryAnalyzer
             $pre_cond_clauses,
             $pre_cond_reconciled_clauses,
             $pre_cond_remove_vars,
-            $assigned_in_conditional_var_ids,
+            $if_conditional_scope,
         );
 
         $active_if_types = [];
@@ -159,8 +183,8 @@ final class TernaryAnalyzer
             ];
         }
 
-        $t_else_context->clauses = Algebra::simplifyCNF(
-            [...$t_else_context->clauses, ...$if_scope->negated_clauses],
+        $t_else_context->clauses = $if_scope->addNegatedClauses(
+            $t_else_context->getClausesForNextOperand($pre_cond_clauses, $pre_cond_remove_vars),
         );
 
         $changed_var_ids = [];
@@ -208,8 +232,27 @@ final class TernaryAnalyzer
             $context->removeClausesOfVarsChangedIn($t_else_context);
         }
 
+        // what a branch forgot by assigning its object or array isn't known after the ternary
+        if (!$if_exits) {
+            foreach ($context->getItemsForgottenIn($if_context, $pre_cond_remove_vars) as $forgotten_var_id) {
+                $context->remove($forgotten_var_id, false);
+            }
+        }
+
+        if (!$else_exits) {
+            foreach ($context->getItemsForgottenIn($t_else_context, $pre_cond_remove_vars) as $forgotten_var_id) {
+                $context->remove($forgotten_var_id, false);
+            }
+        }
+
         if ($if_exits !== $else_exits) {
             $completing_context = $if_exits ? $t_else_context : $if_context;
+
+            $context->detachReferencesReboundIn(
+                $completing_context,
+                $statements_analyzer,
+                $if_exits ? [$stmt->else] : ($stmt->if ? [$stmt->if] : []),
+            );
 
             foreach ($completing_context->getRedefinedVars($context->vars_in_scope) as $var_id => $type) {
                 $context->vars_in_scope[$var_id] = $type;
@@ -236,6 +279,7 @@ final class TernaryAnalyzer
             ];
 
             $context->keepReferencesPossiblyBoundIn($completing_context);
+            $context->keepReferencesReleasedOnEveryPath($completing_context->released_references);
 
             return self::setResultType($statements_analyzer, $stmt, $context);
         }
@@ -248,6 +292,9 @@ final class TernaryAnalyzer
 
         $context->keepReferencesPossiblyBoundIn($if_context);
         $context->keepReferencesPossiblyBoundIn($t_else_context);
+        $context->keepReferencesReleasedOnEveryPath(
+            array_intersect_key($if_context->released_references, $t_else_context->released_references),
+        );
 
         // the branches start with the assignments made before the ternary
         $assign_var_ifs = array_diff_assoc($if_context->assigned_var_ids, $context->assigned_var_ids);
@@ -298,11 +345,42 @@ final class TernaryAnalyzer
             $stmt,
         );
 
+        $vars_possibly_in_scope_before = $context->vars_possibly_in_scope;
+
+        $context->mergeVariableChecks($if_context);
+        $context->mergeVariableChecks($t_else_context);
+
         $context->vars_possibly_in_scope = [
             ...$context->vars_possibly_in_scope,
             ...$if_context->vars_possibly_in_scope,
             ...$t_else_context->vars_possibly_in_scope,
         ];
+
+        // a variable only one branch assigns keeps the type it has there, possibly undefined; not when the other
+        // branch may define it too (with a type it doesn't know), or when it was possibly defined before the
+        // branches (by the condition, too)
+        $branches = [
+            [$if_context, $assign_var_ifs, $t_else_context],
+            [$t_else_context, $assign_var_else, $if_context],
+        ];
+
+        foreach ($branches as [$branch_context, $branch_assigned_var_ids, $other_context]) {
+            foreach ($branch_assigned_var_ids as $var_id => $_) {
+                if (!isset($branch_context->vars_in_scope[$var_id])
+                    || isset($assign_all[$var_id])
+                    || isset($context->vars_in_scope[$var_id])
+                    || isset($vars_possibly_in_scope_before[$var_id])
+                    || isset($other_context->vars_possibly_in_scope[$var_id])
+                    || str_contains($var_id, '[')
+                    || str_contains($var_id, '->')
+                    || str_contains($var_id, '::')
+                ) {
+                    continue;
+                }
+
+                $context->vars_in_scope[$var_id] = $branch_context->vars_in_scope[$var_id]->setPossiblyUndefined(true);
+            }
+        }
 
         // every way past the ternary goes through one of its branches
         $context->null_array_offsets_read = array_intersect_key(
@@ -364,7 +442,11 @@ final class TernaryAnalyzer
 
         //these vars were changed in both branches
         foreach ($redef_all as $redef_var_id) {
-            if (self::keepsOuterMixedType(
+            // when no branch leaves it mixed, the union of their types is all it can be
+            $is_mixed_in_a_branch = $if_context->vars_in_scope[$redef_var_id]->hasMixed()
+                || $t_else_context->vars_in_scope[$redef_var_id]->hasMixed();
+
+            if ($is_mixed_in_a_branch && self::keepsOuterMixedType(
                 $statements_analyzer,
                 $context,
                 $if_context,
@@ -552,7 +634,19 @@ final class TernaryAnalyzer
         }
 
         if ($lhs_type && ($stmt_else_type = $statements_analyzer->node_data->getType($stmt->else))) {
-            if ($stmt_cond_type !== null && $stmt_cond_type->isAlwaysFalsy()) {
+            if ($stmt_cond_type !== null && $stmt_cond_type->isFromTypeVariable()) {
+                // its type doesn't tell which of them the value is
+                $stmt_type = match (true) {
+                    $stmt_cond_type->isAlwaysFalsy() => $stmt_else_type,
+                    $stmt_cond_type->isAlwaysTruthy() => $lhs_type,
+                    default => Type::combineUnionTypes($lhs_type, $stmt_else_type),
+                };
+                $stmt_type = $stmt_type->addParentNodes([
+                    ...($stmt->if ? $lhs_type : $stmt_cond_type)->parent_nodes,
+                    ...$stmt_else_type->parent_nodes,
+                ]);
+                $statements_analyzer->node_data->setType($stmt, $stmt_type->setFromTypeVariable(true));
+            } elseif ($stmt_cond_type !== null && $stmt_cond_type->isAlwaysFalsy()) {
                 $statements_analyzer->node_data->setType($stmt, $stmt_else_type);
             } elseif ($stmt_cond_type !== null && $stmt_cond_type->isAlwaysTruthy()) {
                 $statements_analyzer->node_data->setType($stmt, $lhs_type);

@@ -9,6 +9,7 @@ use Psalm\Internal\Clause;
 use Psalm\Type\Union;
 
 use function array_intersect_key;
+use function array_merge_recursive;
 
 /**
  * @internal
@@ -34,6 +35,13 @@ final class SwitchScope
     public array $new_vars_possibly_in_scope = [];
 
     /**
+     * The types of the variables some cases define, possibly undefined after the switch
+     *
+     * @var array<string, Union>
+     */
+    public array $partial_new_vars = [];
+
+    /**
      * @var array<string, Union>|null
      */
     public ?array $redefined_vars = null;
@@ -51,9 +59,35 @@ final class SwitchScope
     public ?PhpParser\Node\Expr $leftover_case_equality_expr = null;
 
     /**
+     * The literal labels of the cases that fall through to the case being analysed, by type id
+     *
+     * @var array<string, true>
+     */
+    public array $fall_through_labels = [];
+
+    /**
      * @var list<Clause>
      */
     public array $negated_clauses = [];
+
+    /**
+     * The negations of the earlier labels that only test the switch variable, one per label, by their assertion.
+     * They are kept out of $negated_clauses: a case applies each to the type of the variable once, and only adds the
+     * ones that simplify one of its clauses to them
+     *
+     * @var array<string, Clause>
+     */
+    public array $switch_var_negations = [];
+
+    /**
+     * The variables and references before the switch, narrowed by the first $narrowed_switch_var_negation_count
+     * of $switch_var_negations
+     *
+     * @var array{array<string, Union>, array<string, string>}|null
+     */
+    public ?array $narrowed_by_switch_var_negations = null;
+
+    public int $narrowed_switch_var_negation_count = 0;
 
     /**
      * The negations of the conditions of cases that fall through: they hold where a later condition is compared, but
@@ -69,6 +103,14 @@ final class SwitchScope
     public ?array $new_assigned_var_ids = null;
 
     /**
+     * The offsets and properties known before the switch that a way out of a case to the code after it forgot (e.g.
+     * a case assigned the variable they are keyed by)
+     *
+     * @var array<string, true>
+     */
+    public array $forgotten_vars = [];
+
+    /**
      * The offsets of nullable arrays read on every way out of the cases so far, null before there is one
      *
      * @var array<string, true>|null
@@ -76,13 +118,44 @@ final class SwitchScope
     public ?array $null_array_offsets_read = null;
 
     /**
+     * The assignments leaving a variable mixed on a way out of a case to the code after the switch
+     *
+     * @var array<string, list<int>>
+     */
+    public array $mixed_assignment_offsets = [];
+
+    /**
+     * The references released on every way out of the cases so far, those to the loops around the switch included,
+     * null before there is one
+     *
+     * @var array<string, array{string, string}>|null
+     */
+    public ?array $released_references = null;
+
+    /**
      * @param array<string, true> $null_array_offsets_read
+     * @param array<string, list<int>> $mixed_assignment_offsets
      * @psalm-external-mutation-free
      */
-    public function addWayOut(array $null_array_offsets_read): void
+    public function addWayOut(array $null_array_offsets_read, array $mixed_assignment_offsets): void
     {
+        $this->mixed_assignment_offsets = array_merge_recursive(
+            $this->mixed_assignment_offsets,
+            $mixed_assignment_offsets,
+        );
         $this->null_array_offsets_read = $this->null_array_offsets_read === null
             ? $null_array_offsets_read
             : array_intersect_key($this->null_array_offsets_read, $null_array_offsets_read);
+    }
+
+    /**
+     * @param array<string, array{string, string}> $released_references
+     * @psalm-external-mutation-free
+     */
+    public function keepReleasedReferences(array $released_references): void
+    {
+        $this->released_references = $this->released_references === null
+            ? $released_references
+            : array_intersect_key($this->released_references, $released_references);
     }
 }

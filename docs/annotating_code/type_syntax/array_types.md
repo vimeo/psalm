@@ -126,6 +126,13 @@ Optional keys can be denoted by a trailing `?`, e.g.:
 /** @return array{optional?: string, bar: int} */
 ```
 
+An unquoted key is a name, an integer or a `$name`, which is the string key `'$name'` even if the function has a parameter `$name`. Quote any other key:
+
+```php
+/** @return array{foo: int, 0: int, $type: string, 'PHP_*': int} */
+/** @return array{PHP_*: int} */ // InvalidDocblock
+```
+
 You can use "one-line" comments (similar to PHP), e.g:
 
 ```php
@@ -244,3 +251,15 @@ $callable = [$object, 'aMethod'];
 
 An array which is not allowed to be empty.
 [Generic syntax](#generic-arrays) is also supported: `non-empty-array<string, int>`.
+
+A shape whose keys are all optional can be non-empty too. Psalm infers it when it checks that such a shape has an item:
+
+```php
+<?php
+/** @param array{id?: int, ...<string, string>} $a */
+function f(array $a): void {
+    if ($a) {
+        /** @psalm-trace $a */; // non-empty-array{id?: int, ...<string, string>}
+    }
+}
+```

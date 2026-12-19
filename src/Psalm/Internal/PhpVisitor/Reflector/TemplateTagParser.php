@@ -119,13 +119,14 @@ final class TemplateTagParser
 
     /**
      * @return array{non-empty-string, ?string, ?string, ?string} the name, modifier, bound and default: an empty
-     *     string for `=` with nothing after it, which the scanner reports for that template only
+     *     string for a modifier or `=` with nothing after it, which the scanner reports for that template only
      * @throws IncorrectDocblockException
      * @psalm-pure
      */
     private static function parse(string $line, string $tag): array
     {
-        $parts = preg_split('/[\s]+/', CommentAnalyzer::sanitizeDocblockType($line)) ?: [];
+        // the bound and the default are kept as written: `'a  b'`
+        $parts = preg_split('/\s+/', CommentAnalyzer::sanitizeDocblockType($line), 3) ?: [];
         $name = array_shift($parts);
 
         if ($name === null || $name === '') {
@@ -134,7 +135,7 @@ final class TemplateTagParser
 
         $modifier = null;
 
-        if (count($parts) > 1 && in_array(strtolower($parts[0]), ['as', 'super', 'of'], true)) {
+        if ($parts !== [] && in_array(strtolower($parts[0]), ['as', 'super', 'of'], true)) {
             $modifier = strtolower(array_shift($parts));
         }
 

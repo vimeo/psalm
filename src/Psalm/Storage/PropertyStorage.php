@@ -40,6 +40,11 @@ final class PropertyStorage implements HasAttributesInterface
      */
     public bool $is_final = false;
 
+    /**
+     * Whether the property is declared `abstract`
+     */
+    public bool $is_abstract = false;
+
     public ?CodeLocation $location = null;
 
     public ?CodeLocation $stmt_location = null;
@@ -51,6 +56,14 @@ final class PropertyStorage implements HasAttributesInterface
     public ?Union $type = null;
 
     public ?Union $signature_type = null;
+
+    /**
+     * The taints a read of the property is a source of (`@psalm-taint-source`): null without the annotation, which
+     * leaves the sources of the property it overrides or implements, and 0 for `@psalm-taint-source none`
+     *
+     * @internal
+     */
+    public ?int $taint_source_types = null;
 
     /**
      * Whether $type comes from the property's own docblock
@@ -76,6 +89,11 @@ final class PropertyStorage implements HasAttributesInterface
     public ?Union $suggested_type = null;
 
     public bool $has_default = false;
+
+    /**
+     * The default value when it is a literal, written the same way for the same value for PHP (`===`)
+     */
+    public ?string $literal_default = null;
 
     /**
      * Whether the running PHP declares a native type of the property of a reflected builtin class that isn't recorded,
@@ -139,6 +157,11 @@ final class PropertyStorage implements HasAttributesInterface
 
     public ?PropertyHookStorage $hook_get = null;
     public ?PropertyHookStorage $hook_set = null;
+
+    /**
+     * A hooked property with no value of its own: none of its hooks reads or writes it
+     */
+    public bool $is_virtual = false;
 
     /**
      * @psalm-mutation-free

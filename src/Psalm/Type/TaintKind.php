@@ -46,13 +46,60 @@ final class TaintKind
     public const INPUT_XPATH_LITERAL = (1 << 24);
     public const USER_SECRET = (1 << 25);
     public const SYSTEM_SECRET = (1 << 26);
+    /**
+     * @internal What a flow had of `ssrf`, `file`, `url_path`, `redirect` and `url_scheme` before the place of a value
+     * in a string removed it (see TaintShadows)
+     */
+    public const SHADOW_SSRF = (1 << 27);
+    /** @internal */
+    public const SHADOW_FILE = (1 << 28);
+    /** @internal */
+    public const SHADOW_URL_PATH = (1 << 29);
+    /** @internal */
+    public const SHADOW_REDIRECT = (1 << 30);
+    /** @internal */
+    public const SHADOW_REDIRECT_HOST = (1 << 31);
+    /**
+     * @internal User input encoded as hexadecimal digits (bin2hex()), which a builtin decoding them gives back (see
+     * DataFlowGraph::HEX_DECODING_PATH_TYPE): never a sink
+     */
+    public const ENCODED_INPUT = (1 << 32);
+    /** @internal */
+    public const SHADOW_URL_SCHEME = (1 << 33);
+    /**
+     * A value an attacker must not be able to guess, such as a random token or a hash of data and a secret key:
+     * comparing it takes a time that depends on how much of it the other value matches
+     */
+    public const SECRET_KEY = (1 << 34);
+
+    /**
+     * @internal What a flow had of `url_component`, and of `file`, before it was encoded as base64url (see
+     * TaintShadows)
+     */
+    public const SHADOW_URL_COMPONENT = (1 << 35);
+    /** @internal */
+    public const SHADOW_ENCODED_FILE = (1 << 36);
+    /**
+     * A value written in the code, all of it: a string literal or a constant holding one, and what joins them only
+     * with other such values. Used as an encryption key, an IV or a nonce, or as the key of a MAC, it protects nothing:
+     * anyone reading the code, or its history, has it.
+     */
+    public const HARDCODED_SECRET = (1 << 37);
+
+    /**
+     * Personal data: what identifies a person, such as a name, an email address, a phone number, a postal address, a
+     * date of birth or a national id. Logs, debug output and stack traces must not get it; showing it to its owner is
+     * fine. Only a taint naming it has it: a complement, like `~header`, leaves it out, except in an escape.
+     */
+    public const PII = (1 << 38);
 
     /**
      * Bitmask of all INPUT_* taint types. Used as the default taint for
      * user-controlled sources (e.g. $_GET, $_POST) so they propagate to any
      * input sink.
-     * Excludes USER_SECRET and SYSTEM_SECRET, which represent
-     * sensitive data leaking out rather than untrusted data flowing in.
+     * Excludes USER_SECRET, SYSTEM_SECRET, SECRET_KEY and PII, which represent
+     * sensitive data leaking out rather than untrusted data flowing in, and HARDCODED_SECRET, which represents values
+     * written in the code.
      */
     public const ALL_INPUT = (1 << 25) - 1;
 
@@ -74,7 +121,7 @@ final class TaintKind
     public const ALL = -1;
 
     /** @internal Keep this synced with the above */
-    public const BUILTIN_TAINT_COUNT = 27;
+    public const BUILTIN_TAINT_COUNT = 39;
 
 
     // Map of taint kind names to their bitmask values, used in taint annotations
@@ -109,6 +156,11 @@ final class TaintKind
         'extract' => self::INPUT_EXTRACT,
         'user_secret' => self::USER_SECRET,
         'system_secret' => self::SYSTEM_SECRET,
+        'secret_key' => self::SECRET_KEY,
+        'hardcoded_secret' => self::HARDCODED_SECRET,
+        'pii' => self::PII,
+        // what logs must not get
+        'log' => self::PII,
         'llm_prompt' => self::INPUT_LLM_PROMPT,
 
         'input_except_sleep' => self::ALL_INPUT & ~self::INPUT_SLEEP,

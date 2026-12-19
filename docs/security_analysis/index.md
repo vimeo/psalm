@@ -106,7 +106,8 @@ clears both.
 How the trace is displayed depends on the output format:
 
 - **`console` (default):** prints the full trace in the terminal.
-- **`compact` and `github`:** print the sink location only.
+- **`github`:** adds the full trace to the annotation on the sink.
+- **`compact`:** prints the sink location only.
 - **JSON:** includes the trace in the `taint_trace` field.
 - **[SARIF](#viewing-results-in-a-user-interface):** includes the trace as a navigable code flow for GitHub code
   scanning and IDE SARIF viewers.
@@ -243,6 +244,34 @@ function search(DOMXPath $xpath): void {
 > **Tip:** In PCRE, `$` matches before a trailing newline as well as the end of the string — and a newline can split a
 > shell command. Add the `D` modifier or end the pattern with `\z` to forbid trailing newlines.
 
+A dot can make a `..` segment of a URL path (`url_path`), and so can `%` (`%2e%2e`). A pattern allowing dots still
+removes `url_path` when it allows no other characters than ASCII letters, digits, `_`, `~`, `-` and dots, and every
+match holds one of these other than a dot, outside any group: such a string is no `.` or `..` segment, nor makes one
+with what is put around it. A part cut out of it can be one, so a function cutting the string (`substr()`, `rtrim()`,
+the precision of `sprintf()`, ...) gives the taint back. `base64_encode()` returns no dot or `%`, so it removes
+`url_path` too:
+
+```php
+<?php
+$host = (string) $_GET['host'];
+if (preg_match('/^[a-z0-9-]+(\.[a-z0-9-]+)+$/D', $host)) {
+    file_get_contents('https://api.example.com/sites/' . $host . '/stats'); // no issue
+    file_get_contents('https://api.example.com/sites/' . substr($host, 2) . '/stats'); // TaintedUrlPath
+}
+```
+
+Base64 has `/`, `+` and `=`, so it keeps `file` and `url_component`. Base64url has none of them and removes both, when
+the calls of `strtr()`, `str_replace()`, `rtrim()` or `trim()` are written around `base64_encode()` with literal
+characters. Replacing the characters again, or decoding them, gives the taints back:
+
+```php
+<?php
+$token = rtrim(strtr(base64_encode($_GET['data']), '+/', '-_'), '=');
+unlink('/data/' . $token); // no issue
+unlink('/data/' . strtr($token, '-_', '+/')); // TaintedFile
+unlink('/data/' . base64_encode($_GET['data'])); // TaintedFile
+```
+
 To keep a URL from reaching another server, check the host `parse_url()` extracts against a list of hosts. Psalm
 trusts the check as long as the variable holding the URL isn't assigned again:
 
@@ -376,7 +405,7 @@ function sanitizeHTML(string $html): string {
 What `json_encode()`, `htmlspecialchars()` and `htmlentities()` escape depends on their flags. Psalm reads them from
 constant expressions only, never from a type: int literals, builtin constants, constants and class constants declared
 once with such an expression, variables only ever assigned such expressions (also read by a closure or an arrow
-function), and `|`, `&` and ternaries of them. The decoders give back what the escapes removed:
+function), and `|`, `&` and ternaries of them:
 
 ```php
 <?php
@@ -394,11 +423,9 @@ function show(int $flags, int $three): void
     echo json_encode($_GET['a'], $hex); // TaintedTextWithQuotes, but no TaintedHtml
     echo json_encode($_GET['a'], $flags | JSON_HEX_TAG | JSON_HEX_AMP); // TaintedTextWithQuotes
     echo json_encode($_GET['a'], $three); // TaintedHtml
-    echo json_decode(json_encode($_GET['a'], Json::FLAGS)); // TaintedHtml
     echo htmlspecialchars($_GET['a'], ENT_QUOTES); // no issue
     echo htmlspecialchars($_GET['a'], ENT_NOQUOTES); // TaintedTextWithQuotes
     echo htmlspecialchars(...[$_GET['a'], ENT_QUOTES]); // TaintedTextWithQuotes
-    echo html_entity_decode(htmlspecialchars($_GET['a'], ENT_QUOTES)); // TaintedHtml
     header('X-Data: ' . json_encode($_GET['a'])); // no issue
     header('X-Data: ' . json_encode($_GET['a'], JSON_PRETTY_PRINT)); // TaintedHeader
 }
@@ -411,6 +438,26 @@ Psalm reads a class constant only from a project class declared once, unconditio
 scanned `class_alias()` call has an alias Psalm can't tell. It reads `static::` only on a natively final class or
 constant, and a constant only if a `const` statement or a `define()` call outside of a condition or a function
 declares it once.
+
+#### Decoding
+
+The text given to a decoder can hold any character encoded, as `%3C`, which the escapes of the text don't see. So what
+the builtin decoders (`urldecode()`, `base64_decode()`, `html_entity_decode()`, `json_decode()`, `parse_str()`,
+`stripslashes()`, `iconv()`…) return has the taints the escapes removed back. Escape after decoding:
+
+```php
+<?php
+
+echo urldecode(htmlspecialchars($_GET['a'])); // TaintedHtml: %3Cscript%3E
+exec('ls ' . html_entity_decode(escapeshellarg($_GET['a']))); // TaintedShell: &#39;
+echo json_decode(json_encode($_GET['a'], JSON_HEX_TAG | JSON_HEX_AMP)); // TaintedHtml
+echo htmlspecialchars(urldecode($_GET['a'])); // no issue
+echo urldecode((string) (int) $_GET['a']); // no issue: a number has nothing to decode
+echo iconv('Windows-1251', 'UTF-8', htmlspecialchars($_GET['a'])); // no issue: it keeps the ASCII characters
+```
+
+What `iconv()` and `mb_convert_encoding()` (the encodings), `pack()` (the format) and the decoders of HTML entities (the
+flags) decode depends on their arguments: without literal ones, it is assumed to be anything.
 
 ## Reports through shared code
 
@@ -552,8 +599,10 @@ variables wouldn't see the new taints, so Psalm forbids changing the object afte
 
 - its properties are treated as readonly and cannot be reassigned outside the constructor (except on a fresh `clone`);
 - its methods cannot mutate `$this`;
-- its methods cannot write other objects, static properties, or global variables either, since another instance could
-  read that data back.
+- its methods cannot write other objects, static properties, or global variables either, except for caches: they may
+  call function-likes declaring [`write-caches`](../annotating_code/purity_model.md#caches), or declare it themselves
+  (their own properties stay readonly). Taints written to a cache, in global state or in another object, still reach
+  whatever reads them back, through any instance.
 
 To update a specialized object, return a modified copy as `withName()` does above. Subclasses inherit specialization and
 must also carry the annotation, or Psalm reports
@@ -629,8 +678,31 @@ Keep three rules in mind:
   [CliOnlyCall](../running_psalm/issues/CliOnlyCall.md).
 - Only HTML/quote printing is exempted: printing secrets is still reported, and values remain tainted for every other
   sink (SQL, shell, files, etc.).
-- Helper functions called from CLI code are still analyzed normally — annotate them `@psalm-cli-only` if they only run
-  on the CLI.
+- Psalm treats a private method as CLI-only when only CLI-only methods call it. A call from other code or from a
+  closure, or a callable naming the method (`$this->show(...)`, `[$this, 'show']`, `'ImportCommand::show'`), keeps
+  the HTML taint check enabled. Annotate other helpers that only run from the command line `@psalm-cli-only`.
+
+```php
+final class ImportCommand
+{
+    /** @psalm-cli-only */
+    public function run(): Closure
+    {
+        $this->show();
+        return fn () => $this->log();
+    }
+
+    private function show(): void
+    {
+        echo (string) $_GET['file']; // no issue
+    }
+
+    private function log(): void
+    {
+        echo (string) $_GET['file']; // TaintedHtml: the closure may run anywhere
+    }
+}
+```
 
 ### Classes only instantiated from the command line
 
@@ -683,8 +755,9 @@ checks and caveats.
 
 ### Suppressing
 
-Taint issues are reported at the **sink**, not at the call site that passes the tainted value, so suppressing a specific
-issue name (like `TaintedHeader`) on the caller has no effect. Instead:
+Taint issues are reported at the **sink**, not at the call site that passes the tainted value. `@psalm-suppress` with a
+specific issue name (like `TaintedHeader`) suppresses the issue where it is reported: on the statement, function or
+class that contains the sink. On a caller of a function with a sink of its own it has no effect. Instead:
 
 - put `@psalm-suppress TaintedInput` on the statement or function to stop taint tracking there; or
 - suppress an issue type project-wide with `<issueHandlers>` in `psalm.xml`.
@@ -696,13 +769,23 @@ issue name (like `TaintedHeader`) on the caller has no effect. Instead:
 function sendHeader(string $value): void {} // TaintedHeader (from a() below)
 
 function a(): void {
-    /** @psalm-suppress TaintedHeader */
+    /** @psalm-suppress TaintedHeader */ // UnusedPsalmSuppress
     sendHeader($_GET['h']); // NOT suppressed — issue is reported at sendHeader()
 }
 
 function b(): void {
     /** @psalm-suppress TaintedInput */
     sendHeader($_GET['h']); // no issue
+}
+
+function c(): void {
+    /** @psalm-suppress TaintedHeader */
+    header($_GET['h']); // no issue: header() is the sink
+}
+
+function d(): void {
+    /** @psalm-suppress TaintedHeader */ // UnusedPsalmSuppress
+    echo $_GET['h']; // TaintedHtml, TaintedTextWithQuotes: only the issue it names
 }
 ```
 
@@ -778,13 +861,14 @@ Psalm treats the following built-in inputs as taint sources:
 | Category | Built-in sources |
 |---|---|
 | **Request superglobals** | `$_GET`, `$_POST`, `$_COOKIE`, `$_REQUEST` |
+| **Request functions** | `filter_input()` and `filter_input_array()`, except for what the filter removes (`FILTER_VALIDATE_INT`, ...); `getallheaders()`, `apache_request_headers()` and `request_parse_body()` |
 | **Environment** | `getenv()` and `$_ENV` (chosen by whoever starts the process) |
 | **Client-controlled `$_SERVER` entries** | Request headers (`HTTP_*`), URI fields (`REQUEST_URI`, `QUERY_STRING`, `PATH_INFO`, `PHP_SELF`, `argv`, ...), `REQUEST_METHOD`, `CONTENT_TYPE`, HTTP auth credentials, redirected equivalents (`REDIRECT_*`), and any read using a non-literal key (`$_SERVER[$key]`) |
 | **Uploaded files** | Each file's `name`, `type`, and `full_path` in `$_FILES` |
 | **PSR-7 HTTP messages** | Return values of `Psr\Http\Message\ServerRequestInterface`, `ResponseInterface`, `UriInterface`, `StreamInterface`, `UploadedFileInterface`, and implementations (covering framework requests and HTTP client responses such as Guzzle) |
 | **Symfony HTTP client responses** | `getContent()`, `toArray()`, `getHeaders()` and `getInfo()` of `Symfony\Contracts\HttpClient\ResponseInterface`, and the content of the chunks `HttpClientInterface::stream()` yields |
-| **Input streams** | `STDIN`; `fopen()`, `file_get_contents()`, and `file()` on literal `php://input` or `php://stdin`; and stream readers (`fgets()`, `fread()`, `stream_get_contents()`, ...) reading those handles |
-| **Server responses** | `fopen()`, `file_get_contents()`, and `file()` on a URL starting with a literal `http://`, `https://`, `ftp://` or `ftps://` (as `file_get_contents('https://api.example.com/items/' . $id)`), and stream readers reading those handles |
+| **Input streams** | `STDIN`; `readline()`, `readline_info()` and the callback of `readline_callback_handler_install()`; `fopen()`, `file_get_contents()`, `file()`, and `new SplFileObject()` on literal `php://input` or `php://stdin`; and stream readers (`fgets()`, `fread()`, `stream_get_contents()`, ...) reading those handles |
+| **Server responses** | `fopen()`, `file_get_contents()`, `file()`, and `new SplFileObject()` on a URL starting with a literal `http://`, `https://`, `ftp://` or `ftps://` (as `file_get_contents('https://api.example.com/items/' . $id)`), and stream readers reading those handles |
 | **Databases** | What the program stored in a database, where it reads it back (see [Databases](taint_flow.md#databases)) |
 | **Network I/O** | `socket_read()`, `stream_socket_recvfrom()`, `curl_exec()`, `curl_multi_getcontent()`; by-reference data from `socket_recv()`, `socket_recvfrom()`, `socket_recvmsg()`; and streams opened with `fsockopen()`, `pfsockopen()`, `stream_socket_client()`, `stream_socket_accept()`, `socket_export_stream()` |
 | **DNS lookups** | `dns_get_record()`, `gethostbyaddr()`, and by-reference hosts from `getmxrr()` (controlled by remote nameservers) |
@@ -840,12 +924,17 @@ issue:
 | `url_path` | [TaintedUrlPath](../running_psalm/issues/TaintedUrlPath.md) | `.` or `..` segments in a URL path (including URL-encoded) |
 | `sleep` | [TaintedSleep](../running_psalm/issues/TaintedSleep.md) | Controlling wait durations (`sleep()`, cURL timeouts, ...; carried by numbers too) |
 | `llm_prompt` | [TaintedLlmPrompt](../running_psalm/issues/TaintedLlmPrompt.md) | Prompt injection into an LLM |
-| `user_secret` | [TaintedUserSecret](../running_psalm/issues/TaintedUserSecret.md) | Leaking a user-supplied secret |
-| `system_secret` | [TaintedSystemSecret](../running_psalm/issues/TaintedSystemSecret.md) | Leaking a system secret |
+| `user_secret` | [TaintedUserSecret](../running_psalm/issues/TaintedUserSecret.md) | Leaking a user-supplied secret, also through a parameter not marked `#[\SensitiveParameter]` ([TaintedStackTrace](../running_psalm/issues/TaintedStackTrace.md)) |
+| `system_secret` | [TaintedSystemSecret](../running_psalm/issues/TaintedSystemSecret.md) | Leaking a system secret, also through a parameter not marked `#[\SensitiveParameter]` ([TaintedStackTrace](../running_psalm/issues/TaintedStackTrace.md)), or comparing it with `===` or `strcmp()` ([TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md)) |
+| `secret_key` | [TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md) | Comparing a token, a signature or a hash of a secret with `===` or `strcmp()`, or passing it to a parameter not marked `#[\SensitiveParameter]` ([TaintedStackTrace](../running_psalm/issues/TaintedStackTrace.md)) |
+| `pii` | [TaintedPii](../running_psalm/issues/TaintedPii.md) | Writing personal data (an email address, a phone number, a name, ...) to a log or to debug output, or passing it to a parameter not marked `#[\SensitiveParameter]` |
+| `hardcoded_secret` | [TaintedHardcodedSecret](../running_psalm/issues/TaintedHardcodedSecret.md) | A string written in the code used as a key, a private key or its passphrase, an IV, a nonce or a salt (`openssl_encrypt()`, `openssl_sign()`, `sodium_crypto_secretbox()`, `hash_hmac()`, `crypt()`, ...) |
 
-Every kind except `user_secret` and `system_secret` is user input, and built-in sources carry all of them. In
-annotations, `input` (or its alias `tainted`) matches all user-input kinds, and `input_except_sleep` matches all of them
-except `sleep`.
+`user_secret`, `system_secret`, `secret_key`, `pii` and `hardcoded_secret` aren't user input. All other kinds are, and
+built-in sources carry all of them. `hardcoded_secret` needs no source: Psalm looks for the string literals that may
+reach its sinks. `pii` has no built-in source: mark the functions and methods returning personal data
+`@psalm-taint-source pii`. In annotations, `input` (or its alias `tainted`) matches all user-input kinds,
+`input_except_sleep` matches all of them except `sleep`, and `log` matches what logs must not get (`pii`).
 
 Custom taint kinds are just names. A source and a sink naming the same new kind connect without any setup, and the
 sink reports [TaintedCustom](../running_psalm/issues/TaintedCustom.md):
@@ -875,13 +964,17 @@ under the CGI SAPI — acts as an output sink just like `echo`. This covers:
 
 **Redirects:** For a `Location` header, `header()` reports `redirect`, `url_component` and `url_path` instead of
 `header`. If the header value starts with a literal URL or path (`https://example.com/`, `/account`), only
-`url_component` and `url_path` are reported:
+`url_component` and `url_path` are reported. A value after a literal `?` or `#` only reports `url_component`, whatever
+comes before it:
 
 ```php
 <?php
 header('Location: ' . $_GET['next']); // TaintedRedirect
 header('Location: https://example.com/' . $_GET['page']); // TaintedUrlComponent
 header('Location: /account?tab=' . urlencode((string) $_GET['tab'])); // no issue
+header('Location: ' . $_SERVER['APP_URL'] . '?tab=' . $_GET['tab']); // TaintedUrlComponent
+header('Location: ' . $_SERVER['APP_URL'] . '?tab=' . urlencode((string) $_GET['tab'])); // no issue
+header('Location: ' . $_GET['url'] . '?tab=' . urlencode((string) $_GET['tab'])); // TaintedRedirect
 ```
 
 **Sessions:** A value stored in `$_SESSION` flows to every read of the same key, in any function. As with

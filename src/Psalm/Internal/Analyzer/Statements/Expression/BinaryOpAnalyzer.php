@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\NonComparisonOpAnalyzer;
@@ -18,10 +19,14 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
+use Psalm\Internal\Type\LiteralCast;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InvalidOperand;
@@ -32,22 +37,34 @@ use Psalm\Issue\RedundantCondition;
 use Psalm\Issue\RedundantConditionGivenDocblockType;
 use Psalm\Issue\TypeDoesNotContainType;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TDependentGetClass;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_pop;
 use function array_values;
+use function count;
+use function is_float;
+use function is_int;
+use function is_nan;
+use function is_numeric;
+use function is_string;
+use function preg_match;
+use function rtrim;
 use function strlen;
 use function strtolower;
 
@@ -56,6 +73,14 @@ use function strtolower;
  */
 final class BinaryOpAnalyzer
 {
+    /** Whether an operation gives a number, set by addDataFlow() */
+    private const NUMBER_ATTRIBUTE = 'givesANumber';
+
+    /**
+     * The number of operations an operation is an operand of, which ExpressionAnalyzer passes back to analyze()
+     */
+    public const NESTING_ATTRIBUTE = 'psalm-binary-op-nesting';
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\BinaryOp $stmt,
@@ -64,6 +89,7 @@ final class BinaryOpAnalyzer
         bool $from_stmt = false,
     ): bool {
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat && $nesting > 100) {
+            Perf\Collector::cap('concat.nesting');
             $statements_analyzer->node_data->setType($stmt, Type::getString());
 
             // ignore deeply-nested string concatenation
@@ -132,44 +158,42 @@ final class BinaryOpAnalyzer
             return PipeAnalyzer::analyze($statements_analyzer, $stmt, $context);
         }
 
+        // an operation that is an operand is analysed as any other expression, which plugins see, and the depth of the
+        // concatenations it is part of is kept on it
         if ($stmt->left instanceof PhpParser\Node\Expr\BinaryOp) {
-            if (self::analyze($statements_analyzer, $stmt->left, $context, $nesting + 1) === false) {
-                return false;
-            }
-        } else {
-            $was_inside_negation = $context->inside_negation;
-            $context->inside_negation = $context->inside_conditional
-                && self::isCallComparedToFalse($stmt, $stmt->left, $stmt->right)
-                ? !$was_inside_negation
-                : $was_inside_negation;
+            $stmt->left->setAttribute(self::NESTING_ATTRIBUTE, $nesting + 1);
+        }
 
-            $left_result = ExpressionAnalyzer::analyze($statements_analyzer, $stmt->left, $context);
+        $was_inside_negation = $context->inside_negation;
+        $context->inside_negation = $context->inside_conditional
+            && self::isCallComparedToFalse($stmt, $stmt->left, $stmt->right)
+            ? !$was_inside_negation
+            : $was_inside_negation;
 
-            $context->inside_negation = $was_inside_negation;
+        $left_result = ExpressionAnalyzer::analyze($statements_analyzer, $stmt->left, $context);
 
-            if ($left_result === false) {
-                return false;
-            }
+        $context->inside_negation = $was_inside_negation;
+
+        if ($left_result === false) {
+            return false;
         }
 
         if ($stmt->right instanceof PhpParser\Node\Expr\BinaryOp) {
-            if (self::analyze($statements_analyzer, $stmt->right, $context, $nesting + 1) === false) {
-                return false;
-            }
-        } else {
-            $was_inside_negation = $context->inside_negation;
-            $context->inside_negation = $context->inside_conditional
-                && self::isCallComparedToFalse($stmt, $stmt->right, $stmt->left)
-                ? !$was_inside_negation
-                : $was_inside_negation;
+            $stmt->right->setAttribute(self::NESTING_ATTRIBUTE, $nesting + 1);
+        }
 
-            $right_result = ExpressionAnalyzer::analyze($statements_analyzer, $stmt->right, $context);
+        $was_inside_negation = $context->inside_negation;
+        $context->inside_negation = $context->inside_conditional
+            && self::isCallComparedToFalse($stmt, $stmt->right, $stmt->left)
+            ? !$was_inside_negation
+            : $was_inside_negation;
 
-            $context->inside_negation = $was_inside_negation;
+        $right_result = ExpressionAnalyzer::analyze($statements_analyzer, $stmt->right, $context);
 
-            if ($right_result === false) {
-                return false;
-            }
+        $context->inside_negation = $was_inside_negation;
+
+        if ($right_result === false) {
+            return false;
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
@@ -196,17 +220,23 @@ final class BinaryOpAnalyzer
             return true;
         }
 
+        TimingComparisonAnalyzer::analyzeBinaryOp($statements_analyzer, $stmt);
+
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship) {
             IntMaskComparisonAnalyzer::analyzeBinaryOp($statements_analyzer, $stmt);
 
+            // the passes over a loop may not see every literal it gives a variable
+            $changes_in_loop = $context->inside_loop
+                && (ArithmeticOpAnalyzer::isChangeableByLoop($stmt->left, $context, false)
+                    || ArithmeticOpAnalyzer::isChangeableByLoop($stmt->right, $context, false));
+
             $statements_analyzer->node_data->setType(
                 $stmt,
-                new Union(
-                    [
-                        new TLiteralInt(-1),
-                        new TLiteralInt(0),
-                        new TLiteralInt(1),
-                    ],
+                self::getComparisonType(
+                    $stmt::class,
+                    $changes_in_loop ? null : $statements_analyzer->node_data->getType($stmt->left),
+                    $changes_in_loop ? null : $statements_analyzer->node_data->getType($stmt->right),
+                    $statements_analyzer->getCodebase()->analysis_php_version_id,
                 ),
             );
 
@@ -221,21 +251,30 @@ final class BinaryOpAnalyzer
             return true;
         }
 
-        if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Greater
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Smaller
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual
-        ) {
-            $statements_analyzer->node_data->setType($stmt, Type::getBool());
+        if (self::isComparison($stmt)) {
+            $stmt_left_type = $statements_analyzer->node_data->getType($stmt->left);
+            $stmt_right_type = $statements_analyzer->node_data->getType($stmt->right);
+
+            $statements_analyzer->node_data->setType(
+                $stmt,
+                // a condition is checked from what it asserts of its operands, not from its type
+                $context->inside_conditional
+                    ? Type::getBool()
+                    : self::getComparisonType(
+                        $stmt::class,
+                        $stmt_left_type,
+                        $stmt_right_type,
+                        $statements_analyzer->getCodebase()->analysis_php_version_id,
+                    ),
+            );
 
             IntMaskComparisonAnalyzer::analyzeBinaryOp($statements_analyzer, $stmt);
 
-            $stmt_left_type = $statements_analyzer->node_data->getType($stmt->left);
-            $stmt_right_type = $statements_analyzer->node_data->getType($stmt->right);
+            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
+            ) {
+                LooseEqualityAnalyzer::analyze($statements_analyzer, $stmt, $stmt_left_type, $stmt_right_type);
+            }
 
             if (!$statements_analyzer->getCodebase()->config->allow_string_standin_for_class
                 && ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
@@ -287,84 +326,7 @@ final class BinaryOpAnalyzer
                 self::checkForNullableOperands($statements_analyzer, $stmt, $stmt_left_type, $stmt_right_type);
             }
 
-            if (($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
-                    || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
-                    || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
-                    || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical)
-                && $stmt->left instanceof PhpParser\Node\Expr\FuncCall
-                && $stmt->left->name instanceof PhpParser\Node\Name
-                && $stmt->left->name->getParts() === ['substr']
-                && !$stmt->left->isPartialFunctionApplication()
-                && isset($stmt->left->getArgs()[1])
-                && $stmt_right_type
-                && $stmt_right_type->hasLiteralString()
-            ) {
-                $from_type = $statements_analyzer->node_data->getType($stmt->left->getArgs()[1]->value);
-
-                $length_type = isset($stmt->left->getArgs()[2])
-                    ? ($statements_analyzer->node_data->getType($stmt->left->getArgs()[2]->value) ?? Type::getMixed())
-                    : null;
-
-                $string_length = null;
-
-                if ($from_type && $from_type->isSingleIntLiteral() && $length_type === null) {
-                    $string_length = -$from_type->getSingleIntLiteral()->value;
-                } elseif ($length_type && $length_type->isSingleIntLiteral()) {
-                    $string_length = $length_type->getSingleIntLiteral()->value;
-                }
-
-                if ($string_length > 0) {
-                    foreach ($stmt_right_type->getAtomicTypes() as $atomic_right_type) {
-                        if ($atomic_right_type instanceof TLiteralString) {
-                            if (strlen($atomic_right_type->value) !== $string_length) {
-                                if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
-                                    || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
-                                ) {
-                                    if ($atomic_right_type->from_docblock) {
-                                        IssueBuffer::maybeAdd(
-                                            new DocblockTypeContradiction(
-                                                $atomic_right_type . ' string length is not ' . $string_length,
-                                                new CodeLocation($statements_analyzer, $stmt),
-                                                "strlen($atomic_right_type) !== $string_length",
-                                            ),
-                                            $statements_analyzer->getSuppressedIssues(),
-                                        );
-                                    } else {
-                                        IssueBuffer::maybeAdd(
-                                            new TypeDoesNotContainType(
-                                                $atomic_right_type . ' string length is not ' . $string_length,
-                                                new CodeLocation($statements_analyzer, $stmt),
-                                                "strlen($atomic_right_type) !== $string_length",
-                                            ),
-                                            $statements_analyzer->getSuppressedIssues(),
-                                        );
-                                    }
-                                } else {
-                                    if ($atomic_right_type->from_docblock) {
-                                        IssueBuffer::maybeAdd(
-                                            new RedundantConditionGivenDocblockType(
-                                                $atomic_right_type . ' string length is never ' . $string_length,
-                                                new CodeLocation($statements_analyzer, $stmt),
-                                                "strlen($atomic_right_type) !== $string_length",
-                                            ),
-                                            $statements_analyzer->getSuppressedIssues(),
-                                        );
-                                    } else {
-                                        IssueBuffer::maybeAdd(
-                                            new RedundantCondition(
-                                                $atomic_right_type . ' string length is never ' . $string_length,
-                                                new CodeLocation($statements_analyzer, $stmt),
-                                                "strlen($atomic_right_type) !== $string_length",
-                                            ),
-                                            $statements_analyzer->getSuppressedIssues(),
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            self::checkSubstrLengthComparison($statements_analyzer, $stmt, $stmt_right_type);
 
             $codebase = $statements_analyzer->getCodebase();
 
@@ -402,6 +364,280 @@ final class BinaryOpAnalyzer
         );
 
         return true;
+    }
+
+    /**
+     * Whether this is a comparison that gives a bool
+     *
+     * @psalm-pure
+     */
+    public static function isComparison(PhpParser\Node\Expr $stmt): bool
+    {
+        return $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Greater
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Smaller
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual;
+    }
+
+    /**
+     * The type of a comparison: a literal when it gives the same result for all the values of its operands
+     *
+     * @param class-string<PhpParser\Node\Expr\BinaryOp> $operator
+     * @psalm-pure
+     */
+    public static function getComparisonType(
+        string $operator,
+        ?Union $left_type,
+        ?Union $right_type,
+        int $analysis_php_version_id,
+    ): Union {
+        $unknown_type = $operator === PhpParser\Node\Expr\BinaryOp\Spaceship::class
+            ? new Union([new TLiteralInt(-1), new TLiteralInt(0), new TLiteralInt(1)])
+            : Type::getBool();
+        $left_values = self::getKnownValues($left_type);
+        $right_values = self::getKnownValues($right_type);
+
+        if ($left_type === null
+            || $right_type === null
+            || $left_values === []
+            || $right_values === []
+            || count($left_values) * count($right_values) > TypeCombiner::LITERAL_LIMIT
+        ) {
+            return $unknown_type;
+        }
+
+        $result = null;
+
+        foreach ($left_values as $left_value) {
+            foreach ($right_values as $right_value) {
+                $pair_result = self::compareValues($operator, $left_value, $right_value, $analysis_php_version_id);
+
+                if ($pair_result === null || ($result !== null && $pair_result !== $result)) {
+                    return $unknown_type;
+                }
+
+                $result = $pair_result;
+            }
+        }
+
+        $from_docblock = $left_type->from_docblock || $right_type->from_docblock;
+
+        if (is_int($result)) {
+            return new Union([new TLiteralInt($result, $from_docblock)]);
+        }
+
+        return new Union([$result === true ? new TTrue($from_docblock) : new TFalse($from_docblock)]);
+    }
+
+    /**
+     * The values an operand can have, none when they are not all known
+     *
+     * @return list<int|float|string|bool|null>
+     * @psalm-pure
+     */
+    public static function getKnownValues(?Union $type): array
+    {
+        if ($type === null
+            || $type->possibly_undefined_from_try
+            || $type->isFromTypeVariable()
+        ) {
+            return [];
+        }
+
+        $values = [];
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TLiteralInt
+                || ($atomic_type instanceof TLiteralFloat && !is_nan($atomic_type->value))
+                // a class-string may be the name of a child class, or be written in another case
+                || ($atomic_type instanceof TLiteralString && !$atomic_type instanceof TLiteralClassString)
+            ) {
+                $values[] = $atomic_type->value;
+            } elseif ($atomic_type instanceof TTrue) {
+                $values[] = true;
+            } elseif ($atomic_type instanceof TFalse) {
+                $values[] = false;
+            } elseif ($atomic_type instanceof TNull) {
+                $values[] = null;
+            } else {
+                return [];
+            }
+        }
+
+        return $values;
+    }
+
+    /**
+     * @param class-string<PhpParser\Node\Expr\BinaryOp> $operator
+     * @return bool|int|null null when the result is not known for the analysed PHP version
+     * @psalm-pure
+     */
+    private static function compareValues(
+        string $operator,
+        int|float|string|bool|null $left,
+        int|float|string|bool|null $right,
+        int $analysis_php_version_id,
+    ): bool|int|null {
+        if ($operator === PhpParser\Node\Expr\BinaryOp\Identical::class) {
+            return $left === $right;
+        }
+
+        if ($operator === PhpParser\Node\Expr\BinaryOp\NotIdentical::class) {
+            return $left !== $right;
+        }
+
+        if ($analysis_php_version_id < 8_00_00) {
+            if (is_string($left) && is_string($right)) {
+                // a string with trailing whitespace is numeric since PHP 8.0 only
+                if (($left !== rtrim($left, " \t\n\r\v\f") && is_numeric($left))
+                    || ($right !== rtrim($right, " \t\n\r\v\f") && is_numeric($right))
+                ) {
+                    return null;
+                }
+            } elseif (is_string($left) && (is_int($right) || is_float($right))) {
+                $left = self::getNumberPhp7Compares($left);
+            } elseif (is_string($right) && (is_int($left) || is_float($left))) {
+                $right = self::getNumberPhp7Compares($right);
+            }
+        }
+
+        /** @psalm-suppress LooseEqualityComparison evaluates the == of the code analysed */
+        return match (true) {
+            $operator === PhpParser\Node\Expr\BinaryOp\Equal::class => $left == $right,
+            $operator === PhpParser\Node\Expr\BinaryOp\NotEqual::class => $left != $right,
+            $operator === PhpParser\Node\Expr\BinaryOp\Greater::class => $left > $right,
+            $operator === PhpParser\Node\Expr\BinaryOp\GreaterOrEqual::class => $left >= $right,
+            $operator === PhpParser\Node\Expr\BinaryOp\Smaller::class => $left < $right,
+            $operator === PhpParser\Node\Expr\BinaryOp\SmallerOrEqual::class => $left <= $right,
+            $operator === PhpParser\Node\Expr\BinaryOp\Spaceship::class => $left <=> $right,
+            default => null,
+        };
+    }
+
+    /**
+     * Before PHP 8.0, a string compared to a number is the number it starts with, or 0
+     *
+     * @psalm-pure
+     */
+    private static function getNumberPhp7Compares(string $value): int|float
+    {
+        $starts_with_float = preg_match('/^\s*[+-]?(?:\d+\.|\.\d|\d+e[+-]?\d)/i', $value) === 1;
+
+        return $starts_with_float ? (float) $value : (LiteralCast::toInt($value) ?? (float) $value);
+    }
+
+    /**
+     * `substr()` returns at most as many bytes as its length, so only a literal longer than that never matches.
+     */
+    private static function checkSubstrLengthComparison(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\BinaryOp $stmt,
+        ?Union $stmt_right_type,
+    ): void {
+        $call = $stmt->left;
+
+        if (!($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical)
+            || !$call instanceof PhpParser\Node\Expr\FuncCall
+            || !$call->name instanceof PhpParser\Node\Name
+            || $call->name->getParts() !== ['substr']
+            || $call->isPartialFunctionApplication()
+            || !$stmt_right_type
+            || !$stmt_right_type->hasLiteralString()
+        ) {
+            return;
+        }
+
+        $args = $call->getArgs();
+
+        if (!isset($args[1])) {
+            return;
+        }
+
+        $from_type = $statements_analyzer->node_data->getType($args[1]->value);
+
+        $length_type = isset($args[2])
+            ? ($statements_analyzer->node_data->getType($args[2]->value) ?? Type::getMixed())
+            : null;
+
+        $string_length = null;
+
+        if ($from_type && $from_type->isSingleIntLiteral() && $length_type === null) {
+            $string_length = -$from_type->getSingleIntLiteral()->value;
+        } elseif ($length_type && $length_type->isSingleIntLiteral()) {
+            $string_length = $length_type->getSingleIntLiteral()->value;
+        }
+
+        if ($string_length <= 0) {
+            return;
+        }
+
+        $is_loose = $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual;
+
+        foreach ($stmt_right_type->getAtomicTypes() as $atomic_right_type) {
+            // numeric strings compare equal whatever their length ("1e3" == "1000")
+            if (!$atomic_right_type instanceof TLiteralString
+                || strlen($atomic_right_type->value) <= $string_length
+                || ($is_loose && is_numeric($atomic_right_type->value))
+            ) {
+                return;
+            }
+        }
+
+        foreach ($stmt_right_type->getAtomicTypes() as $atomic_right_type) {
+            if ($atomic_right_type instanceof TLiteralString) {
+                if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
+                    || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                ) {
+                    if ($atomic_right_type->from_docblock) {
+                        IssueBuffer::maybeAdd(
+                            new DocblockTypeContradiction(
+                                $atomic_right_type . ' string is longer than ' . $string_length,
+                                new CodeLocation($statements_analyzer, $stmt),
+                                "strlen($atomic_right_type) > $string_length",
+                            ),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
+                    } else {
+                        IssueBuffer::maybeAdd(
+                            new TypeDoesNotContainType(
+                                $atomic_right_type . ' string is longer than ' . $string_length,
+                                new CodeLocation($statements_analyzer, $stmt),
+                                "strlen($atomic_right_type) > $string_length",
+                            ),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
+                    }
+                } else {
+                    if ($atomic_right_type->from_docblock) {
+                        IssueBuffer::maybeAdd(
+                            new RedundantConditionGivenDocblockType(
+                                $atomic_right_type . ' string is always longer than ' . $string_length,
+                                new CodeLocation($statements_analyzer, $stmt),
+                                "strlen($atomic_right_type) > $string_length",
+                            ),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
+                    } else {
+                        IssueBuffer::maybeAdd(
+                            new RedundantCondition(
+                                $atomic_right_type . ' string is always longer than ' . $string_length,
+                                new CodeLocation($statements_analyzer, $stmt),
+                                "strlen($atomic_right_type) > $string_length",
+                            ),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -515,16 +751,44 @@ final class BinaryOpAnalyzer
             return;
         }
 
-        // among BinaryOp, only Concat and Coalesce can pass tainted value to the result. Also Plus on arrays only
+        // a comparison gives a bool decided by the code; any other operation gives what its result can hold: a number
+        // still carries what a number can (the time it makes the code wait, what it decodes to), and the bitwise
+        // operators of strings and the + of arrays give what they are given
         $removed_taints = $stmt instanceof PhpParser\Node\Expr\BinaryOp
             && !$stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat
             && !$stmt instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
-            && (!$stmt instanceof PhpParser\Node\Expr\BinaryOp\Plus || !$result_type->hasArray())
-            ? TaintKind::ALL
+            ? (self::isArithmetic($stmt)
+                ? $result_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints())
+                : TaintKind::ALL)
             : 0;
 
-            $stmt_left_type = $statements_analyzer->node_data->getType($left);
-            $stmt_right_type = $statements_analyzer->node_data->getType($right);
+        $stmt_left_type = $statements_analyzer->node_data->getType($left);
+        $stmt_right_type = $statements_analyzer->node_data->getType($right);
+
+        $is_number = $stmt instanceof PhpParser\Node\Expr\BinaryOp
+            && self::isArithmetic($stmt)
+            // `$a++` and `$a--` leave a string that isn't numeric as text
+            && $stmt->getAttribute(IncDecExpressionAnalyzer::INC_DEC_ATTRIBUTE) !== true
+            && self::givesANumber(
+                $stmt,
+                self::isNumber($left) ? Type::getFloat() : $stmt_left_type,
+                self::isNumber($right) ? Type::getFloat() : $stmt_right_type,
+            );
+        $stmt->setAttribute(self::NUMBER_ATTRIBUTE, $is_number);
+
+        if ($is_number) {
+            // also when the analysis doesn't know the type of the result, such as with a mixed operand
+            $removed_taints |= Type::getFloat()->getTaintsToRemove(
+                $statements_analyzer->getCodebase()->getInputTaints(),
+            );
+        }
+
+        // those of strings give other characters than the ones they are given
+        $restored_taints = $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
+            ? TaintShadows::ALL
+            : 0;
 
             $var_location = new CodeLocation($statements_analyzer, $stmt);
 
@@ -538,13 +802,13 @@ final class BinaryOpAnalyzer
 
         if ($stmt_left_type && $stmt_left_type->parent_nodes) {
             foreach ($stmt_left_type->parent_nodes as $parent_node) {
-                $graph->addPath($parent_node, $new_parent_node, $type, 0, $removed_taints);
+                $graph->addPath($parent_node, $new_parent_node, $type, 0, $removed_taints, 0, $restored_taints);
             }
         }
 
         if ($stmt_right_type && $stmt_right_type->parent_nodes) {
             foreach ($stmt_right_type->parent_nodes as $parent_node) {
-                $graph->addPath($parent_node, $new_parent_node, $type, 0, $removed_taints);
+                $graph->addPath($parent_node, $new_parent_node, $type, 0, $removed_taints, 0, $restored_taints);
             }
         }
 
@@ -575,6 +839,89 @@ final class BinaryOpAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isArithmetic(PhpParser\Node\Expr\BinaryOp $stmt): bool
+    {
+        return $stmt instanceof PhpParser\Node\Expr\BinaryOp\Plus
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Minus
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Mul
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Div
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Mod
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Pow
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftLeft
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftRight;
+    }
+
+    /**
+     * Whether an operand is an operation that gives a number, though its type may be mixed
+     */
+    private static function isNumber(PhpParser\Node\Expr $operand): bool
+    {
+        return $operand instanceof PhpParser\Node\Expr\UnaryMinus
+            || $operand instanceof PhpParser\Node\Expr\UnaryPlus
+            || $operand->getAttribute(self::NUMBER_ATTRIBUTE) === true;
+    }
+
+    /**
+     * Whether an arithmetic operation that doesn't throw gives a number (or a number object, which is no different as a
+     * string) whatever its operands are
+     *
+     * @psalm-pure
+     */
+    private static function givesANumber(
+        PhpParser\Node\Expr\BinaryOp $stmt,
+        ?Union $left_type,
+        ?Union $right_type,
+    ): bool {
+        // the + of two arrays gives an array
+        if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Plus) {
+            return ($left_type !== null && !self::mayBeArray($left_type))
+                || ($right_type !== null && !self::mayBeArray($right_type));
+        }
+
+        // the bitwise operators of two strings give a string
+        if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
+        ) {
+            return ($left_type !== null
+                    && !$left_type->isFromTypeVariable()
+                    && !CastAnalyzer::mayBeString($left_type))
+                || ($right_type !== null
+                    && !$right_type->isFromTypeVariable()
+                    && !CastAnalyzer::mayBeString($right_type));
+        }
+
+        return true;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function mayBeArray(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic->isFromTypeVariable()) {
+                return true;
+            }
+
+            if ($atomic instanceof TTemplateParam) {
+                if (self::mayBeArray($atomic->as)) {
+                    return true;
+                }
+            } elseif (!$atomic instanceof Scalar && !$atomic instanceof TNull && !$atomic instanceof TNamedObject) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function checkForImpureEqualityComparison(
@@ -676,11 +1023,7 @@ final class BinaryOpAnalyzer
             $new_parent_node->id => $new_parent_node,
         ]);
 
-        $codebase = $statements_analyzer->getCodebase();
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
 
         $taints = $added_taints & ~$removed_taints;
         if ($taints !== 0 && !$graph instanceof VariableUseGraph) {
@@ -707,8 +1050,6 @@ final class BinaryOpAnalyzer
             );
         }
 
-        // after the start of a URL fixing its server (the left operand's, and the right operand's own literal start
-        // when the left operand is a literal), the right operand can't choose it
         $operand_removed_taints = [
             // a value in a string literal (`"[@id='" . $id . "']"`) can only change an XPath query by ending it
             $removed_taints
@@ -718,10 +1059,18 @@ final class BinaryOpAnalyzer
                         ? TaintKind::INPUT_XPATH
                         : 0
                 ),
-            $removed_taints
-                | ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins($literal_prefixes)
-                | $left_context->getRemovedTaints(),
+            $removed_taints | $left_context->getRemovedTaints(),
         ];
+
+        // After the start of a URL fixing its server (the left operand's, and the right operand's own literal start
+        // when the left operand is a literal), the right operand can't choose it. What the right operand's own start
+        // fixed holds only if nothing is put before it (see TaintShadows).
+        $right_position_removed_taints = ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins($literal_prefixes)
+            | $left_context->getPositionRemovedTaints();
+        $right_restored_taints = TaintShadows::restoredBy(
+            ConcatAnalyzer::getLiteralPrefixes($statements_analyzer, $stmt->left),
+            $statements_analyzer->node_data->getType($stmt->left)?->allStringLiterals() ?? false,
+        );
 
         // an object operand is concatenated as what its __toString returns
         foreach ([$stmt->left, $stmt->right] as $offset => $operand) {
@@ -745,6 +1094,8 @@ final class BinaryOpAnalyzer
                     'concat' . CastAnalyzer::getArrayConversionSuffix($operand_type),
                     $added_taints,
                     $operand_removed_taints[$offset],
+                    $offset === 1 ? $right_position_removed_taints : 0,
+                    $offset === 1 ? $right_restored_taints : 0,
                 );
             }
 

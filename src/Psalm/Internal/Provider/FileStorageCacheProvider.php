@@ -8,12 +8,8 @@ use Psalm\Config;
 use Psalm\Internal\Cache;
 use Psalm\Internal\CacheMode;
 use Psalm\Storage\FileStorage;
-use UnexpectedValueException;
 
-use function array_merge;
 use function dirname;
-use function file_exists;
-use function filemtime;
 use function hash;
 use function strtolower;
 
@@ -43,18 +39,13 @@ final class FileStorageCacheProvider
             $storage_dir . 'FunctionLikeParameter.php',
         ];
 
-        if ($config->eventDispatcher->hasAfterClassLikeVisitHandlers()) {
-            $dependent_files = array_merge($dependent_files, $config->plugin_paths);
-        }
-
-        $dependencies = [$composerLock];
-        foreach ($dependent_files as $dependent_file_path) {
-            if (!file_exists($dependent_file_path)) {
-                throw new UnexpectedValueException($dependent_file_path . ' must exist');
-            }
-
-            $dependencies []= (int) filemtime($dependent_file_path);
-        }
+        // the scan records the string starts of the taint analysis only when it runs
+        $dependencies = [
+            $composerLock,
+            ...$config->getPluginCacheDependencies(),
+            (int) $config->run_taint_analysis,
+            ...Cache::hashFiles($dependent_files),
+        ];
 
         $this->cache = new Cache($config, self::FILE_STORAGE_CACHE_DIRECTORY, $dependencies, $mode);
     }
@@ -77,6 +68,16 @@ final class FileStorageCacheProvider
     public function forget(string $file_path): void
     {
         $this->cache->forgetItem(strtolower($file_path));
+    }
+
+    /**
+     * Makes the storage that the cache holds in memory for the file, if any, the one another process scanned
+     *
+     * @psalm-capabilities read-props|write-props|write-refs
+     */
+    public function replace(FileStorage $storage): void
+    {
+        $this->cache->replaceItem(strtolower($storage->file_path), $storage);
     }
 
     /**

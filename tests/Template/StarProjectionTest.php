@@ -570,8 +570,8 @@ final class StarProjectionTest extends TestCase
                     '$seconds===' => 'list<object>',
                     '$seconds_property===' => 'list<object>',
                     '$producer===' => 'Closure[impure]():object',
-                    '$box===' => 'Box<*>',
-                    '$counted_box===' => 'Countable&Box<*>',
+                    '$box===' => 'Box<covariant object>',
+                    '$counted_box===' => 'Countable&Box<covariant object>',
                     '$model===' => 'Model',
                     '$models===' => 'list<Model>',
                     '$last_key===' => 'array-key|null',
@@ -1227,6 +1227,585 @@ final class StarProjectionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'falseOfAnAssertionOfAnUnknownTypeArgumentSaysNothing' => [
+                'code' => '<?php
+                    interface Node {}
+                    final class Leaf implements Node {}
+                    final class Branch implements Node {}
+
+                    /** @template T of Node */
+                    interface Handler {
+                        /** @psalm-assert-if-true T $node */
+                        public function supports(Node $node): bool;
+
+                        /** @psalm-assert-if-true !T $node */
+                        public function refuses(Node $node): bool;
+                    }
+
+                    /** @param Handler<*> $handler */
+                    function star(Node $node, Handler $handler): string {
+                        if (!$handler->supports($node)) {
+                            return "unsupported";
+                        }
+                        return "supported";
+                    }
+
+                    /** @param Handler<covariant Node> $handler */
+                    function covariant(Node $node, Handler $handler): string {
+                        return $handler->supports($node) ? "supported" : "unsupported";
+                    }
+
+                    /** @param Handler<covariant Leaf> $handler */
+                    function narrows(Leaf|Branch $node, Handler $handler): void {
+                        if ($handler->supports($node)) {
+                            /** @psalm-check-type-exact $node = Leaf */
+                        } else {
+                            /** @psalm-check-type-exact $node = Branch|Leaf */
+                        }
+                    }
+
+                    /** @param Handler<covariant Leaf> $handler */
+                    function doesNotRefuse(Leaf|Branch $node, Handler $handler): void {
+                        if (!$handler->refuses($node)) {
+                            /** @psalm-check-type-exact $node = Leaf */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionsOfAnUnknownTypeArgumentAreNotNegated' => [
+                'code' => '<?php
+                    interface Node {}
+                    final class Leaf implements Node {}
+                    final class Branch implements Node {}
+
+                    /** @template T of Node */
+                    interface Handler {
+                        /** @psalm-assert-if-false T $node */
+                        public function rejects(Node $node): bool;
+
+                        /** @psalm-assert-if-true !T $node */
+                        public function refuses(Node $node): bool;
+
+                        /** @psalm-assert-if-true list<T> $nodes */
+                        public function supportsAll(mixed $nodes): bool;
+                    }
+
+                    /**
+                     * @param Handler<*> $handler
+                     * @param list<Node>|null $nodes
+                     */
+                    function f(Node $a, Node $b, ?array $nodes, Handler $handler): void {
+                        if ($handler->rejects($a)) {
+                            /** @psalm-check-type-exact $a = Node */
+                        }
+                        if ($handler->refuses($b)) {
+                            /** @psalm-check-type-exact $b = Node */
+                        }
+                        if (!$handler->supportsAll($nodes)) {
+                            /** @psalm-check-type-exact $nodes = list<Node>|null */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unconditionalAssertionsOfAnUnknownTypeArgument' => [
+                'code' => '<?php
+                    interface Node {}
+                    final class Leaf implements Node {}
+                    final class Branch implements Node {}
+
+                    /** @template T of Node|null */
+                    interface Handler {
+                        /** @psalm-assert T $node */
+                        public function check(?Node $node): void;
+
+                        /** @psalm-assert !T $node */
+                        public function checkNot(?Node $node): void;
+                    }
+
+                    /** @param Handler<covariant Leaf> $handler */
+                    function f(Leaf $a, Leaf $b, Leaf|Branch $c, Handler $handler): void {
+                        $handler->check($a);
+                        $handler->checkNot($b);
+                        /** @psalm-check-type-exact $b = Leaf */
+                        $handler->check($c);
+                        /** @psalm-check-type-exact $c = Leaf */
+                    }
+
+                    /** @param Handler<covariant Leaf|Branch> $handler */
+                    function union(?Node $node, Handler $handler): void {
+                        $handler->check($node);
+                        /** @psalm-check-type-exact $node = Branch|Leaf */
+                    }
+
+                    /** @template T of Node */
+                    final class Holder {
+                        public ?Node $node = null;
+
+                        /** @psalm-assert T $this->node */
+                        public function load(): void {}
+                    }
+
+                    /** @param Holder<covariant Leaf|Branch> $holder */
+                    function property(Holder $holder): Leaf|Branch {
+                        $holder->load();
+                        return $holder->node;
+                    }
+
+                    /** @param Handler<covariant null> $handler */
+                    function nullOnly(?Leaf $node, Handler $handler): void {
+                        $handler->checkNot($node);
+                        /** @psalm-check-type-exact $node = Leaf|null */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unknownTypeArgumentWithinSingleValues' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Guard {
+                        /** @psalm-assert-if-true T $value */
+                        public function is(mixed $value): bool;
+
+                        /** @psalm-assert-if-false T $value */
+                        public function isNot(mixed $value): bool;
+
+                        /** @psalm-assert-if-true =T $value */
+                        public function equals(mixed $value): bool;
+                    }
+
+                    final class Leaf {}
+                    enum Suit { case Hearts; case Spades; }
+
+                    /**
+                     * @param Guard<covariant Leaf|null> $nullable
+                     * @param Guard<covariant "a"|"b"> $letter
+                     * @param Guard<covariant Suit::Hearts> $hearts
+                     * @param "a"|"b"|"c" $c
+                     */
+                    function f(
+                        ?Leaf $a,
+                        ?Leaf $b,
+                        string $c,
+                        Suit $d,
+                        Guard $nullable,
+                        Guard $letter,
+                        Guard $hearts,
+                    ): void {
+                        if (!$nullable->is($a)) {
+                            /** @psalm-check-type-exact $a = Leaf|null */
+                        }
+                        if ($nullable->isNot($b)) {
+                            /** @psalm-check-type-exact $b = Leaf|null */
+                        }
+                        if ($letter->is($c)) {
+                            /** @psalm-check-type-exact $c = "a"|"b" */
+                        } else {
+                            /** @psalm-check-type-exact $c = "a"|"b"|"c" */
+                        }
+                        if (!$letter->equals($c)) {
+                            /** @psalm-check-type-exact $c = "a"|"b"|"c" */
+                        }
+                        if (!$hearts->is($d)) {
+                            /** @psalm-check-type-exact $d = Suit */
+                        }
+                    }
+
+                    /**
+                     * @param Guard<covariant "a"> $first
+                     * @param Guard<covariant "a"> $second
+                     * @param "a"|"b" $value
+                     */
+                    function two(string $value, Guard $first, Guard $second): void {
+                        if (!$first->is($value) && $second->is($value)) {
+                            /** @psalm-check-type-exact $value = "a" */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnUnknownTypeArgumentIsNotNegated' => [
+                'code' => '<?php
+                    /** @template T of array */
+                    interface Guard {
+                        /** @psalm-assert-if-true value-of<T> $value */
+                        public function has(mixed $value): bool;
+                    }
+
+                    /**
+                     * @param Guard<covariant array{a: 1, b: 2}> $guard
+                     * @param 1|2|3 $value
+                     */
+                    function f(int $value, Guard $guard): void {
+                        if (!$guard->has($value)) {
+                            /** @psalm-check-type-exact $value = 1|2|3 */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'commonAssertionOfAnUnknownTypeArgumentAndAKnownOne' => [
+                'code' => '<?php
+                    class Leaf {}
+
+                    /** @template T */
+                    interface Guard {
+                        /** @psalm-assert-if-true T $value */
+                        public function is(mixed $value): bool;
+
+                        /** @psalm-assert-if-true =T $value */
+                        public function equals(mixed $value): bool;
+                    }
+
+                    /** @template T */
+                    interface Filter {
+                        /** @psalm-assert-if-true T $value */
+                        public function is(mixed $value): bool;
+
+                        /** @psalm-assert-if-true =T $value */
+                        public function equals(mixed $value): bool;
+                    }
+
+                    /**
+                     * @param Guard<covariant Leaf>|Filter<Leaf> $first
+                     * @param Filter<Leaf>|Guard<covariant Leaf> $second
+                     */
+                    function f(Leaf|int $a, Leaf|int $b, Leaf|int $c, Guard|Filter $first, Filter|Guard $second): void {
+                        if ($first->is($a)) {
+                            /** @psalm-check-type-exact $a = Leaf */
+                        } else {
+                            /** @psalm-check-type-exact $a = Leaf|int */
+                        }
+                        if ($second->is($b)) {
+                            /** @psalm-check-type-exact $b = Leaf */
+                        } else {
+                            /** @psalm-check-type-exact $b = Leaf|int */
+                        }
+                        if ($first->equals($c)) {
+                            /** @psalm-check-type-exact $c = Leaf */
+                        } else {
+                            /** @psalm-check-type-exact $c = Leaf|int */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unknownTypeArgumentAssertedOnTheReceiverIsItsOwn' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Box {
+                        /** @var T|null */
+                        public ?object $value = null;
+
+                        public ?object $other = null;
+
+                        /** @psalm-assert-if-true T $this->value */
+                        public function has(): bool {
+                            return $this->value !== null;
+                        }
+
+                        /** @psalm-assert-if-true T $this->get() */
+                        public function hasGet(): bool {
+                            return $this->value !== null;
+                        }
+
+                        /**
+                         * @return T|null
+                         * @psalm-mutation-free
+                         */
+                        public function get(): ?object {
+                            return $this->value;
+                        }
+
+                        /** @psalm-assert-if-true T $this->other */
+                        public function hasOther(): bool {
+                            return false;
+                        }
+                    }
+
+                    /** @param Box<*> $box */
+                    function f(Box $box): void {
+                        if (!$box->has()) {
+                            $value = $box->value;
+                            /** @psalm-check-type-exact $value = null */
+                        }
+                        if (!$box->hasGet()) {
+                            $got = $box->get();
+                            /** @psalm-check-type-exact $got = null */
+                        }
+                        if (!$box->hasOther()) {
+                            $other = $box->other;
+                            /** @psalm-check-type-exact $other = null|object */
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @psalm-inheritors Some|None
+                     */
+                    abstract class Option {
+                        /** @psalm-assert-if-true Some<T> $this */
+                        abstract public function isSome(): bool;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Option<T>
+                     */
+                    final class Some extends Option {
+                        public function isSome(): bool {
+                            return true;
+                        }
+                    }
+
+                    /** @extends Option<never> */
+                    final class None extends Option {
+                        public function isSome(): bool {
+                            return false;
+                        }
+                    }
+
+                    /** @param Option<*> $option */
+                    function none(Option $option): ?None {
+                        return $option->isSome() ? null : $option;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unknownTypeArgumentAssertedOnAnInheritedMemberIsItsOwn' => [
+                'code' => '<?php
+                    /** @template U of object */
+                    abstract class Base {
+                        /** @var U|null */
+                        public ?object $value = null;
+
+                        /** @psalm-assert-if-true U $this->get() */
+                        abstract public function hasGet(): bool;
+
+                        /**
+                         * @return U|null
+                         * @psalm-mutation-free
+                         */
+                        abstract public function get(): ?object;
+                    }
+
+                    /**
+                     * @template K
+                     * @template T of object
+                     * @extends Base<T>
+                     * @property-read T|null $magic
+                     */
+                    final class Child extends Base {
+                        /** @var K|null */
+                        public mixed $key = null;
+
+                        /** @psalm-assert-if-true T $this->value */
+                        public function has(): bool {
+                            return $this->value !== null;
+                        }
+
+                        /** @psalm-assert-if-true T $this->magic */
+                        public function hasMagic(): bool {
+                            return $this->value !== null;
+                        }
+
+                        /** @psalm-assert-if-true T $this->key */
+                        public function keyIsValue(): bool {
+                            return $this->key === $this->value;
+                        }
+
+                        public function hasGet(): bool {
+                            return $this->value !== null;
+                        }
+
+                        /**
+                         * @return T|null
+                         * @psalm-mutation-free
+                         */
+                        public function get(): ?object {
+                            return $this->value;
+                        }
+
+                        public function __get(string $name): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Child<covariant object, *> $child */
+                    function f(Child $child): void {
+                        if (!$child->has()) {
+                            $value = $child->value;
+                            /** @psalm-check-type-exact $value = null */
+                        }
+                        if (!$child->hasGet()) {
+                            $got = $child->get();
+                            /** @psalm-check-type-exact $got = null */
+                        }
+                        if (!$child->hasMagic()) {
+                            $magic = $child->magic;
+                            /** @psalm-check-type-exact $magic = null */
+                        }
+                        if (!$child->keyIsValue()) {
+                            $key = $child->key;
+                            /** @psalm-check-type-exact $key = null|object */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unknownTypeArgumentAssertedOnAMemberDocumentedByTheParent' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    interface Reads {
+                        /** @psalm-assert-if-true T $this->get() */
+                        public function has(): bool;
+
+                        /**
+                         * @return T|null
+                         * @psalm-mutation-free
+                         */
+                        public function get(): ?object;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @implements Reads<T>
+                     */
+                    final class NoDoc implements Reads {
+                        /** @param T|null $value */
+                        public function __construct(private readonly ?object $value) {}
+
+                        public function has(): bool {
+                            return $this->value !== null;
+                        }
+
+                        public function get(): ?object {
+                            return $this->value;
+                        }
+                    }
+
+                    /**
+                     * @template T of object
+                     * @implements Reads<T>
+                     */
+                    final class InheritDoc implements Reads {
+                        /** @param T|null $value */
+                        public function __construct(private readonly ?object $value) {}
+
+                        /** {@inheritDoc} */
+                        public function has(): bool {
+                            return $this->value !== null;
+                        }
+
+                        /** {@inheritDoc} */
+                        public function get(): ?object {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param NoDoc<*> $reads */
+                    function noDoc(NoDoc $reads): ?int {
+                        return $reads->has() ? 1 : $reads->get();
+                    }
+
+                    /** @param InheritDoc<covariant ArrayObject> $reads */
+                    function inheritDoc(InheritDoc $reads): ?int {
+                        return $reads->has() ? 1 : $reads->get();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unknownTypeArgumentWithinTheTypeArgumentOfTheParent' => [
+                'code' => '<?php
+                    /** @template U */
+                    abstract class Base {
+                        /** @psalm-assert-if-true U $this->get() */
+                        abstract public function has(): bool;
+
+                        /**
+                         * @return U|null
+                         * @psalm-mutation-free
+                         */
+                        abstract public function get(): mixed;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Base<list<T>>
+                     */
+                    abstract class ListChild extends Base {
+                        /**
+                         * @return list<T>|null
+                         * @psalm-mutation-free
+                         */
+                        abstract public function get(): ?array;
+                    }
+
+                    /** @param ListChild<*> $child */
+                    function f(ListChild $child): ?int {
+                        return $child->has() ? 1 : $child->get();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionOfAnUnknownTypeArgumentKeepsTruthiness' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Guard {
+                        /** @psalm-assert T $value */
+                        public function check(mixed $value): void;
+                    }
+
+                    /** @param Guard<covariant bool> $guard */
+                    function f(mixed $value, Guard $guard): void {
+                        if (!$value) {
+                            return;
+                        }
+                        $guard->check($value);
+                        /** @psalm-check-type-exact $value = true */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'contravariantTypeArgumentAssertions' => [
+                'code' => '<?php
+                    /** @template T of int */
+                    interface Guard {
+                        /** @psalm-assert-if-true T $value */
+                        public function is(int|string $value): bool;
+
+                        /** @psalm-assert-if-true !T $value */
+                        public function isNot(int|string $value): bool;
+                    }
+
+                    /**
+                     * @param Guard<contravariant 1> $guard
+                     * @param 1|string $a
+                     */
+                    function f(int|string $a, int|string $b, Guard $guard): void {
+                        if ($guard->isNot($a)) {
+                            /** @psalm-check-type-exact $a = string */
+                        }
+                        if (!$guard->is($b)) {
+                            /** @psalm-check-type-exact $b = int|string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'starProjectionBindsACovariantTemplateAsTheBound' => [
                 'code' => '<?php
                     /** @template-covariant T of Countable */
@@ -1514,7 +2093,7 @@ final class StarProjectionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'starProjectionReadHoldsTheBoundOfTheClassItIsReadInto' => [
+            'starProjectionReadIntoAnotherClassHoldsTheBoundOfTheReceiver' => [
                 'code' => '<?php
                     /** @template T */
                     final class Free {
@@ -1546,11 +2125,11 @@ final class StarProjectionTest extends TestCase
                     $either = rand(0, 1) ? $b->free() : $b->prop;
                     $from_either = $either->get();',
                 'assertions' => [
-                    '$from_method===' => 'mixed',
-                    '$from_property===' => 'mixed',
-                    '$from_either===' => 'mixed',
+                    '$from_method===' => 'object',
+                    '$from_property===' => 'object',
+                    '$from_either===' => 'object',
                 ],
-                'ignored_issues' => ['MixedAssignment', 'MixedPropertyTypeCoercion'],
+                'ignored_issues' => ['MixedPropertyTypeCoercion'],
                 'php_version' => '8.0',
             ],
             'starProjectionOfAConditionalAssertionIsIteratedWithItsBound' => [
@@ -1630,7 +2209,154 @@ final class StarProjectionTest extends TestCase
                 'assertions' => [
                     '$first===' => 'Model',
                     '$self===' => 'Builder<*>',
-                    '$boxed===' => 'Box<*>',
+                    '$boxed===' => 'Box<covariant Model>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionReadThroughACovariantMixinReadsTheBoundOfTheReceiver' => [
+                'code' => '<?php
+                    class Model {}
+                    final class Post extends Model {}
+
+                    /** @template-covariant T of Model */
+                    final class Box {
+                        /** @return T */
+                        public function first(): Model {
+                            throw new Exception();
+                        }
+
+                        /** @return Box<T> */
+                        public function self(): Box {
+                            return $this;
+                        }
+                    }
+
+                    /**
+                     * @template T of Post
+                     * @template D
+                     * @mixin Box<T>
+                     */
+                    final class Many {}
+
+                    /** @var Many<*, int> $many */
+                    $many = new Many();
+                    $first = $many->first();
+                    $self = $many->self();',
+                'assertions' => [
+                    '$first===' => 'Post',
+                    '$self===' => 'Box<Post>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionCovariantMixinOfAConcreteReceiverTakesItsArgument' => [
+                'code' => '<?php
+                    class Model {}
+                    final class Post extends Model {}
+
+                    /** @template-covariant T of Model */
+                    final class Box {
+                        /** @param Box<T> $other */
+                        public function merge(Box $other): void {}
+                    }
+
+                    /**
+                     * @template T of Model
+                     * @template D
+                     * @mixin Box<T>
+                     */
+                    final class Many {}
+
+                    /**
+                     * @param Many<Post, int> $many
+                     * @param Box<Post> $other
+                     */
+                    function f(Many $many, Box $other): void {
+                        $many->merge($other);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidTemplateParam'],
+                'php_version' => '8.0',
+            ],
+            'starProjectionReadThroughACovariantMixinKeepsANestedStar' => [
+                'code' => '<?php
+                    class Model {}
+                    final class Post extends Model {}
+
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    final class Pair {}
+
+                    /** @template-covariant T */
+                    final class Box {
+                        /** @return T */
+                        public function first(): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template T of Post
+                     * @mixin Box<Pair<T, int>>
+                     */
+                    final class Pairs {}
+
+                    /**
+                     * @template T of Post
+                     * @mixin Box<Closure(T): void>
+                     */
+                    final class Handlers {}
+
+                    /** @var Pairs<*> $pairs */
+                    $pairs = new Pairs();
+                    $pair = $pairs->first();
+                    /** @var Handlers<*> $handlers */
+                    $handlers = new Handlers();
+                    $handler = $handlers->first();',
+                'assertions' => [
+                    '$pair===' => 'Pair<covariant Post, int>',
+                    '$handler===' => 'Closure[impure](never):void',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionReadThroughAnInvariantMixinReadsANestedCovariantArgument' => [
+                'code' => '<?php
+                    class Model {}
+                    final class Post extends Model {}
+
+                    /** @template-covariant T of Model */
+                    final class Items {
+                        /** @return T */
+                        public function first(): Model {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @template T */
+                    final class Payload {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template T of Post
+                     * @mixin Payload<Items<T>>
+                     */
+                    final class Proxy {}
+
+                    /** @var Proxy<*> $proxy */
+                    $proxy = new Proxy();
+                    $items = $proxy->get();
+                    $first = $items->first();',
+                'assertions' => [
+                    '$items===' => 'Items<Post>',
+                    '$first===' => 'Post',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -1818,7 +2544,7 @@ final class StarProjectionTest extends TestCase
                     '$counted_model===' => 'Model|null',
                     '$nested_model===' => 'Model|null',
                     '$array===' => 'array<int, Model>',
-                    '$iterator===' => 'ArrayIterator<int, *>',
+                    '$iterator===' => 'ArrayIterator<int, covariant Model>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -1955,7 +2681,157 @@ final class StarProjectionTest extends TestCase
                     '$value===' => 'Model|null|string',
                     '$listed_key===' => 'int|null',
                     '$listed_model===' => 'Model|null',
-                    '$box===' => 'Box<*>|null',
+                    '$box===' => 'Box<covariant Model>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionIteratorOfAReceiverReadsTheBound' => [
+                'code' => '<?php
+                    abstract class Model {}
+
+                    /**
+                     * @template TValue
+                     * @implements IteratorAggregate<int, TValue>
+                     */
+                    class Collection implements IteratorAggregate {
+                        /** @return ArrayIterator<int, TValue> */
+                        public function getIterator(): ArrayIterator {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template TModel of Model
+                     * @extends Collection<TModel>
+                     */
+                    final class ModelCollection extends Collection {}
+
+                    /** @var ModelCollection<*> $models */
+                    $models = new ModelCollection();
+                    $iterator = $models->getIterator();
+                    $model = null;
+
+                    foreach ($iterator as $model) {}
+
+                    $current = $iterator->current();',
+                'assertions' => [
+                    '$iterator===' => 'ArrayIterator<int, covariant Model>',
+                    '$model===' => 'Model|null',
+                    '$current===' => 'Model|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionReadOfAReceiverKeepsAStarThatHoldsTheBound' => [
+                'code' => '<?php
+                    abstract class Model {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @template K of array-key */
+                    final class Keyed {}
+
+                    /** @template TValue */
+                    class Collection {
+                        /** @return ArrayIterator<int, TValue> */
+                        public function getIterator(): ArrayIterator {
+                            throw new Exception();
+                        }
+
+                        /** @return Box<Box<TValue>> */
+                        public function nested(): Box {
+                            throw new Exception();
+                        }
+
+                        /** @return Collection<TValue> */
+                        public function copy(): Collection {
+                            return $this;
+                        }
+                    }
+
+                    /**
+                     * @template TModel of Model
+                     * @extends Collection<TModel>
+                     */
+                    class ModelCollection extends Collection {
+                        /** @return ModelCollection<TModel> */
+                        public function same(): ModelCollection {
+                            return $this;
+                        }
+                    }
+
+                    /**
+                     * @template TInt of int
+                     * @extends Collection<TInt>
+                     */
+                    final class IntCollection extends Collection {
+                        /** @return Keyed<TInt> */
+                        public function keyed(): Keyed {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @var Collection<*> $any */
+                    $any = new Collection();
+                    /** @var ModelCollection<*> $models */
+                    $models = new ModelCollection();
+                    /** @var IntCollection<*> $ints */
+                    $ints = new IntCollection();
+
+                    $any_iterator = $any->getIterator();
+                    $same = $models->same();
+                    $copy = $models->copy();
+                    $nested = $models->nested();
+                    $nested_model = $nested->get()->get();
+                    $keyed = $ints->keyed();',
+                'assertions' => [
+                    '$any_iterator===' => 'ArrayIterator<int, *>',
+                    '$same===' => 'ModelCollection<*>',
+                    '$copy===' => 'Collection<covariant Model>',
+                    '$nested===' => 'Box<covariant Box<covariant Model>>',
+                    '$nested_model===' => 'Model',
+                    '$keyed===' => 'Keyed<covariant int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionReadOfAParentArgumentWrappingTheTemplateReadsTheBound' => [
+                'code' => '<?php
+                    abstract class Model {}
+
+                    /** @template T */
+                    final class Box {}
+
+                    /** @template TGet */
+                    abstract class Getter {
+                        /** @return ArrayIterator<int, TGet> */
+                        public function getIterator(): ArrayIterator {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template TModel of Model
+                     * @extends Getter<Box<TModel>>
+                     */
+                    final class BoxGetter extends Getter {}
+
+                    /** @var BoxGetter<*> $getter */
+                    $getter = new BoxGetter();
+                    $iterator = $getter->getIterator();
+                    $box = null;
+
+                    foreach ($iterator as $box) {}',
+                'assertions' => [
+                    '$iterator===' => 'ArrayIterator<int, covariant Box<covariant Model>>',
+                    '$box===' => 'Box<covariant Model>|null',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -2361,7 +3237,7 @@ final class StarProjectionTest extends TestCase
                     /** @param Composed<*> $composed */
                     function f(Composed $composed): void {
                         $value = $composed->value;
-                        /** @psalm-check-type-exact $value = Box<*> */
+                        /** @psalm-check-type-exact $value = Box<covariant object> */
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -2733,6 +3609,54 @@ final class StarProjectionTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:37 - Argument 1 of Box::merge expects never, but Box<DateTime> provided',
             ],
+            'starProjectionKeepsTheReceiverArgumentOfAnIndexedAccessParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @template U
+                     */
+                    final class Holder {
+                        /** @param T["fixed"] $v */
+                        public function set($v): void {}
+                    }
+
+                    /** @param Holder<array{fixed: int, other: string}, *> $h */
+                    function f(Holder $h): void {
+                        $h->set("bad");
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:33 - Argument 1 of Holder::set expects int, but \'bad\' provided',
+            ],
+            'starProjectionKeepsTheReceiverArgumentOfANullableIndexedAccessParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{fixed: int|string}
+                     * @template U
+                     */
+                    final class Holder {
+                        /** @param (T|null)["fixed"] $v */
+                        public function set($v): void {}
+                    }
+
+                    /** @param Holder<array{fixed: int}, *> $h */
+                    function f(Holder $h): void {
+                        $h->set("bad");
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:33 - Argument 1 of Holder::set expects int|null, but \'bad\' provided',
+            ],
+            'starProjectionOfTheBaseOfAnOffsetAccessParamTakesNothing' => [
+                'code' => '<?php
+                    /** @template T of array{fixed: int} */
+                    final class Holder {
+                        /** @param (T|null)["fixed"] $v */
+                        public function set($v): void {}
+                    }
+
+                    /** @param Holder<*> $h */
+                    function f(Holder $h): void {
+                        $h->set(1);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:33 - Argument 1 of Holder::set expects never, but 1 provided',
+            ],
             'starProjectionBareParamRejectsAConcreteArgument' => [
                 // a `*` and a bare `Box` both leave the argument unknown, a `Box<stdClass>` is not a bare `Box`: the
                 // bare class taking any argument is a separate later change (see `Omitted`)
@@ -3026,7 +3950,7 @@ final class StarProjectionTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:42 - Argument 1 of explicitThenBare expects Box<object>, but parent type Box<*> provided',
             ],
-            'starProjectionNestedReadIsAStarAtTheOutermostArgument' => [
+            'starProjectionNestedReadIsCovariantAtTheOutermostArgument' => [
                 'code' => '<?php
                     /** @template T of object */
                     final class Box {
@@ -3043,7 +3967,7 @@ final class StarProjectionTest extends TestCase
                     function f(Box $any): void {
                         takesNestedDates($any->nested());
                     }',
-                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:42 - Argument 1 of takesNestedDates expects Box<Box<DateTime>>, but parent type Box<*> provided',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:42 - Argument 1 of takesNestedDates expects Box<Box<DateTime>>, but parent type Box<covariant Box<*>> provided',
             ],
             'starProjectionNestedInAnAssertedListIsStillAStar' => [
                 'code' => '<?php
@@ -3066,6 +3990,77 @@ final class StarProjectionTest extends TestCase
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:35 - Argument 1 of takes expects list<Inv<Countable>>, but parent type list<Inv<*>> provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'falseOfAnAssertionOfAKnownTypeArgument' => [
+                'code' => '<?php
+                    interface Node {}
+
+                    /** @template T of Node */
+                    interface Handler {
+                        /** @psalm-assert-if-true T $node */
+                        public function supports(Node $node): bool;
+                    }
+
+                    /** @param Handler<Node> $handler */
+                    function f(Node $node, Handler $handler): void {
+                        if (!$handler->supports($node)) {
+                            echo "unsupported";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'falseOfAnAssertionOfAnOmittedTypeArgument' => [
+                'code' => '<?php
+                    interface Node {}
+
+                    /** @template T of Node */
+                    interface Handler {
+                        /** @psalm-assert-if-true T $node */
+                        public function supports(Node $node): bool;
+                    }
+
+                    /** @param Handler $handler */
+                    function f(Node $node, Handler $handler): void {
+                        if (!$handler->supports($node)) {
+                            echo "unsupported";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'unknownTypeArgumentNeverOfTheTypeOfTheValue' => [
+                'code' => '<?php
+                    final class Leaf {}
+                    final class Branch {}
+
+                    /** @template T of object */
+                    interface Handler {
+                        /** @psalm-assert-if-true T $node */
+                        public function supports(object $node): bool;
+                    }
+
+                    /** @param Handler<covariant Leaf> $handler */
+                    function f(Branch $node, Handler $handler): void {
+                        if ($handler->supports($node)) {
+                            echo "supported";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'unknownScalarTypeArgumentNeverOfTheTypeOfTheValue' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Guard {
+                        /** @psalm-assert-if-true T $value */
+                        public function is(mixed $value): bool;
+                    }
+
+                    /** @param Guard<covariant int> $guard */
+                    function f(string $value, Guard $guard): void {
+                        if ($guard->is($value)) {
+                            echo "int";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'starProjectionCallableOfAMethodReturningTheTemplateIsNotTheBound' => [
                 'code' => '<?php
@@ -3383,6 +4378,141 @@ final class StarProjectionTest extends TestCase
                         $any->set(new stdClass());
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:35 - Argument 1 of Setter::set expects never, but stdClass provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionWriteThroughACovariantMixinExpectsNever' => [
+                'code' => '<?php
+                    class Model {}
+                    final class Post extends Model {}
+
+                    /** @template-covariant T of Model */
+                    final class Box {
+                        /** @param Box<T> $other */
+                        public function merge(Box $other): void {}
+                    }
+
+                    /**
+                     * @template T of Model
+                     * @template D
+                     * @mixin Box<T>
+                     */
+                    final class Many {}
+
+                    /**
+                     * @param Many<*, int> $many
+                     * @param Box<Post> $other
+                     */
+                    function f(Many $many, Box $other): void {
+                        $many->merge($other);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:23:38 - Argument 1 of Box::merge expects Box<never>, but Box<Post> provided',
+                'error_levels' => ['InvalidTemplateParam'],
+                'php_version' => '8.0',
+            ],
+            'starProjectionWriteThroughACovariantMixinOfAParentExpectsNever' => [
+                'code' => '<?php
+                    class Model {}
+                    final class Post extends Model {}
+
+                    /** @template-covariant T of Model */
+                    final class Box {
+                        /** @param Box<T> $other */
+                        public function merge(Box $other): void {}
+                    }
+
+                    /**
+                     * @template TRelated of Model
+                     * @template TOwner
+                     * @mixin Box<TRelated>
+                     */
+                    abstract class Relation {}
+
+                    /**
+                     * @template TItem of Model
+                     * @template TParent
+                     * @extends Relation<TItem, TParent>
+                     */
+                    final class Many extends Relation {}
+
+                    /**
+                     * @param Many<*, int> $many
+                     * @param Box<Post> $other
+                     */
+                    function f(Many $many, Box $other): void {
+                        $many->merge($other);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:30:38 - Argument 1 of Box::merge expects Box<never>, but Box<Post> provided',
+                'error_levels' => ['InvalidTemplateParam'],
+                'php_version' => '8.0',
+            ],
+            'starProjectionWriteThroughACovariantMixinOfATraitExpectsNever' => [
+                'code' => '<?php
+                    class Model {}
+                    final class Post extends Model {}
+
+                    /** @template-covariant T of Model */
+                    final class Box {
+                        /** @param Box<T> $other */
+                        public function merge(Box $other): void {}
+                    }
+
+                    /**
+                     * @template TModel of Model
+                     * @mixin Box<TModel>
+                     */
+                    trait HasBox {}
+
+                    /** @template T of Post */
+                    final class Many {
+                        /** @use HasBox<T> */
+                        use HasBox;
+                    }
+
+                    /**
+                     * @param Many<*> $many
+                     * @param Box<Post> $other
+                     */
+                    function f(Many $many, Box $other): void {
+                        $many->merge($other);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:28:38 - Argument 1 of Box::merge expects Box<never>, but Box<Post> provided',
+                'error_levels' => ['InvalidTemplateParam'],
+                'php_version' => '8.0',
+            ],
+            'starProjectionWriteIntoANestedStarOfACovariantMixinExpectsNever' => [
+                'code' => '<?php
+                    class Post {}
+                    final class SubPost extends Post {}
+
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    final class Pair {
+                        /** @param A $a */
+                        public function set(mixed $a): void {}
+                    }
+
+                    /** @template-covariant T */
+                    final class Box {
+                        /** @return T */
+                        public function first(): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template T of Post
+                     * @mixin Box<Pair<T, int>>
+                     */
+                    final class Many {}
+
+                    /** @param Many<*> $many */
+                    function f(Many $many): void {
+                        $many->first()->set(new Post());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:30:45 - Argument 1 of Pair::set expects never, but Post provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -3997,6 +5127,70 @@ final class StarProjectionTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'starProjectionNestedReadOfAReceiverTakesNoWrite' => [
+                'code' => '<?php
+                    abstract class Model {}
+                    final class OtherModel extends Model {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new Exception();
+                        }
+
+                        /** @param T $value */
+                        public function set(mixed $value): void {}
+                    }
+
+                    /** @template TModel of Model */
+                    final class ModelCollection {
+                        /** @return Box<Box<TModel>> */
+                        public function nested(): Box {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param ModelCollection<*> $star */
+                    function f(ModelCollection $star): void {
+                        $star->nested()->get()->set(new OtherModel());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:53 - Argument 1 of Box::set expects never, but OtherModel provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionReadOfAReceiverKeepsAnArgumentWhoseBoundTakesAnotherArgument' => [
+                'code' => '<?php
+                    abstract class Model {}
+                    final class OtherModel extends Model {}
+
+                    /**
+                     * @template A
+                     * @template B of Closure(A): void
+                     */
+                    final class Pair {
+                        /** @return B */
+                        public function second(): Closure {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @template TModel of Model */
+                    final class ModelCollection {
+                        /** @return Pair<TModel, Closure(TModel): void> */
+                        public function pair(): Pair {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param ModelCollection<*> $star */
+                    function f(ModelCollection $star): void {
+                        $star->pair()->second()(new OtherModel());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:49 - Argument 1 expects never, but OtherModel provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'starProjectionIterationKeepsAnIteratorReadTheBoundDoesNotContain' => [
                 'code' => '<?php
                     abstract class Model {}
@@ -4024,7 +5218,7 @@ final class StarProjectionTest extends TestCase
                             strlen($item);
                         }
                     }',
-                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:24:36 - Argument 1 of strlen expects string, but possibly different type Pair<*, Model>|string provided',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:24:36 - Argument 1 of strlen expects string, but possibly different type Pair<covariant int, Model>|string provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

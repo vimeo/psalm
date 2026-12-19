@@ -29,13 +29,16 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Codebase\CodeUseGraph;
+use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\Methods;
@@ -45,6 +48,7 @@ use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\Codebase\Scanner;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\TaintedCall;
@@ -57,6 +61,7 @@ use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
+use Psalm\Internal\Provider\ProjectCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
@@ -67,7 +72,6 @@ use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
-use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionLikeParameter;
@@ -86,20 +90,24 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
-use ReflectionProperty;
 use ReflectionType;
 use RuntimeException;
 use UnexpectedValueException;
 
 use function array_combine;
 use function array_diff_key;
+use function array_filter;
+use function array_intersect_key;
 use function array_key_exists;
+use function array_keys;
 use function array_pop;
 use function array_reverse;
 use function array_values;
 use function count;
+use function defined;
 use function error_log;
 use function explode;
+use function get_defined_constants;
 use function implode;
 use function in_array;
 use function intdiv;
@@ -126,6 +134,7 @@ use function uasort;
 
 use const PHP_INT_SIZE;
 use const PHP_VERSION_ID;
+use const SORT_STRING;
 
 /**
  * @api
@@ -133,13 +142,13 @@ use const PHP_VERSION_ID;
 final class Codebase
 {
     /**
-     * A map of fully-qualified use declarations to the files
-     * that reference them (keyed by filename).
+     * A map of fully-qualified use declarations to the locations
+     * that reference them (keyed by their hash).
      *
      * Separated from the CodeUseGraph because a use import does not
      * automatically mean a class is actually used.
      *
-     * @var array<lowercase-string, array<int, CodeLocation>>
+     * @var array<lowercase-string, array<string, CodeLocation>>
      */
     public array $use_referencing_locations = [];
 
@@ -187,6 +196,32 @@ final class Codebase
     public bool $register_autoload_files = false;
 
     /**
+     * The files the project's autoloader includes, in the order of the scan
+     *
+     * @var array<string, string>
+     */
+    private array $autoloaded_files = [];
+
+    /**
+     * @var array<string, mixed>|null
+     */
+    private static ?array $native_constants = null;
+
+    /**
+     * The constants of the autoloaded files invalidated since the last reload, null if none was invalidated
+     *
+     * @var ?array<string, Union>
+     */
+    private ?array $invalidated_autoloaded_constants = null;
+
+    /**
+     * The constants the autoloader defined in this process, but no file declares any more
+     *
+     * @var array<string, Union>
+     */
+    private array $removed_autoloaded_constants = [];
+
+    /**
      * Whether to log functions just at the file level or globally (for stubs)
      */
     public bool $register_stub_files = false;
@@ -216,6 +251,28 @@ final class Codebase
     public ?TaintFlowGraph $taint_flow_graph = null;
 
     /**
+     * Whether the scan records the string starts of the taint analysis (see StringStartScanner) even if the config
+     * doesn't run it, for a server that may run it later
+     *
+     * @internal
+     */
+    public bool $record_string_starts = false;
+
+    /**
+     * Whether a taint analysis may run on what this codebase scans: by the config, on the graph it tracks, or on
+     * the graph a server creates for a later request
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function mayRunTaintAnalysis(): bool
+    {
+        return $this->config->run_taint_analysis
+            || $this->taint_flow_graph !== null
+            || $this->record_string_starts;
+    }
+
+    /**
      * The `new` of each class (lowercase) in the classes scanned: the class making it and the starts of its arguments,
      * built once they all are (see StringStartScanner)
      *
@@ -232,6 +289,15 @@ final class Codebase
      * @var array<string, array<string, Union>>
      */
     public array $global_constant_types_by_wildcard = [];
+
+    /**
+     * The names of the global constants, null until one is looked up since the files were last scanned
+     * (see ConstFetchAnalyzer::getDocblockConstant())
+     *
+     * @internal
+     * @var array<string, true>|null
+     */
+    public ?array $global_constant_names = null;
 
     public bool $server_mode = false;
 
@@ -353,6 +419,8 @@ final class Codebase
      */
     private ?Channel $taint_registration_channel = null;
 
+    private readonly ?ProjectCacheProvider $project_cache_provider;
+
     /** @internal */
     public function __construct(
         public Config $config,
@@ -364,6 +432,7 @@ final class Codebase
         }
         $this->file_storage_provider = $providers->file_storage_provider;
         $this->classlike_storage_provider = $providers->classlike_storage_provider;
+        $this->project_cache_provider = $providers->project_cache_provider;
         $this->progress = $progress;
         $this->file_provider = $providers->file_provider;
         $this->file_reference_provider = $providers->file_reference_provider;
@@ -560,6 +629,28 @@ final class Codebase
     }
 
     /**
+     * Records a reference to a class constant that does not exist (yet), so that the
+     * referencing code is re-analysed if the constant gets added.
+     *
+     * @param lowercase-string $fq_class_name_lc
+     * @param string $const_name case-sensitive constant name
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function addReferenceToMissingClassConstant(
+        string $fq_class_name_lc,
+        string $const_name,
+        ?CodeLocation $location = null,
+        ?Context $context = null,
+    ): void {
+        $this->code_use_graph->addReference(
+            CodeUseGraph::missingClassConstantNode($fq_class_name_lc, $const_name),
+            $context,
+            $location,
+            CodeUseGraph::EDGE_USE,
+        );
+    }
+
+    /**
      * @param lowercase-string $fq_class_name_lc
      * @param string $const_name case-sensitive constant name
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
@@ -578,6 +669,38 @@ final class Codebase
             CodeUseGraph::EDGE_USE,
             $file_path,
         );
+    }
+
+    /**
+     * Records a reference to a global or namespaced constant, whether declared or not.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
+     */
+    public function addReferenceToConstant(
+        string $const_name,
+        ?CodeLocation $location = null,
+        ?Context $context = null,
+        ?string $file_path = null,
+    ): void {
+        if (self::$native_constants === null) {
+            self::$native_constants = [];
+
+            foreach (get_defined_constants(true) as $extension => $constants) {
+                if ($extension !== 'user') {
+                    self::$native_constants += $constants;
+                }
+            }
+        }
+
+        if (!array_key_exists(CodeUseGraph::constantMemberId($const_name), self::$native_constants)) {
+            $this->code_use_graph->addReference(
+                CodeUseGraph::constantNode($const_name),
+                $context,
+                $location,
+                CodeUseGraph::EDGE_USE,
+                $file_path,
+            );
+        }
     }
 
     /**
@@ -602,7 +725,7 @@ final class Codebase
      * Used to register a taint, or to fetch the ID of an already registered taint by its alias.
      *
      * A complement, `~(kind|kind)` or `~kind`, is every taint but the kinds listed, including the custom taints and
-     * those not registered yet.
+     * those not registered yet, but for personal data (TaintKind::PII), which only a taint naming it has.
      *
      * Returns null and emits an issue if a code location is passed and there are no more taint slots.
      *
@@ -619,7 +742,7 @@ final class Codebase
             return $this->getTaintComplement($taint_type, $location);
         }
 
-        // `@psalm-taint-sink none $param`: a parameter without sinks
+        // `@psalm-taint-sink none $param`: a parameter without sinks, `@psalm-taint-source none`: not a source
         if ($taint_type === 'none') {
             return $this->reportTaintRegistrationError('"none" is not a taint: it means no taint', $location);
         }
@@ -633,16 +756,83 @@ final class Codebase
             return $this->registerTaintViaParent($this->taint_registration_channel, $taint_type, $location);
         }
 
+        if (str_starts_with($taint_type, '(')) {
+            return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
+        }
+
+        if ($this->project_cache_provider === null) {
+            return $this->registerCustomTaint($taint_type, $location);
+        }
+
+        // Runs sharing the cache give bits from the same mapping: their storages land in the same cache
+        $id = null;
+        $this->project_cache_provider->updateCustomTaints(
+            /** @return array{count: int, custom: array<int, string>, map: array<string, int>} */
+            function (?array $stored) use ($taint_type, $location, &$id): array {
+                if ($stored !== null) {
+                    $this->importCustomTaints($stored);
+                }
+
+                $id = $this->registerCustomTaint($taint_type, $location);
+
+                return $this->exportCustomTaints();
+            },
+        );
+
+        return $id;
+    }
+
+    private function registerCustomTaint(string $taint_type, ?CodeLocation $location): ?int
+    {
+        if (isset($this->taint_map[$taint_type])) {
+            return $this->taint_map[$taint_type];
+        }
+
         if ($this->taint_count+1 === (PHP_INT_SIZE * 8)) {
             return $this->reportTaintSlotsExhausted($location);
         }
-        if ($taint_type[0] === '(') {
-            return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
-        }
+
         $id = 1 << ($this->taint_count++);
         $this->custom_taints[$id] = $taint_type;
         $this->taint_map[$taint_type] = $id;
         return $id;
+    }
+
+    /**
+     * The name of a custom taint. Another run sharing the cache may have given the bit after this run last read the
+     * mapping, for a storage this run loaded from the cache.
+     *
+     * @internal
+     */
+    public function getCustomTaintName(int $taint): string
+    {
+        if (!isset($this->custom_taints[$taint]) && $this->project_cache_provider !== null) {
+            $stored = $this->project_cache_provider->loadCustomTaints();
+
+            if ($stored !== null) {
+                $this->importCustomTaints($stored);
+            }
+        }
+
+        return $this->custom_taints[$taint];
+    }
+
+    /**
+     * Stores the custom taints of this run in the mapping of the cache, with those other runs sharing it added.
+     *
+     * @internal
+     */
+    public function persistCustomTaints(): void
+    {
+        $this->project_cache_provider?->updateCustomTaints(
+            function (?array $stored): array {
+                if ($stored !== null) {
+                    $this->importCustomTaints($stored);
+                }
+
+                return $this->exportCustomTaints();
+            },
+        );
     }
 
     /**
@@ -685,7 +875,7 @@ final class Codebase
      */
     private function registerTaintViaParent(Channel $channel, string $taint_type, ?CodeLocation $location): ?int
     {
-        if ($taint_type[0] === '(') {
+        if (str_starts_with($taint_type, '(')) {
             return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
         }
 
@@ -718,9 +908,24 @@ final class Codebase
     }
 
     /**
-     * Every taint but the kinds listed by the complement $taint_type (see getOrRegisterTaint())
+     * The taints an escape of $taint_type removes: those of getOrRegisterTaint(), but a complement has personal data
+     * too unless it lists it, so that an escape of every taint but a few (a hash: `~secret_key`) removes it
+     *
+     * @internal
+     * @return ($location is null ? int : int|null)
      */
-    private function getTaintComplement(string $taint_type, ?CodeLocation $location): ?int
+    public function getOrRegisterEscapedTaint(string $taint_type, ?CodeLocation $location = null): ?int
+    {
+        return str_starts_with($taint_type, '~')
+            ? $this->getTaintComplement($taint_type, $location, true)
+            : $this->getOrRegisterTaint($taint_type, $location);
+    }
+
+    /**
+     * Every taint but the kinds listed by the complement $taint_type, and but personal data unless $escaped (see
+     * getOrRegisterTaint() and getOrRegisterEscapedTaint())
+     */
+    private function getTaintComplement(string $taint_type, ?CodeLocation $location, bool $escaped = false): ?int
     {
         $kinds = substr($taint_type, 1);
 
@@ -745,7 +950,17 @@ final class Codebase
             $excluded_taints |= $taint;
         }
 
-        return TaintKind::ALL & ~$excluded_taints;
+        // what goes with system secrets (see TaintFlowGraph::withSecretKeys())
+        if (($excluded_taints & TaintKind::SYSTEM_SECRET) !== 0) {
+            $excluded_taints |= TaintKind::SECRET_KEY;
+        }
+
+        // a kind left out isn't given back by its shadow either, and the shadow of one that isn't stays with it
+        return TaintKind::ALL & ~(
+            $excluded_taints
+            | TaintShadows::of($excluded_taints)
+            | ($escaped ? 0 : TaintKind::PII)
+        );
     }
 
     private function reportTaintRegistrationError(string $err, ?CodeLocation $location): ?int
@@ -811,13 +1026,18 @@ final class Codebase
     /**
      * Register an alias taint name based on one or more pre-existing taints.
      *
-     * @throws AssertionError if the passed taint is already registered or if the alias uses some unregistered taints.
+     * @throws AssertionError if the passed taint is already registered or if the alias uses some unregistered taints,
+     *  or taints internal to Psalm (see TaintShadows).
      * @psalm-external-mutation-free
      */
     public function registerTaintAlias(string $taint_type, int $alias): int
     {
         if (isset($this->taint_map[$taint_type])) {
             throw new AssertionError("A taint called $taint_type is already registered!");
+        }
+
+        if ($alias & TaintShadows::INTERNAL) {
+            throw new AssertionError("The passed alias $alias uses some taint slots Psalm keeps for itself!");
         }
 
         if ($this->taint_count+1 !== (PHP_INT_SIZE * 8)) {
@@ -855,11 +1075,10 @@ final class Codebase
     }
 
     /**
-     * Restore the custom taint mapping persisted by a previous run (see {@see self::exportCustomTaints()}),
-     * so that taint bits baked into cached storage keep pointing at the same taint names.
-     *
-     * Must be called before any custom taint is registered in this run (i.e. before scanning), so it is a
-     * no-op if anything custom has already been registered.
+     * Restore the custom taint mapping persisted by a previous run or by a run sharing the cache (see {@see
+     * self::exportCustomTaints()}), so that taint bits baked into cached storage keep pointing at the same taint
+     * names. A taint name or bit this run already registered keeps its meaning. Aliases are registered again by
+     * each run.
      *
      * @param array{count: int, custom: array<int, string>, map: array<string, int>} $data
      * @internal
@@ -867,14 +1086,14 @@ final class Codebase
      */
     public function importCustomTaints(array $data): void
     {
-        if ($this->custom_taints !== []) {
-            return;
+        foreach ($data['custom'] as $id => $taint_type) {
+            if (!isset($this->custom_taints[$id]) && !isset($this->taint_map[$taint_type])) {
+                $this->custom_taints[$id] = $taint_type;
+                $this->taint_map[$taint_type] = $id;
+            }
         }
 
-        $this->taint_count = $data['count'];
-        $this->custom_taints = $data['custom'];
-        // Keep the builtin taints (and any already-registered alias) and add the persisted ones on top.
-        $this->taint_map += $data['map'];
+        $this->taint_count = max($this->taint_count, $data['count']);
     }
 
     /**
@@ -905,6 +1124,8 @@ final class Codebase
 
         FunctionLikeAnalyzer::clearCache();
         GlobalAnalyzer::clearCache();
+        ObjectHandOffAnalyzer::clearCache();
+        ParamPropertyMutationResolver::clearCache();
         $project_analyzer->clearStatementsForMutations();
 
         if ($force || !$this->statements_provider->parser_cache_provider) {
@@ -948,6 +1169,20 @@ final class Codebase
 
         $referenced_files = array_combine($referenced_files, $referenced_files);
 
+        // also those that were deleted and are back, which may not be among the candidates, or have the same contents
+        $autoloaded_files_to_scan = array_filter(
+            $this->autoloaded_files,
+            fn(string $file_path): bool => !$this->file_storage_provider->has($file_path)
+                && $this->file_provider->fileExists($file_path),
+        );
+
+        if ($autoloaded_files_to_scan !== [] || $this->invalidated_autoloaded_constants !== null) {
+            // the scan reads the constants the autoloader defined, like the first one
+            $this->config->restorePredefinedConstants();
+            $this->scanAutoloadedFiles($autoloaded_files_to_scan);
+            $this->restoreAutoloadedSymbols($autoloaded_files_to_scan);
+        }
+
         $this->scanner->addFilesToDeepScan($referenced_files);
         $this->addFilesToAnalyze(array_combine($candidate_files, $candidate_files));
 
@@ -960,6 +1195,96 @@ final class Codebase
         $this->populator->populateCodebase();
         // the files scanned again may declare other constants
         $this->global_constant_types_by_wildcard = [];
+        $this->global_constant_names = null;
+    }
+
+    /**
+     * Scans files the project's autoloader includes: every file knows their functions and constants
+     *
+     * @internal
+     * @param array<string, string> $file_paths
+     */
+    public function scanAutoloadedFiles(array $file_paths): void
+    {
+        $this->autoloaded_files += $file_paths;
+        ksort($this->autoloaded_files, SORT_STRING);
+        $this->register_autoload_files = true;
+
+        // what the plugins queued is scanned with the project's files, in parallel, not here
+        $queued = $this->scanner->takeQueue();
+
+        $this->scanner->addFilesToDeepScan($file_paths);
+        $this->scanner->scanFiles($this->classlikes);
+        $this->scanner->restoreQueue($queued);
+
+        $this->register_autoload_files = false;
+    }
+
+    /**
+     * After a change of some autoloaded files: another autoloaded file or a stub may declare what they declared before,
+     * and the last declaration of a constant is the global one, as after a scan of all of them
+     *
+     * @param array<string, string> $scanned_files
+     */
+    private function restoreAutoloadedSymbols(array $scanned_files): void
+    {
+        $changed_constants = $this->invalidated_autoloaded_constants ?? [];
+        $this->invalidated_autoloaded_constants = null;
+        $this->removed_autoloaded_constants += $changed_constants;
+        $file_storages = [];
+
+        foreach ($this->autoloaded_files as $file_path) {
+            if (!$this->file_storage_provider->has($file_path)) {
+                continue;
+            }
+
+            $file_storage = $this->file_storage_provider->get($file_path);
+            $file_storages[] = $file_storage;
+
+            if (isset($scanned_files[$file_path])) {
+                $changed_constants += $file_storage->constants;
+            }
+
+            foreach ($file_storage->functions as $function_id => $storage) {
+                if (!$this->functions->hasStubbedFunction($function_id)
+                    && !InternalCallMapHandler::isNativeFunction($function_id)
+                ) {
+                    $this->functions->addGlobalFunction($function_id, $storage);
+                }
+            }
+        }
+
+        foreach (FileStorageProvider::getAll() as $file_storage) {
+            if ($this->scanner->isStubFile($file_storage->file_path)) {
+                $file_storages[] = $file_storage;
+            }
+        }
+
+        foreach ($file_storages as $file_storage) {
+            $this->removed_autoloaded_constants = array_diff_key(
+                $this->removed_autoloaded_constants,
+                $file_storage->constants,
+            );
+
+            foreach (array_intersect_key($file_storage->constants, $changed_constants) as $const_id => $type) {
+                // the autoloader has the value of a constant whose type the scan can't tell
+                if ($type->isMixed() && defined($const_id)) {
+                    continue;
+                }
+
+                $this->addGlobalConstantType($const_id, $type);
+
+                if (isset($file_storage->deprecated_constants[$const_id])) {
+                    $this->addDeprecatedGlobalConstant($const_id);
+                }
+
+                if (isset($file_storage->unresolved_constants[$const_id])) {
+                    $this->addUnresolvedGlobalConstant($const_id, $file_storage->unresolved_constants[$const_id]);
+                }
+            }
+        }
+
+        $this->config->forgetPredefinedConstants(array_keys($this->removed_autoloaded_constants));
     }
 
     /**
@@ -1013,6 +1338,21 @@ final class Codebase
             && isset($this->issues_to_fix[$issue_type])
             && !$this->config->suppressesIssueType($suppressed_issues, $issue_type)
             && $this->config->getReportingLevelForIssue($issue) !== Config::REPORT_SUPPRESS;
+    }
+
+    /**
+     * Whether Psalter was asked to fix the issue type, and neither $suppressed_issues nor an issue handler of the
+     * config suppresses it in the file
+     *
+     * @internal
+     * @param array<array-key, string> $suppressed_issues
+     */
+    public function shouldFixIssueType(string $issue_type, string $file_path, array $suppressed_issues): bool
+    {
+        return $this->alter_code
+            && isset($this->issues_to_fix[$issue_type])
+            && !$this->config->suppressesIssueType($suppressed_issues, $issue_type)
+            && $this->config->getReportingLevelForFile($issue_type, $file_path) !== Config::REPORT_SUPPRESS;
     }
 
     /**
@@ -1084,9 +1424,10 @@ final class Codebase
         if ($has_changes) {
             // the classes scanned again may make other `new`
             $this->constructor_argument_starts = null;
-            $this->populator->populateCodebase();
+            $this->populator->populateCodebase(share_equal_values: $threads === 1);
             // the files scanned again may declare other constants
             $this->global_constant_types_by_wildcard = [];
+            $this->global_constant_names = null;
         }
 
         Perf\Collector::stage($previous_stage);
@@ -1110,6 +1451,7 @@ final class Codebase
             $this->analysis_php_version_id,
             $this->diff_methods || $this->diff_run || $this->language_server,
             $progress ?? $this->progress,
+            $this->scanner->isStubFile($file_path),
         );
     }
 
@@ -1251,11 +1593,7 @@ final class Codebase
             CodeUseGraph::classNode($fq_class_name_lc),
         );
 
-        foreach ($this->use_referencing_locations[$fq_class_name_lc] ?? [] as $location) {
-            $refs[$location->getHash()] = $location;
-        }
-
-        return $refs;
+        return $refs + ($this->use_referencing_locations[$fq_class_name_lc] ?? []);
     }
 
     /**
@@ -1313,6 +1651,26 @@ final class Codebase
     public function isDeprecatedGlobalConstant(string $const_id): bool
     {
         return isset(self::$deprecated_stubbed_constants[$const_id]);
+    }
+
+    /**
+     * @internal
+     * @param array<string, true> $const_ids
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public function addDeprecatedGlobalConstants(array $const_ids): void
+    {
+        self::$deprecated_stubbed_constants += $const_ids;
+    }
+
+    /**
+     * @internal
+     * @return array<string, true>
+     * @psalm-capabilities read-globals
+     */
+    public function getAllDeprecatedGlobalConstants(): array
+    {
+        return self::$deprecated_stubbed_constants;
     }
 
     /**
@@ -1704,6 +2062,14 @@ final class Codebase
     {
         $this->scanner->removeFile($file_path);
 
+        foreach ($this->use_referencing_locations as $fq_class_name_lc => $locations) {
+            foreach ($locations as $hash => $location) {
+                if ($location->file_path === $file_path) {
+                    unset($this->use_referencing_locations[$fq_class_name_lc][$hash]);
+                }
+            }
+        }
+
         try {
             $file_storage = $this->file_storage_provider->get($file_path);
         } catch (InvalidArgumentException) {
@@ -1715,8 +2081,32 @@ final class Codebase
             $this->classlikes->removeClassLike($fq_classlike_name);
         }
 
+        $is_autoloaded = isset($this->autoloaded_files[$file_path]);
+
+        if ($is_autoloaded) {
+            $this->invalidated_autoloaded_constants ??= [];
+            $this->invalidated_autoloaded_constants += $file_storage->constants;
+            $this->functions->removeGlobalFunctionsOfFile($file_storage);
+            $this->config->forgetPredefinedFunctions(array_keys($file_storage->functions));
+        }
+
+        // the scan of the new contents declares again the global constants the file still has, among those it makes
+        // known everywhere (see ReflectorVisitor): a stub may declare one of its other constants
+        foreach ($file_storage->declaring_constants as $const_id => $declaring_file_path) {
+            if ($declaring_file_path === $file_path
+                && ($is_autoloaded || $this->all_constants_global || str_contains($const_id, '\\'))
+            ) {
+                unset(
+                    self::$stubbed_constants[$const_id],
+                    self::$unresolved_stubbed_constants[$const_id],
+                    self::$deprecated_stubbed_constants[$const_id],
+                );
+            }
+        }
+
         $this->file_storage_provider->remove($file_path);
         $this->global_constant_types_by_wildcard = [];
+        $this->global_constant_names = null;
     }
 
     public function getFunctionStorageForSymbol(string $file_path, string $symbol): ?FunctionLikeStorage
@@ -1756,7 +2146,7 @@ final class Codebase
         Reference $reference,
     ): ?PHPMarkdownContent {
         //Direct Assignment
-        if (is_numeric($reference->symbol[0])) {
+        if (is_numeric($reference->symbol[0] ?? '')) {
             return new PHPMarkdownContent(
                 (string) preg_replace(
                     '/^[^:]*:/',
@@ -1792,7 +2182,6 @@ final class Codebase
                 );
             }
 
-            /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
             [, $symbol_name] = explode('::', $reference->symbol);
 
             //Class Property
@@ -1838,16 +2227,12 @@ final class Codebase
                 return null;
             }
 
-            /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
             [$fq_classlike_name, $const_name] = explode(
                 '::',
                 $reference->symbol,
             );
 
-            $class_constants = $this->classlikes->getConstantsForClass(
-                $fq_classlike_name,
-                ReflectionProperty::IS_PRIVATE,
-            );
+            $class_constants = $this->classlikes->getConstantsForClass($fq_classlike_name);
 
             if (!isset($class_constants[$const_name])) {
                 return null;
@@ -1922,10 +2307,7 @@ final class Codebase
             $const_name = array_pop($const_name_parts);
             $namespace_name = implode('\\', $const_name_parts);
 
-            $namespace_constants = NamespaceAnalyzer::getConstantsForNamespace(
-                $namespace_name,
-                ReflectionProperty::IS_PUBLIC,
-            );
+            $namespace_constants = NamespaceAnalyzer::getConstantsForNamespace($namespace_name);
             //Namespace Constant
             if (isset($namespace_constants[$const_name])) {
                 $type = $namespace_constants[$const_name];
@@ -1968,7 +2350,7 @@ final class Codebase
 
     public function getSymbolLocationByReference(Reference $reference): ?CodeLocation
     {
-        if (is_numeric($reference->symbol[0])) {
+        if (is_numeric($reference->symbol[0] ?? '')) {
             $symbol = (string) preg_replace('/:.*/', '', $reference->symbol);
             $symbol_parts = explode('-', $symbol);
 
@@ -2018,16 +2400,12 @@ final class Codebase
                     return $storage->location;
                 }
 
-                /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
                 [$fq_classlike_name, $const_name] = explode(
                     '::',
                     $reference->symbol,
                 );
 
-                $class_constants = $this->classlikes->getConstantsForClass(
-                    $fq_classlike_name,
-                    ReflectionProperty::IS_PRIVATE,
-                );
+                $class_constants = $this->classlikes->getConstantsForClass($fq_classlike_name);
 
                 if (!isset($class_constants[$const_name])) {
                     return null;
@@ -2301,7 +2679,6 @@ final class Codebase
                 continue;
             }
 
-            /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
             $num_whitespace_bytes = preg_match('/\G\s+/', $file_contents, $matches, 0, $end_pos_excluding_whitespace)
                 ? strlen($matches[0])
                 : 0;
@@ -2456,7 +2833,7 @@ final class Codebase
 
                     $had = [];
                     foreach ($method_storages as $method_storage) {
-                        if (!in_array($method_storage->visibility, $allow_visibilities)) {
+                        if (!in_array($method_storage->visibility, $allow_visibilities, true)) {
                             continue;
                         }
                         if ($method_storage->cased_name !== null) {
@@ -2532,7 +2909,7 @@ final class Codebase
                             continue;
                         }
 
-                        if (!in_array($property_storage->visibility, $allow_visibilities)) {
+                        if (!in_array($property_storage->visibility, $allow_visibilities, true)) {
                             continue;
                         }
                         if ($property_storage->is_static === ($gap === '::')) {
@@ -2577,7 +2954,7 @@ final class Codebase
                         ) as $scope) {
                             foreach ($scope->getMixins() as $mixin) {
                                 if (!$mixin instanceof TNamedObject
-                                    || in_array($mixin->value, $ignore_fq_class_names)
+                                    || in_array($mixin->value, $ignore_fq_class_names, true)
                                 ) {
                                     continue;
                                 }
@@ -3021,6 +3398,11 @@ final class Codebase
     }
 
     /**
+     * A source with the id of another source for the same expression adds its taints to that source's, whichever is
+     * added first. Give a plugin's sources ids of its own (e.g. `my-plugin:User::$email`) rather than ids Psalm
+     * generates, which may change, and use the returned type as the expression's type (it keeps its other sources).
+     * To add taints to an expression such as a property read, a plugin can implement `AddTaintsInterface` instead.
+     *
      * @param ?int $taints the taints of the source, those of user input (see getInputTaints()) if null
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
@@ -3046,7 +3428,11 @@ final class Codebase
     }
 
     /**
-     * Adds a sink and returns it, so addTaintPath() can lead to it (null without taint analysis)
+     * Adds a sink and returns it, so addTaintPath() can lead to it (null without taint analysis). A sink with the id of
+     * another sink for the same expression adds its taints to that sink's, whichever is added first. Give a plugin's
+     * sinks ids of its own (e.g. `my-plugin:render`) rather than ids Psalm generates, which may change. The returned
+     * node identifies the sink for addTaintPath() and has the taints of this call, not the combined taints. A
+     * complement (`~kind`) doesn't ask for the search of hardcoded secrets; a separate sink with that id can.
      *
      * @param ?int $taints the taints the sink must not be given, those of user input (see getInputTaints()) if null
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
@@ -3192,7 +3578,7 @@ final class Codebase
     private function getFunctionStorageOfTaintedCall(
         string $function_id,
         CodeLocation $call_location,
-    ): ?FunctionLikeStorage {
+    ): ?FunctionStorage {
         try {
             return $this->functions->getStorage(
                 null,
@@ -3511,7 +3897,7 @@ final class Codebase
         }
 
         $graph->addNode($write_node);
-        foreach ($value_type?->parent_nodes ?? [] as $parent_node) {
+        foreach ($value_type->parent_nodes ?? [] as $parent_node) {
             $graph->addPath($parent_node, $write_node, $path_type);
         }
 
@@ -3539,6 +3925,50 @@ final class Codebase
 
         $graph->addNode($read_node);
         TaintStore::addRead($graph, $store, $names, $read_node, $path_type);
+    }
+
+    /**
+     * Adds a path from $write_node into the column of the table, in the database the queries Psalm reads store in and
+     * read from (see DatabaseTaints): what flows into $write_node is then what the queries selecting that column read,
+     * wherever they are. The table is named without its schema; a null table or column is any, as for a query whose
+     * table or column the analysis doesn't know. See addTaintStoreWrite() for the graph the path goes into.
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    public function addTaintDatabaseWrite(
+        StatementsSource $source,
+        DataFlowNode $write_node,
+        ?string $table,
+        ?string $column,
+    ): void {
+        $graph = $this->getTaintFlowGraphOf($source);
+        if ($graph === null) {
+            return;
+        }
+
+        $graph->addNode($write_node);
+        DatabaseTaints::addWrite($graph, $table === null ? null : strtolower($table), $column, $write_node);
+    }
+
+    /**
+     * Adds a path to $read_node from the column of the table, as a query selecting it reads it: what the queries and
+     * the other writes store in that column flows into $read_node (see addTaintDatabaseWrite())
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    public function addTaintDatabaseRead(
+        StatementsSource $source,
+        ?string $table,
+        ?string $column,
+        DataFlowNode $read_node,
+    ): void {
+        $graph = $this->getTaintFlowGraphOf($source);
+        if ($graph === null) {
+            return;
+        }
+
+        $graph->addNode($read_node);
+        DatabaseTaints::addRead($graph, $table === null ? null : strtolower($table), $column, $read_node);
     }
 
     /**
@@ -3623,7 +4053,7 @@ final class Codebase
         $guarded = null;
 
         foreach ([Context::PHP_VERSION_ID_VAR_ID, Context::PHP_SYMBOL_GUARD_VAR_ID] as $var_id) {
-            $type = $context?->vars_in_scope[$var_id] ?? null;
+            $type = $context->vars_in_scope[$var_id] ?? null;
 
             if ($type === null) {
                 continue;

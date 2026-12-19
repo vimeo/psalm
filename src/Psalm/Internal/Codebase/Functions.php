@@ -7,6 +7,7 @@ namespace Psalm\Internal\Codebase;
 use Exception;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\Closure as ClosureNode;
+use PhpParser\Node\Expr\ConstFetch;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
@@ -21,6 +22,7 @@ use Psalm\Internal\Provider\FunctionReturnTypeProvider;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Type\Atomic\TNamedObject;
 use UnexpectedValueException;
@@ -36,6 +38,7 @@ use function rtrim;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
+use function strcmp;
 use function strtolower;
 use function substr;
 
@@ -177,11 +180,80 @@ final class Functions
     }
 
     /**
+     * Whether a string names a native function, a stubbed one or one declared in code the file can see
+     */
+    public function isNameOfAFunction(string $name, ?string $file_path): bool
+    {
+        if (InternalCallMapHandler::inCallMap($name)) {
+            return true;
+        }
+
+        $function_id = strtolower($name);
+
+        if ($function_id !== '' && $function_id[0] === '\\') {
+            $function_id = substr($function_id, 1);
+        }
+
+        if (isset(self::$stubbed_functions[$function_id])) {
+            return true;
+        }
+
+        return $file_path !== null
+            && $this->file_storage_provider->has($file_path)
+            && isset($this->file_storage_provider->get($file_path)->declaring_function_ids[$function_id]);
+    }
+
+    /**
+     * Whether a function is a native one with several signatures, of which its storage has only the first
+     */
+    public function hasSeveralSignatures(string $function_id, FunctionStorage $storage): bool
+    {
+        return $storage->builtin
+            && !$this->hasStubbedFunction($function_id)
+            && count(InternalCallMapHandler::getCallablesFromCallMap($function_id) ?? []) > 1;
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function addGlobalFunction(string $function_id, FunctionStorage $storage): void
     {
         self::$stubbed_functions[strtolower($function_id)] = $storage;
+    }
+
+    /**
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    public function removeGlobalFunctionsOfFile(FileStorage $file_storage): void
+    {
+        foreach ($file_storage->functions as $function_id => $_) {
+            $function_id_lc = strtolower($function_id);
+
+            // a stub may have replaced the function
+            if ((self::$stubbed_functions[$function_id_lc] ?? null)?->location?->file_path
+                === $file_storage->file_path
+            ) {
+                unset(self::$stubbed_functions[$function_id_lc]);
+            }
+        }
+    }
+
+    /**
+     * The global functions of the storage of a file that was scanned again become those of its new storage
+     *
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    public function replaceGlobalFunctions(FileStorage $replaced, FileStorage $file_storage): void
+    {
+        foreach ($replaced->functions as $function_id => $storage) {
+            $function_id_lc = strtolower($function_id);
+
+            if (isset($file_storage->functions[$function_id])
+                && (self::$stubbed_functions[$function_id_lc] ?? null) === $storage
+            ) {
+                self::$stubbed_functions[$function_id_lc] = $file_storage->functions[$function_id];
+            }
+        }
     }
 
     /**
@@ -207,12 +279,39 @@ final class Functions
     }
 
     /**
+     * Whether a scanned file other than the given one, and not a stub, has given the global function its
+     * declaration. Of the declarations of several files, the first one scanned is kept, as for classes.
+     *
+     * @psalm-capabilities read-props|read-globals
+     */
+    public function isDeclaredInAnotherCodeFile(string $function_id, string $file_path, Scanner $scanner): bool
+    {
+        $declaring_file_path = (self::$stubbed_functions[strtolower($function_id)] ?? null)?->location?->file_path;
+
+        return $declaring_file_path !== null
+            && $declaring_file_path !== $file_path
+            && !$scanner->isStubFile($declaring_file_path);
+    }
+
+    /**
+     * Adds the functions a scanning process declared. Of the declarations of several processes, the one in the
+     * smallest path is kept, which is the one a single process keeps: it takes its files in path order.
+     *
      * @param array<lowercase-string, FunctionStorage> $stubs
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|read-globals|write-globals
      */
     public function addGlobalFunctions(array $stubs): void
     {
-        self::$stubbed_functions += $stubs;
+        foreach ($stubs as $function_id => $storage) {
+            $file_path = $storage->location?->file_path;
+            $kept_file_path = (self::$stubbed_functions[$function_id] ?? null)?->location?->file_path;
+
+            if (!isset(self::$stubbed_functions[$function_id])
+                || ($file_path !== null && $kept_file_path !== null && strcmp($file_path, $kept_file_path) < 0)
+            ) {
+                self::$stubbed_functions[$function_id] = $storage;
+            }
+        }
     }
 
     /**
@@ -333,13 +432,13 @@ final class Functions
         string $file_path,
         Codebase $codebase,
     ): array {
-        if ($stub[0] === '*') {
+        if (str_starts_with($stub, '*')) {
             $stub = substr($stub, 1);
         }
 
         $fully_qualified = false;
 
-        if ($stub[0] === '\\') {
+        if (str_starts_with($stub, '\\')) {
             $fully_qualified = true;
             $stub = substr($stub, 1);
             $stub_namespace = '';
@@ -397,9 +496,9 @@ final class Functions
 
         foreach ($function_map as $function_name => $function) {
             foreach ($match_function_patterns as $pattern) {
-                $pattern_lc = strtolower($pattern);
-
                 if (str_ends_with($pattern, '*')) {
+                    $pattern_lc = strtolower($pattern);
+
                     if (!str_starts_with($function_name, rtrim($pattern_lc, '*'))) {
                         continue;
                     }
@@ -418,7 +517,7 @@ final class Functions
                     $cased_name_parts = explode('\\', $function->cased_name);
                     $pattern_parts = explode('\\', $pattern);
 
-                    if (end($cased_name_parts)[0] !== end($pattern_parts)[0]) {
+                    if (substr(end($cased_name_parts), 0, 1) !== substr(end($pattern_parts), 0, 1)) {
                         continue;
                     }
                 }
@@ -518,7 +617,11 @@ final class Functions
         }
 
         if (($function_id === 'var_export' || $function_id === 'print_r' || $function_id === 'highlight_string')
-            && !isset($args[1])
+            // they print, unless they are told to return what they print
+            && !(isset($args[1])
+                && (($args[1]->value instanceof ConstFetch
+                        && $args[1]->value->name->toLowerString() === 'true')
+                    || $type_provider?->getType($args[1]->value)?->isTrue()))
         ) {
             return Capabilities::IO;
         }
@@ -622,10 +725,7 @@ final class Functions
             null,
         );
 
-        if (!isset($function_callable->params)
-            || ($args !== null && count($args) === 0)
-            || ($function_callable->return_type && $function_callable->return_type->isVoid())
-        ) {
+        if (!isset($function_callable->params) || ($args !== null && count($args) === 0)) {
             return Capabilities::ALL;
         }
 
@@ -666,6 +766,11 @@ final class Functions
                 $must_use = false;
                 $writes_refs = true;
             }
+        }
+
+        // a function returning nothing is called for an effect: writing its by-reference arguments, or an unknown one
+        if (!$writes_refs && $function_callable->return_type && $function_callable->return_type->isVoid()) {
+            return Capabilities::ALL;
         }
 
         // what this costs depends on the argument: see ByRefArgumentAnalyzer

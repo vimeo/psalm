@@ -57,9 +57,7 @@ final class ClassStatementsDiffer extends AstDiffer
                 $a_comments_end = $a_start;
                 $b_comments_end = $b_start;
 
-                /** @var list<PhpParser\Comment> */
                 $a_comments = $a->getComments();
-                /** @var list<PhpParser\Comment> */
                 $b_comments = $b->getComments();
 
                 $signature_change = false;
@@ -164,7 +162,7 @@ final class ClassStatementsDiffer extends AstDiffer
                         return false;
                     }
 
-                    if ($a->type && $b->type) {
+                    if ($a->type) {
                         $a_type_start = (int) $a->type->getAttribute('startFilePos');
                         $a_type_end = (int) $a->type->getAttribute('endFilePos');
                         $b_type_start = (int) $b->type->getAttribute('startFilePos');

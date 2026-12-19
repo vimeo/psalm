@@ -8,14 +8,18 @@ use Psalm\Codebase;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TVoid;
+use Psalm\Type\Union;
 
 use function count;
+use function strtolower;
 
 /**
  * @internal
@@ -106,8 +110,10 @@ final class GenericTypeComparator
             if (($input_projection === TypeArgumentProjection::Covariant && !$container_is_covariant)
                 || ($input_projection === TypeArgumentProjection::Contravariant && !$container_is_contravariant)
             ) {
-                // a left out argument holds any
-                if ($container_projection === TypeArgumentProjection::Omitted) {
+                // a left out argument holds any, as does `contravariant never`: each type is a supertype of never
+                if ($container_projection === TypeArgumentProjection::Omitted
+                    || ($container_is_contravariant && $container_param->isNever())
+                ) {
                     continue;
                 }
 
@@ -141,6 +147,31 @@ final class GenericTypeComparator
                     // a `*` is one unknown type, compared as for an invariant param, but whatever it is fits `never`
                     continue;
                 }
+            } elseif (isset($container_type_params_contravariant[$i]) && !$input_is_star) {
+                if (self::fitsForEveryUnboundTemplate(
+                    $codebase,
+                    $input_type_part,
+                    $input_param,
+                    $container_param,
+                    $atomic_comparison_result,
+                )) {
+                    continue;
+                }
+
+                // some type of the input's templates fits: as for an input whose param is the template alone, the
+                // argument given is not known to fit
+                if (self::fitsForSomeUnboundTemplate($codebase, $input_type_part, $input_param, $container_param)) {
+                    $all_types_contain = false;
+
+                    if ($atomic_comparison_result) {
+                        $some_comparison_result = new TypeComparisonResult();
+                        $some_comparison_result->type_coerced = true;
+                        $some_comparison_result->type_coerced_from_mixed = true;
+                        $atomic_comparison_result->mergeFailedPart($some_comparison_result);
+                    }
+
+                    continue;
+                }
             }
 
             // a param standing for `never` (an empty construction's type
@@ -156,6 +187,12 @@ final class GenericTypeComparator
             ) {
                 if ($atomic_comparison_result_type_params !== null) {
                     $atomic_comparison_result_type_params[$i] = $container_param;
+                }
+
+                $input_variable = $input_param->getSingleAtomic();
+
+                if ($atomic_comparison_result && $input_variable instanceof TTypeVariable && !$container_is_covariant) {
+                    $atomic_comparison_result->empty_construction_types[$input_variable->name] = $container_param;
                 }
 
                 continue;
@@ -246,8 +283,15 @@ final class GenericTypeComparator
                 && !$container_param->hasTemplate()
                 && !$input_param->hasTemplate()
             ) {
-                if ($input_param->containsAnyLiteral()) {
-                    if ($atomic_comparison_result_type_params !== null) {
+                if ($input_param->containsAnyLiteral()
+                    || self::areCasesOfEnumsOf($input_param, $container_param)
+                ) {
+                    // the receiver may give a mutable object any value of the container's argument, so the object is
+                    // then known by that argument; a covariant argument or an immutable object keeps its literal
+                    if ($atomic_comparison_result_type_params !== null
+                        && !($container_type_params_covariant[$i] ?? false)
+                        && !self::isMutationFree($codebase, $input_type_part)
+                    ) {
                         $atomic_comparison_result_type_params[$i] = $container_param;
                     }
                 } else {
@@ -255,6 +299,10 @@ final class GenericTypeComparator
                         && !$contravariant
                         && !$container_param->had_template
                     ) {
+                        foreach ($param_comparison_result->type_variable_upper_bounds as [$_, $upper_bound]) {
+                            $upper_bound->from_invariant_argument = !$upper_bound->from_union_part;
+                        }
+
                         $lower_bounds_before = count($param_comparison_result->type_variable_lower_bounds);
 
                         // Make sure types are basically the same
@@ -277,7 +325,10 @@ final class GenericTypeComparator
                                 ->from_invariant_argument_mirror = true;
                         }
 
-                        if (!$reverse_contained || $param_comparison_result->type_coerced) {
+                        if (!$reverse_contained
+                            || $param_comparison_result->type_coerced
+                            || !self::fitsLimitsOfCall($codebase, $container_param, $input_param)
+                        ) {
                             if ($container_param->hasStaticObject()
                                 && $input_param->isStaticObject()
                             ) {
@@ -332,5 +383,158 @@ final class GenericTypeComparator
         }
 
         return false;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isMutationFree(Codebase $codebase, Atomic $type): bool
+    {
+        return $type instanceof TNamedObject
+            && $codebase->classlike_storage_provider->has($type->value)
+            && $codebase->classlike_storage_provider->get($type->value)->isMutationFree();
+    }
+
+    /**
+     * Whether a param of an input without type arguments (`Impl` for `@implements Sink<T|int>`) fits a contravariant
+     * param for every type of the input's own templates: it does when it fits an arm of the input's param that
+     * names none of them (`int`), as that arm is part of the param whatever they are
+     */
+    private static function fitsForEveryUnboundTemplate(
+        Codebase $codebase,
+        Atomic $input_type_part,
+        Union $input_param,
+        Union $container_param,
+        ?TypeComparisonResult $atomic_comparison_result,
+    ): bool {
+        if (self::getOwnTemplates($codebase, $input_type_part, $input_param) === []) {
+            return false;
+        }
+
+        $arms = [];
+
+        foreach ($input_param->getAtomicTypes() as $arm) {
+            if (self::getOwnTemplates($codebase, $input_type_part, new Union([$arm])) === []) {
+                $arms[] = $arm;
+            }
+        }
+
+        if ($arms === []) {
+            return false;
+        }
+
+        $arms_comparison_result = new TypeComparisonResult();
+
+        if (!UnionTypeComparator::isContainedBy(
+            $codebase,
+            $container_param,
+            new Union($arms),
+            false,
+            false,
+            $arms_comparison_result,
+        )) {
+            return false;
+        }
+
+        $atomic_comparison_result?->addTypeVariableBounds($arms_comparison_result);
+
+        return true;
+    }
+
+    /**
+     * Whether a param of an input without type arguments (`Impl` for `@implements Sink<T|int>`) fits a contravariant
+     * param for some type of the input's own templates: the container's param is a type one of them may be
+     */
+    private static function fitsForSomeUnboundTemplate(
+        Codebase $codebase,
+        Atomic $input_type_part,
+        Union $input_param,
+        Union $container_param,
+    ): bool {
+        foreach ($input_param->getAtomicTypes() as $arm) {
+            if ($arm instanceof TTemplateParam
+                && self::getOwnTemplates($codebase, $input_type_part, new Union([$arm])) !== []
+                && UnionTypeComparator::isContainedBy($codebase, $container_param, $arm->as)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the type variable of a call can be widened to what an invariant param requires: a `callable(R)` given a
+     * `fn(Dog $d)` limits `R` to `Dog`
+     */
+    private static function fitsLimitsOfCall(Codebase $codebase, Union $required_type, Union $input_param): bool
+    {
+        $variable = $input_param->isSingleAtomic() ? $input_param->getSingleAtomic() : null;
+
+        if (!$variable instanceof TTypeVariable || !$variable->bounds?->from_call) {
+            return true;
+        }
+
+        foreach ($variable->bounds->upper_bounds as $limit) {
+            // as for a declared type, `Box<1|2>` is accepted as a `Box<int>`
+            if ($limit->from_constructor_argument
+                && !$limit->type->containsAnyLiteral()
+                && !UnionTypeComparator::isContainedBy($codebase, $required_type, $limit->type)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The templates of the class of the input that $param names
+     *
+     * @return list<TTemplateParam>
+     * @psalm-capabilities read-props
+     */
+    private static function getOwnTemplates(Codebase $codebase, Atomic $input_type_part, Union $param): array
+    {
+        if (!$input_type_part instanceof TNamedObject
+            || !$codebase->classlike_storage_provider->has($input_type_part->value)
+        ) {
+            return [];
+        }
+
+        $template_types = $codebase->classlike_storage_provider->get($input_type_part->value)->template_types;
+        $own = [];
+
+        foreach ($param->getTemplateTypes() as $template_type) {
+            if (isset($template_types[$template_type->param_name][$template_type->defining_class])) {
+                $own[] = $template_type;
+            }
+        }
+
+        return $own;
+    }
+
+    /**
+     * The cases of an enum stand for the enum as an argument, as a literal does for its type: `Box<Suit::Hearts>`
+     * is a `Box<Suit>`, but not a `Box<Suit::Hearts|Suit::Spades>`
+     *
+     * @psalm-pure
+     */
+    private static function areCasesOfEnumsOf(Union $input_param, Union $container_param): bool
+    {
+        $enum_names = [];
+        foreach ($container_param->getAtomicTypes() as $container_atomic) {
+            if ($container_atomic::class === TNamedObject::class && !$container_atomic->extra_types) {
+                $enum_names[strtolower($container_atomic->value)] = true;
+            }
+        }
+
+        foreach ($input_param->getAtomicTypes() as $input_atomic) {
+            if (!$input_atomic instanceof TEnumCase || !isset($enum_names[strtolower($input_atomic->value)])) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

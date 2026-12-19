@@ -158,7 +158,45 @@ final class StatementsProviderTest extends TestCase
         $this->getStatements();
 
         // assertEquals() takes minutes to compare trees this deep
+        /** @psalm-suppress LooseEqualityComparison compares the trees */
         $this->assertTrue($this->parse() == $this->getStatements());
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testStatementsTooDeepToSerializeComeBackOncePackedInMemory(bool $use_igbinary): void
+    {
+        self::useIgbinary($use_igbinary);
+        $file_path = self::$src_dir_path . 'Acme.php';
+        $this->files->registerFile(
+            $file_path,
+            '<?php $a = ' . str_repeat('array(', 1_500) . '1' . str_repeat(')', 1_500) . ';',
+        );
+        $cache = new ParserCacheProvider($this->testConfig, CacheMode::Memory);
+        $provider = new StatementsProvider($this->files, $cache);
+        $stmts = $provider->getStatementsForFile($file_path, self::PHP_VERSION_ID, false);
+        $provider->packStatements($file_path);
+        $provider->unpackStatements($file_path);
+
+        /** @psalm-suppress LooseEqualityComparison compares the trees */
+        $this->assertTrue($stmts == $provider->getStatementsForFile($file_path, self::PHP_VERSION_ID, false));
+    }
+
+    /**
+     * Each code nests exactly $nesting nodes
+     */
+    #[TestWith(['<?php 1;', 2])]
+    #[TestWith(['<?php - - - - - - - - 1;', 10])]
+    #[TestWith(['<?php [[[[[[[[1]]]]]]]];', 18])]
+    #[TestWith(['<?php f(f(f(f(f(f(f(f(1))))))));', 18])]
+    #[TestWith(['<?php A;[[[[[[[[1]]]]]]]];', 18])]
+    #[TestWith(['<?php f(A);', 5])]
+    public function testNestingIsComparedWithTheMaximum(string $code, int $nesting): void
+    {
+        $stmts = StatementsProvider::parseStatements($code, self::PHP_VERSION_ID);
+
+        $this->assertFalse(StatementsProvider::isNestedDeeperThan($stmts, $nesting));
+        $this->assertTrue(StatementsProvider::isNestedDeeperThan($stmts, $nesting - 1));
     }
 
     #[TestWith(['plain-app', 'lib/Acme.php', true])]
@@ -180,7 +218,7 @@ final class StatementsProviderTest extends TestCase
             . str_replace('/', DIRECTORY_SEPARATOR, $relative_path);
         $contents = '<?php class Acme {}';
         $this->files->registerFile($file_path, $contents);
-        $cache = new ParserCacheProvider($this->testConfig, '', CacheMode::Memory);
+        $cache = new ParserCacheProvider($this->testConfig, CacheMode::Memory);
         $provider = new StatementsProvider($this->files, $cache);
 
         $this->assertFalse($this->testConfig->isInProjectDirs($file_path));
@@ -226,7 +264,7 @@ final class StatementsProviderTest extends TestCase
             $this->assertSame($relative_path, $this->testConfig->shortenFileName($file_path));
             $this->assertFalse($this->testConfig->isInProjectDirs($file_path));
 
-            $cache = new ParserCacheProvider($this->testConfig, '', CacheMode::Memory);
+            $cache = new ParserCacheProvider($this->testConfig, CacheMode::Memory);
             $provider = new StatementsProvider(new FileProvider(), $cache);
             $stmts = $provider->getStatementsForFile($file_path, self::PHP_VERSION_ID, false);
 
@@ -243,13 +281,59 @@ final class StatementsProviderTest extends TestCase
         $file_path = self::$src_dir_path . 'vendor' . DIRECTORY_SEPARATOR . 'Acme.php';
         $contents = '<?php class Acme {}';
         $this->files->registerFile($file_path, $contents);
-        $cache = new ParserCacheProvider($this->testConfig, '', CacheMode::Memory);
+        $cache = new ParserCacheProvider($this->testConfig, CacheMode::Memory);
         $provider = new StatementsProvider($this->files, $cache);
 
         $this->assertTrue($this->testConfig->isInProjectDirs($file_path));
         $provider->getStatementsForFile($file_path, self::PHP_VERSION_ID, false);
 
         $this->assertNotNull($cache->loadStatementsFromCache($file_path, $contents));
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testStubInAVendorDirectoryUsesTheParserCache(bool $is_stub_file): void
+    {
+        $file_path = self::vendorFilePath();
+        $contents = $this->files->getContents($file_path);
+        $cache = new ParserCacheProvider($this->testConfig, CacheMode::Memory);
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->statements_provider = new StatementsProvider($this->files, $cache);
+        if ($is_stub_file) {
+            $codebase->scanner->addStubFileToDeepScan($file_path);
+        }
+
+        $this->assertFalse($this->testConfig->isInProjectDirs($file_path));
+        $stmts = $codebase->getStatementsForFile($file_path);
+
+        $this->assertSame($is_stub_file, $cache->loadStatementsFromCache($file_path, $contents) !== null);
+        $this->assertEquals($stmts, $codebase->getStatementsForFile($file_path));
+    }
+
+    /**
+     * In memory, eviction drops the only copy; on disk it would stay
+     */
+    #[TestWith([false, false])]
+    #[TestWith([true, true])]
+    public function testScannedStubStatementsAreEvictedUnlessTheyAreNeededAgain(
+        bool $language_server,
+        bool $kept,
+    ): void {
+        $file_path = self::vendorFilePath();
+        $contents = '<?php class Acme { public function f(): void {} }';
+        $this->file_provider->registerFile($file_path, $contents);
+        $cache = new ParserCacheProvider($this->testConfig, CacheMode::Memory);
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->statements_provider = new StatementsProvider($this->file_provider, $cache);
+        $codebase->language_server = $language_server;
+
+        $codebase->scanner->addStubFileToDeepScan($file_path);
+        $codebase->register_stub_files = true;
+        $codebase->scanFiles();
+        $codebase->register_stub_files = false;
+
+        $this->assertTrue($codebase->classlike_storage_provider->has('acme'));
+        $this->assertSame($kept, $cache->loadStatementsFromCache($file_path, $contents) !== null);
     }
 
     public function testWithoutAParserCacheProviderGetsTheCurrentStatements(): void

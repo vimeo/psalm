@@ -10,6 +10,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\ContinueOutsideLoop;
+use Psalm\Issue\ContinueTargetingSwitch;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 
@@ -39,9 +40,22 @@ final class ContinueAnalyzer
             );
         }
 
-        // `continue N` that targets a switch leaves it like `break N`
-        $target_index = count($context->break_types) - $count;
+        [$target_index, , $target_scope] = BreakAnalyzer::getJumpTarget($context, $count);
 
+        if ($target_index >= 0 && $context->break_types[$target_index] === 'switch') {
+            // the same warning as PHP, which suggests one more level only when something encloses the switch
+            $levels = $count > 1 ? ' ' . $count : '';
+            IssueBuffer::maybeAdd(
+                new ContinueTargetingSwitch(
+                    '"continue' . $levels . '" targeting switch is equivalent to "break' . $levels . '"'
+                        . ($target_index > 0 ? '. Did you mean to use "continue ' . ($count + 1) . '"?' : ''),
+                    new CodeLocation($statements_analyzer, $stmt),
+                ),
+                $statements_analyzer->getSource()->getSuppressedIssues(),
+            );
+        }
+
+        // `continue N` that targets a switch leaves it like `break N`
         if ($count > 1 && $target_index >= 0 && $context->break_types[$target_index] === 'switch') {
             BreakAnalyzer::analyze(
                 $statements_analyzer,
@@ -52,15 +66,7 @@ final class ContinueAnalyzer
             return;
         }
 
-        $loop_scope = $context->loop_scope;
-
-        if ($count === 2 && isset($loop_scope->loop_parent_context->loop_scope)) {
-            $loop_scope = $loop_scope->loop_parent_context->loop_scope;
-        }
-
-        if ($count === 3 && isset($loop_scope->loop_parent_context->loop_scope)) {
-            $loop_scope = $loop_scope->loop_parent_context->loop_scope;
-        }
+        $loop_scope = $target_scope ?? $context->loop_scope;
 
         if ($loop_scope === null) {
             if (!$context->break_types) {
@@ -86,6 +92,7 @@ final class ContinueAnalyzer
                 $loop_scope->final_actions[] = ScopeAnalyzer::ACTION_CONTINUE;
                 $loop_scope->addJump($context);
                 $loop_scope->addContinue($context);
+                $loop_scope->references_in_scope_at_iteration_ends[] = $context->references_in_scope;
             }
 
             $redefined_vars = $context->getRedefinedVars($loop_scope->loop_parent_context->vars_in_scope);
@@ -123,15 +130,7 @@ final class ContinueAnalyzer
 
             if ($context->finally_scope) {
                 foreach ($context->vars_in_scope as $var_id => $type) {
-                    if (isset($context->finally_scope->vars_in_scope[$var_id])) {
-                        $context->finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
-                            $context->finally_scope->vars_in_scope[$var_id],
-                            $type,
-                            $statements_analyzer->getCodebase(),
-                        );
-                    } else {
-                        $context->finally_scope->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true, true);
-                    }
+                    $context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->getCodebase());
                 }
             }
         }

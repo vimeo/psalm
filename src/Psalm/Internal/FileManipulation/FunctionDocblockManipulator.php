@@ -9,11 +9,9 @@ use PhpParser\Node\Expr\ArrowFunction;
 use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Function_;
-use Psalm\DocComment;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
-use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Type\PurityWildcardPaths;
 use Psalm\Storage\Capabilities;
 
@@ -22,18 +20,22 @@ use function array_reduce;
 use function array_slice;
 use function count;
 use function ctype_space;
+use function explode;
 use function implode;
 use function is_string;
 use function ltrim;
 use function preg_match;
 use function reset;
 use function rtrim;
+use function sort;
 use function str_replace;
 use function str_split;
 use function strlen;
 use function strpos;
 use function strrpos;
+use function strtolower;
 use function substr;
+use function trim;
 
 /**
  * @internal
@@ -64,6 +66,8 @@ final class FunctionDocblockManipulator
 
     private bool $return_type_is_php_compatible = false;
 
+    private bool $keep_php_return_type = false;
+
     private ?string $new_phpdoc_return_type = null;
 
     private ?string $new_psalm_return_type = null;
@@ -83,9 +87,6 @@ final class FunctionDocblockManipulator
 
     /** @var array<string, int> */
     private array $param_offsets = [];
-
-    /** @var array<string, array{int, int}> */
-    private array $param_typehint_offsets = [];
 
     /**
      * A bitmask of {@see Capabilities} constants
@@ -112,7 +113,9 @@ final class FunctionDocblockManipulator
         $function_start = (int) $stmt->getAttribute('startFilePos');
 
         if (isset(self::$manipulators[$file_path][$function_start])) {
-            return self::$manipulators[$file_path][$function_start];
+            // the caller changes it: the one FileManipulationBuffer::restoreEdits() may restore is left alone
+            return self::$manipulators[$file_path][$function_start]
+                = clone self::$manipulators[$file_path][$function_start];
         }
 
         $manipulator
@@ -123,7 +126,7 @@ final class FunctionDocblockManipulator
     }
 
     private function __construct(
-        string $file_path,
+        private readonly string $file_path,
         private readonly Closure|Function_|ClassMethod|ArrowFunction $stmt,
         ProjectAnalyzer $project_analyzer,
     ) {
@@ -148,13 +151,6 @@ final class FunctionDocblockManipulator
                 && is_string($param->var->name)
             ) {
                 $this->param_offsets[$param->var->name] = (int) $param->getAttribute('startFilePos');
-
-                if ($param->type) {
-                    $this->param_typehint_offsets[$param->var->name] = [
-                        (int) $param->type->getAttribute('startFilePos'),
-                        (int) $param->type->getAttribute('endFilePos') + 1,
-                    ];
-                }
             }
         }
 
@@ -291,6 +287,7 @@ final class FunctionDocblockManipulator
     /**
      * Sets the new return type
      *
+     * @param ?string $old_php_type the current native type, printed the same way as $php_type
      * @psalm-external-mutation-free
      */
     public function setReturnType(
@@ -299,6 +296,7 @@ final class FunctionDocblockManipulator
         string $phpdoc_type,
         bool $is_php_compatible,
         ?string $description,
+        ?string $old_php_type,
     ): void {
         $new_type = str_replace(['<mixed, mixed>', '<array-key, mixed>'], '', $new_type);
 
@@ -307,6 +305,30 @@ final class FunctionDocblockManipulator
         $this->new_psalm_return_type = $new_type;
         $this->return_type_is_php_compatible = $is_php_compatible;
         $this->return_type_description = $description;
+        $this->keep_php_return_type = $php_type !== null
+            && $old_php_type !== null
+            && self::normalizePhpType($php_type) === self::normalizePhpType($old_php_type);
+    }
+
+    /**
+     * The members of a native type, whatever their order and the case of the names
+     *
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function normalizePhpType(string $php_type): array
+    {
+        $members = [];
+
+        foreach (explode('|', strtolower($php_type)) as $member) {
+            $classes = explode('&', trim($member, '()'));
+            sort($classes);
+            $members[] = implode('&', $classes);
+        }
+
+        sort($members);
+
+        return $members;
     }
 
     /**
@@ -345,12 +367,7 @@ final class FunctionDocblockManipulator
     private function getDocblock(): string
     {
         $docblock = $this->stmt->getDocComment();
-
-        if ($docblock) {
-            $parsed_docblock = DocComment::parsePreservingLength($docblock);
-        } else {
-            $parsed_docblock = new ParsedDocblock('', []);
-        }
+        $parsed_docblock = LegacySyntaxFixes::parse($docblock, $this->file_path);
 
         $modified_docblock = false;
 
@@ -555,7 +572,9 @@ final class FunctionDocblockManipulator
         $file_manipulations = [];
 
         foreach (self::$manipulators[$file_path] as $manipulator) {
-            if ($manipulator->new_php_return_type) {
+            if ($manipulator->keep_php_return_type) {
+                // the type is already declared, possibly written in another way
+            } elseif ($manipulator->new_php_return_type) {
                 if ($manipulator->return_typehint_start && $manipulator->return_typehint_end) {
                     $file_manipulations[$manipulator->return_typehint_start] = new FileManipulation(
                         $manipulator->return_typehint_start,
@@ -602,31 +621,11 @@ final class FunctionDocblockManipulator
 
                 $param_offset = $manipulator->param_offsets[$param_name];
 
-                $typehint_offsets = $manipulator->param_typehint_offsets[$param_name] ?? null;
-
-                if ($new_php_param_type) {
-                    if ($typehint_offsets) {
-                        $file_manipulations[$typehint_offsets[0]] = new FileManipulation(
-                            $typehint_offsets[0],
-                            $typehint_offsets[1],
-                            $new_php_param_type,
-                        );
-                    } else {
-                        $file_manipulations[$param_offset] = new FileManipulation(
-                            $param_offset,
-                            $param_offset,
-                            $new_php_param_type . ' ',
-                        );
-                    }
-                } elseif ($new_php_param_type === ''
-                    && $typehint_offsets
-                ) {
-                    $file_manipulations[$typehint_offsets[0]] = new FileManipulation(
-                        $typehint_offsets[0],
-                        $param_offset,
-                        '',
-                    );
-                }
+                $file_manipulations[$param_offset] = new FileManipulation(
+                    $param_offset,
+                    $param_offset,
+                    $new_php_param_type . ' ',
+                );
             }
         }
 
@@ -699,10 +698,19 @@ final class FunctionDocblockManipulator
 
     /**
      * @return array<string, array<int, FunctionDocblockManipulator>>
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public static function getManipulators(): array
     {
         return self::$manipulators;
+    }
+
+    /**
+     * @param array<string, array<int, FunctionDocblockManipulator>> $manipulators
+     * @psalm-capabilities write-globals
+     */
+    public static function setManipulators(array $manipulators): void
+    {
+        self::$manipulators = $manipulators;
     }
 }

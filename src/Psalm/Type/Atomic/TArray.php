@@ -84,7 +84,7 @@ class TArray extends Atomic
 
         if ($this instanceof TNonEmptyArray
             && $other_type instanceof TNonEmptyArray
-            && $this->count !== $other_type->count
+            && ($this->count !== $other_type->count || $this->min_count !== $other_type->min_count)
         ) {
             return false;
         }
@@ -110,6 +110,16 @@ class TArray extends Atomic
         }
 
         return $this->getId();
+    }
+
+    /**
+     * @internal
+     */
+    #[Override]
+    public function isFromTypeVariable(): bool
+    {
+        return $this->from_type_variable
+            || ($this->type_params[1]->isNever() && $this->type_params[1]->isFromTypeVariable());
     }
 
     public function isEmptyArray(): bool

@@ -13,7 +13,6 @@ use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function dirname;
-use function extension_loaded;
 
 final class ExtImagickStubTest extends TestCase
 {
@@ -29,14 +28,13 @@ final class ExtImagickStubTest extends TestCase
         $argv = [];
     }
 
-    public function testClassesAreUndefinedWhenExtensionIsDisabled(): void
+    /**
+     * disableExtensions is deprecated: the stub of an extension the code uses is loaded
+     */
+    public function testStubOfADisabledExtensionIsLoaded(): void
     {
-        if (extension_loaded('imagick')) {
-            self::markTestSkipped('A loaded imagick extension defines the classes through reflection');
-        }
-
         $this->expectException(CodeException::class);
-        $this->expectExceptionMessageMatches('/UndefinedClass.*Imagick/');
+        $this->expectExceptionMessageMatches('/^MissingExtensionRequirement - .* Imagick is part of the ext-imagick/');
 
         $this->project_analyzer = new ProjectAnalyzer(
             TestConfig::loadFromXML(
@@ -91,6 +89,43 @@ final class ExtImagickStubTest extends TestCase
                         /** @psalm-check-type-exact $copy = Imagick */
                         /** @psalm-check-type-exact $pixel = ImagickPixel */
                         /** @psalm-check-type-exact $extrema = array{max: int, min: int} */
+                    }
+                    PHP,
+            ],
+            'array methods return their CallMap shapes' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function size(Imagick $im): int {
+                        $size = $im->getImageGeometry();
+                        return $size['width'];
+                    }
+                    function f(Imagick $im, ImagickKernel $kernel, ImagickPixel $pixel): void {
+                        $geometry = $im->getImageGeometry();
+                        $page = $im->getImagePage();
+                        $resolution = $im->getImageResolution();
+                        $formats = Imagick::queryFormats();
+                        $histogram = $im->getImageHistogram();
+                        $comparison = $im->compareImages($im, Imagick::METRIC_MEANSQUAREERROR);
+                        $properties = $im->getImageProperties();
+                        $version = Imagick::getVersion();
+                        $matrix = $kernel->getMatrix();
+                        $hsl = $pixel->getHSL();
+                        $redPrimary = $im->getImageRedPrimary();
+                        $z = $redPrimary['z'] ?? 0.0;
+                        $pixels = $im->exportImagePixels(0, 0, 1, 1, 'RGB', Imagick::PIXEL_FLOAT);
+                        /** @psalm-check-type-exact $geometry = array{height: int, width: int} */
+                        /** @psalm-check-type-exact $page = array{height: int, width: int, x: int, y: int} */
+                        /** @psalm-check-type-exact $resolution = array{x: float, y: float} */
+                        /** @psalm-check-type-exact $formats = list<string> */
+                        /** @psalm-check-type-exact $histogram = list<ImagickPixel> */
+                        /** @psalm-check-type-exact $comparison = list{Imagick, float} */
+                        /** @psalm-check-type-exact $properties = array<int|string, string> */
+                        /** @psalm-check-type-exact $version = array{versionNumber: int, versionString: string} */
+                        /** @psalm-check-type-exact $matrix = list<list<false|float>> */
+                        /** @psalm-check-type-exact $hsl = array{hue: float, luminosity: float, saturation: float} */
+                        /** @psalm-check-type-exact $redPrimary = array{x: float, y: float, z?: float} */
+                        /** @psalm-check-type-exact $z = float */
+                        /** @psalm-check-type-exact $pixels = list<float|int> */
                     }
                     PHP,
             ],
