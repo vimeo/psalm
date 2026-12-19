@@ -1993,12 +1993,7 @@ final class FunctionCallReturnTypeFetcher
             return null;
         }
 
-        try {
-            return $codebase->functions->getStorage($statements_analyzer, $function_id);
-        } catch (UnexpectedValueException) {
-            // callmap-only builtins have no storage
-            return null;
-        }
+        return $codebase->functions->findStorage($statements_analyzer, $function_id);
     }
 
     /**
