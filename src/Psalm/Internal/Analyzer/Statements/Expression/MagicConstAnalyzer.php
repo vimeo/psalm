@@ -20,7 +20,6 @@ use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Union;
 
-use function assert;
 use function dirname;
 use function strpos;
 use function substr;
@@ -81,9 +80,7 @@ final class MagicConstAnalyzer
         ) {
             $source = $statements_analyzer->getSource();
             if ($source instanceof MethodAnalyzer) {
-                $method = $source->getFunctionLikeNode();
-                assert($method instanceof PhpParser\Node\Stmt\ClassMethod);
-                $method_name = SimpleNameResolver::getWrittenMethodName($method);
+                $method_name = SimpleNameResolver::getWrittenMethodName($source->getFunctionLikeNode());
                 $statements_analyzer->node_data->setType(
                     $stmt,
                     Type::getString($stmt instanceof PhpParser\Node\Scalar\MagicConst\Function_
