@@ -154,7 +154,7 @@ final class TypeExpanderTest extends TestCase
 
     public function testUnrepresentableDocblockIntersectionBecomesADocblockMixedNotSetByALoop(): void
     {
-        $intersection = new TIntersection([Type::parseString('literal-string'), Type::parseString('non-falsy-string')], true);
+        $intersection = new TIntersection([Type::parseString('literal-string'), Type::parseString('lowercase-string')], true);
 
         $expanded = TypeExpander::expandUnion($this->codebase, new Union([$intersection]), null, null, null);
 

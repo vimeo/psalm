@@ -8,10 +8,16 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use PhpParser\ErrorHandler\Collecting;
 use PhpParser\Node;
+use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\ParserFactory;
+use Psalm\Internal\Codebase\ImpureFunctionsList;
+use Psalm\Storage\Capabilities;
 
+use function array_change_key_case;
 use function array_key_exists;
 use function count;
 use function file_get_contents;
@@ -19,6 +25,7 @@ use function glob;
 use function is_int;
 use function is_string;
 use function min;
+use function preg_match;
 use function preg_replace;
 use function str_ends_with;
 use function str_starts_with;
@@ -134,6 +141,58 @@ final class StubCallMapConformityTest extends TestCase
     }
 
     /**
+     * A stub has the taint sinks of dictionaries/InternalTaintSinkMap.php, and the capabilities of
+     * dictionaries/ImpureFunctionsList.php take precedence over its purity annotation
+     */
+    #[DataProvider('providerStubFiles')]
+    public function testStubDoesNotRepeatTheDictionaries(string $file): void
+    {
+        $stmts = (new NodeTraverser(new NameResolver()))->traverse(
+            (new ParserFactory())->createForNewestSupportedVersion()
+                ->parse((string) file_get_contents($file), new Collecting()) ?? [],
+        );
+        /** @var array<string, list<int>> $sink_map */
+        $sink_map = require __DIR__ . '/../../../dictionaries/InternalTaintSinkMap.php';
+        $sinks = array_change_key_case($sink_map);
+        $finder = new NodeFinder();
+        $function_likes = [];
+
+        foreach ($finder->findInstanceOf($stmts, Function_::class) as $function) {
+            $function_likes[(string) $function->namespacedName] = $function;
+        }
+
+        foreach ($finder->findInstanceOf($stmts, ClassLike::class) as $class) {
+            foreach ($class->getMethods() as $method) {
+                $function_likes[(string) $class->namespacedName . '::' . $method->name->name] = $method;
+            }
+        }
+
+        $repeated = [];
+
+        foreach ($function_likes as $function_id => $function_like) {
+            $docblock = (string) $function_like->getDocComment()?->getText();
+
+            if (ImpureFunctionsList::getCapabilities($function_id) !== Capabilities::NONE
+                && preg_match('/@psalm-(?:pure|impure|capabilities)\b/', $docblock) === 1
+            ) {
+                $repeated[] = $function_id . ': purity';
+            }
+
+            foreach ($function_like->params as $offset => $param) {
+                if (($sinks[strtolower($function_id)][$offset] ?? 0) !== 0
+                    && $param->var instanceof Node\Expr\Variable
+                    && is_string($param->var->name)
+                    && preg_match('/@psalm-taint-sink \w+ \$' . $param->var->name . '\b/', $docblock) === 1
+                ) {
+                    $repeated[] = $function_id . ': sinks of $' . $param->var->name;
+                }
+            }
+        }
+
+        $this->assertSame([], $repeated);
+    }
+
+    /**
      * @psalm-capabilities read-props
      * @param array<array-key, mixed> $call_map_entry
      * @return list<string>
@@ -194,7 +253,7 @@ final class StubCallMapConformityTest extends TestCase
         $variadic = false;
         $optional = false;
 
-        if ($key[0] === '&') {
+        if (str_starts_with($key, '&')) {
             $by_ref = true;
             $key = substr($key, 1);
         }

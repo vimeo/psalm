@@ -78,6 +78,7 @@ use function array_values;
 use function cli_set_process_title;
 use function explode;
 use function fwrite;
+use function gc_mem_caches;
 use function get_object_vars;
 use function getcwd;
 use function hrtime;
@@ -105,6 +106,7 @@ use function uniqid;
 use function urldecode;
 
 use const JSON_PRETTY_PRINT;
+use const PHP_EOL;
 use const PHP_URL_PATH;
 use const STDERR;
 use const STDIN;
@@ -317,7 +319,7 @@ final class LanguageServer extends Dispatcher
         if ($inMemory) {
             $providers = new Providers(
                 new FileProvider,
-                new ParserCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
+                new ParserCacheProvider($config, CacheMode::Memory),
                 new FileStorageCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
                 new ClassLikeStorageCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
                 new FileReferenceCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
@@ -326,7 +328,7 @@ final class LanguageServer extends Dispatcher
         } else {
             $providers = new Providers(
                 new FileProvider,
-                new ParserCacheProvider($config, Composer::getLockFile($base_dir)),
+                new ParserCacheProvider($config),
                 new FileStorageCacheProvider($config, Composer::getLockFile($base_dir)),
                 new ClassLikeStorageCacheProvider($config, Composer::getLockFile($base_dir)),
                 new FileReferenceCacheProvider($config, Composer::getLockFile($base_dir)),
@@ -369,9 +371,9 @@ final class LanguageServer extends Dispatcher
 
         if (!$clientConfiguration->TCPServerMode && $clientConfiguration->TCPServerAddress) {
             // Connect to a TCP server
-            $socket = stream_socket_client('tcp://' . $clientConfiguration->TCPServerAddress, $errno, $errstr);
+            $socket = @stream_socket_client('tcp://' . $clientConfiguration->TCPServerAddress, $errno, $errstr);
             if ($socket === false) {
-                fwrite(STDERR, "Could not connect to language client. Error $errno\n$errstr");
+                fwrite(STDERR, "Could not connect to language client. Error $errno\n$errstr" . PHP_EOL);
                 exit(1);
             }
             stream_set_blocking($socket, false);
@@ -387,9 +389,12 @@ final class LanguageServer extends Dispatcher
             EventLoop::run();
         } elseif ($clientConfiguration->TCPServerMode && $clientConfiguration->TCPServerAddress) {
             // Run a TCP Server
-            $tcpServer = stream_socket_server('tcp://' . $clientConfiguration->TCPServerAddress, $errno, $errstr);
+            $tcpServer = @stream_socket_server('tcp://' . $clientConfiguration->TCPServerAddress, $errno, $errstr);
             if ($tcpServer === false) {
-                fwrite(STDERR, "Could not listen on {$clientConfiguration->TCPServerAddress}. Error $errno\n$errstr");
+                fwrite(
+                    STDERR,
+                    "Could not listen on {$clientConfiguration->TCPServerAddress}. Error $errno\n$errstr" . PHP_EOL,
+                );
                 exit(1);
             }
             fwrite(STDOUT, "Server listening on {$clientConfiguration->TCPServerAddress}\n");
@@ -485,6 +490,9 @@ final class LanguageServer extends Dispatcher
         $this->codebase->config->eventDispatcher->dispatchAfterCodebasePopulated(
             new AfterCodebasePopulatedEvent($this->codebase),
         );
+
+        // PHP keeps the pages of the small values that the scan freed for values of their size, until the process ends
+        gc_mem_caches();
 
         if ($session !== null) {
             $session->setReady();
@@ -1019,6 +1027,8 @@ final class LanguageServer extends Dispatcher
             $this->logError((string) $e);
         } finally {
             $this->analyzedFiles = [];
+            // the pages of the small values that the analysis freed, see initialize()
+            gc_mem_caches();
         }
     }
 
@@ -1266,14 +1276,6 @@ final class LanguageServer extends Dispatcher
     public function logError(string $message, array $context = []): void
     {
         $this->log(MessageType::ERROR, $message, $context);
-    }
-
-    /**
-     * Log Warning message to the client
-     */
-    public function logWarning(string $message, array $context = []): void
-    {
-        $this->log(MessageType::WARNING, $message, $context);
     }
 
     /**

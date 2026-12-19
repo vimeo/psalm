@@ -171,4 +171,23 @@ final class DataFlowNodeKeyRemovalTest extends TestCase
             DataFlowNode::combineParentNodes([$narrowed_removed->id => $narrowed_removed], [$removed->id => $removed]),
         );
     }
+
+    public function testNodesNarrowingToAnObjectAreMergedAway(): void
+    {
+        $value = self::assignment('$a', 1);
+        $narrowed = DataFlowNode::getForNarrowingToObject($value);
+        $other_narrowed = DataFlowNode::getForNarrowingToObject(self::assignment('$b', 2));
+
+        self::assertSame(
+            [$value->id => $value],
+            DataFlowNode::combineParentNodes([$narrowed->id => $narrowed], [$value->id => $value]),
+        );
+        self::assertSame(
+            [$value->id => $value, $other_narrowed->id => $other_narrowed],
+            DataFlowNode::combineParentNodes(
+                [$value->id => $value],
+                [$other_narrowed->id => $other_narrowed],
+            ),
+        );
+    }
 }
