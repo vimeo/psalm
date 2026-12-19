@@ -5633,6 +5633,16 @@ final class TypeAlgebraTest extends TestCase
                         return 0;
                     }',
             ],
+            'negatedTernaryNestedManyTimesInTheConditionOfATernaryIsAnalysedQuickly' => [
+                'code' => '<?php
+                    function f(bool $a, bool $b, bool $c): int {
+                        if ((!(!(!(!(!(!(!(!(!(!(!(!(!(!(!(!(!(!(!(!(!(!(!(!$a ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c)) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }',
+            ],
             'ternaryWithAThrowingArmNarrowsByItsOtherArmWhateverItsConditionNests' => [
                 'code' => '<?php
                     function f(bool $a, bool $b, bool $c, ?string $x): string {
