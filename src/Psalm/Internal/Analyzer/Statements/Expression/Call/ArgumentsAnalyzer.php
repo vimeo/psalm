@@ -92,6 +92,7 @@ use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_key_first;
+use function array_key_last;
 use function array_keys;
 use function array_map;
 use function array_reduce;
@@ -283,10 +284,30 @@ final class ArgumentsAnalyzer
             $union_receiver_assertions?->endArguments($statements_analyzer);
         }
 
-        // the callee may call a closure it is given, which may write properties of what the closure captured, and what
-        // it captured by reference
-        foreach ($args as $arg) {
-            CallAnalyzer::forgetCapturedPropertiesWrittenByClosure($statements_analyzer, $context, $arg->value);
+        // the callee may call a callable it is given, which may write properties of its object or of what a closure
+        // captured, and what the closure captured by reference
+        $in_call_map = ($context->references_in_scope !== [] || $context->references_possibly_bound_to !== [])
+            && $method_id !== null
+            && !str_contains($method_id, '::')
+            && InternalCallMapHandler::inCallMap($method_id);
+
+        $last_param = $function_params !== null && $function_params !== []
+            ? $function_params[array_key_last($function_params)]
+            : null;
+
+        foreach ($args as $argument_offset => $arg) {
+            // what a by-reference parameter leaves in the argument is its type, which the callee can't widen
+            $param = $function_params !== null
+                ? self::getParamOfArg($function_params, $last_param, $arg, $argument_offset)
+                : null;
+
+            if (!$in_call_map && !($param && $param->by_ref)) {
+                CallAnalyzer::forgetVarsBoundByReferenceInto($statements_analyzer, $context, $arg->value);
+            }
+
+            if (!self::isBuiltinOnlyReadingCallable($method_id, $param)) {
+                CallAnalyzer::forgetPropertiesWrittenByCallable($statements_analyzer, $context, $arg->value);
+            }
 
             $written_var_ids = ClosureAnalyzer::analyzeVarIdsWrittenByCall(
                 $statements_analyzer,
@@ -919,6 +940,27 @@ final class ArgumentsAnalyzer
         }
 
         return $last_param && $last_param->is_variadic ? $last_param : null;
+    }
+
+    /**
+     * Whether the argument is given to a builtin function that takes a callable there as any other value, without
+     * calling it: `is_callable([$this, 'method'])`, `count([$this, 'method'])`
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function isBuiltinOnlyReadingCallable(?string $method_id, ?FunctionLikeParameter $param): bool
+    {
+        if ($method_id === null
+            || $param?->type === null
+            || str_contains($method_id, '::')
+            || !InternalCallMapHandler::inCallMap($method_id)
+        ) {
+            return false;
+        }
+
+        // what `call_user_func()` gives the callable it calls is `mixed` too
+        return strtolower($method_id) === 'is_callable'
+            || (!$param->type->hasMixed() && !$param->type->hasCallableType());
     }
 
     /**
@@ -4538,8 +4580,13 @@ final class ArgumentsAnalyzer
         );
 
         if (!$template_types) {
-            // the parameters are still written to through a `*`
-            return $template_result !== null && $template_result->star_bindings !== [] ? $template_result : null;
+            // the parameters are still written to through a `*`, and `static` has the type arguments of the receiver
+            return $template_result !== null
+                && ($template_result->star_bindings !== []
+                    || $template_result->static_class_type instanceof TGenericObject
+                    || $template_result->trait_user_static_type instanceof TGenericObject)
+                ? $template_result
+                : null;
         }
 
         if (!$template_result) {

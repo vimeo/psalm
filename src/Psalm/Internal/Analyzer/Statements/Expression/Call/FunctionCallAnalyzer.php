@@ -835,9 +835,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context->vars_in_scope[$const_name] = $const_type;
         }
 
-        // a called closure may write properties of what it captured
+        // a called closure may write properties of what it captured, a called method those of its object
         if ($function_name instanceof PhpParser\Node\Expr && !$stmt->isFirstClassCallable()) {
-            CallAnalyzer::forgetCapturedPropertiesWrittenByClosure($statements_analyzer, $context, $function_name);
+            CallAnalyzer::forgetPropertiesWrittenByCallable($statements_analyzer, $context, $function_name);
         }
 
         // a called closure may write what it captured by reference
@@ -1315,7 +1315,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Expr $call,
     ): ?Union {
         $statements_analyzer->node_data->startTrial();
-        IssueBuffer::startRecording();
+        $edits_before = IssueBuffer::startDiscardedRecording();
 
         // the arguments are counted by the analysis of the real call
         $analyzer = $statements_analyzer->getCodebase()->analyzer;
@@ -1328,8 +1328,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             return $statements_analyzer->node_data->getType($call);
         } finally {
             $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopDiscardedRecording($edits_before);
             $statements_analyzer->node_data->rollbackTrial();
         }
     }
@@ -1582,6 +1581,21 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt,
             );
         }
+    }
+
+    /**
+     * What a call of the closure returns: what its body returns is inferred from the variables it captured by
+     * reference as they were once it was created, and holds only while they still are
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getReturnTypeOfClosureCall(Context $context, TClosure|TCallable $closure): ?Union
+    {
+        return $closure instanceof TClosure
+            && $closure->body_return_type !== null
+            && ClosureAnalyzer::holdsCreationTypes($context->vars_in_scope, $closure)
+                ? $closure->body_return_type
+                : $closure->return_type;
     }
 
     /**
@@ -2602,8 +2616,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $function_call_info->has_callable = true;
 
         // the type variables the closure returns resolve as those a method call returns
-        $closure_return_type = $var_type_part->return_type
-            ? TypeVariableTracker::resolveTypeVariables($var_type_part->return_type, $codebase)
+        $closure_return_type = self::getReturnTypeOfClosureCall($context, $var_type_part);
+        $closure_return_type = $closure_return_type
+            ? TypeVariableTracker::resolveTypeVariables($closure_return_type, $codebase)
             : null;
 
         self::addToTypeOfCall($statements_analyzer, $real_stmt, $closure_return_type);
