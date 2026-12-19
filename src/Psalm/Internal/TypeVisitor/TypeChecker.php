@@ -45,6 +45,7 @@ use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TGlobalConstant;
+use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TIntMask;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TKeyOf;
@@ -280,6 +281,8 @@ final class TypeChecker extends TypeVisitor
             $this->checkResource($type);
         } elseif ($type instanceof TIntersection) {
             $this->checkIntersection($type);
+        } elseif ($type instanceof TIndexedAccess) {
+            $this->checkIndexedAccess($type);
         } elseif ($type instanceof TKeyOf || $type instanceof TValueOf) {
             $this->checkKeyOrValueOfAlias($type);
         }
@@ -711,9 +714,11 @@ final class TypeChecker extends TypeVisitor
     {
         $is_relative = $atomic->fq_classlike_name === 'self' || $atomic->fq_classlike_name === 'static';
         // in a trait, the context's self is the class using it
-        $fq_classlike_name = $is_relative
-            ? ($this->context->self ?? $this->source->getFQCLN())
-            : $atomic->fq_classlike_name;
+        $fq_classlike_name = match (true) {
+            $is_relative => $this->context->self ?? $this->source->getFQCLN(),
+            $atomic->fq_classlike_name === 'parent' => $this->source->getParentFQCLN(),
+            default => $atomic->fq_classlike_name,
+        };
 
         if (!$fq_classlike_name) {
             return;
@@ -947,8 +952,9 @@ final class TypeChecker extends TypeVisitor
     }
 
     /**
-     * Checks the intersections of a declared type that were deferred until the class constants and type aliases they
-     * refer to are known: expanding the type replaces them, so that checking the expanded type doesn't check them
+     * Checks the intersections and offset accesses of a declared type that were deferred until the class constants
+     * and type aliases they refer to are known: expanding the type replaces them, so that checking the expanded type
+     * doesn't check them
      *
      * @param array<string> $suppressed_issues
      * @psalm-capabilities read-props
@@ -1018,6 +1024,37 @@ final class TypeChecker extends TypeVisitor
                 $this->suppressed_issues,
             );
         }
+    }
+
+    /**
+     * Reports an offset that the type before the brackets has nothing at, when neither depends on a template: with
+     * one, what the type gives at the offset is known for each call
+     */
+    private function checkIndexedAccess(TIndexedAccess $atomic): void
+    {
+        $codebase = $this->source->getCodebase();
+        $self_class = $this->context->self ?? $this->source->getFQCLN();
+        $parent_class = $this->source->getParentFQCLN();
+
+        $expand = static fn(Union $type): Union
+            => TypeExpander::expandUnion($codebase, $type, $self_class, $self_class, $parent_class);
+        $array_type = $expand($atomic->array_type);
+        $offset = $expand($atomic->offset);
+
+        // an undefined class constant or type alias is reported on its own
+        if ($array_type->hasMixed()
+            || TypeExpander::getKnownIndexedAccessType($array_type, $offset, $codebase) !== null
+        ) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new InvalidDocblock(
+                $array_type->getId() . ' has no offset ' . $offset->getId(),
+                $this->code_location,
+            ),
+            $this->suppressed_issues,
+        );
     }
 
     public function checkResource(TResource $atomic): void
