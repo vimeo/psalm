@@ -243,6 +243,54 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => false,
             ],
+            'noParamTypeWhenACallableOfADocumentedStaticMethodIsCreated' => [
+                'input' => '<?php
+                    /** @method static void foo($a) */
+                    final class C {
+                        public static function foo($a): void {}
+                    }
+
+                    C::foo("hello");
+                    array_map(C::foo(...), [1]);',
+                'output' => '<?php
+                    /** @method static void foo($a) */
+                    final class C {
+                        public static function foo($a): void {}
+                    }
+
+                    C::foo("hello");
+                    array_map(C::foo(...), [1]);',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'noParamTypeWhenACallableOfAParentMethodIsCreated' => [
+                'input' => '<?php
+                    class A {
+                        protected function foo($a): void {}
+                    }
+
+                    final class B extends A {
+                        public function test(): void {
+                            $this->foo("hello");
+                            array_map(parent::foo(...), [1]);
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        protected function foo($a): void {}
+                    }
+
+                    final class B extends A {
+                        public function test(): void {
+                            $this->foo("hello");
+                            array_map(parent::foo(...), [1]);
+                        }
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
             'noParamTypeWhenAPartialApplicationIsCreated' => [
                 'input' => '<?php
                     final class C {
@@ -376,6 +424,29 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
 
                     C::foo("hello");
                     call_user_func("C::foo", 1);',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'noParamTypeWhenACallableStringIsConcatenated' => [
+                'input' => '<?php
+                    class C {
+                        public static function test(): void {
+                            self::foo("hello");
+                            call_user_func(static::class . "::foo", 1);
+                        }
+
+                        public static function foo($a): void {}
+                    }',
+                'output' => '<?php
+                    class C {
+                        public static function test(): void {
+                            self::foo("hello");
+                            call_user_func(static::class . "::foo", 1);
+                        }
+
+                        public static function foo($a): void {}
+                    }',
                 'php_version' => '7.1',
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => false,
