@@ -1181,7 +1181,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                 new OverriddenPropertyAccess(
                                     'Property ' . $fq_class_name . '::$' . $property_name
                                         . ' is readonly, so implicitly protected(set), a more restrictive set'
-                                        . ' visibility than ' . $guide_class_name . '::$' . $property_name . ' (public(set))',
+                                        . ' visibility than ' . $guide_class_name
+                                        . '::$' . $property_name . ' (public(set))',
                                     $property_storage->location,
                                 ),
                             );
