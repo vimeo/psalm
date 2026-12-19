@@ -926,8 +926,12 @@ class Reconciler
                 $result_type = $result_type->setProperties(['possibly_filled_by_include' => true]);
             }
 
-            // the array has the item where a missing one, which reads as null, would fail the assertions
-            if ($before_adjustment && $before_adjustment->possibly_missing_offset) {
+            // the array has the item where a missing one, which reads as null, would fail the assertions. A literal
+            // offset of a generic array may be missing too: the array gets it as an optional key
+            if ($before_adjustment
+                && ($before_adjustment->possibly_missing_offset
+                    || (self::isLiteralOffset($key) && self::isOffsetOfGenericArray($key, $existing_types)))
+            ) {
                 $result_type = $result_type->setProperties([
                     'possibly_missing_offset' => !$asserts_offset_exists && self::nullPassesAssertions(
                         $new_type_parts,
@@ -2069,6 +2073,25 @@ class Reconciler
         }
 
         return true;
+    }
+
+    /**
+     * Whether $key is an offset by a literal key (`$a['id']`, `$a[0]`), which an array shape can have
+     *
+     * @psalm-external-mutation-free
+     */
+    private static function isLiteralOffset(string $key): bool
+    {
+        if (!str_ends_with($key, ']')) {
+            return false;
+        }
+
+        $key_parts = self::breakUpPathIntoParts($key);
+        $offset = $key_parts[count($key_parts) - 2] ?? '';
+
+        return str_starts_with($offset, "'")
+            || str_starts_with($offset, '"')
+            || preg_match('/^-?[0-9]+$/', $offset) === 1;
     }
 
     /**
@@ -3759,9 +3782,11 @@ class Reconciler
                     $negated,
                 );
 
+                // an assertion that null fails may still give the asserted type (`instanceof Exception`)
                 if ($failed_reconciliation !== self::RECONCILIATION_EMPTY
                     && !$null_candidate->isUnionEmpty()
                     && !$null_candidate->isNever()
+                    && ($null_candidate->isNullable() || $null_candidate->hasMixed())
                 ) {
                     $passes = true;
 
@@ -4216,16 +4241,20 @@ class Reconciler
                             && !$base_atomic_type->properties[$array_key_offset]->possibly_undefined;
 
                         if ($base_atomic_type instanceof TArray) {
-                            $fallback_key_type = $base_atomic_type->type_params[0];
-                            $fallback_value_type = $base_atomic_type->type_params[1];
+                            // where a missing offset passes the assertions (a falsy one), the array may lack it: it
+                            // stays what it was, unless the offset is optional already (`!isset()`)
+                            if (!$result_type->possibly_missing_offset || $result_type->possibly_undefined) {
+                                $fallback_key_type = $base_atomic_type->type_params[0];
+                                $fallback_value_type = $base_atomic_type->type_params[1];
 
-                            $base_atomic_type = TKeyedArray::make(
-                                [
-                                $array_key_offset => $result_type,
-                                ],
-                                null,
-                                $fallback_key_type->isNever() ? null : [$fallback_key_type, $fallback_value_type],
-                            );
+                                $base_atomic_type = TKeyedArray::make(
+                                    [
+                                    $array_key_offset => $result_type,
+                                    ],
+                                    null,
+                                    $fallback_key_type->isNever() ? null : [$fallback_key_type, $fallback_value_type],
+                                );
+                            }
                         } elseif ($base_atomic_type instanceof TClassStringMap) {
                             // do nothing
                         } elseif (!$shape_is_impossible) {

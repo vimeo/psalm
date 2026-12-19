@@ -405,6 +405,19 @@ final class ArgTest extends TestCase
                         return getId($counts) + (isset($checked["id"]) ? getId($checked) : 0);
                     }',
             ],
+            'offsetOfAGenericArrayCheckedForTruthinessMayBeMissingAfterTheCheck' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function f(array $a): void {
+                        if ($a["id"]) {
+                            /** @psalm-check-type-exact $a = array{id: int, ...<string, int>} */;
+                        } else {
+                            /** @psalm-check-type-exact $a = array<string, int> */;
+                        }
+
+                        /** @psalm-check-type-exact $a = array<string, int> */;
+                    }',
+            ],
             'nonEmptyArrayWithATruthyOffsetIsAnUnsealedShapeWithARequiredKey' => [
                 'code' => '<?php
                     /** @param array{id: int, ...} $row */
@@ -1643,6 +1656,23 @@ final class ArgTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'offsetOfAGenericArrayInTheFalsyBranchOfATruthyCheckMayBeMissing' => [
+                'code' => '<?php
+                    /** @param array{id: int, ...} $row */
+                    function getId(array $row): int {
+                        return $row["id"];
+                    }
+
+                    /** @param array<string, int> $a */
+                    function f(array $a): int {
+                        if ($a["id"]) {
+                            return 1;
+                        } else {
+                            return getId($a);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:42 - Argument 1 of getId expects array{id: int, ...<array-key, mixed>}, but parent type array<string, int> provided',
+            ],
             'nonEmptyArrayForAnUnsealedShapeWithARequiredKey' => [
                 'code' => '<?php
                     /** @param array{id: int, ...} $row */
