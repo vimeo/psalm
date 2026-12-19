@@ -4538,8 +4538,13 @@ final class ArgumentsAnalyzer
         );
 
         if (!$template_types) {
-            // the parameters are still written to through a `*`
-            return $template_result !== null && $template_result->star_bindings !== [] ? $template_result : null;
+            // the parameters are still written to through a `*`, and `static` has the type arguments of the receiver
+            return $template_result !== null
+                && ($template_result->star_bindings !== []
+                    || $template_result->static_class_type instanceof TGenericObject
+                    || $template_result->trait_user_static_type instanceof TGenericObject)
+                ? $template_result
+                : null;
         }
 
         if (!$template_result) {
