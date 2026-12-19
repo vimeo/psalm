@@ -32,6 +32,11 @@ use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\KnownArraySizesCollector;
+use Psalm\Issue\DocblockTypeContradiction;
+use Psalm\Issue\RedundantCondition;
+use Psalm\Issue\RedundantConditionGivenDocblockType;
+use Psalm\Issue\TypeDoesNotContainNull;
+use Psalm\Issue\TypeDoesNotContainType;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
 use Psalm\Storage\Assertion;
@@ -203,6 +208,8 @@ final class LoopAnalyzer
         }
 
         if ($assignment_depth === 0 || $does_always_break) {
+            $statements_analyzer->resumeAnalysis();
+
             $continue_context = clone $loop_context;
             $continue_context->loop_scope = $loop_scope;
 
@@ -322,6 +329,7 @@ final class LoopAnalyzer
 
             $edits_before_loop = FileManipulationBuffer::getEdits();
             IssueBuffer::startRecording();
+            $statements_analyzer->resumeAnalysis();
 
             // what the condition writes is recorded by the passes below, which start with the values before the loop
             // too: in a loop, this first evaluation does not know the bounds of what it computes, so it is only kept
@@ -684,6 +692,7 @@ final class LoopAnalyzer
                 // like their issues, the edits of the passes before the last one are dropped
                 FileManipulationBuffer::restoreEdits($edits_before_loop);
                 IssueBuffer::startRecording();
+                $statements_analyzer->resumeAnalysis();
 
                 // what a pass computed of the condition (the assertions of its operands too) and of the body is no
                 // longer true of the next one
@@ -957,6 +966,17 @@ final class LoopAnalyzer
 
             if ($recorded_issues) {
                 foreach ($recorded_issues as $recorded_issue) {
+                    // what the code that wasn't analysed assigns for the next iterations isn't known
+                    if ($statements_analyzer->analysis_stopped
+                        && ($recorded_issue instanceof RedundantCondition
+                            || $recorded_issue instanceof RedundantConditionGivenDocblockType
+                            || $recorded_issue instanceof TypeDoesNotContainNull
+                            || $recorded_issue instanceof TypeDoesNotContainType
+                            || $recorded_issue instanceof DocblockTypeContradiction)
+                    ) {
+                        continue;
+                    }
+
                     // if we're not in any loops then this will just result in the issue being emitted
                     IssueBuffer::bubbleUp($recorded_issue);
                 }
@@ -2831,6 +2851,8 @@ final class LoopAnalyzer
         $loop_context->inside_conditional = $was_inside_conditional;
 
         if ($analysed === false) {
+            $statements_analyzer->analysis_stopped = true;
+
             return [];
         }
 

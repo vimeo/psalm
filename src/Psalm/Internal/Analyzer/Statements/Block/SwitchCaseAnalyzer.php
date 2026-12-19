@@ -416,7 +416,7 @@ final class SwitchCaseAnalyzer
         SwitchScope $switch_scope,
         CaseScope $case_scope,
     ): ?bool {
-        $statements_analyzer->analyzeBranch($case_stmts, $case_context);
+        $statements_analyzer->analyze($case_stmts, $case_context);
 
         if ($case_context->isUnreachableForThis()) {
             $case_exit_type = 'return_throw';

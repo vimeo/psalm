@@ -63,6 +63,7 @@ use Psalm\Issue\ComplexMethod;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\MissingDocblockType;
 use Psalm\Issue\Trace;
+use Psalm\Issue\UnanalyzedCode;
 use Psalm\Issue\UndefinedDocblockClass;
 use Psalm\Issue\UndefinedTrace;
 use Psalm\Issue\UnevaluatedCode;
@@ -88,6 +89,7 @@ use function array_combine;
 use function array_keys;
 use function array_map;
 use function array_search;
+use function array_slice;
 use function assert;
 use function count;
 use function explode;
@@ -211,11 +213,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     private int $depth = 0;
 
-    /** Whether the analysis stopped at a statement, and the code after the one around it can't be analysed either */
-    private bool $stops = false;
-
-    /** Whether some of the statements weren't analysed */
+    /** Whether the analysis stopped at a statement: the ones after it, in the blocks around it too, aren't analysed */
     public bool $analysis_stopped = false;
+
+    private bool $unanalyzed_code_is_reported = false;
 
     /**
      * Where the statements being analysed start: the code before them may not run them
@@ -390,8 +391,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
      *
      * @param  array<PhpParser\Node\Stmt>   $stmts
      * @param  ?int $block_start where the code that runs before every run of the statements starts, if before them
-     * @return null|false false when the analysis stopped at a statement, as what it gives isn't known (the value of a
-     *                    class that is missing): the issues of the statements after it would be noise
+     * @return null|false false when the analysis stopped, as a statement gives a value that isn't known (that of a
+     *                    class that is missing): the issues of the code after it would be noise
      */
     public function analyze(
         array $stmts,
@@ -402,9 +403,15 @@ final class StatementsAnalyzer extends SourceAnalyzer
         if (!$stmts) {
             return null;
         }
-        if ($this->depth++ === 0) {
+
+        if ($this->depth === 0) {
             $this->outermost_statements = $stmts;
+            $this->resumeAnalysis();
+        } elseif ($this->analysis_stopped) {
+            return false;
         }
+
+        $this->depth++;
 
         $outer_block_start = $this->block_start;
         $first_stmt_start = reset($stmts)->getStartFilePos();
@@ -425,7 +432,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 self::hoistConstants($this, $stmts, $context);
             }
 
-            foreach ($stmts as $stmt) {
+            foreach ($stmts as $offset => $stmt) {
                 if ($context->isUnreachableForThis()) {
                     break;
                 }
@@ -442,8 +449,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     }
 
                     if ($analysis_result === false) {
-                        $this->stops = true;
                         $this->analysis_stopped = true;
+                        $this->skipStatements(array_slice($stmts, $offset + 1), $context, $global_context);
 
                         return false;
                     }
@@ -478,31 +485,91 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
             if ($this->depth === 0) {
                 $this->outer_mixed_assignments = [];
+
+                if ($this->analysis_stopped
+                    && $this->codebase->find_unused_code
+                    && !$context->collect_initializations
+                ) {
+                    UnanalyzedCodeReferences::add($this, $stmts, $context);
+                }
             }
         }
     }
 
     /**
-     * Analyses the statements of a branch. One that the analysis stopped in, but that ends with a return or a throw,
-     * changes nothing for the code after it.
+     * Forgets that the analysis stopped, before statements are analysed again (the next pass of a loop)
      *
-     * @param  array<PhpParser\Node\Stmt>   $stmts
-     * @return null|false false when the code after the branch can't be analysed
+     * @psalm-external-mutation-free
      */
-    public function analyzeBranch(array $stmts, Context $context): ?bool
+    public function resumeAnalysis(): void
     {
-        if ($this->analyze($stmts, $context) !== false) {
-            return null;
+        $this->analysis_stopped = false;
+        $this->unanalyzed_code_is_reported = false;
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $stmts the statements after the one the analysis stopped at
+     */
+    private function skipStatements(array $stmts, Context $context, ?Context $global_context): void
+    {
+        foreach ($stmts as $stmt) {
+            // a function has a scope of its own
+            if ($stmt instanceof PhpParser\Node\Stmt\Function_) {
+                self::analyzeStatement($this, $stmt, $context, $global_context);
+
+                continue;
+            }
+
+            $conditional_functions = self::getConditionalFunctions($stmt);
+            $this->hoistFunctions($conditional_functions, $context);
+
+            foreach ($conditional_functions as $function) {
+                self::analyzeStatement($this, $function, $context, $global_context);
+            }
+
+            if ($this->unanalyzed_code_is_reported
+                || $context->collect_initializations
+                || $context->has_returned
+                || $stmt instanceof PhpParser\Node\Stmt\Nop
+                || $stmt instanceof PhpParser\Node\Stmt\ClassLike
+            ) {
+                continue;
+            }
+
+            $this->unanalyzed_code_is_reported = true;
+
+            IssueBuffer::maybeAdd(
+                new UnanalyzedCode(
+                    'The code from here to the end of the scope is not analyzed, as it may depend on a value that the'
+                        . ' issue reported before it leaves unknown',
+                    new CodeLocation($this->source, $stmt),
+                ),
+                $this->getSuppressedIssues(),
+            );
+        }
+    }
+
+    /**
+     * @return list<PhpParser\Node\Stmt\Function_> the functions an `if (!function_exists('f'))` declares
+     * @psalm-pure
+     */
+    private static function getConditionalFunctions(PhpParser\Node\Stmt $stmt): array
+    {
+        if (!$stmt instanceof PhpParser\Node\Stmt\If_) {
+            return [];
         }
 
-        if (ScopeAnalyzer::getControlActions($stmts, $this->node_data, []) !== [ScopeAnalyzer::ACTION_END]) {
-            return false;
+        $functions = [];
+
+        foreach ([$stmt, ...$stmt->elseifs, $stmt->else] as $branch) {
+            foreach ($branch->stmts ?? [] as $branch_stmt) {
+                if ($branch_stmt instanceof PhpParser\Node\Stmt\Function_) {
+                    $functions[] = $branch_stmt;
+                }
+            }
         }
 
-        $this->stops = false;
-        $context->has_returned = true;
-
-        return null;
+        return $functions;
     }
 
     /**
@@ -848,9 +915,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         } elseif ($stmt instanceof PhpParser\Node\Stmt\HaltCompiler) {
             $context->has_returned = true;
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Block) {
-            foreach ($stmt->stmts as $sub) {
-                self::analyzeStatement($statements_analyzer, $sub, $context, $global_context);
-            }
+            return $statements_analyzer->analyze($stmt->stmts, $context, $global_context);
         } elseif (IssueBuffer::accepts(
             new UnrecognizedStatement(
                 'Psalm does not understand ' . $stmt::class,
@@ -888,6 +953,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
         if ($codebase->config->eventDispatcher->before_statement_checks !== []
             && self::dispatchBeforeStatementAnalysis($stmt, $context, $statements_analyzer, $codebase) === false
         ) {
+            // the plugin knows it
+            $statements_analyzer->unanalyzed_code_is_reported = true;
+
             return false;
         }
 
@@ -898,7 +966,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             fwrite(STDERR, $statements_analyzer->getFilePath() . ':' . $stmt->getLine() . "\n");
         }
 
-        $new_issues = null;
+        $new_issues = [];
         $traced_variables = [];
 
         $checked_types = [];
@@ -953,7 +1021,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 $suppressed = $statements_analyzer->parsed_docblock->tags['psalm-suppress'];
                 if ($suppressed) {
                     // the suppressions of every docblock of the statement are removed after it
-                    $new_issues = ($new_issues ?? [])
+                    $new_issues = $new_issues
                         + ExpressionAnalyzer::addSuppressions($statements_analyzer, $suppressed, $stmt);
                 }
             }
@@ -1061,7 +1129,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $context->ignore_variable_method = false;
         }
 
-        if ($analysis_result === false || $statements_analyzer->stops) {
+        if ($analysis_result === false || $statements_analyzer->analysis_stopped) {
             return false;
         }
 
@@ -1135,7 +1203,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Return_) {
             ReturnAnalyzer::analyze($statements_analyzer, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Switch_) {
-            SwitchAnalyzer::analyze($statements_analyzer, $stmt, $context);
+            if (SwitchAnalyzer::analyze($statements_analyzer, $stmt, $context) === false) {
+                return false;
+            }
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Break_) {
             BreakAnalyzer::analyze($statements_analyzer, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Continue_) {

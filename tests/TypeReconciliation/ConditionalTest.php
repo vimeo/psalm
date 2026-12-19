@@ -536,7 +536,6 @@ final class ConditionalTest extends TestCase
             [
                 'UndefinedClass@4',
                 'UndefinedClass@8',
-                'MixedArgument@8',
                 'UndefinedClass@15',
             ],
             $issues,

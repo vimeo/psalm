@@ -96,6 +96,7 @@ final class AtomicPropertyFetchAnalyzer
         array &$invalid_fetch_types,
         bool $is_static_access = false,
         bool &$missing_in_isset = false,
+        bool &$has_missing_class = false,
         bool $intersected_with_class = false,
     ): void {
         if ($lhs_type_part instanceof TNull) {
@@ -217,7 +218,7 @@ final class AtomicPropertyFetchAnalyzer
             $interface_exists = false;
             $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
 
-            self::handleNonExistentClass(
+            $has_missing_class = self::handleNonExistentClass(
                 $statements_analyzer,
                 $codebase,
                 $stmt,
@@ -1674,7 +1675,7 @@ final class AtomicPropertyFetchAnalyzer
         bool $inside_isset,
         bool $intersected_with_class,
         bool $property_was_found,
-    ): void {
+    ): bool {
         if ($codebase->interfaceExists($lhs_type_part->value)) {
             $interface_exists = true;
             $interface_storage = $codebase->classlike_storage_provider->get($lhs_type_part->value);
@@ -1696,7 +1697,7 @@ final class AtomicPropertyFetchAnalyzer
                 $lhs_type_part = $class_type;
                 $fq_class_name = $class_type->value;
                 $class_exists = true;
-                return;
+                return false;
             }
 
             $first_class_type = null;
@@ -1735,7 +1736,7 @@ final class AtomicPropertyFetchAnalyzer
                 $lhs_type_part = $first_class_type;
                 $fq_class_name = $first_class_type->value;
                 $class_exists = true;
-                return;
+                return false;
             }
 
             // In PHP Core enum interfaces have properties
@@ -1754,7 +1755,7 @@ final class AtomicPropertyFetchAnalyzer
                 if ($intersected_with_class) {
                     $interface_exists = false;
 
-                    return;
+                    return false;
                 }
 
                 // isset() and ?? only test whether the property is there, one that property_exists() found is
@@ -1766,18 +1767,20 @@ final class AtomicPropertyFetchAnalyzer
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 )) {
-                    return;
+                    return false;
                 }
 
                 if (!$codebase->methodExists($fq_class_name . '::__set')) {
-                    return;
+                    return false;
                 }
             }
         }
 
         if (!$class_exists && !$interface_exists) {
-            PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, false);
+            return PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, false);
         }
+
+        return false;
     }
 
     /**

@@ -2116,7 +2116,6 @@ final class CacheTest extends TestCase
                     'issues' => [
                         'src/T.php' => [
                             'UndefinedClass: Class, interface or enum named B does not exist',
-                            'MixedMethodCall: Cannot determine the type of the object on the left hand side of this expression',
                         ],
                     ],
                 ],
