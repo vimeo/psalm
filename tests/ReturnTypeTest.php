@@ -2582,6 +2582,39 @@ final class ReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'returnByReferenceCallThroughAMagicCallReturningByReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    /** @method int value() */
+                    final class B {
+                        private int $w = 1;
+
+                        /** @param list<mixed> $args */
+                        public function &__call(string $name, array $args): int {
+                            return $this->w;
+                        }
+                    }
+
+                    function &f(B $x): int {
+                        return $x->value();
+                    }
+
+                    function &g(A|B $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'returnByReferenceItemOfAnArrayObjectOrOfWhatACallReturns' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4819,6 +4852,33 @@ final class ReturnTypeTest extends TestCase
                     PHP,
                 'error_message' => 'NonVariableReferenceReturn',
                 'error_levels' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
+            ],
+            'returnByReferenceCallOnAUnionOfClassesOneOfWhichReturnsAValueThroughAMagicCall' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    /** @method int value() */
+                    final class B {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): int {
+                            return 1;
+                        }
+                    }
+
+                    function &f(A|B $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'returnByReferenceCallOnAUnionOfClassesTheFirstOfWhichReturnsAValue' => [
