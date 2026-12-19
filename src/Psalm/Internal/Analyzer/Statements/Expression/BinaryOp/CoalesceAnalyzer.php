@@ -44,6 +44,11 @@ final class CoalesceAnalyzer
     private static array $operand_names = [];
 
     /**
+     * Set on the offsets of the left side of a `??` that are taken of an offset
+     */
+    public const COALESCED_OFFSET_ATTRIBUTE = 'coalescedOffset';
+
+    /**
      * The code of the operand on one line; the pretty printer has no method for the nodes Psalm makes up (a partial
      * application), which are named by the operand's position only
      */
@@ -84,6 +89,28 @@ final class CoalesceAnalyzer
         Context $context,
     ): bool {
         $left_expr = $stmt->left;
+
+        // where an earlier assertion left an item of an array in scope as mixed (`$v['ca']` after the false
+        // `isset($v['ca']['tls'])`), the isset() clause of the left side is dropped for it, so its offsets are read as
+        // ones of a mixed value: they are no mixed access, as when the item isn't tracked. An offset of a mixed
+        // variable still is, as are the offsets `??=` writes
+        $chain = $left_expr->getAttribute('coalesceAssignmentTarget') === true ? null : $left_expr;
+
+        while ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && $chain->var instanceof PhpParser\Node\Expr\ArrayDimFetch
+        ) {
+            $item_id = ExpressionIdentifier::getExtendedVarId(
+                $chain->var,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($item_id !== null && ($context->vars_in_scope[$item_id] ?? null)?->isMixed()) {
+                $chain->setAttribute(self::COALESCED_OFFSET_ATTRIBUTE, true);
+            }
+
+            $chain = $chain->var;
+        }
 
         $root_expr = $left_expr;
 

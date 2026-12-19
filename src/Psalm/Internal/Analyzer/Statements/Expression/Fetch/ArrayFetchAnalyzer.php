@@ -10,6 +10,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
@@ -1829,7 +1830,10 @@ final class ArrayFetchAnalyzer
         $statements_analyzer->countMixed($context, true);
 
         // an item passed by reference was reported as accessed when the argument was read
-        if (!$context->inside_isset && !$by_reference) {
+        if (!$context->inside_isset
+            && !$by_reference
+            && $stmt->getAttribute(CoalesceAnalyzer::COALESCED_OFFSET_ATTRIBUTE) !== true
+        ) {
             if ($in_assignment) {
                 IssueBuffer::maybeAdd(
                     new MixedArrayAssignment(

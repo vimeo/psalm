@@ -347,18 +347,15 @@ final class AssertionFinder
             return [];
         }
 
-        // `($a['k'] ?? false)` is truthy when `$a['k']` is set and truthy, as for `!empty($a['k'])`; the other falsy
-        // defaults (`?? 0`, `?? ''`, `?? []`) mean the same
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
-            && FormulaGenerator::isFalsyLiteral($conditional->right)
-            && ($coalesced_var_name = ExpressionIdentifier::getExtendedVarId(
-                $conditional->left,
+            && ($coalesce_assertions = self::getCoalesceAssertions(
+                $conditional,
                 $this_class_name,
                 $source,
+                $codebase,
             )) !== null
         ) {
-            // as `!empty($a['k'])`, which also holds for an item that may be missing
-            return [[$coalesced_var_name => [[new NonEmpty()]]]];
+            return $coalesce_assertions;
         }
 
         $string_length_assertions = self::getStringLengthAssertions($conditional, $this_class_name, $source);
@@ -839,6 +836,48 @@ final class AssertionFinder
     }
 
     /**
+     * What `$a ?? D` being truthy says of `$a`
+     *
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>|null
+     */
+    private static function getCoalesceAssertions(
+        PhpParser\Node\Expr\BinaryOp\Coalesce $conditional,
+        ?string $this_class_name,
+        FileSource $source,
+        ?Codebase $codebase,
+    ): ?array {
+        // `($a['k'] ?? false)` is truthy when `$a['k']` is set and truthy, as for `!empty($a['k'])`; the other falsy
+        // defaults (`?? 0`, `?? ''`, `?? []`) mean the same
+        if (FormulaGenerator::isFalsyLiteral($conditional->right)) {
+            $coalesced_var_name = ExpressionIdentifier::getExtendedVarId(
+                $conditional->left,
+                $this_class_name,
+                $source,
+            );
+
+            // as `!empty($a['k'])`, which also holds for an item that may be missing
+            return $coalesced_var_name !== null ? [[$coalesced_var_name => [[new NonEmpty()]]]] : null;
+        }
+
+        // a bool `$a['k'] ?? true` is truthy where it is true, so it says what `($a['k'] ?? true) === true` does
+        if ($source instanceof StatementsAnalyzer
+            && ($coalesce_type = $source->node_data->getType($conditional)) !== null
+            && array_all($coalesce_type->getAtomicTypes(), static fn(Atomic $type): bool => $type instanceof TBool)
+            && ($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
+                $conditional,
+                [new IsType(new TTrue())],
+                $this_class_name,
+                $source,
+                $codebase,
+            )) !== null
+        ) {
+            return [[$coalesced_with_default[0] => $coalesced_with_default[1]]];
+        }
+
+        return null;
+    }
+
+    /**
      * `($a ?? D) === V` with literals `D` and `V`: where `V` is not `D` it holds only if `$a` is set and `V`, and
      * `($a ?? D) === D` holds if `$a` is not set or is `D`. A comparison that fails says the opposite.
      *
@@ -1284,6 +1323,8 @@ final class AssertionFinder
             $first_arg !== null
                 ? self::getNullCoalescedVarId($first_arg->value, $this_class_name, $source)
                 : null,
+            $first_arg?->value,
+            $this_class_name,
         )) {
             $if_types = $tmp_if_types;
         } elseif ($source instanceof StatementsAnalyzer && self::hasIsACheck($args, $function_id, $source)) {
@@ -3269,6 +3310,8 @@ final class AssertionFinder
         PhpParser\Node\Expr\FuncCall $expr,
         bool $negate,
         ?string $coalesced_var_name,
+        ?PhpParser\Node\Expr $first_arg_expr,
+        ?string $this_class_name,
     ): array {
         $if_types = [];
         if ($function_id !== null
@@ -3288,6 +3331,16 @@ final class AssertionFinder
                 $if_types[$coalesced_var_name] = $function_id === 'is_null'
                     ? [[new IsNotIsset()]]
                     : $coalesced_assertions;
+            } elseif ($first_arg_expr !== null
+                && ($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
+                    $first_arg_expr,
+                    [$assertion_type],
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                )) !== null
+            ) {
+                $if_types[$coalesced_with_default[0]] = $coalesced_with_default[1];
             } elseif ($first_var_type
                 && $codebase
                 && $assertion_type instanceof IsType
@@ -3345,6 +3398,82 @@ final class AssertionFinder
             return [[new IsIsset()], $assertions];
         }
 
+        $checked_type = self::getCheckedType($assertions);
+
+        if ($checked_type === null) {
+            return [[new IsIsset()], $assertions];
+        }
+
+        $set_type = $coalesce_type->getBuilder();
+        $set_type->removeType('null');
+
+        return self::alwaysPassesCheck($codebase, $set_type->freeze(), $checked_type)
+            ? [[new IsIsset()]]
+            : [[new IsIsset()], $assertions];
+    }
+
+    /**
+     * What a check of `$a ?? $default` with a default other than null (`is_string($a ?? '')`) says of `$a`: where the
+     * default always passes the check, `!isset($a)` or the check, and where it never does, `isset($a)` and the check.
+     *
+     * @param non-empty-list<Assertion> $assertions
+     * @return array{string, non-empty-list<non-empty-list<Assertion>>}|null
+     */
+    private static function getCoalescedWithDefaultAssertions(
+        PhpParser\Node\Expr $expr,
+        array $assertions,
+        ?string $this_class_name,
+        FileSource $source,
+        ?Codebase $codebase,
+    ): ?array {
+        if (!$expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+            || !$source instanceof StatementsAnalyzer
+            || $codebase === null
+            || ($checked_type = self::getCheckedType($assertions)) === null
+            || ($default_type = $source->node_data->getType($expr->right)) === null
+            || $default_type->hasMixed()
+            || ($var_id = ExpressionIdentifier::getExtendedVarId($expr->left, $this_class_name, $source)) === null
+        ) {
+            return null;
+        }
+
+        // the type of the left side where it is set, as the ternary `isset($a) ? $a : $default` narrowed it
+        $set_type = $source->node_data->getType($expr->left);
+        $set_type_passes = $set_type !== null
+            && !$set_type->hasMixed()
+            && self::alwaysPassesCheck($codebase, $set_type, $checked_type);
+
+        if (self::alwaysPassesCheck($codebase, $default_type, $checked_type)) {
+            if ($set_type_passes) {
+                return null;
+            }
+
+            // no value that is set passes, so the check is true only where the default is taken
+            if ($set_type !== null
+                && !$set_type->hasMixed()
+                && !UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $set_type, $checked_type)
+            ) {
+                return [$var_id, [[new IsNotIsset()]]];
+            }
+
+            return [$var_id, [[new IsNotIsset(), ...$assertions]]];
+        }
+
+        if (!UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $default_type, $checked_type)) {
+            return [$var_id, $set_type_passes ? [[new IsIsset()]] : [[new IsIsset()], $assertions]];
+        }
+
+        return null;
+    }
+
+    /**
+     * The type a list of alternative type checks accepts, or null when one of them is not a type check
+     *
+     * @param non-empty-list<Assertion> $assertions
+     * @psalm-pure
+     */
+    private static function getCheckedType(array $assertions): ?Union
+    {
         $checked_types = [];
 
         foreach ($assertions as $assertion) {
@@ -3354,16 +3483,31 @@ final class AssertionFinder
                 $checked_types[] = new Atomic\TArray([Type::getArrayKey(), Type::getMixed()]);
                 $checked_types[] = new TNamedObject('Countable');
             } else {
-                return [[new IsIsset()], $assertions];
+                return null;
             }
         }
 
-        $set_type = $coalesce_type->getBuilder();
-        $set_type->removeType('null');
+        return new Union($checked_types);
+    }
 
-        return UnionTypeComparator::isContainedBy($codebase, $set_type->freeze(), new Union($checked_types))
-            ? [[new IsIsset()]]
-            : [[new IsIsset()], $assertions];
+    /**
+     * Whether every value of the type passes the check: an int is not a float for is_float(), nor a Stringable object
+     * a string for is_string()
+     */
+    private static function alwaysPassesCheck(Codebase $codebase, Union $type, Union $checked_type): bool
+    {
+        $comparison_result = new TypeComparisonResult();
+
+        return UnionTypeComparator::isContainedBy(
+            $codebase,
+            $type,
+            $checked_type,
+            false,
+            false,
+            $comparison_result,
+            false,
+            false,
+        ) && $comparison_result->to_string_cast !== true;
     }
 
     /**
@@ -3792,6 +3936,18 @@ final class AssertionFinder
             }
 
             $if_types = [[$var_name => [[self::withPolarity($assertion, $negated)]]]];
+        } elseif ($strict
+            && $base_conditional instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+            && ($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
+                $base_conditional,
+                [new IsType($value ? new TTrue() : new TFalse())],
+                $this_class_name,
+                $source,
+                $codebase,
+            )) !== null
+        ) {
+            $coalesced_types = [$coalesced_with_default[0] => $coalesced_with_default[1]];
+            $if_types = $negated ? self::getNegatedAssertions([$coalesced_types]) : [$coalesced_types];
         } elseif (!$value && $strict && self::canBeFalsyButNotFalse($base_conditional, $source)) {
             // `preg_match() !== false` is also true when it found no match, and `=== false` false, so only the
             // assertions a function declares for when it doesn't return false (`strpos() !== false`) hold
@@ -6267,6 +6423,16 @@ final class AssertionFinder
                 )) !== null
             ) {
                 $if_types[$coalesced_var_name] = $coalesced_assertions;
+            } elseif (count($instanceof_assertions) === 1
+                && ($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
+                    $conditional->expr,
+                    $instanceof_assertions,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                )) !== null
+            ) {
+                $if_types[$coalesced_with_default[0]] = $coalesced_with_default[1];
             } elseif ($codebase
                 && $source instanceof StatementsAnalyzer
                 && $conditional->class instanceof PhpParser\Node\Name
