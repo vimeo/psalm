@@ -3,7 +3,7 @@
 
 declare(strict_types=1);
 
-/** Perf CI toolbox (plan, config, normalize, compare). See bin/perf/README.md. */
+/** Perf CI toolbox (plan, config, normalize, compare, otlp). See bin/perf/README.md. */
 
 const USAGE = <<<'TXT'
 usage: php perf.php plan --corpus <file>
@@ -11,6 +11,7 @@ usage: php perf.php plan --corpus <file>
        php perf.php normalize <report.json> <project root> <out.issues.json>
        php perf.php compare --plan <plan.json> --in <dir> --base-sha <sha> --head-sha <sha> --deps-changed 0|1
                             --out-md <file> --out-json <file> [--run-url <url>]
+       php perf.php otlp --profile <profile.json> --out <trace.json> [--min-file-us <n>]
 
 TXT;
 
@@ -105,9 +106,11 @@ require __DIR__ . '/lib/messagediff.php';
 require __DIR__ . '/lib/compare.php';
 require __DIR__ . '/lib/hotfiles.php';
 require __DIR__ . '/lib/report.php';
+require __DIR__ . '/lib/otlp.php';
 
 $command = $argv[1] ?? '';
-$handlers = ['plan' => 'runPlan', 'config' => 'runConfig', 'normalize' => 'runNormalize', 'compare' => 'runCompare'];
+$handlers = ['plan' => 'runPlan', 'config' => 'runConfig', 'normalize' => 'runNormalize', 'compare' => 'runCompare',
+    'otlp' => 'runOtlp'];
 if (!isset($handlers[$command])) {
     fwrite(STDERR, USAGE);
     exit(2);
