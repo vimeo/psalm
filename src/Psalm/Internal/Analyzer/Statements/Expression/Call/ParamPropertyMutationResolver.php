@@ -168,9 +168,7 @@ final class ParamPropertyMutationResolver
 
                     $written = match (true) {
                         $property !== null => self::getPassedPropertyMutations($method_storage, $arg, $property),
-                        $arg === null => self::writesUnknownProperty($codebase, $method_storage)
-                            ? [self::UNKNOWN_PROPERTY => true]
-                            : self::getThisPropertyMutations($statements_analyzer, $method_storage) ?? [],
+                        $arg === null => self::getReceiverPropertyMutations($statements_analyzer, $method_storage),
                         $param_name === null => [],
                         default => self::resolve($statements_analyzer, $method_storage, $resolved)[$param_name] ?? [],
                     };
@@ -183,6 +181,21 @@ final class ParamPropertyMutationResolver
         }
 
         return $mutations;
+    }
+
+    /**
+     * The properties a method writes of the object it is called on, as getThisPropertyMutations() gives them: any of
+     * them where its body is not known and it may write them
+     *
+     * @return array<string, bool>
+     */
+    public static function getReceiverPropertyMutations(
+        StatementsAnalyzer $statements_analyzer,
+        MethodStorage $storage,
+    ): array {
+        return self::writesUnknownProperty($statements_analyzer->getCodebase(), $storage)
+            ? [self::UNKNOWN_PROPERTY => true]
+            : self::getThisPropertyMutations($statements_analyzer, $storage) ?? [];
     }
 
     /**
