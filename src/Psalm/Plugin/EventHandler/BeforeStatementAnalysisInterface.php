@@ -16,7 +16,7 @@ interface BeforeStatementAnalysisInterface
      *
      * @return null|false Whether to continue
      *  + `null` continues with next event handler
-     *  + `false` stops analyzing current statement in StatementsAnalyzer
+     *  + `false` skips the statement and the ones after it in the same block
      */
     public static function beforeStatementAnalysis(BeforeStatementAnalysisEvent $event): ?bool;
 }
