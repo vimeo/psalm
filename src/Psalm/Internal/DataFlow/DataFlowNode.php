@@ -293,8 +293,9 @@ final class DataFlowNode implements Stringable
         // A taint source/sink is identified by *where* it occurs, so its location doubles as the
         // specialization key and is thereby folded into the id: id -> location is a pure function
         // (see the class invariant). There is deliberately no independent location parameter -- a
-        // caller cannot give the same id two different locations.
-        $specialization_key = self::getSpecializationKey($code_location);
+        // caller cannot give the same id two different locations. The key includes the end, as an expression and
+        // one nested in it (`$a->b()` in `$a->b()->c()`) can start at the same offset.
+        $specialization_key = self::getSpecializationKey($code_location) . '-' . $code_location->raw_file_end;
 
         return self::make($taint_id, $taint_id, $code_location, $specialization_key, $taints);
     }
@@ -881,12 +882,14 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * @param ?string $label what the traces call the node, when that is not $var_id
      * @psalm-pure
      */
     public static function getForAssignment(
         string $var_id,
         CodeLocation $assignment_location,
         ?string $specialization_key = null,
+        ?string $label = null,
     ): self {
         // The assignment location is folded into the id, so id -> location is a pure function (see
         // the class invariant): two assignments at the same location get the same id, and nodes at
@@ -896,7 +899,7 @@ final class DataFlowNode implements Stringable
             . ':' . $assignment_location->raw_file_start . '-' . $assignment_location->raw_file_end
             . self::getAssignmentSuffix($var_id);
 
-        return self::make($id, $var_id, $assignment_location, $specialization_key);
+        return self::make($id, $label ?? $var_id, $assignment_location, $specialization_key);
     }
 
     /**
