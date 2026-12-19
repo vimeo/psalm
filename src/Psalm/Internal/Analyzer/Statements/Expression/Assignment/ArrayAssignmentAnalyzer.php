@@ -75,6 +75,7 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_fill;
+use function array_filter;
 use function array_key_last;
 use function array_keys;
 use function array_map;
@@ -3045,8 +3046,15 @@ final class ArrayAssignmentAnalyzer
                         $previous_child_stmt !== null && !($level === 1 && $is_string_offset_write),
                     );
 
+                // an object of the item takes the write itself; a scalar becomes the array or throws
                 $new_child_type = $child_shape
-                    ? $array_type->setTypes([$child_shape])
+                    ? $array_type->setTypes([
+                        ...array_filter(
+                            $array_type->getAtomicTypes(),
+                            static fn(Atomic $atomic): bool => $atomic->isObjectType(),
+                        ),
+                        'array' => $child_shape,
+                    ])
                     : self::withoutDisjointShapesOfAWrite(
                         Type::combineArrayWithWrite(
                             $array_type,
