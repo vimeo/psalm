@@ -730,14 +730,16 @@ final class IfAnalyzer
      * left out, as the assignments the condition records are
      *
      * @param array<PhpParser\Node> $nodes
+     * @param bool $or_an_offset whether any of these to an offset of the variable (`$a['k'] = `) counts too
      */
     public static function mayAssignAsAWhole(
         array $nodes,
         string $var_id,
         StatementsAnalyzer $statements_analyzer,
+        bool $or_an_offset = false,
     ): bool {
         $is_target = static fn(?PhpParser\Node\Expr $expr): bool
-            => self::isTarget($expr, $var_id, $statements_analyzer);
+            => self::isTarget($expr, $var_id, $statements_analyzer, $or_an_offset);
 
         return (new PhpParser\NodeFinder())->findFirst(
             array_filter($nodes, static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt),
@@ -780,10 +782,11 @@ final class IfAnalyzer
         ?PhpParser\Node\Expr $expr,
         string $var_id,
         StatementsAnalyzer $statements_analyzer,
+        bool $or_an_offset,
     ): bool {
         if ($expr instanceof PhpParser\Node\Expr\List_ || $expr instanceof PhpParser\Node\Expr\Array_) {
             foreach ($expr->items as $item) {
-                if ($item && self::isTarget($item->value, $var_id, $statements_analyzer)) {
+                if ($item && self::isTarget($item->value, $var_id, $statements_analyzer, $or_an_offset)) {
                     return true;
                 }
             }
@@ -791,11 +794,20 @@ final class IfAnalyzer
             return false;
         }
 
-        return $expr !== null
-            && ExpressionIdentifier::getExtendedVarId(
-                $expr,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            ) === $var_id;
+        if ($expr === null) {
+            return false;
+        }
+
+        if (ExpressionIdentifier::getExtendedVarId(
+            $expr,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        ) === $var_id) {
+            return true;
+        }
+
+        return $or_an_offset
+            && $expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && self::isTarget($expr->var, $var_id, $statements_analyzer, true);
     }
 }
