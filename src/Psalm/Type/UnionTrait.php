@@ -1901,6 +1901,44 @@ trait UnionTrait
     }
 
     /**
+     * Whether the other union, possibly another object, has the same atomic types, flags and data-flow nodes
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isSameAs(self $other): bool
+    {
+        return $this === $other
+            || ($this->getNonDefaultProperties() === $other->getNonDefaultProperties()
+                && $this->hasSameTypesAs($other));
+    }
+
+    /**
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function hasSameTypesAs(self $other): bool
+    {
+        if ($this->types === $other->types) {
+            return true;
+        }
+
+        if (count($this->types) !== count($other->types)) {
+            return false;
+        }
+
+        foreach ($this->types as $key => $type) {
+            $other_type = $other->types[$key] ?? null;
+
+            if ($other_type === null || !$type->isSameAs($other_type)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * @psalm-mutation-free
      * @return array<string, TLiteralString>
      */

@@ -1082,14 +1082,14 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $name = $target->name->name;
         $writes_property = !$path && $writes_last;
 
-        if ($target->var->name !== 'this') {
-            $var_name = $target->var->name;
+        $var_name = $target->var->name;
 
-            if (ExpressionScanner::isParamOrCapture($storage, $var_name)) {
-                $storage->param_property_mutations[$var_name][$name] = $writes_property
-                    || ($storage->param_property_mutations[$var_name][$name] ?? false);
-            }
+        if (ExpressionScanner::isParamOrCapture($storage, $var_name)) {
+            $storage->param_property_mutations[$var_name][$name] = $writes_property
+                || ($storage->param_property_mutations[$var_name][$name] ?? false);
+        }
 
+        if ($var_name !== 'this') {
             return;
         }
 
