@@ -10,8 +10,11 @@ use Psalm\Exception\CircularReferenceException;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TString;
 
 /**
  * @psalm-immutable
@@ -34,6 +37,12 @@ final class EnumCaseStorage implements HasAttributesInterface
          * The taints of its value (`@psalm-taint-source`)
          */
         public int $taint_source_types = 0,
+        /**
+         * The type of a value that is an int or a string whose content isn't known, such as `PHP_VERSION_ID`
+         *
+         * @var 'int'|'string'|null
+         */
+        public ?string $non_literal_value_type = null,
     ) {
     }
 
@@ -44,6 +53,18 @@ final class EnumCaseStorage implements HasAttributesInterface
         } catch (CircularReferenceException) {
             return null;
         }
+    }
+
+    /**
+     * The type of the value: a literal, an int or a string whose content isn't known, or mixed when it has none
+     */
+    public function getValueType(ClassLikes $classlikes): TLiteralInt|TLiteralString|TInt|TString|TMixed
+    {
+        return $this->getValue($classlikes) ?? match ($this->non_literal_value_type) {
+            'int' => new TInt(),
+            'string' => new TString(),
+            default => new TMixed(),
+        };
     }
 
     /**
