@@ -490,6 +490,7 @@ trait UnionTrait
 
         $php_types = [];
         $class_types = [];
+        $iterable_types = ['array'];
 
         foreach ($types as $atomic_type) {
             $php_type = $atomic_type->toPhpString(
@@ -505,6 +506,10 @@ trait UnionTrait
 
             if ($atomic_type instanceof TNamedObject && $php_type !== 'object') {
                 $class_types[] = $php_type;
+
+                if ($atomic_type->value === 'Traversable' || isset($atomic_type->extra_types['Traversable'])) {
+                    $iterable_types[] = $php_type;
+                }
             }
 
             // array-key is declared int|string
@@ -513,12 +518,12 @@ trait UnionTrait
             }
         }
 
-        // PHP rejects a class next to `object`, and `array` next to `iterable`
+        // PHP rejects a class next to `object`, and `array` or `Traversable` next to `iterable`
         if (in_array('object', $php_types, true)) {
             $php_types = array_diff($php_types, $class_types);
         }
         if (in_array('iterable', $php_types, true)) {
-            $php_types = array_diff($php_types, ['array']);
+            $php_types = array_diff($php_types, $iterable_types);
         }
 
         $php_types = array_unique($php_types);
