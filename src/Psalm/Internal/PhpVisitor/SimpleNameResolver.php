@@ -96,7 +96,7 @@ final class SimpleNameResolver extends NodeVisitorAbstract
         }
 
         if ($node instanceof Stmt\ClassMethod) {
-            $node->name = self::resolveMagicMethodName($node->name);
+            self::resolveMagicMethodName($node->name);
         }
 
         if ($node instanceof Stmt\ClassMethod
@@ -134,7 +134,7 @@ final class SimpleNameResolver extends NodeVisitorAbstract
             }
 
             if ($node instanceof Expr\StaticCall && $node->name instanceof Identifier) {
-                $node->name = self::resolveMagicMethodName($node->name);
+                self::resolveMagicMethodName($node->name);
             }
         } elseif ($node instanceof Stmt\Catch_) {
             foreach ($node->types as &$type) {
@@ -280,18 +280,12 @@ final class SimpleNameResolver extends NodeVisitorAbstract
 
     /**
      * `__Construct` is the constructor too: method names are case-insensitive
-     *
-     * @psalm-pure
      */
-    private static function resolveMagicMethodName(Identifier $name): Identifier
+    private static function resolveMagicMethodName(Identifier $name): void
     {
-        if (!str_starts_with($name->name, '__')) {
-            return $name;
+        if (str_starts_with($name->name, '__')) {
+            $name->name = self::MAGIC_METHODS[$name->toLowerString()] ?? $name->name;
         }
-
-        $magic_name = self::MAGIC_METHODS[$name->toLowerString()] ?? $name->name;
-
-        return $magic_name === $name->name ? $name : new Identifier($magic_name, $name->getAttributes());
     }
 
     private function addNamespacedName(Stmt\Class_ $node): void
