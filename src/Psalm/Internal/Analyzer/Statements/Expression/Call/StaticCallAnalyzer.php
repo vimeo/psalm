@@ -49,7 +49,6 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
-use function array_filter;
 use function assert;
 use function count;
 use function in_array;
@@ -422,15 +421,13 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $bound_objects[] = $bound_atomic;
             }
 
-            // a class-string narrowed to a class other than the alternatives of the bound names that class only
+            // a class-string of a template bounded by several classes is named after the first of them until an
+            // assertion narrows it to another class, which it then names only
             if ($bound_objects === []
                 || ($lhs_type_part instanceof TTemplateParamClass
                     && $lhs_type_part->as_type !== null
-                    && !array_filter(
-                        $bound_objects,
-                        static fn(TNamedObject $bound_object): bool
-                            => strtolower($bound_object->value) === strtolower($lhs_type_part->as),
-                    ))
+                    && ($lhs_type_part->as_type->extra_types !== []
+                        || strtolower($bound_objects[0]->value) !== strtolower($lhs_type_part->as)))
             ) {
                 $expanded[] = $lhs_type_part;
 
