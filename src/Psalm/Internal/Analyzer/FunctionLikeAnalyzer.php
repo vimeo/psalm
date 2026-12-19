@@ -3408,6 +3408,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         );
 
         $codebase = $project_analyzer->getCodebase();
+        $inferred_return_type = TemplateInferredTypeReplacer::replaceGeneratedTemplates(
+            $inferred_return_type,
+            $codebase,
+        );
         $is_final = true;
         $fqcln = $this->source->getFQCLN();
 

@@ -122,6 +122,50 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                     ]);
                 },
             ],
+            'addMissingTypeWithTheBoundOfAConditionalParam80' => [
+                'input' => '<?php
+                    class A {
+                        public $v;
+
+                        public function __construct() {
+                            $this->v = [];
+                        }
+
+                        /**
+                         * @param list<int> $values
+                         * @return ($values is non-empty-list ? true : bool)
+                         */
+                        public function set(array $values): bool {
+                            $this->v = $values;
+                            return $values !== [];
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /**
+                         * @var int[]
+                         *
+                         * @psalm-var list<int>
+                         */
+                        public array $v;
+
+                        public function __construct() {
+                            $this->v = [];
+                        }
+
+                        /**
+                         * @param list<int> $values
+                         * @return ($values is non-empty-list ? true : bool)
+                         */
+                        public function set(array $values): bool {
+                            $this->v = $values;
+                            return $values !== [];
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => false,
+            ],
             'addMissingNullableType56' => [
                 'input' => '<?php
                     class A {
