@@ -1635,6 +1635,12 @@ final class LoopAnalyzer
             $context->vars_possibly_in_scope = $pre_context->vars_possibly_in_scope;
         }
 
+        $context->mergeVariableChecks($inner_loop_context);
+
+        if ($loop_scope->jumps_skip_variable_checks) {
+            $context->check_variables = false;
+        }
+
         // nothing after the loop runs if no break leaves it, or if it is always entered and its body always returns or
         // throws; a goto may leave it either way
         if ((!$can_leave_loop

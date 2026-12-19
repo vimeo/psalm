@@ -44,7 +44,9 @@ use function count;
 use function in_array;
 use function preg_match;
 use function spl_object_id;
+use function str_contains;
 use function str_ends_with;
+use function str_starts_with;
 
 /**
  * @internal
@@ -344,6 +346,10 @@ final class IfAnalyzer
             }
         }
 
+        if (!$has_leaving_statements) {
+            $outer_context->mergeVariableChecks($if_context);
+        }
+
         if ($outer_context->collect_exceptions) {
             $outer_context->mergeExceptions($if_context);
         }
@@ -571,6 +577,14 @@ final class IfAnalyzer
         }
 
         foreach (array_diff_key($if_context->vars_in_scope, $outer_context->vars_in_scope) as $new_var => $type) {
+            self::recordNewVarAssignment(
+                $statements_analyzer,
+                $if_scope,
+                $new_var,
+                $assigned_in_conditional_var_ids,
+                $branch_nodes,
+            );
+
             // only variables the branch defines: `$a->b` and `$a['b']` are narrowings of an expression, `isset($a)`
             // doesn't define `$a`, and the type of a variable possibly defined before the branch (by an earlier
             // iteration) or by its condition (which the paths skipping the branch evaluate too) isn't all in it
@@ -723,22 +737,118 @@ final class IfAnalyzer
     }
 
     /**
+     * The type of an item first read in the statement when its branches only checked part of its mixed type: the
+     * atoms of the merged type the item already had before the statement
+     *
+     * @param array<string, Union> $pre_statement_vars
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function typeOfCheckedMixedItem(
+        string $var_id,
+        Union $type,
+        bool $assigned_as_a_whole,
+        array $pre_statement_vars,
+    ): ?Union {
+        if (!str_contains($var_id, '[')
+            || !$type->hasMixed()
+            || $type->isMixed()
+            || $assigned_as_a_whole
+        ) {
+            return null;
+        }
+
+        $type_before = Reconciler::getPathType($var_id, $pre_statement_vars) ?? Type::getMixed();
+
+        if (!$type_before->hasMixed()) {
+            return null;
+        }
+
+        $types = array_intersect_key($type->getAtomicTypes(), $type_before->getAtomicTypes());
+
+        if ($types === []) {
+            return null;
+        }
+
+        return $type->setTypes($types);
+    }
+
+    /**
+     * @param array<string, Union> $new_vars
+     * @param callable[_](string): bool $assigned_as_a_whole
+     * @param array<string, Union> $pre_statement_vars
+     * @return array<string, Union>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function typesOfCheckedMixedItems(
+        array $new_vars,
+        callable $assigned_as_a_whole,
+        array $pre_statement_vars,
+    ): array {
+        foreach ($new_vars as $var_id => $type) {
+            $new_vars[$var_id] = self::typeOfCheckedMixedItem(
+                $var_id,
+                $type,
+                $assigned_as_a_whole($var_id),
+                $pre_statement_vars,
+            ) ?? $type;
+        }
+
+        return $new_vars;
+    }
+
+    /**
+     * Records whether the branch assigns a new array item, in its condition or its statements
+     *
+     * @param array<string, int> $assigned_in_conditional_var_ids
+     * @param array<PhpParser\Node> $branch_nodes
+     */
+    private static function recordNewVarAssignment(
+        StatementsAnalyzer $statements_analyzer,
+        IfScope $if_scope,
+        string $var_id,
+        array $assigned_in_conditional_var_ids,
+        array $branch_nodes,
+    ): void {
+        if (!str_contains($var_id, '[')) {
+            return;
+        }
+
+        foreach ($assigned_in_conditional_var_ids as $assigned_var_id => $_) {
+            if ($assigned_var_id === $var_id
+                || str_starts_with($var_id, $assigned_var_id . '[')
+                || str_starts_with($var_id, $assigned_var_id . '->')
+                || str_starts_with($assigned_var_id, $var_id . '[')
+                || str_starts_with($assigned_var_id, $var_id . '->')
+            ) {
+                $if_scope->new_vars_with_assignments[$var_id] = true;
+                return;
+            }
+        }
+
+        if (self::mayAssignAsAWhole($branch_nodes, $var_id, $statements_analyzer, true, true)) {
+            $if_scope->new_vars_with_assignments[$var_id] = true;
+        }
+    }
+
+    /**
      * Whether the statements may assign the variable as a whole, in nested blocks too: an assignment to it
      * (`$a = `, `$a .= `, `[$a] = `, `$a = &$b`, `$b = &$a`, `$a++`), a foreach, static or global declaration of
      * it, `unset($a)`, or passing it by reference to a call or a closure. The condition of the branch itself is
-     * left out, as the assignments the condition records are
+     * left out when only the statements of the branch are given
      *
      * @param array<PhpParser\Node> $nodes
      * @param bool $or_an_offset whether any of these to an offset of the variable (`$a['k'] = `) counts too
+     * @param bool $or_holder whether assigning what holds the variable (`$a` for `$a['k']`) counts too
      */
     public static function mayAssignAsAWhole(
         array $nodes,
         string $var_id,
         StatementsAnalyzer $statements_analyzer,
         bool $or_an_offset = false,
+        bool $or_holder = false,
     ): bool {
         $is_target = static fn(?PhpParser\Node\Expr $expr): bool
-            => self::isTarget($expr, $var_id, $statements_analyzer, $or_an_offset);
+            => self::isTarget($expr, $var_id, $statements_analyzer, $or_an_offset, $or_holder);
 
         return (new PhpParser\NodeFinder())->findFirst(
             array_filter($nodes, static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt),
@@ -782,10 +892,17 @@ final class IfAnalyzer
         string $var_id,
         StatementsAnalyzer $statements_analyzer,
         bool $or_an_offset,
+        bool $or_holder,
     ): bool {
         if ($expr instanceof PhpParser\Node\Expr\List_ || $expr instanceof PhpParser\Node\Expr\Array_) {
             foreach ($expr->items as $item) {
-                if ($item && self::isTarget($item->value, $var_id, $statements_analyzer, $or_an_offset)) {
+                if ($item && self::isTarget(
+                    $item->value,
+                    $var_id,
+                    $statements_analyzer,
+                    $or_an_offset,
+                    $or_holder,
+                )) {
                     return true;
                 }
             }
@@ -797,16 +914,27 @@ final class IfAnalyzer
             return false;
         }
 
-        if (ExpressionIdentifier::getExtendedVarId(
+        $target_id = ExpressionIdentifier::getExtendedVarId(
             $expr,
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
-        ) === $var_id) {
+        );
+
+        if ($target_id === $var_id) {
             return true;
+        }
+
+        if ($target_id !== null) {
+            if ($or_holder
+                && (str_starts_with($var_id, $target_id . '[')
+                    || str_starts_with($var_id, $target_id . '->'))
+            ) {
+                return true;
+            }
         }
 
         return $or_an_offset
             && $expr instanceof PhpParser\Node\Expr\ArrayDimFetch
-            && self::isTarget($expr->var, $var_id, $statements_analyzer, true);
+            && self::isTarget($expr->var, $var_id, $statements_analyzer, true, $or_holder);
     }
 }

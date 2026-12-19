@@ -3283,6 +3283,16 @@ final class Context
     }
 
     /**
+     * A variable an `extract()` or an include of the branch may have defined can be read after it
+     *
+     * @psalm-external-mutation-free
+     */
+    public function mergeVariableChecks(Context $branch_context): void
+    {
+        $this->check_variables = $this->check_variables && $branch_context->check_variables;
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function mergeExceptions(Context $other_context): void
