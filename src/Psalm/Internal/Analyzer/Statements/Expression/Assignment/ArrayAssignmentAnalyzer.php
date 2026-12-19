@@ -877,6 +877,25 @@ final class ArrayAssignmentAnalyzer
         return $var_id;
     }
 
+    /**
+     * An item under an item the reference created is not in scope: it is null, as the item is until it is written.
+     * After `$e = &$a['x']['y']['z']` on an empty array only `$a['x']` is in scope, as null.
+     *
+     * @param list<string> $array_key_parts the parts of the var id of the item
+     * @psalm-capabilities read-props
+     */
+    private static function getItemCreatedUnderNull(Context $context, array $array_key_parts): ?Union
+    {
+        if (count($array_key_parts) <= 3 || end($array_key_parts) !== ']') {
+            return null;
+        }
+
+        $holder_parts = array_slice($array_key_parts, 0, -3);
+        $holder_type = $context->vars_in_scope[implode('', $holder_parts)] ?? null;
+
+        return $holder_type !== null && $holder_type->isNull() ? Type::getNull() : null;
+    }
+
     private static function updateArraysHoldingItem(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
@@ -893,16 +912,42 @@ final class ArrayAssignmentAnalyzer
             array_pop($key_parts);
             $array_id = implode('', $key_parts);
 
-            if ($key === null || !isset($context->vars_in_scope[$array_id])) {
+            if ($key === null) {
                 return;
             }
 
-            $array_type = $context->vars_in_scope[$array_id];
+            $array_type = $context->vars_in_scope[$array_id]
+                ?? self::getItemCreatedUnderNull($context, $key_parts);
+
+            if ($array_type === null) {
+                return;
+            }
+
+            $old_array_type = $array_type;
 
             foreach ($array_type->getAtomicTypes() as $atomic_type) {
-                if (!$atomic_type instanceof TKeyedArray && !$atomic_type instanceof TArray) {
+                // an item the reference created is null until it is written, which makes it an array
+                if (!$atomic_type instanceof TKeyedArray
+                    && !$atomic_type instanceof TArray
+                    && !$atomic_type instanceof TNull
+                ) {
                     return;
                 }
+            }
+
+            if ($array_type->hasType('null')) {
+                // an array or an object is what isset() leaves of a value of an unknown type, not what is written
+                // to an item that holds null until then
+                if ($item_type->hasArray() && $item_type->hasObjectType()) {
+                    return;
+                }
+
+                // the item it held is not there when it was null
+                $array_type = $array_type->getBuilder();
+                $array_type->removeType('null');
+                $array_type = $array_type->isUnionEmpty()
+                    ? Type::getEmptyArray()
+                    : Type::combineUnionTypes($array_type->freeze(), Type::getEmptyArray(), $codebase);
             }
 
             $key_values = self::getKeyValuesOfOffset($context, $key);
@@ -956,7 +1001,6 @@ final class ArrayAssignmentAnalyzer
                 $array_node = DataFlowNode::getForAssignment($array_id . ' through ' . $item_id, $location);
                 $graph->addNode($array_node);
 
-                $old_array_type = $context->vars_in_scope[$array_id];
                 $copy_path_type = count($key_values) === 1
                     ? self::getOverwritePathType($old_array_type, $key_values[0])
                     : '=';

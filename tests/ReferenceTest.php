@@ -560,6 +560,126 @@ final class ReferenceTest extends TestCase
                     '$arr===' => 'list{decimal-int-string, ...<int>}',
                 ],
             ],
+            'writeThroughReferenceToANestedItemReachesTheArray' => [
+                'code' => '<?php
+                    $index = [];
+                    $entry = &$index["a"]["b"];
+                    $entry = 5;
+                    unset($entry);
+                ',
+                'assertions' => [
+                    '$index===' => 'array{a: array{b: 5}}',
+                ],
+            ],
+            'writeThroughReferenceToAnItemThreeLevelsDeepReachesTheArray' => [
+                'code' => '<?php
+                    $index = [];
+                    $entry = &$index["a"]["b"]["c"];
+                    $entry = "x";
+                    unset($entry);
+                ',
+                'assertions' => [
+                    '$index===' => 'array{a: array{b: array{c: \'x\'}}}',
+                ],
+            ],
+            'writeThroughReferenceToANestedItemOfVariableKeysReachesTheArray' => [
+                'code' => '<?php
+                    /** @var string $group */
+                    $group = "";
+                    /** @var string $name */
+                    $name = "";
+                    $index = [];
+                    $entry = &$index[$group][$name];
+                    $entry = 5;
+                    unset($entry);
+                ',
+                'assertions' => [
+                    '$index===' => 'array<string, array<string, 5>>',
+                ],
+            ],
+            'writeThroughReferenceToANestedItemKeepsTheOtherItemsOfTheArray' => [
+                'code' => '<?php
+                    $index = ["a" => ["z" => 1.5]];
+                    $entry = &$index["a"]["b"];
+                    $entry = 5;
+                    unset($entry);
+                ',
+                'assertions' => [
+                    '$index===' => 'array{a: array{b: 5, z: float(1.5)}}',
+                ],
+            ],
+            'writeThroughReferenceUnderANullableItemKeepsItsItemsOnlyAsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @var array{a: array{z: float}|null} $index */
+                    $index = unserialize("");
+                    $entry = &$index["a"]["b"];
+                    $entry = 5;
+                    unset($entry);
+
+                    /** @var array{a: array{z: float}|null} $plain */
+                    $plain = unserialize("");
+                    $plain["a"]["b"] = 5;
+                ',
+                'assertions' => [
+                    '$index===' => 'array{a: array{b: 5, z?: float}}',
+                    '$plain===' => 'array{a: array{b: 5, z?: float}}',
+                ],
+            ],
+            'nestedItemBoundByReferenceHoldsWhatWasWrittenToItBefore' => [
+                'code' => '<?php
+                    /** @param list<string> $words */
+                    function repeated(array $words): void {
+                        $index = [];
+                        foreach ($words as $word) {
+                            $entry = &$index["words"][$word];
+                            $entry["word"] = $word;
+                            if (isset($entry["seen"])) {
+                                echo $word;
+                            }
+                            $entry["seen"] = true;
+                        }
+                        /** @psalm-check-type-exact $index = array{words?: array<string, array{seen?: true, word: string}>} */
+                    }
+                ',
+            ],
+            'itemOfNestedItemBoundByReferenceIsNarrowedByIssetInAnElseif' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $cols
+                     * @param int|string $value
+                     */
+                    function f(array $cols, $value): void {
+                        $rows = [];
+                        foreach ($cols as $col) {
+                            $ref = &$rows["r"][$col];
+                            if (!isset($ref["attributes"])) {
+                                $ref["attributes"] = $value;
+                            } elseif (!is_int($ref["attributes"])) {
+                                $ref["attributes"] = 2;
+                            }
+                        }
+                    }
+                ',
+            ],
+            'itemOfNestedItemBoundByReferenceIsNarrowedByInstanceofInAnElseif' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $cols
+                     * @param object $value
+                     */
+                    function f(array $cols, $value): void {
+                        $rows = [];
+                        foreach ($cols as $col) {
+                            $ref = &$rows["r"][$col];
+                            if (!isset($ref["attributes"])) {
+                                $ref["attributes"] = $value;
+                            } elseif (!($ref["attributes"] instanceof ArrayObject)) {
+                                $ref["attributes"] = new ArrayObject();
+                            }
+                        }
+                    }
+                ',
+            ],
             'writeThroughReferenceToOffsetChangesArrayType' => [ // #13965
                 'code' => '<?php
                     /** @return array{x: string} */
