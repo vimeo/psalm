@@ -164,6 +164,7 @@ final class SwitchAnalyzer
         }
 
         $all_options_matched = $has_default;
+        $switch_var_exhausted = false;
 
         if (!$has_default && ($switch_scope->negated_clauses || $switch_scope->switch_var_negations)) {
             $entry_clauses = Algebra::simplifyCNF([
@@ -201,7 +202,11 @@ final class SwitchAnalyzer
                         && !self::mayBeChangedByTheConditions($var_id, $assigned_var_ids, $has_call)
                     ) {
                         $all_options_matched = true;
-                        break;
+
+                        if ($var_id === $switch_var_id) {
+                            $switch_var_exhausted = true;
+                            break;
+                        }
                     }
                 }
 
@@ -237,9 +242,13 @@ final class SwitchAnalyzer
                 unset($context->vars_in_scope[$var_id], $context->vars_possibly_in_scope[$var_id]);
             }
 
-            if ($switch_scope->new_vars_in_scope) {
-                $context->vars_in_scope = array_merge($context->vars_in_scope, $switch_scope->new_vars_in_scope);
-            }
+            self::addNewVarsInScope(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $original_context,
+                $switch_scope,
+            );
 
             if ($switch_scope->redefined_vars) {
                 $context->vars_in_scope = array_merge($context->vars_in_scope, $switch_scope->redefined_vars);
@@ -341,12 +350,42 @@ final class SwitchAnalyzer
             unset($context->vars_in_scope[$temporary_switch_var_id]);
         }
 
-        //a switch can't return in all options without a default
-        $context->has_returned = $all_options_returned && $has_default;
+        // a switch returns in every option only when a case always matches: a default, or every value of what it
+        // switches on
+        $context->has_returned = $all_options_returned && ($has_default || $switch_var_exhausted);
 
         if ($context->has_returned && $context->case_scope && in_array('leave', $case_exit_types->toArray(), true)) {
             $context->case_scope->has_nested_switch_leaving_it = true;
         }
+    }
+
+    /**
+     * Gives the context the variables that the cases reaching the end of the switch type
+     */
+    private static function addNewVarsInScope(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Switch_ $stmt,
+        Context $context,
+        Context $original_context,
+        SwitchScope $switch_scope,
+    ): void {
+        if ($switch_scope->new_vars_in_scope === null) {
+            return;
+        }
+
+        $switch_scope->new_vars_in_scope = IfAnalyzer::typesOfCheckedMixedItems(
+            $switch_scope->new_vars_in_scope,
+            static fn(string $var_id): bool => IfAnalyzer::mayAssignAsAWhole(
+                $stmt->cases,
+                $var_id,
+                $statements_analyzer,
+                true,
+                true,
+            ),
+            $original_context->vars_in_scope,
+        );
+
+        $context->vars_in_scope = array_merge($context->vars_in_scope, $switch_scope->new_vars_in_scope);
     }
 
     /**
@@ -364,12 +403,14 @@ final class SwitchAnalyzer
         }
 
         // a case that only checked the variable leaves it what it was: a narrowed `ArrayObject::class` does not
-        // widen a `class-string<T>` to `ArrayObject::class|class-string<T>`
+        // widen a `class-string<T>` to `ArrayObject::class|class-string<T>`. A write at an offset of a mixed variable
+        // leaves it mixed, but `$a['n'] = 5` changes an `array{n: float}`
         if ((IfAnalyzer::isNarrowedMixed($statements_analyzer->getCodebase(), $case_type, $type)
-                || (!$case_type->possibly_undefined
-                    && !$type->possibly_undefined
-                    && UnionTypeComparator::isContainedBy($statements_analyzer->getCodebase(), $case_type, $type)))
-            && !IfAnalyzer::mayAssignAsAWhole($stmt->cases, $var_id, $statements_analyzer)
+                && !IfAnalyzer::mayAssignAsAWhole($stmt->cases, $var_id, $statements_analyzer))
+            || (!$case_type->possibly_undefined
+                && !$type->possibly_undefined
+                && UnionTypeComparator::isContainedBy($statements_analyzer->getCodebase(), $case_type, $type)
+                && !IfAnalyzer::mayAssignAsAWhole($stmt->cases, $var_id, $statements_analyzer, true))
         ) {
             return $type->addParentNodes($case_type->parent_nodes);
         }

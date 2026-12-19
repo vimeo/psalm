@@ -79,6 +79,12 @@ use function substr;
 final class Populator
 {
     /**
+     * Whether populateCodebase() may share equal values. It only saves memory: most unit tests turn it off, as it takes
+     * longer than the analysis of their snippet.
+     */
+    public bool $may_share_equal_values = true;
+
+    /**
      * The classes whose Traversable purity template has been bound (see bindIterationPurity)
      *
      * @var array<string, true>
@@ -224,7 +230,7 @@ final class Populator
 
         Perf\Collector::step('populate.share_types');
 
-        if ($share_equal_values) {
+        if ($share_equal_values && $this->may_share_equal_values) {
             self::shareEqualTypes(
                 $this->classlike_storage_provider->getNew(),
                 $this->file_storage_provider->getNew(),
@@ -1411,6 +1417,8 @@ final class Populator
                                 $method_storage->throws += $interface_method_storage->throws;
                                 $method_storage->throw_intersections += $interface_method_storage->throw_intersections;
                                 $method_storage->throws_alone += $interface_method_storage->throws_alone;
+                                $method_storage->inherited_throw_templates += $interface_method_storage->throw_templates
+                                    + $interface_method_storage->inherited_throw_templates;
                             }
                         }
                     }
@@ -1549,6 +1557,8 @@ final class Populator
                         $method_storage->throws += $declaring_method_storage->throws;
                         $method_storage->throw_intersections += $declaring_method_storage->throw_intersections;
                         $method_storage->throws_alone += $declaring_method_storage->throws_alone;
+                        $method_storage->inherited_throw_templates += $declaring_method_storage->throw_templates
+                            + $declaring_method_storage->inherited_throw_templates;
                     }
 
                     // a method without its own tag keeps the tag of the method it overrides, while a method that

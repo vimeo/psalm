@@ -92,6 +92,7 @@ use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_key_first;
+use function array_key_last;
 use function array_keys;
 use function array_map;
 use function array_reduce;
@@ -283,10 +284,30 @@ final class ArgumentsAnalyzer
             $union_receiver_assertions?->endArguments($statements_analyzer);
         }
 
-        // the callee may call a closure it is given, which may write properties of what the closure captured, and what
-        // it captured by reference
-        foreach ($args as $arg) {
-            CallAnalyzer::forgetCapturedPropertiesWrittenByClosure($statements_analyzer, $context, $arg->value);
+        // the callee may call a callable it is given, which may write properties of its object or of what a closure
+        // captured, and what the closure captured by reference
+        $in_call_map = ($context->references_in_scope !== [] || $context->references_possibly_bound_to !== [])
+            && $method_id !== null
+            && !str_contains($method_id, '::')
+            && InternalCallMapHandler::inCallMap($method_id);
+
+        $last_param = $function_params !== null && $function_params !== []
+            ? $function_params[array_key_last($function_params)]
+            : null;
+
+        foreach ($args as $argument_offset => $arg) {
+            // what a by-reference parameter leaves in the argument is its type, which the callee can't widen
+            $param = $function_params !== null
+                ? self::getParamOfArg($function_params, $last_param, $arg, $argument_offset)
+                : null;
+
+            if (!$in_call_map && !($param && $param->by_ref)) {
+                CallAnalyzer::forgetVarsBoundByReferenceInto($statements_analyzer, $context, $arg->value);
+            }
+
+            if (!self::isBuiltinOnlyReadingCallable($method_id, $param)) {
+                CallAnalyzer::forgetPropertiesWrittenByCallable($statements_analyzer, $context, $arg->value);
+            }
 
             $written_var_ids = ClosureAnalyzer::analyzeVarIdsWrittenByCall(
                 $statements_analyzer,
@@ -802,9 +823,10 @@ final class ArgumentsAnalyzer
 
     /**
      * What a sealed unpacked shape can pass: the parameters named by its string keys, or as many parameters as a list
-     * has elements. Null for what is not known.
+     * has elements. Null for what is not known. The last part tells whether the list has no element that may be
+     * missing, so that what follows it starts at the parameter after its last element.
      *
-     * @return array{list<int|string>|null, int|null}
+     * @return array{list<int|string>|null, int|null, bool}
      * @psalm-capabilities read-props|write-this-props
      */
     private static function getUnpackedShape(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Arg $arg): array
@@ -815,18 +837,22 @@ final class ArgumentsAnalyzer
         );
 
         if (!$unpacked_atomic) {
-            return [null, null];
+            return [null, null, false];
         }
 
         $values = self::getPassedValues($unpacked_atomic);
 
         if ($values !== null) {
-            return [null, count($values)];
+            return [
+                null,
+                count($values),
+                array_all($values, static fn(Union $value): bool => !$value->possibly_undefined),
+            ];
         }
 
         $keys = array_keys($unpacked_atomic->properties);
 
-        return [array_all($keys, static fn(int|string $key): bool => is_string($key)) ? $keys : null, null];
+        return [array_all($keys, static fn(int|string $key): bool => is_string($key)) ? $keys : null, null, false];
     }
 
     /**
@@ -914,6 +940,27 @@ final class ArgumentsAnalyzer
         }
 
         return $last_param && $last_param->is_variadic ? $last_param : null;
+    }
+
+    /**
+     * Whether the argument is given to a builtin function that takes a callable there as any other value, without
+     * calling it: `is_callable([$this, 'method'])`, `count([$this, 'method'])`
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function isBuiltinOnlyReadingCallable(?string $method_id, ?FunctionLikeParameter $param): bool
+    {
+        if ($method_id === null
+            || $param?->type === null
+            || str_contains($method_id, '::')
+            || !InternalCallMapHandler::inCallMap($method_id)
+        ) {
+            return false;
+        }
+
+        // what `call_user_func()` gives the callable it calls is `mixed` too
+        return strtolower($method_id) === 'is_callable'
+            || (!$param->type->hasMixed() && !$param->type->hasCallableType());
     }
 
     /**
@@ -2162,15 +2209,13 @@ final class ArgumentsAnalyzer
                 }
             }
 
-            if ($newly_inferred_type
-                && $method_id === 'array_map'
-                && self::takesElementsOfSeveralArrays($args, $closure_param_offset, $param_storage)
-            ) {
-                $newly_inferred_type = self::getElementTypeOfSeveralArrays(
+            if ($newly_inferred_type && $method_id === 'array_map') {
+                $newly_inferred_type = self::getArrayMapElementType(
                     $statements_analyzer,
                     $args,
                     $closure_param_offset,
                     $param_storage,
+                    $newly_inferred_type,
                 );
             }
 
@@ -2867,15 +2912,21 @@ final class ArgumentsAnalyzer
 
         // the parameter each argument starts at: an unpacked list of known length consumes several parameters
         $param_offsets = [];
+        // whether no unpacked argument of unknown length comes before the argument
+        $param_offsets_known = [];
         $next_param_offset = 0;
+        $offsets_known = true;
         $args_in_order = $args;
         ksort($args_in_order);
 
         foreach ($args_in_order as $argument_offset => $arg) {
             $param_offsets[$argument_offset] = $next_param_offset;
+            $param_offsets_known[$argument_offset] = $offsets_known;
 
             if ($arg->unpack) {
-                $next_param_offset += self::getUnpackedShape($statements_analyzer, $arg)[1] ?? 0;
+                [, $unpacked_count, $count_is_exact] = self::getUnpackedShape($statements_analyzer, $arg);
+                $offsets_known = $offsets_known && $unpacked_count !== null && $count_is_exact;
+                $next_param_offset += $unpacked_count ?? 0;
             } elseif (!$arg->name) {
                 $next_param_offset++;
             }
@@ -3124,6 +3175,7 @@ final class ArgumentsAnalyzer
                     $specialize_taint,
                     $in_call_map,
                     $static_is_called_class,
+                    $param_offsets_known[$argument_offset],
                 );
             }
 
@@ -4526,8 +4578,13 @@ final class ArgumentsAnalyzer
         );
 
         if (!$template_types) {
-            // the parameters are still written to through a `*`
-            return $template_result !== null && $template_result->star_bindings !== [] ? $template_result : null;
+            // the parameters are still written to through a `*`, and `static` has the type arguments of the receiver
+            return $template_result !== null
+                && ($template_result->star_bindings !== []
+                    || $template_result->static_class_type instanceof TGenericObject
+                    || $template_result->trait_user_static_type instanceof TGenericObject)
+                ? $template_result
+                : null;
         }
 
         if (!$template_result) {
@@ -5342,5 +5399,41 @@ final class ArgumentsAnalyzer
         $return_type = $return_arg ? $statements_analyzer->node_data->getType($return_arg->value) : null;
 
         return $return_type !== null && $return_type->isTrue();
+    }
+
+    /**
+     * What a parameter of the callback of array_map() takes, given the type inferred for it from the array at its
+     * position
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     */
+    private static function getArrayMapElementType(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        int $param_offset,
+        FunctionLikeParameter $param_storage,
+        Union $element_type,
+    ): ?Union {
+        if (self::takesElementsOfSeveralArrays($args, $param_offset, $param_storage)) {
+            $element_type = self::getElementTypeOfSeveralArrays(
+                $statements_analyzer,
+                $args,
+                $param_offset,
+                $param_storage,
+            );
+        }
+
+        // with several arrays (or an unpacked one), array_map() gives null for the elements a shorter array lacks:
+        // a param declared nullable is not narrowed to the elements
+        if ($element_type
+            && (count($args) > 2 || array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack))
+            && $param_storage->signature_type?->isNullable()
+            && !$element_type->isNullable()
+            && !$element_type->hasMixed()
+        ) {
+            return $element_type->getBuilder()->addType(new TNull())->freeze();
+        }
+
+        return $element_type;
     }
 }

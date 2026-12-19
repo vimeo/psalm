@@ -1977,7 +1977,7 @@ final class ClassLikeNodeScanner
                     $exists = true;
                 } else {
                     $exists = false;
-                    $const_type = Type::getMixed();
+                    $const_type ??= $signature_type ?? Type::getMixed();
                 }
             }
             $storage->constants[$const->name->name] = $constant_storage = new ClassConstantStorage(
@@ -2109,6 +2109,7 @@ final class ClassLikeNodeScanner
         }
 
         $enum_value = null;
+        $non_literal_value_type = null;
 
         $case_location = new CodeLocation($this->file_scanner, $stmt);
 
@@ -2139,6 +2140,10 @@ final class ClassLikeNodeScanner
                     $enum_value = $case_type->getSingleIntLiteral();
                 } elseif ($case_type->isSingleStringLiteral()) {
                     $enum_value = $case_type->getSingleStringLiteral();
+                } elseif ($case_type->isInt()) {
+                    $non_literal_value_type = 'int';
+                } elseif ($case_type->isString()) {
+                    $non_literal_value_type = 'string';
                 } else {
                     $this->file_storage->scan_issues[] = new InvalidEnumCaseValue(
                         'Case of a backed enum should have either string or int value',
@@ -2205,6 +2210,7 @@ final class ClassLikeNodeScanner
                 $deprecated,
                 $attrs,
                 $taint_source_types,
+                $non_literal_value_type,
             );
         } else {
             $this->file_storage->scan_issues[] = new DuplicateEnumCase(

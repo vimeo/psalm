@@ -17,6 +17,8 @@ use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\StaticConstantCollector;
 use Psalm\Internal\TypeVisitor\TemplateBoundNarrower;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\TemplateVariance;
@@ -34,6 +36,7 @@ use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TGlobalConstant;
+use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntMask;
 use Psalm\Type\Atomic\TIntMaskOf;
@@ -43,6 +46,7 @@ use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
@@ -50,6 +54,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TPropertiesOf;
+use Psalm\Type\Atomic\TShapeWithConstantKeys;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
@@ -94,6 +99,13 @@ final class TypeExpander
      * @var ?WeakMap<Union, true>
      */
     private static ?WeakMap $combined = null;
+
+    /**
+     * The constants whose types are being expanded around this one
+     *
+     * @var array<string, true>
+     */
+    private static array $expanding_constants = [];
 
     /**
      * @psalm-capabilities write-globals
@@ -651,7 +663,12 @@ final class TypeExpander
                 }
 
                 if ($class_constant) {
-                    return array_values($class_constant->getAtomicTypes());
+                    return array_values(self::expandClassConstantType(
+                        $codebase,
+                        $class_constant,
+                        $return_type->fq_classlike_name,
+                        $return_type->const_name,
+                    )->getAtomicTypes());
                 }
             }
 
@@ -836,8 +853,40 @@ final class TypeExpander
             return IntMask::getSets($potential_ints, $return_type->from_docblock);
         }
 
+        if ($return_type instanceof TShapeWithConstantKeys) {
+            return self::expandShapeWithConstantKeys(
+                $codebase,
+                $return_type,
+                $self_class,
+                $static_class_type,
+                $parent_class,
+                $evaluate_class_constants,
+                $evaluate_conditional_types,
+                $final,
+                $expand_generic,
+                $expand_templates,
+                $throw_on_unresolvable_constant,
+            );
+        }
+
         if ($return_type instanceof TIntersection) {
             return self::expandIntersection(
+                $codebase,
+                $return_type,
+                $self_class,
+                $static_class_type,
+                $parent_class,
+                $evaluate_class_constants,
+                $evaluate_conditional_types,
+                $final,
+                $expand_generic,
+                $expand_templates,
+                $throw_on_unresolvable_constant,
+            );
+        }
+
+        if ($return_type instanceof TIndexedAccess) {
+            return self::expandIndexedAccess(
                 $codebase,
                 $return_type,
                 $self_class,
@@ -1320,7 +1369,7 @@ final class TypeExpander
                     0,
                     PurityArguments::countTypeTemplates($container_class_storage),
                     TypeArgumentProjection::Omitted,
-                ));
+                ))->setIsStatic($return_type->is_static, $return_type->is_static_resolved);
 
                 // we don't want to expand generic types recursively
                 $expand_generic = false;
@@ -1593,6 +1642,118 @@ final class TypeExpander
     }
 
     /**
+     * The array or object shape whose keys are class constants, once they are known
+     *
+     * @return non-empty-list<Atomic>
+     */
+    private static function expandShapeWithConstantKeys(
+        Codebase $codebase,
+        TShapeWithConstantKeys $shape,
+        ?string $self_class,
+        string|TNamedObject|TTemplateParam|null $static_class_type,
+        ?string $parent_class,
+        bool $evaluate_class_constants,
+        bool $evaluate_conditional_types,
+        bool $final,
+        bool $expand_generic,
+        bool $expand_templates,
+        bool $throw_on_unresolvable_constant,
+    ): array {
+        if (!$evaluate_class_constants) {
+            return [$shape];
+        }
+
+        $properties = [];
+
+        foreach ($shape->properties as $key => $value) {
+            if (isset($shape->constant_keys[$key])) {
+                $constant = $shape->constant_keys[$key];
+                $key = self::getShapeConstantKey(self::expandAtomic(
+                    $codebase,
+                    $constant,
+                    $self_class,
+                    $static_class_type,
+                    $parent_class,
+                    true,
+                    false,
+                    $final,
+                ));
+            }
+
+            // the checker reports a key that is not defined, not an int or string, or given twice
+            if ($key === null || $key === false || isset($properties[$key])) {
+                $properties = [];
+                break;
+            }
+
+            $properties[$key] = $value;
+        }
+
+        if (!$properties) {
+            return $shape->type === 'object'
+                ? [new TObject($shape->from_docblock)]
+                : [new TArray(
+                    [Type::getArrayKey($shape->from_docblock), Type::getMixed(false, $shape->from_docblock)],
+                    $shape->from_docblock,
+                )];
+        }
+
+        $expanded_shape = match ($shape->type) {
+            'object' => new TObjectWithProperties($properties, [], [], $shape->from_docblock),
+            'callable-array' => TKeyedArray::makeCallable(
+                $properties,
+                $shape->class_strings,
+                false,
+                $shape->from_docblock,
+            ),
+            'array' => TKeyedArray::make(
+                $properties,
+                $shape->class_strings,
+                $shape->fallback_params,
+                false,
+                $shape->from_docblock,
+            ),
+        };
+
+        if ($shape->non_empty && $expanded_shape instanceof TKeyedArray) {
+            $expanded_shape = $expanded_shape->setNonEmpty();
+        }
+
+        return self::expandAtomic(
+            $codebase,
+            $expanded_shape,
+            $self_class,
+            $static_class_type,
+            $parent_class,
+            $evaluate_class_constants,
+            $evaluate_conditional_types,
+            $final,
+            $expand_generic,
+            $expand_templates,
+            $throw_on_unresolvable_constant,
+        );
+    }
+
+    /**
+     * The key a class constant gives to a shape, from what the constant expands to
+     *
+     * @param non-empty-list<Atomic> $constant_types
+     * @return int|string|false|null null if the constant is not known, false if it is not a single int or string
+     * @psalm-pure
+     */
+    public static function getShapeConstantKey(array $constant_types): int|string|false|null
+    {
+        $constant_type = $constant_types[0];
+
+        return match (true) {
+            $constant_type instanceof TClassConstant => null,
+            count($constant_types) > 1 => false,
+            $constant_type instanceof TLiteralString, $constant_type instanceof TLiteralInt => $constant_type->value,
+            default => false,
+        };
+    }
+
+    /**
      * Intersects the types of an intersection once the class constants and type aliases they refer to are known
      *
      * @return non-empty-list<Atomic>
@@ -1635,8 +1796,9 @@ final class TypeExpander
                 $return_type->from_docblock,
             );
         } catch (TypeParseTreeException) {
-            if (!$evaluate_class_constants) {
-                // intersected once the class constants and type aliases its types refer to are evaluated
+            // intersected once the class constants and type aliases its types refer to are evaluated, and an offset
+            // access once its templates are bound
+            if (!$evaluate_class_constants || array_any($types, TypeParser::hasIndexedAccess(...))) {
                 return [new TIntersection($types, $return_type->from_docblock)];
             }
 
@@ -1647,6 +1809,110 @@ final class TypeExpander
 
         // an intersection no value has all the types of, reported by TypeChecker when the declared type is one
         return $atomic_types === [] ? [new TNever($return_type->from_docblock)] : $atomic_types;
+    }
+
+    /**
+     * What the type before the brackets gives at the offset, once the templates, class constants and type aliases
+     * they refer to are known: mixed if it has nothing there
+     *
+     * @return non-empty-list<Atomic>
+     */
+    private static function expandIndexedAccess(
+        Codebase $codebase,
+        TIndexedAccess $return_type,
+        ?string $self_class,
+        string|TNamedObject|TTemplateParam|null $static_class_type,
+        ?string $parent_class,
+        bool $evaluate_class_constants,
+        bool $evaluate_conditional_types,
+        bool $final,
+        bool $expand_generic,
+        bool $expand_templates,
+        bool $throw_on_unresolvable_constant,
+    ): array {
+        // where the templates are not bound, as in the function declaring them, they stand for their bounds
+        $at_bounds = $expand_templates || $evaluate_conditional_types;
+
+        $expand = static fn(Union $type): Union => self::expandUnion(
+            $codebase,
+            $at_bounds ? self::getTemplateIndexedAccessesAsOffsetAccesses($type) : $type,
+            $self_class,
+            $static_class_type,
+            $parent_class,
+            $evaluate_class_constants,
+            $evaluate_conditional_types,
+            $final,
+            $expand_generic,
+            $at_bounds,
+            $throw_on_unresolvable_constant,
+        );
+
+        $array_type = $expand($return_type->array_type);
+        $offset = $expand($return_type->offset);
+
+        if ($at_bounds) {
+            $array_type = self::expandTemplateKeyOfAndValueOf($codebase, $array_type);
+            $offset = self::expandTemplateKeyOfAndValueOf($codebase, $offset);
+        }
+
+        $type = self::getKnownIndexedAccessType($array_type, $offset, $codebase);
+
+        if ($type === false) {
+            return [$return_type->setTypes($array_type, $offset)];
+        }
+
+        // a `never` would end the code that reads the offset
+        return $type === null || $type->isNever()
+            ? [new TMixed(false, $return_type->from_docblock)]
+            : array_values($type->getAtomicTypes());
+    }
+
+    /**
+     * `T[K]` as `(T)[K]`, which reads the bound of `T` at the offset rather than every value of it
+     *
+     * @psalm-pure
+     */
+    private static function getTemplateIndexedAccessesAsOffsetAccesses(Union $type): Union
+    {
+        $builder = null;
+
+        foreach ($type->getAtomicTypes() as $atomic_key => $atomic) {
+            if ($atomic instanceof TTemplateIndexedAccess && $atomic->as !== null) {
+                $builder ??= $type->getBuilder();
+                $builder->removeType($atomic_key);
+                $builder->addType(new TIndexedAccess($atomic->as, $atomic->offset, $atomic->from_docblock));
+            }
+        }
+
+        return $builder ? $builder->freeze() : $type;
+    }
+
+    /**
+     * What `$array_type` gives at the offset: false while either depends on a template, a class constant or a type
+     * alias, and null if it has nothing there
+     */
+    public static function getKnownIndexedAccessType(
+        Union $array_type,
+        Union $offset,
+        Codebase $codebase,
+    ): Union|false|null {
+        $template_collector = new TemplateTypeCollector(true);
+        $template_collector->traverse($array_type);
+        $template_collector->traverse($offset);
+
+        if ($template_collector->getTemplateTypes() !== []
+            || array_any($array_type->getAtomicTypes(), TypeParser::hasUnresolvedReference(...))
+            || array_any($offset->getAtomicTypes(), TypeParser::hasUnresolvedReference(...))
+        ) {
+            return false;
+        }
+
+        // a type variable is read as what it holds so far
+        return TemplateInferredTypeReplacer::getIndexedAccessType(
+            TypeVariableResolver::resolveTopLevel($array_type, $codebase),
+            TypeVariableResolver::resolveTopLevel($offset, $codebase),
+            $codebase,
+        );
     }
 
     /**
@@ -1926,6 +2192,38 @@ final class TypeExpander
                 $final,
             ) !== null,
         );
+    }
+
+    /**
+     * The type $type of the constant $const_name of $fq_class_name, with the constants it names where its docblock does
+     * (`@var self::STATUS_*`, as a stub constant has for its value) expanded
+     */
+    public static function expandClassConstantType(
+        Codebase $codebase,
+        Union $type,
+        string $fq_class_name,
+        string $const_name,
+    ): Union {
+        $class_storage = $codebase->classlikes->getStorageFor($fq_class_name);
+        $constant_id = strtolower($fq_class_name) . '::' . $const_name;
+
+        // a constant whose docblock names itself
+        if ($class_storage === null || isset(self::$expanding_constants[$constant_id])) {
+            return $type;
+        }
+
+        self::$expanding_constants[$constant_id] = true;
+
+        try {
+            $expanded = ClassConstAnalyzer::expandDeclaredType($codebase, $type, $class_storage, $const_name);
+        } finally {
+            unset(self::$expanding_constants[$constant_id]);
+        }
+
+        // a constant that may be a float from an overflow stays one where it is fetched
+        return $expanded->from_calculation === $type->from_calculation
+            ? $expanded
+            : $expanded->setProperties(['from_calculation' => $type->from_calculation]);
     }
 
     /**

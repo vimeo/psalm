@@ -196,6 +196,22 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public array $throw_intersections = [];
 
     /**
+     * The templates declared as thrown (`@throws E`), by the class of their bound each stands for in $throws (only
+     * those not also declared on their own): a call throws what it binds them to
+     *
+     * @var array<string, non-empty-list<array{string, string}>> the template's name and defining entity
+     */
+    public array $throw_templates = [];
+
+    /**
+     * Like $throw_templates, of the method this one implements or overrides without a docblock of its own: a call
+     * binds them, and the body is checked against what they are bound to by the class
+     *
+     * @var array<string, non-empty-list<array{string, string}>>
+     */
+    public array $inherited_throw_templates = [];
+
+    /**
      * The thrown classes that are also declared on their own (`@throws A` beside `@throws A&B`)
      *
      * @var array<string, true>
@@ -267,7 +283,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
 
     /**
      * The calls the body passes its parameters to, which may write their properties: the parameter name (`this` for
-     * `$this` passed by a method), the id of the function-like called (as in $called_function_like_ids, or
+     * `$this` passed by a method or a closure), the id of the function-like called (as in $called_function_like_ids, or
      * `$param::method` for a method of a parameter) and the offset or name of the argument the parameter is, null when
      * the method is called on the parameter itself. When the argument is a property of the parameter, which the call
      * writes if it takes it by reference: the path of the property (`a`, or `a->b` for one of the object `a` holds),
