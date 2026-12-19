@@ -6056,6 +6056,29 @@ final class IssetTest extends TestCase
                     PHP,
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:23',
             ],
+            'mixedOffsetOfAGenericArrayReadWhereIssetIsFalseIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, mixed> $a */
+                    function f(array $a): void {
+                        if (!isset($a['b'])) {
+                            echo (string) $a['b'];
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:23',
+            ],
+            'mixedOffsetOfAGenericArrayAfterItWasCheckedToBeSetAndTruthyIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, mixed> $a */
+                    function f(array $a): void {
+                        if (isset($a['b']) && $a['b']) {}
+                        echo (string) $a['b'];
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:19',
+            ],
             'firstItemOfAListWhereIssetIsFalseIsPossiblyUndefined' => [
                 'code' => <<<'PHP'
                     <?php
