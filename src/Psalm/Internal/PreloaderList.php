@@ -902,6 +902,7 @@ final class PreloaderList {
         \Psalm\Internal\FileManipulation\LegacySyntaxFixes::class,
         \Psalm\Internal\FileManipulation\PropertyDocblockManipulator::class,
         \Psalm\Internal\FileManipulation\UnifiedDiffRenderer::class,
+        \Psalm\Internal\FileManipulation\UnusedSuppressionRemover::class,
         \Psalm\Internal\Fork\AnalyzerTask::class,
         \Psalm\Internal\Fork\ChunkedResultTask::class,
         \Psalm\Internal\Fork\IgbinarySerializer::class,
