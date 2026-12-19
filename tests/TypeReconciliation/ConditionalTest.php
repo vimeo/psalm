@@ -4814,6 +4814,28 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'looseInequalityOfTypesDerivedFromATemplateWithAnEmptyArrayIsNotRedundant' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, ?int>
+                     * @param value-of<T> $v
+                     * @param key-of<T> $k
+                     * @param T[string] $item
+                     */
+                    function f($v, $k, $item): void {
+                        if ($v != []) {}
+                        if ($k != []) {}
+                        if ($item != []) {}
+                    }
+
+                    /**
+                     * @template T of array<string, string|list<int>>
+                     * @param value-of<T> $v
+                     */
+                    function g($v): void {
+                        if ($v != []) {}
+                    }',
+            ],
             'looseComparisonWithAnEmptyArrayNarrowsToNullFalseOrTheEmptyArray' => [
                 'code' => '<?php
                     /** @return string|list<string> */

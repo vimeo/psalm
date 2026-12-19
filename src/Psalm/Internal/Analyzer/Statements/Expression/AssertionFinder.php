@@ -3952,6 +3952,12 @@ final class AssertionFinder
                 return $always_truthy ? [$var_name => [[new Truthy()]]] : [];
             }
 
+            // the clauses would be applied one by one to the bound a type of an unknown kind resolves to, and each one
+            // that removes nothing would be reported as redundant
+            if (array_any($atomics, self::isOfAnUnknownKind(...))) {
+                return [];
+            }
+
             // null and false are falsy, so only an array can be truthy instead
             $clauses = array_map(
                 static fn(Atomic $alternative): array => $alternative instanceof TArray
