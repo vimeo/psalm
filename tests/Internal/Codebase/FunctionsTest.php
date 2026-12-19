@@ -26,6 +26,9 @@ final class FunctionsTest extends TestCase
         $this->assertNull($functions->findStorage(null, 'missing', 'somefile.php', 'somefile.php'));
         $this->assertNull($functions->findStorage(null, 'missing'));
 
+        $codebase->file_storage_provider->get('somefile.php')->declaring_function_ids['broken'] = 'somefile.php';
+        $this->assertNull($functions->findStorage(null, 'broken', 'somefile.php', 'somefile.php'));
+
         $this->expectException(UnexpectedValueException::class);
         $this->expectExceptionMessage('Expecting missing to have storage in somefile.php');
         $functions->getStorage(null, 'missing', 'somefile.php', 'somefile.php');
