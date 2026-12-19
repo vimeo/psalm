@@ -2081,6 +2081,7 @@ final class PreloaderList {
         \Psalm\Type\Atomic\TPropertiesOf::class,
         \Psalm\Type\Atomic\TResource::class,
         \Psalm\Type\Atomic\TScalar::class,
+        \Psalm\Type\Atomic\TShapeWithConstantKeys::class,
         \Psalm\Type\Atomic\TSingleLetter::class,
         \Psalm\Type\Atomic\TString::class,
         \Psalm\Type\Atomic\TTemplateIndexedAccess::class,
