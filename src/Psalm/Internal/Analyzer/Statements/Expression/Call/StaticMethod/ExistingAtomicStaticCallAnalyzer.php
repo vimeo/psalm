@@ -333,6 +333,22 @@ final class ExistingAtomicStaticCallAnalyzer
             ) {
                 $context->forgetFoundProperty('$this->{}');
             }
+
+            if (!$declaring_method_storage->is_static
+                && isset($context->vars_in_scope['$this'])
+                && $context->self !== null
+                && !$context->collect_initializations
+            ) {
+                MethodCallPurityAnalyzer::forgetWhatAncestorMethodWrites(
+                    $statements_analyzer,
+                    $codebase,
+                    $context,
+                    $method_id,
+                    $declaring_method_storage,
+                    $codebase->classlike_storage_provider->get($context->self),
+                    $found_generic_params ?? [],
+                );
+            }
         }
 
         if ($static_property_mutations !== []
