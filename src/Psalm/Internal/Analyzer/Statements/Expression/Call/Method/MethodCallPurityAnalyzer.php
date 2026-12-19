@@ -1194,6 +1194,7 @@ final class MethodCallPurityAnalyzer
                     $name,
                     $class_template_params,
                     $receiver_type,
+                    $context->self,
                 );
 
                 foreach ($item_mutations as $sub_path => $writes_last) {
@@ -1236,6 +1237,7 @@ final class MethodCallPurityAnalyzer
                     $name,
                     $class_template_params,
                     $receiver_type,
+                    $context->self,
                 ) ?? Type::getMixed();
 
                 if (!$writes_property && $existing_type !== null) {
@@ -1302,6 +1304,7 @@ final class MethodCallPurityAnalyzer
                     $name,
                     $template_params,
                     $receiver_type,
+                    $context->self,
                 );
 
                 if ($declared_type === null) {
@@ -1319,7 +1322,7 @@ final class MethodCallPurityAnalyzer
 
     /**
      * The type a property of the receiver is declared to hold, with the template types of the receiver (`T` of a
-     * `Box<int>` is `int`)
+     * `Box<int>` is `int`), as the code of $calling_class reads it
      *
      * @param array<string, array<string, Union>> $class_template_params
      */
@@ -1329,6 +1332,7 @@ final class MethodCallPurityAnalyzer
         string $name,
         array $class_template_params,
         ?TGenericObject $receiver_type,
+        ?string $calling_class,
     ): ?Union {
         if ($receiver_type !== null) {
             $property_id = $class_storage->name . '::$' . $name;
@@ -1376,6 +1380,11 @@ final class MethodCallPurityAnalyzer
                 $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
 
                 if (isset($parent_storage->declaring_property_ids[$name])) {
+                    // only the code of that class reads it: elsewhere the name is a magic or a dynamic property
+                    if ($calling_class === null || strtolower($calling_class) !== strtolower($parent_storage->name)) {
+                        break;
+                    }
+
                     $declared_type = AssignmentAnalyzer::getExpandedPropertyType(
                         $codebase,
                         $parent_storage->name,
