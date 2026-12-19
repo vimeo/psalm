@@ -39,6 +39,107 @@ final class ReferenceTest extends TestCase
                         return $out["m"][1] ?? "";
                     }',
             ],
+            'arrayHoldingAReferenceToAVariableMayWriteItWhenPassedToACall' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $context */
+                    function sink(array $context): void {}
+
+                    $context = [];
+                    $errors = [];
+                    $context["errors"] = &$errors;
+                    sink($context);
+                    $after = $errors;',
+                'assertions' => [
+                    '$after===' => 'array<array-key, mixed>',
+                ],
+            ],
+            'arrayPossiblyHoldingAReferenceToAVariableMayWriteItWhenPassedToACall' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $context */
+                    function sink(array $context): void {}
+
+                    $context = [];
+                    $errors = [];
+                    if (rand(0, 1)) {
+                        $context["errors"] = &$errors;
+                    }
+                    sink($context);
+                    $after = $errors;',
+                'assertions' => [
+                    '$after===' => 'array<array-key, mixed>',
+                ],
+            ],
+            'variableBoundIntoAnArrayKeepsItsTypeWhenAnotherArrayIsPassedToACall' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $context */
+                    function sink(array $context): void {}
+
+                    $context = [];
+                    $errors = [];
+                    $other = [];
+                    $context["errors"] = &$errors;
+                    sink($other);
+                    $after = $errors;',
+                'assertions' => [
+                    '$after===' => 'array<never, never>',
+                ],
+            ],
+            'variableBoundIntoAnArrayKeepsItsTypeWhenTheArrayIsPassedToABuiltin' => [
+                'code' => '<?php
+                    $context = [];
+                    $errors = [];
+                    $context["errors"] = &$errors;
+                    $count = count($context);
+                    $after = $errors;',
+                'assertions' => [
+                    '$after===' => 'array<never, never>',
+                ],
+            ],
+            'variableBoundToAnItemOfAnArrayMayBeWrittenWhenTheArrayIsPassedToACall' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $context */
+                    function sink(array $context): void {}
+
+                    $context = ["errors" => []];
+                    $errors = &$context["errors"];
+                    sink($context);
+                    $after = $errors;',
+                'assertions' => [
+                    '$after===' => 'array<array-key, mixed>',
+                ],
+            ],
+            'variableBoundToANestedItemOfAnArrayMayBeWrittenWhenTheArrayIsPassedToACall' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $context */
+                    function sink(array $context): void {}
+
+                    $context = [];
+                    $errors = [];
+                    $context["a"]["b"] = &$errors;
+                    sink($context);
+                    $after = $errors;',
+                'assertions' => [
+                    '$after===' => 'array<array-key, mixed>',
+                ],
+            ],
+            'itemBoundToAVariableIsNotWidenedWhenTheArrayIsPassedByReference' => [
+                'code' => '<?php
+                    /** @param array<int, array<string, int>> $byHash */
+                    function fill(array &$byHash): void {}
+
+                    /** @param array<int, array<string, int>> $byHash */
+                    function writeBackPossibly(bool $c, array &$byHash): void
+                    {
+                        $out = ["a" => 1];
+                        if ($c) {
+                            $out = &$byHash[1];
+                        }
+                        fill($byHash);
+                        $out["b"] = 2;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'arrayItemPassedByReferenceHoldsWhatTheCallLeavesInIt' => [
                 'code' => '<?php
                     function read_value(string &$value): void {

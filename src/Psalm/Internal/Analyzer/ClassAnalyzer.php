@@ -1446,7 +1446,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 && ($property_storage->inherited_type
                     || $property_storage->type?->getId() !== $property_storage->signature_type->getId());
 
-            if ($property_type_location && (!$fleshed_out_type->isMixed() || $has_docblock_over_signature)) {
+            // a type that expands to mixed is checked too: an offset access with nothing at the offset gives mixed
+            if ($property_type_location && (!$property_type->isMixed() || $has_docblock_over_signature)) {
                 $suppressed_issues = self::getSuppressedIssuesOfProperty(
                     $property_storage,
                     $property_class_storage,
@@ -1455,15 +1456,17 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
 
                 if (!$property_storage->inherited_type) {
-                    // expanding the type below replaces the class constants of an intersection; a property of a
-                    // parent class is checked there, with its own constants. One of a trait is not checked: its
-                    // intersection is stored once for every class using the trait
-                    if ($property_class_storage === $storage) {
+                    // expanding the type below replaces the class constants of an intersection, an offset access or
+                    // a shape key; a property of a parent class is checked there, with its own constants. Only the
+                    // shape keys of one of a trait are checked: its type is stored once for every class using it
+                    if ($property_class_storage === $storage || $property_class_storage->is_trait) {
                         TypeChecker::checkDeferredIntersections(
                             $property_type,
                             $statements_source,
                             $property_type_location,
                             $suppressed_issues,
+                            null,
+                            $property_class_storage !== $storage,
                         );
                     }
 
@@ -1539,7 +1542,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 }
             }
 
-            // in its class, a template intersected with an array is the template, with a narrower bound
+            // in its class, a template intersected with an array is the template, with a narrower bound, and an
+            // offset access of the templates is read at their bounds
             $fleshed_out_type = TypeParser::narrowIntersectedTemplates($fleshed_out_type, $codebase);
 
             if ($property_storage->is_static) {
@@ -2694,13 +2698,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         StatementsSource $source,
         bool $docblock_only = false,
     ): void {
+        $codebase = $project_analyzer->getCodebase();
+        $inferred_type = TemplateInferredTypeReplacer::replaceGeneratedTemplates($inferred_type, $codebase);
+
+        // a template generated for a mixed parameter is no mixed type before it is replaced
+        if ($inferred_type->hasMixed()) {
+            return;
+        }
+
         $manipulator = PropertyDocblockManipulator::getForProperty(
             $project_analyzer,
             $source->getFilePath(),
             $property,
         );
-
-        $codebase = $project_analyzer->getCodebase();
 
         $allow_native_type = !$docblock_only
             && $codebase->analysis_php_version_id >= 7_04_00

@@ -13,6 +13,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\UndefinedGlobalVariable;
@@ -236,6 +237,12 @@ final class DoAnalyzer
             $is_only_left_by_break,
         );
 
+        $context->mergeVariableChecks($inner_loop_context);
+
+        if ($loop_scope->jumps_skip_variable_checks) {
+            $context->check_variables = false;
+        }
+
         // nothing after the loop runs if its body, which runs at least once, always returns or throws, or if its
         // condition is always true and nothing leaves it; a goto may leave it either way
         if ((ScopeAnalyzer::getControlActions($stmt->stmts, $statements_analyzer->node_data, []) === [
@@ -302,6 +309,8 @@ final class DoAnalyzer
 
         $bounds_before = $statements_analyzer->type_variable_tracker->snapshotBounds();
 
+        $edits_before = FileManipulationBuffer::getEdits();
+
         IssueBuffer::startRecording();
 
         $statements_analyzer->analyze($stmt->stmts, $do_context);
@@ -310,6 +319,9 @@ final class DoAnalyzer
 
         $issues = IssueBuffer::clearRecordingLevel();
         IssueBuffer::stopRecording();
+
+        // the loop analysis makes the edits again, with the types of all the iterations
+        FileManipulationBuffer::restoreEdits($edits_before);
 
         // the loop analysis records the bounds of the first iteration again, with the types of all of them
         $statements_analyzer->type_variable_tracker->discardBoundsRecordedBetween($bounds_before);

@@ -1912,15 +1912,14 @@ final class ArrayAssignmentAnalyzer
         $statements_analyzer->node_data->startTrial();
 
         // the assignment reports what is wrong with the property
-        IssueBuffer::startRecording();
+        $edits_before = IssueBuffer::startDiscardedRecording();
 
         try {
             ExpressionAnalyzer::analyze($statements_analyzer, $read_expr, clone $context);
 
             return $statements_analyzer->node_data->getType($read_expr)->parent_nodes ?? [];
         } finally {
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopDiscardedRecording($edits_before);
             $statements_analyzer->node_data->rollbackTrial();
             $code_use_graph->record_edges = $record_edges;
             $code_use_graph->recorded_targets = $recorded_targets;
