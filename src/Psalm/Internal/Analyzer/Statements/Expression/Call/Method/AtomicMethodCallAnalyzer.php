@@ -929,6 +929,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $members_vars?->endTarget($context);
 
             $result->returns_by_ref = $intersection_result->returns_by_ref;
+            $result->returns_by_value = $intersection_result->returns_by_value;
             $result->has_mock = $intersection_result->has_mock;
             $result->has_valid_method_call_type = $intersection_result->has_valid_method_call_type;
             $result->has_mixed_method_call = $intersection_result->has_mixed_method_call;

@@ -480,8 +480,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
             }
         }
 
-        if ($result->returns_by_ref) {
+        if ($result->returns_by_ref && !$result->returns_by_value) {
             $stmt_type = ($stmt_type ?? Type::getMixed())->setByRef(true);
+        } elseif ($stmt_type?->by_ref) {
+            // a method of another receiver returns a value, whatever the return type of the first one says
+            $stmt_type = $stmt_type->setByRef(false);
         }
 
         if ($stmt_type) {
