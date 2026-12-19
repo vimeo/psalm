@@ -1497,7 +1497,7 @@ final class TemplateInferredTypeReplacer
         TConditional $conditional,
         TemplateResult $template_result,
     ): TConditional {
-        $static_class_type = $template_result->static_class_type;
+        $static_class_type = $template_result->static_class_type ?? $template_result->trait_user_static_type;
         $bounds = $template_result->lower_bounds[$conditional->param_name][$conditional->defining_class] ?? [];
 
         if ($static_class_type === null || $conditional->subject_type !== null || !$bounds) {
