@@ -12,6 +12,7 @@ use PhpParser\ErrorHandler;
 use PhpParser\NameContext;
 use PhpParser\Node;
 use PhpParser\Node\Expr;
+use PhpParser\Node\Identifier;
 use PhpParser\Node\IntersectionType;
 use PhpParser\Node\Name;
 use PhpParser\Node\NullableType;
@@ -19,11 +20,20 @@ use PhpParser\Node\Stmt;
 use PhpParser\Node\UnionType;
 use PhpParser\NodeVisitorAbstract;
 
+use function str_starts_with;
+
 /**
  * @internal
  */
 final class SimpleNameResolver extends NodeVisitorAbstract
 {
+    /** The magic methods Psalm finds by the names of their nodes */
+    private const MAGIC_METHODS = [
+        '__construct' => '__construct',
+        '__destruct' => '__destruct',
+        '__tostring' => '__toString',
+    ];
+
     private readonly NameContext $nameContext;
 
     private ?int $start_change = null;
@@ -85,6 +95,10 @@ final class SimpleNameResolver extends NodeVisitorAbstract
             }
         }
 
+        if ($node instanceof Stmt\ClassMethod) {
+            $node->name = self::resolveMagicMethodName($node->name);
+        }
+
         if ($node instanceof Stmt\ClassMethod
             && $this->start_change
             && $this->end_change
@@ -117,6 +131,10 @@ final class SimpleNameResolver extends NodeVisitorAbstract
         ) {
             if ($node->class instanceof Name) {
                 $node->class = $this->resolveClassName($node->class);
+            }
+
+            if ($node instanceof Expr\StaticCall && $node->name instanceof Identifier) {
+                $node->name = self::resolveMagicMethodName($node->name);
             }
         } elseif ($node instanceof Stmt\Catch_) {
             foreach ($node->types as &$type) {
@@ -258,6 +276,22 @@ final class SimpleNameResolver extends NodeVisitorAbstract
         }
 
         return $this->resolveName($name, Stmt\Use_::TYPE_NORMAL);
+    }
+
+    /**
+     * `__Construct` is the constructor too: method names are case-insensitive
+     *
+     * @psalm-pure
+     */
+    private static function resolveMagicMethodName(Identifier $name): Identifier
+    {
+        if (!str_starts_with($name->name, '__')) {
+            return $name;
+        }
+
+        $magic_name = self::MAGIC_METHODS[$name->toLowerString()] ?? $name->name;
+
+        return $magic_name === $name->name ? $name : new Identifier($magic_name, $name->getAttributes());
     }
 
     private function addNamespacedName(Stmt\Class_ $node): void

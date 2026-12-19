@@ -175,6 +175,17 @@ final class OverrideTest extends TestCase
                     }
                 ',
             ],
+            'ignoreImplicitStringableWrittenInAnotherCase' => [
+                'code' => '<?php
+                    class A {
+                        public function __tostring(): string {
+                            return "";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'traitPublicMethodDemotedToPrivateIsNotAnOverride' => [
                 'code' => '<?php
                     trait T {
