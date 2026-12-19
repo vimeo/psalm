@@ -13489,6 +13489,202 @@ final class CapabilitiesTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testFunctionCallingAShallowScannedMethodOfItsParameterForgetsItsGetters(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+
+        $this->addFile(
+            'dependency.php',
+            '<?php
+                final class Child {}
+                final class Owner {
+                    public ?Child $child = null;
+                    /** @psalm-mutation-free */
+                    public function getChild(): ?Child { return $this->child; }
+                    public function clear(): void { $this->child = null; }
+                }
+                final class Clearer {
+                    public static function clear(Owner $owner): void { $owner->child = null; }
+                    /** @psalm-pure */
+                    public static function count(Owner $owner): int { return 1; }
+                }',
+        );
+        $this->project_analyzer->getCodebase()->scanner->addFilesToShallowScan(['dependency.php' => 'dependency.php']);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function clearIt(Owner $owner): void {
+                    $owner->clear();
+                }
+
+                function afterClear(Owner $owner): Child {
+                    if ($owner->getChild() === null) {
+                        return new Child();
+                    }
+                    clearIt($owner);
+                    return $owner->getChild();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testFunctionPassingItsParameterToAShallowScannedMethodForgetsItsGetters(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+
+        $this->addFile(
+            'dependency.php',
+            '<?php
+                final class Child {}
+                final class Owner {
+                    public ?Child $child = null;
+                    /** @psalm-mutation-free */
+                    public function getChild(): ?Child { return $this->child; }
+                    public function clear(): void { $this->child = null; }
+                }
+                final class Clearer {
+                    public static function clear(Owner $owner): void { $owner->child = null; }
+                    /** @psalm-pure */
+                    public static function count(Owner $owner): int { return 1; }
+                }',
+        );
+        $this->project_analyzer->getCodebase()->scanner->addFilesToShallowScan(['dependency.php' => 'dependency.php']);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function clearIt(Owner $owner): void {
+                    Clearer::clear($owner);
+                }
+
+                function afterClear(Owner $owner): Child {
+                    if ($owner->getChild() === null) {
+                        return new Child();
+                    }
+                    clearIt($owner);
+                    return $owner->getChild();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testObjectPassedToAShallowScannedStaticMethodForgetsItsGetters(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+
+        $this->addFile(
+            'dependency.php',
+            '<?php
+                final class Child {}
+                final class Owner {
+                    public ?Child $child = null;
+                    /** @psalm-mutation-free */
+                    public function getChild(): ?Child { return $this->child; }
+                    public function clear(): void { $this->child = null; }
+                }
+                final class Clearer {
+                    public static function clear(Owner $owner): void { $owner->child = null; }
+                    /** @psalm-pure */
+                    public static function count(Owner $owner): int { return 1; }
+                }',
+        );
+        $this->project_analyzer->getCodebase()->scanner->addFilesToShallowScan(['dependency.php' => 'dependency.php']);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function afterClear(Owner $owner): Child {
+                    if ($owner->getChild() === null) {
+                        return new Child();
+                    }
+                    Clearer::clear($owner);
+                    return $owner->getChild();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testObjectPassedToAPureShallowScannedMethodKeepsItsGetters(): void
+    {
+        $this->addFile(
+            'dependency.php',
+            '<?php
+                final class Child {}
+                final class Owner {
+                    public ?Child $child = null;
+                    /** @psalm-mutation-free */
+                    public function getChild(): ?Child { return $this->child; }
+                    public function clear(): void { $this->child = null; }
+                }
+                final class Clearer {
+                    public static function clear(Owner $owner): void { $owner->child = null; }
+                    /** @psalm-pure */
+                    public static function count(Owner $owner): int { return 1; }
+                }',
+        );
+        $this->project_analyzer->getCodebase()->scanner->addFilesToShallowScan(['dependency.php' => 'dependency.php']);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function countIt(Owner $owner): void {
+                    Clearer::count($owner);
+                }
+
+                function afterCount(Owner $owner): Child {
+                    if ($owner->getChild() === null) {
+                        return new Child();
+                    }
+                    Clearer::count($owner);
+                    countIt($owner);
+                    return $owner->getChild();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testFunctionPassingItsParameterToAnInterfaceMethodForgetsItsGetters(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner {
+                    public ?Child $child = null;
+                    /** @psalm-mutation-free */
+                    public function getChild(): ?Child { return $this->child; }
+                }
+                interface Clearer {
+                    public function clear(Owner $owner): void;
+                }
+
+                function clearIt(Clearer $clearer, Owner $owner): void {
+                    $clearer->clear($owner);
+                }
+
+                function afterClear(Owner $owner, Clearer $clearer): Child {
+                    if ($owner->getChild() === null) {
+                        return new Child();
+                    }
+                    clearIt($clearer, $owner);
+                    return $owner->getChild();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testCallToAWriteCachesMethodWithoutBodyForgetsGetters(): void
     {
         $this->expectException(CodeException::class);

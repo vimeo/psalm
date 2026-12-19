@@ -565,10 +565,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && $stmt->expr->name instanceof PhpParser\Node\Name
                 && $stmt->expr->name->getParts() === ['define']
                 && !$stmt->expr->isPartialFunctionApplication()
-                && isset($stmt->expr->getArgs()[1])
+                && isset(($define_args = $stmt->expr->getArgs())[1])
             ) {
                 $const_name = ConstFetchAnalyzer::getConstName(
-                    $stmt->expr->getArgs()[0]->value,
+                    $define_args[0]->value,
                     $statements_analyzer->node_data,
                     $codebase,
                     $statements_analyzer->getAliases(),
@@ -581,7 +581,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         SimpleTypeInferer::infer(
                             $codebase,
                             $statements_analyzer->node_data,
-                            $stmt->expr->getArgs()[1]->value,
+                            $define_args[1]->value,
                             $statements_analyzer->getAliases(),
                             $statements_analyzer,
                         ) ?? Type::getMixed(),
