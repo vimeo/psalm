@@ -46,6 +46,7 @@ use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
@@ -53,6 +54,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TPropertiesOf;
+use Psalm\Type\Atomic\TShapeWithConstantKeys;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
@@ -839,6 +841,22 @@ final class TypeExpander
             return IntMask::getSets($potential_ints, $return_type->from_docblock);
         }
 
+        if ($return_type instanceof TShapeWithConstantKeys) {
+            return self::expandShapeWithConstantKeys(
+                $codebase,
+                $return_type,
+                $self_class,
+                $static_class_type,
+                $parent_class,
+                $evaluate_class_constants,
+                $evaluate_conditional_types,
+                $final,
+                $expand_generic,
+                $expand_templates,
+                $throw_on_unresolvable_constant,
+            );
+        }
+
         if ($return_type instanceof TIntersection) {
             return self::expandIntersection(
                 $codebase,
@@ -1609,6 +1627,118 @@ final class TypeExpander
         }
 
         return true;
+    }
+
+    /**
+     * The array or object shape whose keys are class constants, once they are known
+     *
+     * @return non-empty-list<Atomic>
+     */
+    private static function expandShapeWithConstantKeys(
+        Codebase $codebase,
+        TShapeWithConstantKeys $shape,
+        ?string $self_class,
+        string|TNamedObject|TTemplateParam|null $static_class_type,
+        ?string $parent_class,
+        bool $evaluate_class_constants,
+        bool $evaluate_conditional_types,
+        bool $final,
+        bool $expand_generic,
+        bool $expand_templates,
+        bool $throw_on_unresolvable_constant,
+    ): array {
+        if (!$evaluate_class_constants) {
+            return [$shape];
+        }
+
+        $properties = [];
+
+        foreach ($shape->properties as $key => $value) {
+            if (isset($shape->constant_keys[$key])) {
+                $constant = $shape->constant_keys[$key];
+                $key = self::getShapeConstantKey(self::expandAtomic(
+                    $codebase,
+                    $constant,
+                    $self_class,
+                    $static_class_type,
+                    $parent_class,
+                    true,
+                    false,
+                    $final,
+                ));
+            }
+
+            // the checker reports a key that is not defined, not an int or string, or given twice
+            if ($key === null || $key === false || isset($properties[$key])) {
+                $properties = [];
+                break;
+            }
+
+            $properties[$key] = $value;
+        }
+
+        if (!$properties) {
+            return $shape->type === 'object'
+                ? [new TObject($shape->from_docblock)]
+                : [new TArray(
+                    [Type::getArrayKey($shape->from_docblock), Type::getMixed(false, $shape->from_docblock)],
+                    $shape->from_docblock,
+                )];
+        }
+
+        $expanded_shape = match ($shape->type) {
+            'object' => new TObjectWithProperties($properties, [], [], $shape->from_docblock),
+            'callable-array' => TKeyedArray::makeCallable(
+                $properties,
+                $shape->class_strings,
+                false,
+                $shape->from_docblock,
+            ),
+            'array' => TKeyedArray::make(
+                $properties,
+                $shape->class_strings,
+                $shape->fallback_params,
+                false,
+                $shape->from_docblock,
+            ),
+        };
+
+        if ($shape->non_empty && $expanded_shape instanceof TKeyedArray) {
+            $expanded_shape = $expanded_shape->setNonEmpty();
+        }
+
+        return self::expandAtomic(
+            $codebase,
+            $expanded_shape,
+            $self_class,
+            $static_class_type,
+            $parent_class,
+            $evaluate_class_constants,
+            $evaluate_conditional_types,
+            $final,
+            $expand_generic,
+            $expand_templates,
+            $throw_on_unresolvable_constant,
+        );
+    }
+
+    /**
+     * The key a class constant gives to a shape, from what the constant expands to
+     *
+     * @param non-empty-list<Atomic> $constant_types
+     * @return int|string|false|null null if the constant is not known, false if it is not a single int or string
+     * @psalm-pure
+     */
+    public static function getShapeConstantKey(array $constant_types): int|string|false|null
+    {
+        $constant_type = $constant_types[0];
+
+        return match (true) {
+            $constant_type instanceof TClassConstant => null,
+            count($constant_types) > 1 => false,
+            $constant_type instanceof TLiteralString, $constant_type instanceof TLiteralInt => $constant_type->value,
+            default => false,
+        };
     }
 
     /**
