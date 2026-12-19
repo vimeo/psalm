@@ -7652,6 +7652,76 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'contravariantGenericObjectsWithATemplateRepeatedWhereTheOtherHasTemplatesOfDisjointBoundsCanBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template-contravariant A
+                     * @template-contravariant B
+                     */
+                    final class Sink {
+                        /** @param A $a */
+                        public function first(mixed $a): void {}
+                        /** @param B $b */
+                        public function second(mixed $b): void {}
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @template U of int
+                     * @template V of string
+                     * @param Sink<T, T> $p
+                     * @param Sink<U, V> $q
+                     */
+                    function sinks(Sink $p, Sink $q): bool {
+                        return $p === $q;
+                    }
+
+                    /** @return Sink<int|string, int|string> */
+                    function makeSink(): Sink {
+                        return new Sink();
+                    }
+
+                    $x = makeSink();
+                    sinks($x, $x);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'genericObjectsWithATemplateRepeatedInAContravariantAndAnInvariantPositionCanBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template-contravariant B
+                     */
+                    final class Sink {
+                        /** @param A $a */
+                        public function first(mixed $a): void {}
+                        /** @param B $b */
+                        public function second(mixed $b): void {}
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @template U of int
+                     * @template V of string
+                     * @param Sink<T, T> $p
+                     * @param Sink<U, V> $q
+                     */
+                    function sinks(Sink $p, Sink $q): bool {
+                        return $p === $q;
+                    }
+
+                    /** @return Sink<int, int|string> */
+                    function makeSink(): Sink {
+                        return new Sink();
+                    }
+
+                    $x = makeSink();
+                    sinks($x, $x);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'genericObjectsWithATemplateRepeatedAndIntersectionsThatMayMeetCanBeIdentical' => [
                 'code' => '<?php
                     /**
