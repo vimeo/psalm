@@ -589,6 +589,191 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['LessSpecificReturnType'],
                 'safe_types' => true,
             ],
+            'keepNullableSyntaxOfAnEquivalentReturnType80' => [
+                'input' => '<?php
+                    function foo(bool $b): ?string {
+                        return $b ? "hello" : null;
+                    }',
+                'output' => '<?php
+                    function foo(bool $b): ?string {
+                        return $b ? "hello" : null;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'keepOrderOfAnEquivalentUnionReturnType80' => [
+                'input' => '<?php
+                    function foo(int $i): null|int|string {
+                        return $i === 0 ? null : ($i === 1 ? 1 : "a");
+                    }',
+                'output' => '<?php
+                    function foo(int $i): null|int|string {
+                        return $i === 0 ? null : ($i === 1 ? 1 : "a");
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'keepNameOfAnEquivalentReturnType80' => [
+                'input' => '<?php
+                    namespace Foo {
+                        class Bar {}
+                    }
+
+                    namespace Baz {
+                        use Foo\\Bar;
+
+                        function qualified(bool $b): \\Foo\\Bar|string {
+                            return $b ? new Bar() : "a";
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        class Bar {}
+                    }
+
+                    namespace Baz {
+                        use Foo\\Bar;
+
+                        function qualified(bool $b): \\Foo\\Bar|string {
+                            return $b ? new Bar() : "a";
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'keepCaseOfTheNameOfAnEquivalentReturnType80' => [
+                'input' => '<?php
+                    class Bar {}
+
+                    function foo(bool $b): bar|string {
+                        return $b ? new Bar() : "a";
+                    }',
+                'output' => '<?php
+                    class Bar {}
+
+                    function foo(bool $b): bar|string {
+                        return $b ? new Bar() : "a";
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'keepOrderOfAnEquivalentIntersectionReturnType82' => [
+                'input' => '<?php
+                    interface A {}
+                    interface B {}
+
+                    function foo(A&B $x, bool $b): string|(B&A) {
+                        return $b ? $x : "a";
+                    }',
+                'output' => '<?php
+                    interface A {}
+                    interface B {}
+
+                    function foo(A&B $x, bool $b): string|(B&A) {
+                        return $b ? $x : "a";
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'keepEquivalentReturnTypeOfAMethodAndAClosure80' => [
+                'input' => '<?php
+                    final class A {
+                        public function foo(bool $b): ?string {
+                            return $b ? "hello" : null;
+                        }
+                    }
+
+                    $a = function (bool $b): ?string {
+                        return $b ? "hello" : null;
+                    };',
+                'output' => '<?php
+                    final class A {
+                        public function foo(bool $b): ?string {
+                            return $b ? "hello" : null;
+                        }
+                    }
+
+                    $a = function (bool $b): ?string {
+                        return $b ? "hello" : null;
+                    };',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'keepEquivalentReturnTypeWhenAddingADocblock80' => [
+                'input' => '<?php
+                    function foo(bool $b): ?array {
+                        return $b ? ["a"] : null;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @return null|string[]
+                     *
+                     * @psalm-return list{\'a\'}|null
+                     */
+                    function foo(bool $b): ?array {
+                        return $b ? ["a"] : null;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'keepEquivalentIntersectionReturnType82' => [
+                'input' => '<?php
+                    interface A {}
+                    interface B {}
+
+                    /**
+                     * @return int
+                     */
+                    function foo(): null|(B&A) {
+                        return null;
+                    }',
+                'output' => '<?php
+                    interface A {}
+                    interface B {}
+
+                    function foo(): null|(B&A) {
+                        return null;
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MismatchingDocblockReturnType'],
+                'safe_types' => true,
+            ],
+            'keepReturnTypeWhenFixingItsMismatchingDocblock80' => [
+                'input' => '<?php
+                    /**
+                     * @return int
+                     */
+                    function foo(bool $b): ?string {
+                        return $b ? "hello" : null;
+                    }',
+                'output' => '<?php
+                    function foo(bool $b): ?string {
+                        return $b ? "hello" : null;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MismatchingDocblockReturnType'],
+                'safe_types' => true,
+            ],
+            'replaceNullableReturnTypeThatIsNeverNull80' => [
+                'input' => '<?php
+                    function foo(): ?string {
+                        return "hello";
+                    }',
+                'output' => '<?php
+                    function foo(): string {
+                        return "hello";
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
             'fixLessSpecificIntersectionReturnType' => [
                 'input' => '<?php
                     interface A {}
