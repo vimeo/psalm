@@ -6,6 +6,7 @@ namespace Psalm\Internal\Fork;
 
 use Composer\XdebugHandler\XdebugHandler;
 use Override;
+use Psalm\Internal\Cli\OverlayExitGuard;
 
 use function addcslashes;
 use function array_merge;
@@ -291,6 +292,9 @@ final class PsalmRestarter extends XdebugHandler
         ) {
             putenv(self::HUGE_PAGES_ENV . '=1');
         }
+
+        // the restarted process answers, this one exits with its status
+        OverlayExitGuard::answered();
 
         parent::restart($command);
     }
