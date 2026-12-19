@@ -822,7 +822,7 @@ final class IfAnalyzer
             }
         }
 
-        if (self::mayAssignAsAWhole($branch_nodes, $var_id, $statements_analyzer, true)) {
+        if (self::mayAssignAsAWhole($branch_nodes, $var_id, $statements_analyzer, true, true)) {
             $if_scope->new_vars_with_assignments[$var_id] = true;
         }
     }
@@ -834,17 +834,18 @@ final class IfAnalyzer
      * left out when only the statements of the branch are given, as the assignments the condition records are
      *
      * @param array<PhpParser\Node> $nodes
-     * @param bool $or_holder_or_item whether assigning what holds the variable (`$a` for `$a['k']`),
-     *     or part of it, counts too
+     * @param bool $or_an_offset whether any of these to an offset of the variable (`$a['k'] = `) counts too
+     * @param bool $or_holder whether assigning what holds the variable (`$a` for `$a['k']`) counts too
      */
     public static function mayAssignAsAWhole(
         array $nodes,
         string $var_id,
         StatementsAnalyzer $statements_analyzer,
-        bool $or_holder_or_item = false,
+        bool $or_an_offset = false,
+        bool $or_holder = false,
     ): bool {
         $is_target = static fn(?PhpParser\Node\Expr $expr): bool
-            => self::isTarget($expr, $var_id, $statements_analyzer, $or_holder_or_item);
+            => self::isTarget($expr, $var_id, $statements_analyzer, $or_an_offset, $or_holder);
 
         return (new PhpParser\NodeFinder())->findFirst(
             array_filter($nodes, static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt),
@@ -887,11 +888,18 @@ final class IfAnalyzer
         ?PhpParser\Node\Expr $expr,
         string $var_id,
         StatementsAnalyzer $statements_analyzer,
-        bool $or_holder_or_item,
+        bool $or_an_offset,
+        bool $or_holder,
     ): bool {
         if ($expr instanceof PhpParser\Node\Expr\List_ || $expr instanceof PhpParser\Node\Expr\Array_) {
             foreach ($expr->items as $item) {
-                if ($item && self::isTarget($item->value, $var_id, $statements_analyzer, $or_holder_or_item)) {
+                if ($item && self::isTarget(
+                    $item->value,
+                    $var_id,
+                    $statements_analyzer,
+                    $or_an_offset,
+                    $or_holder,
+                )) {
                     return true;
                 }
             }
@@ -899,20 +907,38 @@ final class IfAnalyzer
             return false;
         }
 
-        $target_id = $expr !== null
-            ? ExpressionIdentifier::getExtendedVarId(
-                $expr,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            )
-            : null;
+        if ($expr === null) {
+            return false;
+        }
 
-        return $target_id === $var_id
-            || ($or_holder_or_item
-                && $target_id !== null
+        $target_id = ExpressionIdentifier::getExtendedVarId(
+            $expr,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        if ($target_id === $var_id) {
+            return true;
+        }
+
+        if ($target_id !== null) {
+            if ($or_holder
                 && (str_starts_with($var_id, $target_id . '[')
-                    || str_starts_with($var_id, $target_id . '->')
-                    || str_starts_with($target_id, $var_id . '[')
-                    || str_starts_with($target_id, $var_id . '->')));
+                    || str_starts_with($var_id, $target_id . '->'))
+            ) {
+                return true;
+            }
+
+            if ($or_an_offset
+                && (str_starts_with($target_id, $var_id . '[')
+                    || str_starts_with($target_id, $var_id . '->'))
+            ) {
+                return true;
+            }
+        }
+
+        return $or_an_offset
+            && $expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && self::isTarget($expr->var, $var_id, $statements_analyzer, true, $or_holder);
     }
 }

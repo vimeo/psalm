@@ -5653,6 +5653,41 @@ final class FunctionCallTest extends TestCase
                     '$counts===' => 'array<int, int>|false',
                 ],
             ],
+            'unpackedListWithAnOptionalElementOfAnOverloadedBuiltinReturnsWhatTheOverloadOfEachLengthReturns' => [
+                'code' => '<?php
+                    /** @return list{0: string, 1?: 3} */
+                    function stringAndMaybeMode(): array {
+                        return ["a"];
+                    }
+
+                    $counts = count_chars(...stringAndMaybeMode());',
+                'assertions' => [
+                    '$counts===' => 'array<int, int>|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unpackedListsWithOptionalElementsOfAnOverloadedBuiltinReturnWhatTheOverloadOfEachLengthReturns' => [
+                'code' => '<?php
+                    /** @return list{string} */
+                    function aString(): array {
+                        return ["a"];
+                    }
+
+                    /** @return list{0?: 4} */
+                    function maybeMode(): array {
+                        return [4];
+                    }
+
+                    $counts = count_chars("a", ...maybeMode());
+                    $more_counts = count_chars(...aString(), ...maybeMode());',
+                'assertions' => [
+                    '$counts===' => 'array<int, int>|string',
+                    '$more_counts===' => 'array<int, int>|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'unpackedShapesOfAnOverloadedBuiltinAreBoundFromTheParametersTheEarlierOnesTake' => [
                 'code' => '<?php
                     /** @return array{string, string} */
