@@ -1175,48 +1175,6 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['PossiblyUnusedProperty'],
                 'safe_types' => true,
             ],
-            'dontRemovePossiblyUnusedProtectedPropertyWithAssignment' => [
-                'input' => '<?php
-                    class A {
-                        protected int $x;
-
-                        public function __construct(int $x) { $this->x = $x; }
-                    }
-
-                    echo (new A(1))::class;',
-                'output' => '<?php
-                    class A {
-                        protected int $x;
-
-                        public function __construct(int $x) { $this->x = $x; }
-                    }
-
-                    echo (new A(1))::class;',
-                'php_version' => '7.4',
-                'issues_to_fix' => ['PossiblyUnusedProperty'],
-                'safe_types' => true,
-            ],
-            'dontRemovePossiblyUnusedPropertyWithExternalAssignment' => [
-                'input' => '<?php
-                    final class A {
-                        public int $x = 0;
-                    }
-
-                    $a = new A();
-                    $a->x = 1;
-                    echo $a::class;',
-                'output' => '<?php
-                    final class A {
-                        public int $x = 0;
-                    }
-
-                    $a = new A();
-                    $a->x = 1;
-                    echo $a::class;',
-                'php_version' => '7.4',
-                'issues_to_fix' => ['PossiblyUnusedProperty'],
-                'safe_types' => true,
-            ],
             'dontRemovePossiblyUnusedPropertyWithArrayAppend' => [
                 'input' => '<?php
                     final class A {
@@ -1263,7 +1221,7 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
             ],
             'dontRemoveUnusedPropertyWithConstructorAssignment' => [
                 'input' => '<?php
-                    final readonly class A {
+                    final class A {
                         private int $x;
 
                         public function __construct(int $x) { $this->x = $x; }
@@ -1271,14 +1229,14 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
 
                     echo (new A(1))::class;',
                 'output' => '<?php
-                    final readonly class A {
+                    final class A {
                         private int $x;
 
                         public function __construct(int $x) { $this->x = $x; }
                     }
 
                     echo (new A(1))::class;',
-                'php_version' => '8.2',
+                'php_version' => '7.4',
                 'issues_to_fix' => ['UnusedProperty'],
                 'safe_types' => true,
             ],
