@@ -372,15 +372,62 @@ final class SwitchTypeTest extends TestCase
             ],
             'variableAssignedInACaseIsNotKeptAsItWasBeforeTheSwitch' => [
                 'code' => '<?php
-                    /** @param string|int $v */
-                    function f($v, int $s): void {
-                        switch ($s) {
+                    /** @param array{n: float} $a */
+                    function f(array $a, int $i): void {
+                        switch ($i) {
                             case 1:
-                                $v = 5;
+                                $a = ["n" => 5];
                                 break;
                         }
 
-                        /** @psalm-check-type-exact $v = int|string */
+                        if (is_int($a["n"])) {
+                            echo "assigned";
+                        }
+                    }',
+            ],
+            'arrayWrittenAtAnOffsetInACaseIsNotKeptAsItWasBeforeTheSwitch' => [
+                'code' => '<?php
+                    /** @param array{n: float} $a */
+                    function f(array $a, int $i): void {
+                        switch ($i) {
+                            case 1:
+                                $a["n"] = 5;
+                                break;
+                        }
+
+                        if (is_int($a["n"])) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'arrayWrittenAtANestedOffsetInACaseIsNotKeptAsItWasBeforeTheSwitch' => [
+                'code' => '<?php
+                    /** @param array{n: array{m: float}} $a */
+                    function f(array $a, int $i): void {
+                        switch ($i) {
+                            case 1:
+                                $a["n"]["m"] = 5;
+                                break;
+                        }
+
+                        if (is_int($a["n"]["m"])) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'offsetPassedByReferenceInACaseIsNotKeptAsItWasBeforeTheSwitch' => [
+                'code' => '<?php
+                    /** @param array{n: float} $a */
+                    function f(array $a, int $i): void {
+                        switch ($i) {
+                            case 1:
+                                settype($a["n"], "int");
+                                break;
+                        }
+
+                        if (is_int($a["n"])) {
+                            echo "written";
+                        }
                     }',
             ],
             'variableSomeCasesDefineKeepsTheTypesOfEveryCase' => [
