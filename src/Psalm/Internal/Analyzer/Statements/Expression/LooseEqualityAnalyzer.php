@@ -89,7 +89,10 @@ final class LooseEqualityAnalyzer
         $file_path = $statements_analyzer->getFilePath();
         $is_fixing = $codebase->alter_code && isset($codebase->issues_to_fix['LooseEqualityComparison']);
 
-        if (!$is_fixing && !$codebase->config->reportIssueInFile('LooseEqualityComparison', $file_path)) {
+        if (!$is_fixing
+            && !$codebase->config->reportIssueInFile('LooseEqualityComparison', $file_path)
+            && !$codebase->config->eventDispatcher->hasBeforeAddIssueHandlers()
+        ) {
             return;
         }
 

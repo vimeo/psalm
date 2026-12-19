@@ -65,6 +65,21 @@ class TClassString extends TString
         $cloned->as_type = $as_type;
         return $cloned;
     }
+
+    /**
+     * @return static
+     */
+    public function setKind(bool $is_interface, bool $is_enum): self
+    {
+        if ($this->is_interface === $is_interface && $this->is_enum === $is_enum) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->is_interface = $is_interface;
+        $cloned->is_enum = $is_enum;
+        return $cloned;
+    }
+
     #[Override]
     public function getKey(bool $include_extra = true): string
     {

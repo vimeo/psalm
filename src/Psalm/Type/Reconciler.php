@@ -3754,6 +3754,7 @@ class Reconciler
      *
      * @param  list<string>          $key_parts
      * @param  array<string, Union>  $existing_types
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getPossiblyUnsetArrayValue(
         array $key_parts,
@@ -4047,6 +4048,7 @@ class Reconciler
      * @param  string[]                  $key_parts
      * @param  array<string, Union>  $existing_types
      * @param  array<string, bool>       $changed_var_ids
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function adjustTKeyedArrayType(
         array $key_parts,
@@ -4303,6 +4305,16 @@ class Reconciler
 
         return $atomic_types;
     }
+
+    /**
+     * @psalm-pure
+     */
+    private static function canAddPropertyToShape(Atomic $type): bool
+    {
+        return $type::class === TObject::class
+            || ($type instanceof TObjectWithProperties && $type->properties !== []);
+    }
+
     /**
      * Narrowing `$obj->prop` also narrows `prop` in the object shape of `$obj`.
      *
@@ -4336,10 +4348,14 @@ class Reconciler
         $base_may_be_null = self::mayHoldNull($result_type);
         $has_shape = false;
 
+        // an object has the properties its type doesn't name too, of any type
+        $adds_property = !$result_type->hasMixed() && !$result_type->isNever();
+
         foreach ($base_type->getAtomicTypes() as $base_atomic_type) {
             $has_shape = $has_shape
                 || ($base_atomic_type instanceof TObjectWithProperties
-                    && isset($base_atomic_type->properties[$property_name]));
+                    && isset($base_atomic_type->properties[$property_name]))
+                || ($adds_property && self::canAddPropertyToShape($base_atomic_type));
         }
 
         if (!$has_shape) {
@@ -4351,6 +4367,26 @@ class Reconciler
 
         foreach ($base_type->getAtomicTypes() as $base_atomic_type) {
             if ($base_atomic_type instanceof TNull && !$base_may_be_null) {
+                $changed = true;
+
+                continue;
+            }
+
+            if ($adds_property
+                && self::canAddPropertyToShape($base_atomic_type)
+                && !isset($base_atomic_type->properties[$property_name])
+            ) {
+                $new_atomic_types[] = $base_atomic_type instanceof TObjectWithProperties
+                    ? $base_atomic_type
+                        ->setProperties([...$base_atomic_type->properties, $property_name => $result_type])
+                        ->setNarrowedFrom([...$base_atomic_type->narrowed_from, $property_name => Type::getMixed()])
+                    : new TObjectWithProperties(
+                        [$property_name => $result_type],
+                        [],
+                        [],
+                        $base_atomic_type->from_docblock,
+                        [$property_name => Type::getMixed()],
+                    );
                 $changed = true;
 
                 continue;

@@ -373,6 +373,7 @@ final class Union implements TypeNode
 
     /**
      * @psalm-mutation-free
+     * @psalm-return-fresh
      */
     public function getBuilder(): MutableUnion
     {

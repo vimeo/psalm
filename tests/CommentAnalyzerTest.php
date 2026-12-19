@@ -384,6 +384,26 @@ final class CommentAnalyzerTest extends BaseTestCase
                 'doc_line' => 'int [] & Countable',
                 'expected' => ['int [] & Countable'],
             ],
+            'repeatedEmptyBracketsWithSpace' => [
+                'doc_line' => 'int [] [] $list the list',
+                'expected' => ['int [] []', '$list', 'the', 'list'],
+            ],
+            'repeatedEmptyBracketsWithSpaceInside' => [
+                'doc_line' => 'int [ ] [ ]',
+                'expected' => ['int [ ] [ ]'],
+            ],
+            'repeatedEmptyBracketsWithSpaceAfterThis' => [
+                'doc_line' => '$this [] []',
+                'expected' => ['$this [] []'],
+            ],
+            'repeatedEmptyBracketsFollowedByUnion' => [
+                'doc_line' => 'int [] [] |null',
+                'expected' => ['int [] [] |null'],
+            ],
+            'genericWithSpaceFollowedByEmptyBrackets' => [
+                'doc_line' => 'Foo <int> [] $x',
+                'expected' => ['Foo <int> []', '$x'],
+            ],
             'descriptionStartingWithGenericLikeArguments' => [
                 'doc_line' => 'Foo <int> the foo',
                 'expected' => ['Foo', '<int>', 'the', 'foo'],
@@ -391,6 +411,10 @@ final class CommentAnalyzerTest extends BaseTestCase
             'descriptionStartingWithEmptyBrackets' => [
                 'doc_line' => 'array [] if nothing was found',
                 'expected' => ['array', '[]', 'if', 'nothing', 'was', 'found'],
+            ],
+            'descriptionStartingWithRepeatedEmptyBrackets' => [
+                'doc_line' => 'array [] [] if nothing was found',
+                'expected' => ['array', '[]', '[]', 'if', 'nothing', 'was', 'found'],
             ],
             'descriptionStartingWithHtmlTag' => [
                 'doc_line' => 'string <b>bold</b>',
@@ -439,6 +463,10 @@ final class CommentAnalyzerTest extends BaseTestCase
             'descriptionInUpperCaseBrackets' => [
                 'doc_line' => 'int [MB] the size',
                 'expected' => ['int', '[MB]', 'the', 'size'],
+            ],
+            'descriptionInBracketsAfterEmptyBrackets' => [
+                'doc_line' => 'int [] [MB] the size',
+                'expected' => ['int', '[]', '[MB]', 'the', 'size'],
             ],
             'descriptionInCapitalizedBrackets' => [
                 'doc_line' => 'int [Optional]',

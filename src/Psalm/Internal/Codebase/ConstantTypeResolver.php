@@ -6,7 +6,9 @@ namespace Psalm\Internal\Codebase;
 
 use InvalidArgumentException;
 use Psalm\Exception\CircularReferenceException;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -24,6 +26,7 @@ use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBinaryOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseAnd;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseOr;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseXor;
+use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedComparison;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedConcatOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedDivisionOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedMultiplicationOp;
@@ -38,6 +41,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
@@ -386,6 +390,21 @@ final class ConstantTypeResolver
         return new TMixed;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function resolveComparison(UnresolvedComparison $c, Atomic $left, Atomic $right): Atomic
+    {
+        $type = BinaryOpAnalyzer::getComparisonType(
+            $c->operator,
+            $left instanceof TMixed ? null : new Union([$left]),
+            $right instanceof TMixed ? null : new Union([$right]),
+            ProjectAnalyzer::getInstance()->getCodebase()->analysis_php_version_id,
+        );
+
+        return $type->isSingleAtomic() ? $type->getSingleAtomic() : new TBool();
+    }
+
     private static function resolveShift(UnresolvedShift $c, Atomic $left, Atomic $right): Atomic
     {
         if ($left instanceof TLiteralInt && $right instanceof TLiteralInt) {
@@ -557,6 +576,10 @@ final class ConstantTypeResolver
     {
         if ($c instanceof UnresolvedConcatOp) {
             return self::resolveConcat($left, $right);
+        }
+
+        if ($c instanceof UnresolvedComparison) {
+            return self::resolveComparison($c, $left, $right);
         }
 
         if ($left instanceof TMixed || $right instanceof TMixed) {

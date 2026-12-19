@@ -683,11 +683,28 @@ final class ScalarTypeComparator
             return true;
         }
 
+        // a string may be numeric
+        if ($container_type_part instanceof TNumeric
+            && $input_type_part instanceof TString
+            && !$input_type_part instanceof TLiteralString
+        ) {
+            if ($atomic_comparison_result) {
+                $atomic_comparison_result->type_coerced = true;
+            }
+
+            return false;
+        }
+
         if ($input_type_part instanceof TNumeric) {
             if ($container_type_part->isNumericType()) {
                 if ($atomic_comparison_result) {
                     $atomic_comparison_result->type_coerced = true;
                     $atomic_comparison_result->scalar_type_match_found = !$container_type_part->from_docblock;
+                }
+
+                // a numeric is a numeric-string for the values that are strings, so it is only coerced
+                if ($container_type_part instanceof TNumericString) {
+                    return false;
                 }
             }
         }
