@@ -99,6 +99,13 @@ final class StatementsProvider
     private static ?Parser $parser = null;
 
     /**
+     * The parser of the newest version psalm supports: a stub ships with psalm, so its syntax does not depend on the
+     * version of the code it analyses. Parsing it with that version would drop every declaration of a stub that holds
+     * newer syntax (an `enum` below 8.1), and the parse error is caught before it can be reported.
+     */
+    private static ?Parser $stub_parser = null;
+
+    /**
      * @psalm-mutation-free
      */
     public function __construct(
@@ -179,7 +186,12 @@ final class StatementsProvider
 
             $parse_errors = [];
 
-            $stmts = self::parseStatements($file_contents, $analysis_php_version_id, $parse_errors);
+            $stmts = self::parseStatements(
+                $file_contents,
+                $analysis_php_version_id,
+                $parse_errors,
+                is_stub_file: $is_stub_file,
+            );
 
             if (Perf\Collector::$enabled) {
                 Perf\Collector::parsed();
@@ -267,6 +279,7 @@ final class StatementsProvider
             $existing_file_contents,
             $existing_statements_copy,
             $file_changes,
+            $is_stub_file,
         );
 
         if (Perf\Collector::$enabled) {
@@ -466,12 +479,19 @@ final class StatementsProvider
         ?string $existing_file_contents = null,
         ?array  $existing_statements = null,
         ?array  $file_changes = null,
+        bool $is_stub_file = false,
     ): array {
-        if (!self::$parser) {
-            $major_version = Codebase::transformPhpVersionId($analysis_php_version_id, 10_000);
-            $minor_version = Codebase::transformPhpVersionId($analysis_php_version_id % 10_000, 100);
-            $php_version = PhpVersion::fromComponents($major_version, $minor_version);
-            self::$parser = (new PhpParser\ParserFactory())->createForVersion($php_version);
+        if ($is_stub_file) {
+            self::$stub_parser ??= (new PhpParser\ParserFactory())->createForNewestSupportedVersion();
+            $parser = self::$stub_parser;
+        } else {
+            if (!self::$parser) {
+                $major_version = Codebase::transformPhpVersionId($analysis_php_version_id, 10_000);
+                $minor_version = Codebase::transformPhpVersionId($analysis_php_version_id % 10_000, 100);
+                $php_version = PhpVersion::fromComponents($major_version, $minor_version);
+                self::$parser = (new PhpParser\ParserFactory())->createForVersion($php_version);
+            }
+            $parser = self::$parser;
         }
 
         $used_cached_statements = false;
@@ -481,7 +501,7 @@ final class StatementsProvider
         if ($existing_statements && $file_changes && $existing_file_contents) {
             $clashing_traverser = new CustomTraverser;
             $offset_analyzer = new PartialParserVisitor(
-                self::$parser,
+                $parser,
                 $error_handler,
                 $file_changes,
                 $existing_file_contents,
@@ -495,7 +515,7 @@ final class StatementsProvider
                 $stmts = $existing_statements;
             } else {
                 try {
-                    $stmts = self::$parser->parse($file_contents, $error_handler) ?: [];
+                    $stmts = $parser->parse($file_contents, $error_handler) ?: [];
                 } catch (Throwable) {
                     $stmts = [];
 
@@ -504,7 +524,7 @@ final class StatementsProvider
             }
         } else {
             try {
-                $stmts = self::$parser->parse($file_contents, $error_handler) ?: [];
+                $stmts = $parser->parse($file_contents, $error_handler) ?: [];
             } catch (Throwable) {
                 $stmts = [];
 

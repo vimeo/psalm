@@ -50,101 +50,111 @@ foreach (new RecursiveDirectoryIterator(
 }
 unset($file, $contents, $stmts);
 
-$docDir = realpath(__DIR__ . '/../../build/doc-en');
+$docDirs = [
+    'doc-en' => realpath(__DIR__ . '/../../build/doc-en'),
+    'doc-extensions' => realpath(__DIR__ . '/../../build/doc-extensions'),
+];
 
-if (false === $docDir) {
+if (in_array(false, $docDirs, true)) {
     echo 'PHP doc not found!' . PHP_EOL;
-    echo 'Please execute: git clone git@github.com:php/doc-en.git ' . dirname(__DIR__, 2) . '/build/doc-en' . PHP_EOL;
+    foreach ($docDirs as $repo => $path) {
+        if (false === $path) {
+            echo 'Please execute: git clone git@github.com:php/' . $repo . '.git '
+                . dirname(__DIR__, 2) . '/build/' . $repo . PHP_EOL;
+        }
+    }
     die(1);
 }
-
-$files = new RegexIterator(
-    new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator(
-            $docDir,
-            FilesystemIterator::CURRENT_AS_PATHNAME|FilesystemIterator::SKIP_DOTS,
-        ),
-        RecursiveIteratorIterator::LEAVES_ONLY,
-    ),
-    '/.*.xml$/',
-);
 
 $classes = require_once dirname(__DIR__, 2) . '/dictionaries/ManualPropertyMap.php';
 
 
 libxml_use_internal_errors(true);
-foreach ($files as $file) {
-    $contents = file_get_contents($file);
-    // FIXME: find a way to ignore custom entities, for now we strip them.
-    $contents = (string) preg_replace('#&[a-zA-Z\d.\-_]+;#', '', $contents);
-    $contents = (string) preg_replace('#%[a-zA-Z\d.\-_]+;#', '', $contents);
-    $contents = (string) preg_replace('#<!ENTITY[^>]+>#', '', $contents);
-    try {
-        $simple = new SimpleXMLElement($contents);
-    } catch (Throwable $exception) {
-        // FIXME: we ignore files with XML errors at the moment because the input XML is not always sober.
-        //        Examples are rpminfo/entities.functions.xml, wkhtmltox/wkhtmltox/bits/web.xml,
-        //        wkhtmltox/wkhtmltox/bits/load.xml
-        echo sprintf(
-            "%1\$s: Ignoring %2\$s: %3\$s\n%4\$s",
-            $file,
-            get_class($exception),
-            $exception->getMessage(),
-            implode("\n", array_map(fn(LibXMLError $error): string => $error->message, libxml_get_errors())),
-        );
-        libxml_clear_errors();
-        continue;
-    }
+foreach ($docDirs as $docDir) {
+    $files = new RegexIterator(
+        new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator(
+                $docDir,
+                FilesystemIterator::CURRENT_AS_PATHNAME|FilesystemIterator::SKIP_DOTS,
+            ),
+            RecursiveIteratorIterator::LEAVES_ONLY,
+        ),
+        '/.*.xml$/',
+    );
 
-    $namespaces = $simple->getNamespaces();
-    $simple->registerXPathNamespace('docbook', 'http://docbook.org/ns/docbook');
-    foreach ($simple->xpath('//docbook:classsynopsis') as $classSynopsis) {
-        $classSynopsis->registerXPathNamespace('docbook', 'http://docbook.org/ns/docbook');
+    foreach ($files as $file) {
+        $contents = file_get_contents($file);
+        // FIXME: find a way to ignore custom entities, for now we strip them.
+        $contents = (string) preg_replace('#&[a-zA-Z\d.\-_]+;#', '', $contents);
+        $contents = (string) preg_replace('#%[a-zA-Z\d.\-_]+;#', '', $contents);
+        $contents = (string) preg_replace('#<!ENTITY[^>]+>#', '', $contents);
         try {
-            $class = strtolower((string) $classSynopsis->xpath('./docbook:ooclass/docbook:classname')[0]);
-        } catch (Throwable) {
+            $simple = new SimpleXMLElement($contents);
+        } catch (Throwable $exception) {
+            // FIXME: we ignore files with XML errors at the moment because the input XML is not always sober.
+            //        Examples are rpminfo/entities.functions.xml, wkhtmltox/wkhtmltox/bits/web.xml,
+            //        wkhtmltox/wkhtmltox/bits/load.xml
+            echo sprintf(
+                "%1\$s: Ignoring %2\$s: %3\$s\n%4\$s",
+                $file,
+                get_class($exception),
+                $exception->getMessage(),
+                implode("\n", array_map(fn(LibXMLError $error): string => $error->message, libxml_get_errors())),
+            );
+            libxml_clear_errors();
             continue;
         }
-        if (isset($stubbedClasses[$class])) {
-            continue;
-        }
-        foreach ($classSynopsis->xpath('.//docbook:fieldsynopsis') as $item) {
-            assert($item instanceof SimpleXMLElement);
-            $property = (string) $item->varname;
-            if (isset($classes[$class][$property])) {
-                continue;
-            }
 
-            $type = $item->type[0];
-            if (null === $type) {
+        $namespaces = $simple->getNamespaces();
+        $simple->registerXPathNamespace('docbook', 'http://docbook.org/ns/docbook');
+        foreach ($simple->xpath('//docbook:classsynopsis') as $classSynopsis) {
+            $classSynopsis->registerXPathNamespace('docbook', 'http://docbook.org/ns/docbook');
+            try {
+                $class = strtolower((string) $classSynopsis->xpath('./docbook:ooclass/docbook:classname')[0]);
+            } catch (Throwable) {
                 continue;
             }
-            assert($type instanceof SimpleXMLElement);
-            $typeClass = $type->attributes(/*'http://docbook.org/ns/docbook'*/)->class;
-            if (null === $typeClass) {
-                $type = (string) $type;
-            } elseif ('union' === (string) $typeClass) {
-                $types = [];
-                foreach ($type as $subType) {
-                    $types[] = (string) $subType;
+            if (isset($stubbedClasses[$class])) {
+                continue;
+            }
+            foreach ($classSynopsis->xpath('.//docbook:fieldsynopsis') as $item) {
+                assert($item instanceof SimpleXMLElement);
+                $property = (string) $item->varname;
+                if (isset($classes[$class][$property])) {
+                    continue;
                 }
-                $type = implode('|', $types);
-            }
-            switch ($type) {
-                case '':
-                    // Some properties are not properly defined - we ignore them then.
-                    continue 2;
-                // case 'integer':
-                //     $type = 'int';
-                default:
-            }
-            $modifier = (string) $item->modifier;
-            // We do not want to handle constants... I guess?!
-            if ('const' === $modifier) {
-                continue;
-            }
 
-            $classes[$class][$property] = $type;
+                $type = $item->type[0];
+                if (null === $type) {
+                    continue;
+                }
+                assert($type instanceof SimpleXMLElement);
+                $typeClass = $type->attributes(/*'http://docbook.org/ns/docbook'*/)->class;
+                if (null === $typeClass) {
+                    $type = (string) $type;
+                } elseif ('union' === (string) $typeClass) {
+                    $types = [];
+                    foreach ($type as $subType) {
+                        $types[] = (string) $subType;
+                    }
+                    $type = implode('|', $types);
+                }
+                switch ($type) {
+                    case '':
+                        // Some properties are not properly defined - we ignore them then.
+                        continue 2;
+                    // case 'integer':
+                    //     $type = 'int';
+                    default:
+                }
+                $modifier = (string) $item->modifier;
+                // We do not want to handle constants... I guess?!
+                if ('const' === $modifier) {
+                    continue;
+                }
+
+                $classes[$class][$property] = $type;
+            }
         }
     }
 }

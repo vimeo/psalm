@@ -10,6 +10,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Issue\DeprecatedMethod;
@@ -56,17 +57,12 @@ final class MethodCallProhibitionAnalyzer
 
         $storage = $codebase_methods->getStorage($method_id);
 
-        if ($storage->deprecated) {
-            IssueBuffer::maybeAdd(
-                new DeprecatedMethod(
-                    'The method ' . $codebase_methods->getCasedMethodId($method_id) .
-                        ' has been marked as deprecated',
-                    $code_location,
-                    (string) $method_id,
-                ),
-                $suppressed_issues,
-            );
-        }
+        self::checkStoredDeprecation(
+            $codebase_methods,
+            $method_id,
+            $code_location,
+            $suppressed_issues,
+        );
 
         if (!$context->collect_initializations
         ) {
@@ -87,6 +83,41 @@ final class MethodCallProhibitionAnalyzer
                     $suppressed_issues,
                 );
             }
+        }
+    }
+
+    /**
+     * A method the call map has shadows the storage check of `analyze()`: the instance calls of it run
+     * `checkBuiltinDeprecation()` alone. The `@deprecated` of its stub or of the user's code is read here, of the
+     * method that declares it, as `analyze()` reports the declaring one.
+     *
+     * @param string[] $suppressed_issues
+     */
+    public static function checkStoredDeprecation(
+        Methods $codebase_methods,
+        MethodIdentifier $method_id,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        $declaring_method_id = $codebase_methods->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id === null
+            || !$codebase_methods->hasStorage($declaring_method_id)
+        ) {
+            // a method the call map alone knows has no storage, and no `@deprecated` to read
+            return;
+        }
+
+        if ($codebase_methods->getStorage($declaring_method_id)->deprecated) {
+            IssueBuffer::maybeAdd(
+                new DeprecatedMethod(
+                    'The method ' . $codebase_methods->getCasedMethodId($method_id) .
+                        ' has been marked as deprecated',
+                    $code_location,
+                    (string) $method_id,
+                ),
+                $suppressed_issues,
+            );
         }
     }
 
