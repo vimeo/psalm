@@ -3498,6 +3498,430 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'propertyOfThisThatACallableArrayPassedToACallWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            array_map([$this, "add"], $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatAFirstClassCallablePassedToACallWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            array_map($this->add(...), $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatAnArrowFunctionPassedToACallWritesThroughAMethod' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            array_map(fn(int $i): int => $this->add($i), $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatAClosurePassedToACallWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            array_map(function (int $i): int {
+                                $this->negative = true;
+                                return $i;
+                            }, $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatACallableArrayInAVariableWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            $add = [$this, "add"];
+                            array_map($add, $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatAFirstClassCallableInAVariableWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            $add = $this->add(...);
+                            array_map($add, $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatACalledCallableArrayWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            [$this, "add"](-1);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatCallUserFuncWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            call_user_func([$this, "add"], -1);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfAnObjectThatItsMethodPassedAsACallableWrites' => [
+                'code' => '<?php
+                    class Counter {
+                        public bool $negative = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+                    }
+                    /** @param list<int> $list */
+                    function f(Counter $array, Counter $first_class, array $list): void {
+                        $array->negative = false;
+                        $first_class->negative = false;
+                        array_map([$array, "add"], $list);
+                        array_map($first_class->add(...), $list);
+                        if ($array->negative) {
+                            echo "negative";
+                        }
+                        if ($first_class->negative) {
+                            echo "negative";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatAnInheritedMethodInAVariableWrites' => [
+                'code' => '<?php
+                    class Counter {
+                        public bool $negative = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+                    }
+                    final class Child extends Counter {
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            $add = $this->add(...);
+                            array_map($add, $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatAFirstClassCallableOfSelfOrParentWrites' => [
+                'code' => '<?php
+                    class Counter {
+                        public bool $negative = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+                    }
+
+                    final class Child extends Counter {
+                        private bool $zero = false;
+
+                        private function check(int $i): int {
+                            $this->zero = $i === 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            $this->zero = false;
+                            array_map(parent::add(...), $list);
+                            array_map(self::check(...), $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                            if ($this->zero) {
+                                echo "zero";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyStaysNarrowedWhenABuiltinOnlyReadsTheCallable' => [
+                'code' => '<?php
+                    final class Holder {
+                        private ?string $value = null;
+
+                        public function reset(): void {
+                            $this->value = null;
+                        }
+
+                        public function run(): int {
+                            $this->value = "a";
+                            if (!is_callable([$this, "reset"]) || count([$this, "reset"]) !== 2) {
+                                return 0;
+                            }
+                            return strlen($this->value);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
+            ],
+            'propertyOfThisThatACallableGivenToTheOneCallUserFuncCallsWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $called = false;
+
+                        public function mark(): void {
+                            $this->called = true;
+                        }
+
+                        /** @param callable(): void $callback */
+                        public static function apply(callable $callback): void {
+                            $callback();
+                        }
+
+                        public function run(): void {
+                            $this->called = false;
+                            call_user_func([self::class, "apply"], [$this, "mark"]);
+                            if ($this->called) {
+                                echo "called";
+                            }
+                        }
+                    }',
+            ],
+            'propertyOfThisThatAClosurePassesThisToAWriterOf' => [
+                'code' => '<?php
+                    final class State {
+                        public bool $on = false;
+                        /** @var list<int> */
+                        public array $list = [];
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->list = [];
+                            array_map(function (int $i): int {
+                                turnOn($this);
+                                array_push($this->list, $i);
+                                return $i;
+                            }, $list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                            if ($this->list) {
+                                echo "list";
+                            }
+                        }
+                    }
+
+                    function turnOn(State $state): void {
+                        $state->on = true;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertiesTheConstructorSetsStaySetWhenACallableWritesThem' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $sum;
+                        private int $last;
+
+                        /** @param list<int> $list */
+                        public function __construct(array $list) {
+                            if ($list) {
+                                $this->sum = 1;
+                                $this->last = 1;
+                            } else {
+                                $this->sum = 0;
+                                $this->last = 0;
+                            }
+                            array_map([$this, "add"], $list);
+                            array_map(function (int $i): int {
+                                $this->last = $i;
+                                return $i;
+                            }, $list);
+                        }
+
+                        public function add(int $i): int {
+                            $this->sum += $i;
+                            return $this->sum;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyFoundOnThisStaysFoundAfterAClosureIsPassedToACall' => [
+                'code' => '<?php
+                    final class C {
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            if (property_exists($this, "dynamic")) {
+                                array_map(fn(int $i): int => $i + 1, $list);
+                                /** @psalm-suppress MixedArgument */
+                                echo $this->dynamic;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
             'assigningAPropertyKeepsTheClausesAfterOneOnAnItemOfIt' => [
                 'code' => '<?php
                     final class C {
@@ -3930,6 +4354,79 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'propertyThatAMethodPassedAsACallableDoesNotWriteStaysNarrowed' => [
+                'code' => '<?php
+                    final class Counter {
+                        public bool $negative = false;
+                        public bool $done = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->done = false;
+                            array_map([$this, "add"], $list);
+                            array_map($this->add(...), $list);
+                            array_map(fn(int $i): int => $this->add($i), $list);
+                            if ($this->done) {
+                                echo "written";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisStaysNarrowedWhenTheMethodOfAnotherObjectIsPassed' => [
+                'code' => '<?php
+                    final class Counter {
+                        public bool $negative = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(Counter $other, array $list): void {
+                            $this->negative = false;
+                            array_map([$other, "add"], $list);
+                            array_map($other->add(...), $list);
+                            if ($this->negative) {
+                                echo "written";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisStaysNarrowedWhenAStaticClosureIsPassed' => [
+                'code' => '<?php
+                    final class Counter {
+                        public bool $negative = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            array_map(static fn(int $i): int => $i + 1, $list);
+                            if ($this->negative) {
+                                echo "written";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
             ],
             'redundantCoalesceOnCallNamesTheLeftOperand' => [
                 'code' => '<?php
