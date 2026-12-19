@@ -127,8 +127,7 @@ final class StaticPropertyFetchAnalyzer
         Context $context,
     ): bool {
         if (!$stmt->class instanceof PhpParser\Node\Name) {
-            self::analyzeVariableStaticPropertyFetch($statements_analyzer, $stmt->class, $stmt, $context);
-            return true;
+            return self::analyzeVariableStaticPropertyFetch($statements_analyzer, $stmt->class, $stmt, $context);
         }
 
         $codebase = $statements_analyzer->getCodebase();
@@ -603,7 +602,7 @@ final class StaticPropertyFetchAnalyzer
         PhpParser\Node\Expr $stmt_class,
         PhpParser\Node\Expr\StaticPropertyFetch $stmt,
         Context $context,
-    ): void {
+    ): bool {
         $was_inside_general_use = $context->inside_general_use;
 
         $context->inside_general_use = true;
@@ -621,6 +620,7 @@ final class StaticPropertyFetchAnalyzer
         $stmt_type = null;
         $other_atomic_types = [];
         $has_class_part = false;
+        $no_class_is_analyzed = true;
 
         $codebase = $statements_analyzer->getCodebase();
 
@@ -659,7 +659,9 @@ final class StaticPropertyFetchAnalyzer
                         $stmt->getAttributes(),
                     );
 
-                    self::analyzeFetch($statements_analyzer, $fake_static_property, $context);
+                    if (self::analyzeFetch($statements_analyzer, $fake_static_property, $context)) {
+                        $no_class_is_analyzed = false;
+                    }
 
                     $fake_stmt_type = Type::combineUnionTypes(
                         $fake_stmt_type,
@@ -683,6 +685,7 @@ final class StaticPropertyFetchAnalyzer
                 }
 
                 $fake_stmt_type = Type::getMixed();
+                $no_class_is_analyzed = false;
             } else {
                 $other_atomic_types[] = $class_atomic_type;
 
@@ -736,6 +739,8 @@ final class StaticPropertyFetchAnalyzer
         }
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type ?? Type::getMixed());
+
+        return !$has_class_part || $other_atomic_types || !$no_class_is_analyzed;
     }
 
     /**

@@ -160,6 +160,151 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 4', 'InvalidArgument 6'],
             ],
+            'nullsafeCallOfAnObjectOfAMissingClassStops' => [
+                '<?php
+                    /** @return Missing */
+                    function m() { throw new Exception(); }
+
+                    function f(): void {
+                        $a = m()?->a();
+                        echo strlen([]);
+                    }',
+                [
+                    'UndefinedDocblockClass 2',
+                    'DocblockTypeContradiction 6',
+                    'RedundantConditionGivenDocblockType 6',
+                    'UndefinedDocblockClass 6',
+                    'MixedAssignment 6',
+                    'UnanalyzedCode 7',
+                ],
+            ],
+            'staticCallOnAnObjectOfAMissingClassStops' => [
+                '<?php
+                    /** @return Missing */
+                    function m() { throw new Exception(); }
+
+                    function f(): void {
+                        $a = m()::a();
+                        echo strlen([]);
+                    }',
+                ['UndefinedDocblockClass 2', 'UndefinedClass 6', 'UnanalyzedCode 7'],
+            ],
+            'staticPropertyOfTheClassOfAnObjectOfAMissingClassStops' => [
+                '<?php
+                    /** @return Missing */
+                    function m() { throw new Exception(); }
+
+                    function f(): void {
+                        $a = m()::$a;
+                        echo strlen([]);
+                    }',
+                ['UndefinedDocblockClass 2', 'UndefinedClass 6', 'UnanalyzedCode 7'],
+            ],
+            'newOfAMissingClassInAnArrayStops' => [
+                '<?php
+                    function f(): void {
+                        $a = [new Missing(), 1];
+                        echo strlen([]);
+                    }',
+                ['UndefinedClass 3', 'UnanalyzedCode 4'],
+            ],
+            'newOfAMissingClassInAnArgumentStops' => [
+                '<?php
+                    function f(): void {
+                        var_dump(1, new Missing());
+                        echo strlen([]);
+                    }',
+                ['UndefinedClass 3', 'ForbiddenCode 3', 'UnanalyzedCode 4'],
+            ],
+            'returnOfAMissingClassDoesNotStopTheCodeAfterItsBranch' => [
+                '<?php
+                    function f(bool $b): ?object {
+                        if ($b) {
+                            return new Missing();
+                        }
+                        echo strlen([]);
+                        return null;
+                    }',
+                ['UndefinedClass 4', 'InvalidArgument 6'],
+            ],
+            'callOnNullDoesNotStop' => [
+                '<?php
+                    function f(): void {
+                        $n = null;
+                        $n->a();
+                        $n->b;
+                        echo strlen([]);
+                    }',
+                ['NullReference 4', 'NullPropertyFetch 5', 'InvalidArgument 6'],
+            ],
+            'switchThatDoesNotStop' => [
+                '<?php
+                    function f(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                echo 1;
+                                break;
+                            default:
+                                echo 2;
+                        }
+                        echo strlen([]);
+                    }',
+                ['InvalidArgument 10'],
+            ],
+            'variableAssignedAfterAStopInALoopIsNotWhatItWasBeforeIt' => [
+                '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, string $s): void {
+                        $previous = null;
+                        $n = 0;
+                        foreach ($l as $i) {
+                            if ($previous !== null) {
+                                echo $previous;
+                            }
+                            if ($s === null) {
+                                echo $i;
+                            }
+                            $n++;
+                            new Missing();
+                            $previous = 1;
+                            $n = 5;
+                        }
+                    }',
+                ['TypeDoesNotContainNull 10', 'UndefinedClass 14', 'UnanalyzedCode 15'],
+            ],
+            'variableCapturedByReferenceAssignedAfterAStop' => [
+                '<?php
+                    $a = null;
+                    $f = function () use (&$a): void {
+                        if ($a === 1) {
+                            echo 1;
+                        }
+                        new Missing();
+                        $a = 1;
+                    };
+                    $f();',
+                ['UndefinedClass 7', 'UnanalyzedCode 8'],
+            ],
+            'unanalyzedCodeIsSuppressedWhereItIsReported' => [
+                '<?php
+                    function f(): void {
+                        new Missing();
+                        /** @psalm-suppress UnanalyzedCode */
+                        echo strlen([]);
+                    }',
+                ['UndefinedClass 3'],
+            ],
+            'classSuppressionIsNotUnusedAfterAStop' => [
+                '<?php
+                    /** @psalm-suppress InvalidArgument */
+                    final class A {
+                        public function a(): void {
+                            new Missing();
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 5', 'UnanalyzedCode 6'],
+            ],
             'loopTheAnalysisStopsInStopsTheCodeAfterIt' => [
                 '<?php
                     /** @param list<int> $l */
@@ -649,12 +794,24 @@ final class AnalysisStopTest extends TestCase
 
         $issues = $this->getIssues(
             '<?php
-                final class OnlyNew {}
-                final class Service {
+                final class OnlyNew { public function __construct() {} }
+                final class Other {
+                    public function called(): void { $this->calledByCalled(); }
+                    private function calledByCalled(): void {}
+                    public static function calledStatically(): void {}
+                    public function notCalled(): void {}
+                }
+                abstract class Base {
+                    protected int $inherited = 1;
+                    protected function inherited(): void {}
+                }
+                final class Service extends Base {
                     private int $p = 1;
                     private static int $s = 1;
                     private function m(): void {}
                     private static function s(): void {}
+                    private function callback(): void {}
+                    private static function staticCallback(): void {}
                     private function neverCalled(): void {}
                     public function run(): void {
                         $m = new Missing();
@@ -663,16 +820,22 @@ final class AnalysisStopTest extends TestCase
                         self::s();
                         echo $this->p, self::$s;
                         new OnlyNew();
+                        $this->inherited();
+                        echo $this->inherited;
+                        Other::calledStatically();
+                        (new Other())->called();
+                        usleep(...[$this, \'callback\']);
+                        usleep(\'Service::staticCallback\');
                     }
                 }
                 (new Service())->run();',
         );
 
-        self::assertSame(['UndefinedClass 10', 'UnanalyzedCode 11'], $issues);
+        self::assertSame(['UndefinedClass 22', 'UnanalyzedCode 23'], $issues);
 
         $this->project_analyzer->consolidateAnalyzedData();
 
-        self::assertSame(['UndefinedClass 10', 'UnanalyzedCode 11', 'UnusedMethod 8'], $this->getReportedIssues());
+        self::assertSame(['UndefinedClass 22', 'UnanalyzedCode 23', 'PossiblyUnusedMethod 7', 'UnusedMethod 20'], $this->getReportedIssues());
     }
 
     /**

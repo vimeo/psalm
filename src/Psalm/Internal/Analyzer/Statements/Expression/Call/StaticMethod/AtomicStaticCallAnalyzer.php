@@ -85,6 +85,7 @@ final class AtomicStaticCallAnalyzer
         bool &$has_existing_method,
         bool &$args_analyzed,
         ?TemplateResult $inferred_template_result = null,
+        bool &$class_is_missing = false,
     ): void {
         // A literal class name is not just an opaque string when the option allows it.
         // Analyze the actual target so method existence, visibility and arguments are checked.
@@ -104,7 +105,7 @@ final class AtomicStaticCallAnalyzer
 
             // StaticCallAnalyzer reports calling a method directly on a trait
             if (!$statements_analyzer->getCodebase()->classlikes->traitExists($fq_class_name)
-                && !ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                && ($class_exists = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                     $statements_analyzer,
                     $fq_class_name,
                     new CodeLocation($statements_analyzer, $stmt->class),
@@ -118,8 +119,10 @@ final class AtomicStaticCallAnalyzer
                             && in_array(strtolower($stmt->class->toString()), ['self', 'static'], true),
                         context: $context,
                     ),
-                )
+                )) !== true
             ) {
+                $class_is_missing = $class_exists === false;
+
                 return;
             }
 
@@ -135,14 +138,18 @@ final class AtomicStaticCallAnalyzer
             // any enum implements UnitEnum, but only what UnitEnum declares is known of an unspecified one
             $fq_class_name = $lhs_type_part->as_type->value ?? 'UnitEnum';
 
-            if (!ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+            $class_exists = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                 $statements_analyzer,
                 $fq_class_name,
                 new CodeLocation($statements_analyzer, $stmt->class),
                 $context,
                 $statements_analyzer->getSuppressedIssues(),
                 new ClassLikeNameOptions(context: $context),
-            )) {
+            );
+
+            if ($class_exists !== true) {
+                $class_is_missing = $class_exists === false;
+
                 return;
             }
 
@@ -168,14 +175,18 @@ final class AtomicStaticCallAnalyzer
         } elseif ($lhs_type_part instanceof TLiteralClassString) {
             $fq_class_name = $lhs_type_part->value;
 
-            if (!ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+            $class_exists = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                 $statements_analyzer,
                 $fq_class_name,
                 new CodeLocation($statements_analyzer, $stmt->class),
                 $context,
                 $statements_analyzer->getSuppressedIssues(),
                 new ClassLikeNameOptions(context: $context),
-            )) {
+            );
+
+            if ($class_exists !== true) {
+                $class_is_missing = $class_exists === false;
+
                 return;
             }
         } elseif ($lhs_type_part instanceof TTemplateParam

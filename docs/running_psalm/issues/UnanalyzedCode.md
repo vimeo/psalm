@@ -12,6 +12,17 @@ function foo(): void {
 }
 ```
 
+`$this` in a function that isn't in a class, and `parent` in a class without a parent, stop the analysis too:
+
+```php
+<?php
+
+function foo(): void {
+    $this->run(); // InvalidScope
+    echo strlen([]); // UnanalyzedCode
+}
+```
+
 ## How to fix
 
 Fix the issue reported just before: the class often comes from a dependency that isn't installed, or that Psalm doesn't load.

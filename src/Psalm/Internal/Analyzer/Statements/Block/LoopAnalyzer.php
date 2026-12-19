@@ -32,11 +32,8 @@ use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\KnownArraySizesCollector;
-use Psalm\Issue\DocblockTypeContradiction;
-use Psalm\Issue\RedundantCondition;
-use Psalm\Issue\RedundantConditionGivenDocblockType;
-use Psalm\Issue\TypeDoesNotContainNull;
-use Psalm\Issue\TypeDoesNotContainType;
+use Psalm\Issue\CodeIssue;
+use Psalm\Issue\MixedIssue;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
 use Psalm\Storage\Assertion;
@@ -237,6 +234,7 @@ final class LoopAnalyzer
 
             self::forgetBranchAssignmentsInTheLoop($continue_context, $stmts, $loop_scope);
             $statements_analyzer->analyze($stmts, $continue_context, null, $loop_scope->body_start);
+            self::forgetWhatTheCodeNotAnalysedWrites($statements_analyzer, $continue_context);
             // the conditions and the next pass don't run right after what the body assigned
             $loop_scope->pass_assigned_types = [];
             self::updateLoopScopeContexts(
@@ -364,6 +362,7 @@ final class LoopAnalyzer
 
             self::forgetBranchAssignmentsInTheLoop($continue_context, $stmts, $loop_scope);
             $statements_analyzer->analyze($stmts, $continue_context, null, $loop_scope->body_start);
+            self::forgetWhatTheCodeNotAnalysedWrites($statements_analyzer, $continue_context);
             // the conditions and the next pass don't run right after what the body assigned
             $loop_scope->pass_assigned_types = [];
 
@@ -400,6 +399,8 @@ final class LoopAnalyzer
 
             $recorded_issues = IssueBuffer::clearRecordingLevel();
             IssueBuffer::stopRecording();
+
+            $first_pass_issues = $recorded_issues;
 
             // the data flow of the last pass is linked to the reads of the first one by one more pass
             $max_passes = $assignment_depth;
@@ -754,6 +755,7 @@ final class LoopAnalyzer
 
                 self::forgetBranchAssignmentsInTheLoop($continue_context, $stmts, $loop_scope);
                 $statements_analyzer->analyze($stmts, $continue_context, null, $loop_scope->body_start);
+                self::forgetWhatTheCodeNotAnalysedWrites($statements_analyzer, $continue_context);
                 // the conditions and the next pass don't run right after what the body assigned
                 $loop_scope->pass_assigned_types = [];
 
@@ -965,14 +967,15 @@ final class LoopAnalyzer
             );
 
             if ($recorded_issues) {
+                $first_pass_mixed_issues = $statements_analyzer->analysis_stopped
+                    ? self::getMixedIssues($first_pass_issues)
+                    : [];
+
                 foreach ($recorded_issues as $recorded_issue) {
-                    // what the code that wasn't analysed assigns for the next iterations isn't known
+                    // a value only mixed because the code that assigns it isn't analysed
                     if ($statements_analyzer->analysis_stopped
-                        && ($recorded_issue instanceof RedundantCondition
-                            || $recorded_issue instanceof RedundantConditionGivenDocblockType
-                            || $recorded_issue instanceof TypeDoesNotContainNull
-                            || $recorded_issue instanceof TypeDoesNotContainType
-                            || $recorded_issue instanceof DocblockTypeContradiction)
+                        && $recorded_issue instanceof MixedIssue
+                        && !isset($first_pass_mixed_issues[self::getIssueKey($recorded_issue)])
                     ) {
                         continue;
                     }
@@ -3852,5 +3855,51 @@ final class LoopAnalyzer
         $collector->traverse($type);
 
         return $collector->getSizes();
+    }
+
+    /**
+     * @param array<CodeIssue> $issues
+     * @return array<string, true>
+     */
+    private static function getMixedIssues(array $issues): array
+    {
+        $mixed_issues = [];
+
+        foreach ($issues as $issue) {
+            if ($issue instanceof MixedIssue) {
+                $mixed_issues[self::getIssueKey($issue)] = true;
+            }
+        }
+
+        return $mixed_issues;
+    }
+
+    private static function getIssueKey(CodeIssue $issue): string
+    {
+        return $issue::class . ':' . $issue->code_location->raw_file_start . '-' . $issue->code_location->raw_file_end;
+    }
+
+    /**
+     * The next iteration starts with what the code after the one the analysis stopped at leaves
+     */
+    private static function forgetWhatTheCodeNotAnalysedWrites(
+        StatementsAnalyzer $statements_analyzer,
+        Context $continue_context,
+    ): void {
+        if (!$statements_analyzer->analysis_stopped) {
+            return;
+        }
+
+        $visitor = new AssignmentMapVisitor($continue_context->self);
+        $traverser = new PhpParser\NodeTraverser;
+        $traverser->addVisitor($visitor);
+        $traverser->traverse($statements_analyzer->unanalyzed_statements);
+
+        foreach ($visitor->getWrittenVarIds() + $visitor->getDefinedVarIds() as $var_id => $_) {
+            if (isset($continue_context->vars_in_scope[$var_id])) {
+                $continue_context->removeDescendents($var_id, $continue_context->vars_in_scope[$var_id]);
+                $continue_context->vars_in_scope[$var_id] = Type::getMixed();
+            }
+        }
     }
 }

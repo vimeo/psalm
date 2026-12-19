@@ -244,6 +244,8 @@ final class ReturnAnalyzer
             }
 
             if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context) === false) {
+                // nothing runs after it in its scope, so what is returned doesn't have to be known
+                $statements_analyzer->analysis_stopped = false;
                 $context->inside_return = $was_inside_return;
                 $context->has_returned = true;
 
