@@ -1003,6 +1003,130 @@ final class TypeAnnotationTest extends TestCase
                     '$output===' => 'list<1|2>',
                 ],
             ],
+            'offsetAccessOfATypeAlias' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type Shape = array{a: string}
+                     * @psalm-type ConstantArray = array{a: int, b: string}
+                     */
+                    final class Constants {
+                        public const A = "a";
+                        public const B = "b";
+
+                        /**
+                         * @param Shape["a"] $x
+                         * @return Shape["a"]
+                         */
+                        public static function shape($x) {
+                            return $x;
+                        }
+
+                        /**
+                         * @template T of self::*
+                         * @param T $name
+                         * @return ConstantArray[T]
+                         */
+                        public static function get(string $name) {
+                            return $name === "a" ? 1 : $name;
+                        }
+                    }
+
+                    /** @psalm-import-type ConstantArray from Constants */
+                    final class Importer {
+                        /**
+                         * @template T of Constants::*
+                         * @param T $name
+                         * @return ConstantArray[T]
+                         */
+                        public function get(string $name) {
+                            return Constants::get($name);
+                        }
+
+                        /** @return ConstantArray["b"] */
+                        public function b() {
+                            return "b";
+                        }
+                    }
+
+                    $s = Constants::shape("x");
+                    $a = Constants::get(Constants::A);
+                    $b = (new Importer())->get("b");
+                    $c = (new Importer())->b();',
+                'assertions' => [
+                    '$s===' => 'string',
+                    '$a===' => 'int',
+                    '$b===' => 'string',
+                    '$c===' => 'string',
+                ],
+            ],
+            'offsetAccessOfATypeAliasInAPseudoMethod' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /** @psalm-type Index = 0 */
+                    final class Schema {}
+
+                    /**
+                     * @template T
+                     * @psalm-type Row = array{id: int, name: string}
+                     * @psalm-import-type Index from Schema
+                     * @method void set(Row["id"] $v)
+                     * @method Row["name"] get()
+                     * @method void put(Row $r)
+                     * @method list<string>[Index] first()
+                     */
+                    final class Magic {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+
+                        /**
+                         * @psalm-overload (Row["id"] $v): Row["name"]
+                         * @psalm-overload (string $v): int
+                         */
+                        public function pick(int|string $v): int|string {
+                            return is_int($v) ? "n" : 1;
+                        }
+                    }
+
+                    $m = new Magic();
+                    $m->set(1);
+                    $m->put(["id" => 1, "name" => "n"]);
+                    $g = $m->get();
+                    $f = $m->first();
+                    $p = $m->pick(1);',
+                'assertions' => [
+                    '$g===' => 'string',
+                    '$f===' => 'string',
+                    '$p===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetAccessOfAnImportedTypeAliasAsTheSubjectOfAConditional' => [
+                'code' => '<?php
+                    /** @psalm-type Row = array{id: int, name: string} */
+                    final class Schema {}
+
+                    /** @psalm-import-type Row from Schema */
+                    final class Repo {
+                        /**
+                         * @template K of "id"|"name"
+                         * @param K $k
+                         * @return (Row[K] is int ? "i" : "s")
+                         */
+                        public function kind(string $k): string {
+                            return $k === "id" ? "i" : "s";
+                        }
+                    }
+
+                    $i = (new Repo())->kind("id");',
+                'assertions' => [
+                    '$i===' => "'i'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableWithReturnTypeTypeAliasWithinBrackets' => [
                 'code' => '<?php
                     /** @psalm-type TCallback (callable():int) */
@@ -1661,6 +1785,49 @@ final class TypeAnnotationTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'offsetAccessOfATypeAliasInAPseudoMethodParamIsChecked' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type Row = array{id: int, name: string}
+                     * @method void set(Row["id"] $v)
+                     */
+                    final class Magic {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    (new Magic())->set("x");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:40 - Argument 1 of set expects int, but \'x\' provided',
+            ],
+            'offsetAccessOfAnImportedTypeAliasWithoutTheOffset' => [
+                'code' => '<?php
+                    /** @psalm-type Row = array{id: int} */
+                    final class Schema {}
+
+                    /** @psalm-import-type Row from Schema */
+                    final class Repo {
+                        /** @return Row["name"] */
+                        public function name() {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37 - array{id: int} has no offset \'name',
+            ],
+            'offsetAccessOfATypeAliasTakesOneOffset' => [
+                'code' => '<?php
+                    /** @psalm-type Row = array{id: int} */
+                    final class Schema {}
+
+                    /** @psalm-import-type Row from Schema */
+                    final class Repo {
+                        /** @return Row["id", "name"] */
+                        public function name() {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25 - A type alias takes one offset in brackets, as Row[K] in docblock for Repo::name',
+            ],
             'classTypeInvalidAliasImport' => [
                 'code' => '<?php
                     namespace Barrr;
@@ -1722,6 +1889,26 @@ final class TypeAnnotationTest extends TestCase
                     class C {}
                 ',
                 'error_message' => 'InvalidTypeImport',
+            ],
+            'malformedImportSourceClassIsALoneBackslash' => [
+                'code' => '<?php
+                    namespace Barrr;
+
+                    /** @psalm-import-type Thing from \ */
+                    class C {}
+                ',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:44 - Invalid import in docblock for Barrr\C, expecting "<TypeName> from <ClassName>", got "Thing from \" instead',
+            ],
+            'malformedImportSourceClassIsTwoBackslashes' => [
+                'code' => '<?php
+                    namespace Barrr;
+
+                    /** @psalm-import-type Thing from \\\\ */
+                    class C {}
+                ',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:44 - Invalid import in docblock for Barrr\C, expecting "<TypeName> from <ClassName>", got "Thing from \\\\" instead',
             ],
             'malformedImportMisspelledFrom' => [
                 'code' => '<?php
@@ -1788,6 +1975,12 @@ final class TypeAnnotationTest extends TestCase
                      */
                     function test(array $input):void {}',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'noCrashWithATypeAliasReadingAnOffsetOfItself' => [
+                'code' => '<?php
+                    /** @psalm-type A = array{x: int, y: A["x"]} */
+                    final class SelfReference {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - Invalid type alias A provided',
             ],
             'noCrashWithMutuallyReferencingTypes' => [
                 'code' => '<?php

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Context;
@@ -486,6 +487,234 @@ final class TaintFlowGraphTest extends TestCase
         $actual->addGraph($unserialized);
 
         $this->assertEquals($expected, $actual);
+    }
+
+    /**
+     * The main process reports the taint issues, so it needs the code each worker saw them suppressed in.
+     */
+    public function testSuppressionsOfEveryWorkerAreKept(): void
+    {
+        IssueBuffer::clear();
+
+        $this->project_analyzer->trackTaintedInputs();
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $file_contents = "<?php\n" . str_repeat("echo \$x;\n", 4);
+        $this->addFile($file_path, $file_contents);
+        $codebase->addFilesToAnalyze([$file_path => $file_path]);
+        $codebase->scanFiles();
+
+        $source = DataFlowNode::getForTaint(
+            'source',
+            new Raw($file_contents, $file_path, 'somefile.php', 0, 4),
+            TaintKind::INPUT_HTML,
+        );
+
+        $graph = new TaintFlowGraph();
+
+        // each worker has a sink on the line $index + 2 of the file, and the first two suppress its issue
+        foreach (range(0, 3) as $index) {
+            $start = 6 + $index * 9;
+            $sink = DataFlowNode::getForTaint(
+                "sink $index",
+                new Raw($file_contents, $file_path, 'somefile.php', $start, $start + 4),
+                TaintKind::INPUT_HTML,
+            );
+
+            $worker = new TaintFlowGraph();
+            $worker->addSource($source);
+            $worker->addSink($sink);
+            $worker->addPath($source, $sink, '=');
+
+            if ($index < 3) {
+                $worker->addSuppressions(
+                    [$index => $index < 2 ? 'TaintedHtml' : 'TaintedSql'],
+                    $file_path,
+                    $start,
+                    $start + 7,
+                );
+            }
+
+            /** @var TaintFlowGraph $unserialized */
+            $unserialized = unserialize(serialize($worker));
+            $graph->addGraph($unserialized);
+        }
+
+        $codebase->taint_flow_graph = $graph;
+        $graph->connectSinksAndSources($codebase->progress);
+
+        $lines = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $lines[] = $issue->type . ':' . $issue->line_from;
+        }
+
+        $this->assertSame(['TaintedHtml:4', 'TaintedHtml:5'], $lines);
+    }
+
+    /**
+     * Two workers' sinks with the same id keep the taints of both, whichever graph is merged first
+     *
+     * @param list<int> $taints_of_the_workers
+     */
+    #[DataProvider('providerTaintsOfTwoSources')]
+    public function testSinksOfTheSameIdAreMergedWithTheTaintsOfBoth(array $taints_of_the_workers): void
+    {
+        IssueBuffer::clear();
+
+        $this->project_analyzer->trackTaintedInputs();
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $file_contents = "<?php\necho \$x;\n";
+        $this->addFile($file_path, $file_contents);
+        $codebase->addFilesToAnalyze([$file_path => $file_path]);
+        $codebase->scanFiles();
+
+        $location = new Raw($file_contents, $file_path, 'somefile.php', 6, 10);
+        $graph = new TaintFlowGraph();
+
+        foreach ($taints_of_the_workers as $taints) {
+            $codebase->taint_flow_graph = $worker = new TaintFlowGraph();
+            $source = DataFlowNode::getForTaint('source', $location, TaintKind::INPUT_HTML | TaintKind::INPUT_SQL);
+            $worker->addSource($source);
+            $sink = $codebase->addTaintSink('sink', $location, $taints);
+            self::assertNotNull($sink);
+            $worker->addPath($source, $sink, '=');
+
+            /** @var TaintFlowGraph $unserialized */
+            $unserialized = unserialize(serialize($worker));
+            $graph->addGraph($unserialized);
+        }
+
+        $codebase->taint_flow_graph = $graph;
+        $graph->connectSinksAndSources($codebase->progress);
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ':' . $issue->line_from;
+        }
+        sort($issues);
+
+        $this->assertSame(['TaintedHtml:2', 'TaintedSql:2'], $issues);
+    }
+
+    /**
+     * Two workers' sources with the same id keep the taints of both, whichever graph is merged first
+     *
+     * @param list<int> $taints_of_the_workers
+     */
+    #[DataProvider('providerTaintsOfTwoSources')]
+    public function testSourcesOfTheSameIdAreMergedWithTheTaintsOfBoth(array $taints_of_the_workers): void
+    {
+        IssueBuffer::clear();
+
+        $this->project_analyzer->trackTaintedInputs();
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $file_contents = "<?php\necho \$x;\n";
+        $this->addFile($file_path, $file_contents);
+        $codebase->addFilesToAnalyze([$file_path => $file_path]);
+        $codebase->scanFiles();
+
+        $location = new Raw($file_contents, $file_path, 'somefile.php', 6, 10);
+        $sink = DataFlowNode::getForTaint('sink', $location, TaintKind::INPUT_HTML | TaintKind::INPUT_SQL);
+        $graph = new TaintFlowGraph();
+
+        foreach ($taints_of_the_workers as $taints) {
+            $source = DataFlowNode::getForTaint('source', $location, $taints);
+            $worker = new TaintFlowGraph();
+            $worker->addSource($source);
+            $worker->addSink($sink);
+            $worker->addPath($source, $sink, '=');
+
+            /** @var TaintFlowGraph $unserialized */
+            $unserialized = unserialize(serialize($worker));
+            $graph->addGraph($unserialized);
+        }
+
+        $codebase->taint_flow_graph = $graph;
+        $graph->connectSinksAndSources($codebase->progress);
+
+        $types = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $types[] = $issue->type;
+        }
+        sort($types);
+
+        $this->assertSame(['TaintedHtml', 'TaintedSql'], $types);
+    }
+
+    /**
+     * @return array<string, array{list<int>}>
+     * @psalm-pure
+     */
+    public static function providerTaintsOfTwoSources(): array
+    {
+        return [
+            'html first' => [[TaintKind::INPUT_HTML, TaintKind::INPUT_SQL]],
+            'sql first' => [[TaintKind::INPUT_SQL, TaintKind::INPUT_HTML]],
+        ];
+    }
+
+    /**
+     * A system secret source gives the source of the same id secret keys, also if a complement of system secrets
+     * (which leaves secret keys out) was added for the id first
+     */
+    #[DataProvider('providerComplementFirst')]
+    public function testASystemSecretSourceAddsSecretKeysToTheComplementOfTheSameId(bool $complement_first): void
+    {
+        IssueBuffer::clear();
+
+        $this->project_analyzer->trackTaintedInputs();
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $file_contents = "<?php\necho \$x;\n";
+        $this->addFile($file_path, $file_contents);
+        $codebase->addFilesToAnalyze([$file_path => $file_path]);
+        $codebase->scanFiles();
+
+        $complement = $codebase->getOrRegisterTaint('~system_secret');
+
+        $location = new Raw($file_contents, $file_path, 'somefile.php', 6, 10);
+        $sink = DataFlowNode::getForTaint('sink', $location, TaintKind::SECRET_KEY);
+        $graph = new TaintFlowGraph();
+        $graph->addSink($sink);
+
+        $taints_of_the_sources = $complement_first
+            ? [$complement, TaintKind::SYSTEM_SECRET]
+            : [TaintKind::SYSTEM_SECRET, $complement];
+        foreach ($taints_of_the_sources as $taints) {
+            $source = DataFlowNode::getForTaint('source', $location, $taints);
+            $graph->addSource($source);
+            $graph->addPath($source, $sink, '=');
+        }
+
+        $codebase->taint_flow_graph = $graph;
+        $graph->connectSinksAndSources($codebase->progress);
+
+        $types = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $types[] = $issue->type;
+        }
+
+        $this->assertSame(['TaintedTimingComparison'], $types);
+    }
+
+    /**
+     * @return array<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function providerComplementFirst(): array
+    {
+        return ['complement first' => [true], 'system secret first' => [false]];
     }
 
     /**

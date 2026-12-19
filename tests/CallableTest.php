@@ -213,6 +213,35 @@ final class CallableTest extends TestCase
         );
     }
 
+    public function testDocblockCallableParamWithADefaultThatIsNotCallableIsReportedOnce(): void
+    {
+        Config::getInstance()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param callable(string): string $format */
+                function title(string $text, $format = ""): string {
+                    return $format($text);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                "2: InvalidParamDefault - Default value type '' for argument 2 of method title "
+                    . 'does not match the given type callable[impure](string):string',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type . ' - ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testStrictOptionalCallableParamsKeepsARequiredContainerParamStrict(): void
     {
         Config::getInstance()->strict_optional_callable_params = true;
@@ -276,6 +305,148 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'privateMethodCallableOfAParentConstructorAnalysedForAChild' => [
+                'code' => '<?php
+                    abstract class Display
+                    {
+                        /** @var array<string> */
+                        protected array $fields;
+
+                        /** @param array<string> $fields */
+                        public function __construct(array $fields)
+                        {
+                            $this->fields = array_filter($fields, [$this, "isShown"]);
+                            usort($this->fields, [$this, "compare"]);
+                        }
+
+                        private function isShown(string $field): bool
+                        {
+                            return $field !== "";
+                        }
+
+                        private function compare(string $a, string $b): int
+                        {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    final class FormDisplay extends Display
+                    {
+                        private int $size;
+
+                        /** @param array<string> $fields */
+                        public function __construct(array $fields)
+                        {
+                            parent::__construct($fields);
+
+                            $this->size = count($this->fields);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'pairOfASubclassObjectAndAPrivateMethodKeepsItsTypeOutsideOfACallableParam' => [
+                'code' => '<?php
+                    abstract class Display
+                    {
+                        public function log(FormDisplay $other): void
+                        {
+                            $pair = [$other, "compare"];
+                            logArray($pair);
+                            $pair[0]->onlyInForm();
+                        }
+
+                        private function compare(string $a, string $b): int
+                        {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    final class FormDisplay extends Display
+                    {
+                        public function onlyInForm(): void {}
+                    }
+
+                    function logArray(array $a): void {
+                        echo count($a);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'pairOfASubclassObjectAndAPrivateMethodGivenToAShapeParam' => [
+                'code' => '<?php
+                    abstract class Display
+                    {
+                        public function pair(FormDisplay $other): void
+                        {
+                            takesPair([$other, "compare"]);
+                        }
+
+                        private function compare(string $a, string $b): int
+                        {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    final class FormDisplay extends Display {}
+
+                    /** @param array{FormDisplay, string} $p */
+                    function takesPair(array $p): void {
+                        echo count($p);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'pairOfASubclassObjectAndAPrivateMethodGivenToAParamThatIsAClosureOrAShape' => [
+                'code' => '<?php
+                    abstract class Display
+                    {
+                        public function pair(FormDisplay $other): void
+                        {
+                            takesClosureOrPair([$other, "compare"]);
+                        }
+
+                        private function compare(string $a, string $b): int
+                        {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    final class FormDisplay extends Display {}
+
+                    /** @param Closure|array{FormDisplay, string} $p */
+                    function takesClosureOrPair($p): void {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'privateMethodCallableOfASubclassObjectInTheClassThatDeclaresIt' => [
+                'code' => '<?php
+                    abstract class Display
+                    {
+                        /** @var array<string> */
+                        protected array $fields = [];
+
+                        public function sort(FormDisplay $other): void
+                        {
+                            usort($this->fields, [$other, "compare"]);
+                        }
+
+                        private function compare(string $a, string $b): int
+                        {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    final class FormDisplay extends Display
+                    {
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callableObjectOrAClosureKeepsTheClosure' => [
                 'code' => '<?php
                     final class Foo {}
@@ -365,6 +536,42 @@ final class CallableTest extends TestCase
                     function g(Foo $f): array {
                         return array_map([$f, "magic"], [1]);
                     }',
+            ],
+            'arrayMapWithACallableArrayNamingAnEmptyMethod' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function __call(string $name, array $args): int { return 0; }
+                    }
+
+                    $mapped = array_map([new Foo(), ""], [1]);',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidArgument'],
+            ],
+            'arrayMapWithACallableArrayNamingAnEmptyMethodOfATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param class-string<T> $class
+                     */
+                    function map(object $object, string $class): void {
+                        $of_object = array_map([$object, ""], [1]);
+                        $of_class = array_map([$class, ""], [1]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidArgument', 'MixedArgumentTypeCoercion', 'ArgumentTypeCoercion'],
+            ],
+            'arrayMapWithACallableArrayNamingAMethodWithASeparator' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function __call(string $name, array $args): int { return 0; }
+                    }
+
+                    $ampersand = array_map([new Foo(), "&x"], [1]);
+                    $colons = array_map([new Foo(), "::x"], [1]);
+                    $colons_of_class = array_map(["Foo", "x::"], [1]);',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidArgument', 'UndefinedMethod'],
             ],
             'callableArrayOfAMethodAssertedByMethodExists' => [
                 'code' => '<?php
@@ -650,6 +857,225 @@ final class CallableTest extends TestCase
                     '$withSignatureFirst===' => 'int',
                 ],
                 'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'callOfAUnionOfAnUnknownCallableAndAFunctionNameIsMixed' => [
+                'code' => '<?php
+                    /** @return callable-string */
+                    function cs(): string {
+                        return "strlen";
+                    }
+                    function c(): callable {
+                        return "strlen";
+                    }
+                    $b = rand(0, 1) === 1;
+                    $stringFirst = $b ? cs() : "strtoupper";
+                    $stringLast = $b ? "strtoupper" : cs();
+                    $callableFirst = $b ? c() : "strtoupper";
+                    $callableLast = $b ? "strtoupper" : c();
+                    $unknownFirst = $b ? "no_such_function" : "strtoupper";
+                    $unknownLast = $b ? "strtoupper" : "no_such_function";
+                    $r1 = $stringFirst("x");
+                    $r2 = $stringLast("x");
+                    $r3 = $callableFirst("x");
+                    $r4 = $callableLast("x");
+                    $r5 = $unknownFirst("x");
+                    $r6 = $unknownLast("x");
+                    $r7 = call_user_func($callableFirst, "x");
+                    $r8 = call_user_func_array($stringFirst, ["x"]);',
+                'assertions' => [
+                    '$r1' => 'mixed|string',
+                    '$r2' => 'mixed|string',
+                    '$r3' => 'mixed|string',
+                    '$r4' => 'mixed|string',
+                    '$r5' => 'mixed|string',
+                    '$r6' => 'mixed',
+                    '$r7' => 'mixed|string',
+                    '$r8' => 'mixed|string',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'callOfAUnionWithAFunctionNameIsTheUnionOfTheReturnTypes' => [
+                'code' => '<?php
+                    final class Foo {
+                        public static function bar(string $_s): int {
+                            return 1;
+                        }
+                        public function __invoke(string $_s): int {
+                            return 1;
+                        }
+                    }
+                    /**
+                     * @template T of float|bool
+                     * @param T|string $_value
+                     * @return T
+                     */
+                    function bounded(mixed $_value): mixed {
+                        throw new RuntimeException();
+                    }
+                    $b = rand(0, 1) === 1;
+                    $r1 = ($b ? "strlen" : "strtoupper")("x");
+                    $r2 = ($b ? "strtoupper" : "strlen")("x");
+                    $r3 = ($b ? "strtoupper" : fn(string $_s): int => 1)("x");
+                    $r4 = ($b ? "strtoupper" : "Foo::bar")("x");
+                    $r5 = ($b ? [Foo::class, "bar"] : "strtoupper")("x");
+                    $r6 = ($b ? "strtoupper" : new Foo())("x");
+                    $r7 = ($b ? "bounded" : "strtoupper")("x");
+                    $r8 = ($b ? "strtoupper" : (rand(0, 1) ? "strlen" : "is_numeric"))("x");
+                    $r9 = ($b ? "get_class" : fn(object $_o): int => 1)(new Foo());',
+                'assertions' => [
+                    '$r1' => 'int|string',
+                    '$r2' => 'int|string',
+                    '$r3' => 'int|string',
+                    '$r4' => 'int|string',
+                    '$r5' => 'int|string',
+                    '$r6' => 'int|string',
+                    '$r7' => 'bool|float|string',
+                    '$r8' => 'bool|int|string',
+                    '$r9' => 'class-string<Foo>|int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOfAUnionOfFunctionNamesInfersEachReturnTypeFromTheArguments' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function ints(): array {
+                        return [1];
+                    }
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function identity(mixed $value): mixed {
+                        return $value;
+                    }
+                    $b = rand(0, 1) === 1;
+                    $i = rand(0, 5);
+                    $s = (string) $i;
+                    $minMax = ($b ? "min" : "max")($i, rand(6, 9));
+                    $replace = ($b ? "str_replace" : "str_ireplace")("a", "b", $s);
+                    $list = ($b ? "array_values" : "array_reverse")(ints());
+                    $export = ($b ? "var_export" : "print_r")($i, true);
+                    $templated = ($b ? "identity" : "strtoupper")($s);
+                    $called = call_user_func($b ? "str_replace" : "str_ireplace", "a", "b", $s);',
+                'assertions' => [
+                    '$minMax' => 'int<0, 9>',
+                    '$replace' => 'string',
+                    '$list' => 'list<int>',
+                    '$export' => 'string',
+                    '$templated' => 'string',
+                    '$called' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOfAFunctionNameInAConditionAnalysedTwiceKeepsItsAssertions' => [
+                'code' => '<?php
+                    /** @psalm-assert int $x */
+                    function assertsInt(mixed $x): bool {
+                        return is_int($x) ? $x > 0 : throw new RuntimeException();
+                    }
+                    /** @return int|string */
+                    function value(): mixed {
+                        return 1;
+                    }
+                    function inDoWhile(): int {
+                        $f = "assertsInt";
+                        do {
+                            $v = value();
+                        } while (!$f($v));
+                        return $v;
+                    }
+                    function inMatch(): int {
+                        $f = "assertsInt";
+                        $v = value();
+                        return match (true) {
+                            $f($v) => $v,
+                            default => $v,
+                        };
+                    }
+                    function takes(int $i): bool {
+                        return $i > 2;
+                    }
+                    function inMatchCondition(): int {
+                        $f = "assertsInt";
+                        $v = value();
+                        return match (true) {
+                            rand(0, 1) === 1, $f($v) && takes($v) => 3,
+                            default => 4,
+                        };
+                    }
+                    function ofAUnion(bool $b): string {
+                        $f = $b ? fn(string $_s): int => rand(0, 1) : "strtoupper";
+                        do {
+                            $r = "";
+                        } while (($r = $f(uniqid())) === "A");
+                        return is_int($r) ? "int" : $r;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOfANullableFunctionNameKeepsItsReturnType' => [
+                'code' => '<?php
+                    $f = rand(0, 1) ? "strtoupper" : null;
+                    $r = $f("x");',
+                'assertions' => [
+                    '$r' => 'string',
+                ],
+                'ignored_issues' => ['PossiblyNullFunctionCall'],
+            ],
+            'callOfAUnionWithAFunctionThatNeverReturnsMayReturn' => [
+                'code' => '<?php
+                    function stop(string $s): never {
+                        throw new RuntimeException($s);
+                    }
+                    function run(callable $c, bool $b): int {
+                        $f = $b ? $c : "stop";
+                        $f("x");
+                        return 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callOfAUnionWithAnAssertingFunctionAssertsNothing' => [
+                'code' => '<?php
+                    /** @psalm-assert int $x */
+                    function assertsInt(mixed $x): void {
+                        if (!is_int($x)) {
+                            throw new RuntimeException();
+                        }
+                    }
+                    /** @psalm-assert-if-true int $x */
+                    function isInt(mixed $x): bool {
+                        return is_int($x);
+                    }
+                    function c(): callable {
+                        return "strlen";
+                    }
+                    /** @return int|string */
+                    function value(): mixed {
+                        return 1;
+                    }
+                    $b = rand(0, 1) === 1;
+                    $v = value();
+                    ($b ? c() : "assertsInt")($v);
+                    $w = value();
+                    if (!($b ? c() : "isInt")($w)) {
+                        throw new RuntimeException();
+                    }
+                    $x = value();
+                    ($b ? c() : "assert")(is_int($x));',
+                'assertions' => [
+                    '$x' => 'int|string',
+                    '$v' => 'int|string',
+                    '$w' => 'int|string',
+                ],
+                'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
             'callOfACallableArrayGivesTheMethodTemplatesTheirBounds' => [
@@ -1217,6 +1643,134 @@ final class CallableTest extends TestCase
                     /** @param Box<int> $box */
                     function useBox(Box $box): void {
                         $box->eachStatic(function ($_b): void {});
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableOfThisForwardedInATraitWithABoundedTemplate' => [
+                'code' => '<?php
+                    /** @template TKey of array-key */
+                    trait Conditionable {
+                        /**
+                         * @template R
+                         * @param callable($this): R $callback
+                         */
+                        public function when(callable $callback): void {
+                            $callback($this);
+                        }
+
+                        /** @param callable(static, TKey): void $callback */
+                        public function each(callable $callback): void {}
+
+                        /**
+                         * @template R
+                         * @param callable($this): R $callback
+                         * @param callable(static, TKey): void $each
+                         */
+                        public function whenEmpty(callable $callback, callable $each): void {
+                            $this->when($callback);
+                            $this->each($each);
+
+                            (function () use ($callback): void {
+                                $this->when($callback);
+                            })();
+                        }
+                    }
+
+                    /** @template TKey of array-key */
+                    class Collection {
+                        /** @use Conditionable<TKey> */
+                        use Conditionable;
+                    }
+
+                    /** @template TKey of array-key */
+                    final class FinalCollection {
+                        /** @use Conditionable<TKey> */
+                        use Conditionable;
+                    }
+
+                    final class Strings {
+                        /** @use Conditionable<string> */
+                        use Conditionable;
+                    }',
+            ],
+            'callableOfStaticOfAnotherObjectOfTheClassUsingATrait' => [
+                'code' => '<?php
+                    /** @template TModel of object */
+                    trait Queries {
+                        /** @param Closure(static): void $callback */
+                        public function where(Closure $callback): void {}
+
+                        /**
+                         * @template TRelated of object
+                         * @param Builder<TRelated> $query
+                         * @param Closure(Builder<TRelated>): void $callback
+                         */
+                        public function whereRelated(Builder $query, Closure $callback): void {
+                            $query->where($callback);
+                        }
+                    }
+
+                    /** @template TModel of object */
+                    final class Builder {
+                        /** @use Queries<TModel> */
+                        use Queries;
+                    }',
+            ],
+            'callableOfThisForwardedInATraitWithoutTemplatesUsedByAGenericClass' => [
+                'code' => '<?php
+                    trait Tappable {
+                        /** @param callable($this): void $callback */
+                        public function tap(callable $callback): void {
+                            $callback($this);
+                        }
+
+                        /** @param callable($this): void $callback */
+                        public function tapTwice(callable $callback): void {
+                            $this->tap($callback);
+                            $this->tap($callback);
+                        }
+                    }
+
+                    /** @template T of object */
+                    class Box {
+                        use Tappable;
+                    }
+
+                    /** @template T of object */
+                    final class FinalBox {
+                        use Tappable;
+                    }',
+            ],
+            'callableOfThisOfAParentWithoutTemplatesTakesTheTemplatesOfTheObject' => [
+                'code' => '<?php
+                    class Tappable {
+                        /** @param callable($this): void $callback */
+                        public function tap(callable $callback): void {
+                            $callback($this);
+                        }
+                    }
+
+                    /** @template T of object */
+                    class Box extends Tappable {
+                        /** @param T $value */
+                        public function __construct(public object $value) {}
+
+                        /** @param callable($this): void $callback */
+                        public function tapTwice(callable $callback): void {
+                            $this->tap($callback);
+                            $this->tap(function ($box): void {
+                                echo $box->value::class;
+                            });
+                        }
+                    }
+
+                    /** @param Box<ArrayObject<int, int>> $box */
+                    function useBox(Box $box): void {
+                        $box->tap(function ($b): void {
+                            echo count($b->value);
+                        });
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -1979,7 +2533,7 @@ final class CallableTest extends TestCase
                     $all = $keys($array);
                     $all_non_empty = $keys($non_empty);
                     $named = $keys(array: $non_empty);
-                    $filtered = $keys($non_empty, 1);
+                    $filtered = $keys($non_empty, 1, false);
                     $unpacked = $keys(...$args);
                     $env = getenv(...);
                     $vars = $env();
@@ -7587,6 +8141,47 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableParamTypedOnlyInTheDocblockAcceptsACallableDefault' => [
+                'code' => '<?php
+                    final class Text {
+                        public static function shout(string $text): string {
+                            return strtoupper($text);
+                        }
+                    }
+
+                    /** @param callable(string): string $format */
+                    function title(string $text, $format = "ucfirst"): string {
+                        return $format($text);
+                    }
+
+                    /** @param callable(string): string $format */
+                    function shout(string $text, $format = [Text::class, "shout"]): string {
+                        return $format($text);
+                    }
+
+                    $closure = /** @param callable(string): string $format */ function ($format = "ucfirst"): string {
+                        return $format("x");
+                    };',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableParamTypedOnlyInTheDocblockAcceptsAStaticMethodStringDefault' => [
+                'code' => '<?php
+                    final class Text {
+                        public static function shout(string $text): string {
+                            return strtoupper($text);
+                        }
+                    }
+
+                    /** @param callable(string): string $format */
+                    function title(string $text, $format = "Text::shout"): string {
+                        return $format($text);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableParamNamedLikeFunctionParamWithDefaultNestedOrAlias' => [
                 'code' => '<?php
                     /**
@@ -7720,6 +8315,126 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'privateMethodCallableOfAParentFromOutsideItsClass' => [
+                'code' => '<?php
+                    abstract class Display
+                    {
+                        private function compare(string $a, string $b): int
+                        {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    final class FormDisplay extends Display
+                    {
+                    }
+
+                    function sortBy(FormDisplay $display): void
+                    {
+                        $fields = ["b", "a"];
+                        usort($fields, [$display, "compare"]);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:40',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'privateMethodCallableOfAParentInAChild' => [
+                'code' => '<?php
+                    abstract class Display
+                    {
+                        private function compare(string $a, string $b): int
+                        {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    final class FormDisplay extends Display
+                    {
+                        public function sort(): void
+                        {
+                            $fields = ["b", "a"];
+                            usort($fields, [$this, "compare"]);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:44',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'missingMethodCallableOfASubclassObjectInTheClassThatDeclaresPrivateOnes' => [
+                'code' => '<?php
+                    abstract class Display
+                    {
+                        public function sort(FormDisplay $other): void
+                        {
+                            $fields = ["b", "a"];
+                            usort($fields, [$other, "nope"]);
+                        }
+
+                        private function compare(string $a, string $b): int
+                        {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    final class FormDisplay extends Display
+                    {
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:44',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'privateMethodCallableOfASubclassObjectGivenToAFunctionOfAnotherScope' => [
+                'code' => '<?php
+                    abstract class Display
+                    {
+                        public function a(FormDisplay $other): void
+                        {
+                            takesCallable([$other, "compare"]);
+                        }
+
+                        private function compare(string $a, string $b): int
+                        {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    final class FormDisplay extends Display {}
+
+                    function takesCallable(callable $c): void {
+                        $c("a", "b");
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:43',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'privateMethodCallableOfASubclassObjectGivenToAMethodOfAnotherClass' => [
+                'code' => '<?php
+                    abstract class Display
+                    {
+                        public function a(FormDisplay $other): void
+                        {
+                            (new Sorter())->sort([$other, "compare"]);
+                        }
+
+                        private function compare(string $a, string $b): int
+                        {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    final class FormDisplay extends Display {}
+
+                    final class Sorter
+                    {
+                        public function sort(callable $c): void
+                        {
+                            $c("a", "b");
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:50',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'callingACallableObjectOrAClassWithoutInvoke' => [
                 'code' => '<?php
                     final class Foo {}
@@ -7753,6 +8468,54 @@ final class CallableTest extends TestCase
                         call([$f, "nope"]);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'propertyOfACallableIsThatOfItsObject' => [
+                'code' => '<?php
+                    /** @param callable $h */
+                    function f($h): void {
+                        echo $h->x;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30 - Cannot fetch property on possible non-object $h of type callable-string',
+            ],
+            'propertyAssignedToACallableIsThatOfItsObject' => [
+                'code' => '<?php
+                    /** @param callable $h */
+                    function f($h): void {
+                        $h->x = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+            ],
+            'cloneOfACallableIsThatOfItsObject' => [
+                'code' => '<?php
+                    /** @param callable $h */
+                    function f($h): object {
+                        return clone $h;
+                    }',
+                'error_message' => 'PossiblyInvalidClone - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+            ],
+            'spreadOfACallableIsThatOfItsArray' => [
+                'code' => '<?php
+                    /** @param callable $h */
+                    function f($h): array {
+                        return [...$h];
+                    }',
+                'error_message' => 'PossiblyInvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36 - Cannot use spread operator on possibly non-iterable type',
+            ],
+            'stringCastOfACallableIsThatOfItsString' => [
+                'code' => '<?php
+                    /** @param callable $h */
+                    function f($h): string {
+                        return (string) $h;
+                    }',
+                'error_message' => 'PossiblyInvalidCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:41',
+            ],
+            'concatenationOfACallableIsThatOfItsString' => [
+                'code' => '<?php
+                    /** @param callable $h */
+                    function f($h): string {
+                        return "a" . $h;
+                    }',
+                'error_message' => 'PossiblyInvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:38 - Cannot concatenate with a',
             ],
             'invokableObjectOfAnotherSignatureGivenForAnIntersectionWithACallable' => [
                 'code' => '<?php
@@ -7832,6 +8595,62 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35 - Argument 1 of'
                     . ' takesPure expects callable[pure], but parent type Countable&callable-object provided',
+            ],
+            'stringGivenForACallableIsACoercion' => [
+                'code' => '<?php
+                    function run(callable $callback): void {
+                        $callback();
+                    }
+
+                    function f(string $name): void {
+                        run($name);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - Argument 1 of run expects callable',
+            ],
+            'numericGivenForANumericStringIsACoercion' => [
+                'code' => '<?php
+                    /** @param numeric-string $number */
+                    function run(string $number): void {
+                        echo $number;
+                    }
+
+                    /** @param numeric $numeric */
+                    function f($numeric): void {
+                        run($numeric);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Argument 1 of run expects numeric-string, but parent type numeric provided',
+            ],
+            'stringOrIntGivenForACallableIsPossiblyInvalid' => [
+                'code' => '<?php
+                    function run(callable $callback): void {
+                        $callback();
+                    }
+
+                    /** @param string|int $value */
+                    function f($value): void {
+                        run($value);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - Argument 1 of run expects callable',
+            ],
+            'stringReturnedForACallableIsLessSpecific' => [
+                'code' => '<?php
+                    /** @return callable */
+                    function ret(string $name) {
+                        return $name;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The type \'string\' is more general than the declared return type',
+            ],
+            'stringGivenForANumericIsACoercion' => [
+                'code' => '<?php
+                    /** @param numeric $number */
+                    function run($number): void {
+                        echo $number;
+                    }
+
+                    function f(string $version): void {
+                        run($version);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - Argument 1 of run expects numeric',
             ],
             'objectFoundCallableForAPureCallable' => [
                 'code' => '<?php
@@ -8135,6 +8954,44 @@ final class CallableTest extends TestCase
                             return $this;
                         }
                     }',
+                'error_message' => 'MixedMethodCall',
+                'error_levels' => ['InvalidArgument', 'MissingClosureParamType'],
+            ],
+            'callableOfStaticOfTheClassUsingATraitResolvesStaticPerUser' => [
+                'code' => '<?php
+                    trait Filters {
+                        public function run(): void {
+                            (new self())->where(function ($query): void {
+                                $query->extra();
+                            });
+                        }
+                    }
+
+                    final class EloquentBuilder {
+                        use Filters;
+
+                        /**
+                         * @param (Closure(static): mixed)|string $column
+                         * @return $this
+                         */
+                        public function where($column) {
+                            return $this;
+                        }
+
+                        public function extra(): void {}
+                    }
+
+                    final class QueryBuilder {
+                        use Filters;
+
+                        /**
+                         * @param (Closure(static): mixed)|string $column
+                         * @return $this
+                         */
+                        public function where($column) {
+                            return $this;
+                        }
+                    }',
                 'error_message' => 'Method QueryBuilder::extra does not exist',
                 'error_levels' => ['InvalidArgument'],
             ],
@@ -8169,6 +9026,48 @@ final class CallableTest extends TestCase
                         );
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'callableOfStaticOfAParentWithoutTemplatesChecksTheTemplatesOfTheObject' => [
+                'code' => '<?php
+                    class Tappable {
+                        /** @param callable(static): void $callback */
+                        public function tap(callable $callback): void { $callback($this); }
+                    }
+
+                    /** @template T */
+                    class Box extends Tappable {}
+
+                    /**
+                     * @param Box<int> $box
+                     * @param callable(Box<string>): void $callback
+                     */
+                    function useBox(Box $box, callable $callback): void {
+                        $box->tap($callback);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'callableOfAnotherClassForwardedInATraitWithABoundedTemplate' => [
+                'code' => '<?php
+                    /** @template TKey of array-key */
+                    trait Conditionable {
+                        /** @param callable($this): void $callback */
+                        public function when(callable $callback): void {
+                            $callback($this);
+                        }
+
+                        /** @param callable(stdClass): void $callback */
+                        public function whenEmpty(callable $callback): void {
+                            $this->when($callback);
+                        }
+                    }
+
+                    /** @template TKey of array-key */
+                    class Collection {
+                        /** @use Conditionable<TKey> */
+                        use Conditionable;
+                    }',
+                'error_message' => 'expects callable[impure](Collection<TKey:Collection as array-key>&static):void, '
+                    . 'but callable[impure](stdClass):void provided',
             ],
             'truthyCheckOfACallableOrStringIsRisky' => [
                 'code' => '<?php
@@ -10700,6 +11599,54 @@ final class CallableTest extends TestCase
                         takesIntToString($c);
                     }',
                 'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'docblockCallableParamWithADefaultNamingAMissingFunction' => [
+                'code' => '<?php
+                    /** @param callable(string): string $f */
+                    function a($f = \'no_such_function_xyz\'): string {
+                        return $f(\'x\');
+                    }',
+                'error_message' => 'InvalidParamDefault - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:2:32 - Default value \'no_such_function_xyz\' for argument 1 of method a does not name',
+            ],
+            'docblockCallableParamWithADefaultNamingAMissingStaticMethod' => [
+                'code' => '<?php
+                    /** @param callable(string): string $f */
+                    function b($f = \'Nope::missing\'): string {
+                        return $f(\'x\');
+                    }',
+                'error_message' => 'InvalidParamDefault - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:2:32 - Default value \'Nope::missing\' for argument 1 of method b does not name',
+            ],
+            'docblockCallableParamWithADefaultNamingAMissingMethodOfAnExistingClass' => [
+                'code' => '<?php
+                    final class Text {
+                        public static function shout(string $text): string {
+                            return strtoupper($text);
+                        }
+                    }
+
+                    /** @param callable(string): string $f */
+                    function c($f = \'Text::whisper\'): string {
+                        return $f(\'x\');
+                    }',
+                'error_message' => 'InvalidParamDefault - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:8:32 - Default value \'Text::whisper\' for argument 1 of method c does not name',
+            ],
+            'nativeNullableCallableParamWithADefaultOtherThanNullIsStillReported' => [
+                'code' => '<?php
+                    function title(string $text, ?callable $format = \'ucfirst\'): string {
+                        return $format ? $format($text) : $text;
+                    }',
+                'error_message' => 'can only be null',
+            ],
+            'nativeCallableParamWithADefaultOtherThanNullIsStillReported' => [
+                'code' => '<?php
+                    /** @param callable(string): string $format */
+                    function title(string $text, callable $format = "ucfirst"): string {
+                        return $format($text);
+                    }',
+                'error_message' => 'can only be null',
             ],
             'callableParamWithDefaultValueIsInvalidDocblock' => [
                 'code' => '<?php

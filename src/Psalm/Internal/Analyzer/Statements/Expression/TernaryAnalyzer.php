@@ -347,6 +347,9 @@ final class TernaryAnalyzer
 
         $vars_possibly_in_scope_before = $context->vars_possibly_in_scope;
 
+        $context->mergeVariableChecks($if_context);
+        $context->mergeVariableChecks($t_else_context);
+
         $context->vars_possibly_in_scope = [
             ...$context->vars_possibly_in_scope,
             ...$if_context->vars_possibly_in_scope,
@@ -439,7 +442,11 @@ final class TernaryAnalyzer
 
         //these vars were changed in both branches
         foreach ($redef_all as $redef_var_id) {
-            if (self::keepsOuterMixedType(
+            // when no branch leaves it mixed, the union of their types is all it can be
+            $is_mixed_in_a_branch = $if_context->vars_in_scope[$redef_var_id]->hasMixed()
+                || $t_else_context->vars_in_scope[$redef_var_id]->hasMixed();
+
+            if ($is_mixed_in_a_branch && self::keepsOuterMixedType(
                 $statements_analyzer,
                 $context,
                 $if_context,

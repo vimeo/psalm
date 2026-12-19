@@ -1720,7 +1720,7 @@ final class PurityTemplateTest extends TestCase
                     function takesLimit(LimitIterator $it): void {}
 
                     takesIteratorIterator(new IteratorIterator(new ArrayIterator(["a"])));
-                    takesFilter(new CallbackFilterIterator(new ArrayIterator(["a"]), fn(string $s): bool => $s !== ""));
+                    takesFilter(new CallbackFilterIterator(new ArrayIterator(["a"]), fn(string $s): bool => strlen($s) > 0));
                     takesLimit(new LimitIterator(new ArrayIterator(["a"]), 0, 1));',
             ],
             'bareRegexIteratorParamTakesANewRegexIterator' => [
