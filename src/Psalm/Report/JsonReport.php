@@ -49,9 +49,10 @@ final class JsonReport extends Report
 
     /**
      * @return array<array-key, mixed>
+     * @internal overlay analysis reports issues in this shape too
      * @psalm-pure
      */
-    private static function toArray(IssueData $issue_data): array
+    public static function toArray(IssueData $issue_data): array
     {
         $issue_data = (array) $issue_data;
         unset(
