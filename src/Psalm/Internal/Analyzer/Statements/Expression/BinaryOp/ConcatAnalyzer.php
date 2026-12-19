@@ -44,6 +44,7 @@ use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TLowercaseNumericString;
 use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TNonEmptyString;
@@ -511,6 +512,12 @@ final class ConcatAnalyzer
      */
     public static function getRefinements(Codebase $codebase, Union $type): int
     {
+        $scalar_refinements = self::getScalarRefinements($type);
+
+        if ($scalar_refinements !== null) {
+            return $scalar_refinements;
+        }
+
         $type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $type);
         $atomic_types = self::getAtomicTypesOfTemplatesWithABound(array_values($type->getAtomicTypes()));
 
@@ -566,6 +573,43 @@ final class ConcatAnalyzer
         }
 
         return $refinements;
+    }
+
+    /**
+     * The refinements (see getRefinements()) of a type made only of ints, floats and strings made of refinements, which
+     * need no comparison of types, or null for another type
+     *
+     * @psalm-pure
+     */
+    private static function getScalarRefinements(Union $type): ?int
+    {
+        if ($type->possibly_undefined || $type->possibly_undefined_from_try) {
+            return null;
+        }
+
+        $shared_refinements = null;
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            $refinements = match (true) {
+                $atomic_type instanceof TLiteralString,
+                $atomic_type instanceof TLiteralInt => self::getLiteralRefinements((string) $atomic_type->value),
+                $atomic_type instanceof TString => StringRefinement::get($atomic_type),
+                $atomic_type instanceof TIntRange,
+                $atomic_type::class === TInt::class
+                    => StringRefinement::NON_EMPTY | StringRefinement::NUMERIC | StringRefinement::LOWERCASE
+                        | ($atomic_type->isTruthy() ? StringRefinement::NON_FALSY : 0),
+                $atomic_type::class === TFloat::class => StringRefinement::NON_EMPTY | StringRefinement::NUMERIC,
+                default => null,
+            };
+
+            if ($refinements === null) {
+                return null;
+            }
+
+            $shared_refinements = $shared_refinements === null ? $refinements : $shared_refinements & $refinements;
+        }
+
+        return $shared_refinements;
     }
 
     /**
