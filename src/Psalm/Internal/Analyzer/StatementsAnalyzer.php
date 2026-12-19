@@ -1609,8 +1609,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     public static function getAssignmentOffsets(Context $context, string $var_id): array
     {
-        // -1 marks an array an offset write changed, not an assignment its value comes from
-        if (($context->assigned_var_ids[$var_id] ?? -1) === -1) {
+        if (!isset($context->assigned_var_ids[$var_id])) {
             return [];
         }
 

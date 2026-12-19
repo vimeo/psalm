@@ -12,9 +12,7 @@ use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
-use function array_filter;
 use function array_map;
-use function array_values;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -99,7 +97,7 @@ final class AssignmentInConditionalTest extends TestCase
         );
     }
 
-    public function testAnOffsetWrittenInATryLeavesAMixedAssignmentTypedAfterItUnreported(): void
+    public function testAWriteToAnOffsetInTheConditionLeavesTheChecksOfItsArrayToTheOperands(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
 
@@ -108,78 +106,26 @@ final class AssignmentInConditionalTest extends TestCase
         $this->addFile(
             $file_path,
             '<?php
-                /** @return mixed */
-                function getMixed() {
-                    return $_GET["x"];
+                function nextId(): int {
+                    return rand(1, 100);
                 }
 
-                function assertedAfterTheTry(): void {
-                    $x = getMixed();
-                    try {
-                        $x["k"] = 1;
-                    } finally {
+                function first(?array $row): void {
+                    if (($row["id"] = nextId()) && $row !== null) {
                         echo 1;
                     }
-                    assert(is_array($x));
-                    echo count($x);
                 }
 
-                function assertedInTheTry(): void {
-                    $x = getMixed();
-                    try {
-                        $x["k"] = 1;
-                        assert(is_array($x));
-                    } finally {
+                function typeCheck(array $a): void {
+                    if (($a["x"] = 1) && is_string($a)) {
                         echo 1;
                     }
-                    echo count($x);
-                }',
-        );
-
-        $this->analyzeFile($file_path, new Context());
-
-        self::assertSame(
-            [],
-            array_values(array_map(
-                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
-                array_filter(
-                    IssueBuffer::getIssuesDataForFile($file_path),
-                    static fn(IssueData $issue): bool => $issue->type === 'MixedAssignment',
-                ),
-            )),
-        );
-    }
-
-    public function testAnOffsetWrittenAfterAMixedAssignmentKeepsTheAssignmentReported(): void
-    {
-        $this->project_analyzer->getConfig()->throw_exception = false;
-
-        $file_path = self::$src_dir_path . 'somefile.php';
-
-        $this->addFile(
-            $file_path,
-            '<?php
-                /** @return mixed */
-                function getMixed() {
-                    return $_GET["x"];
                 }
 
-                function secret(): string {
-                    return "s";
-                }
-
-                function storage(string $name): void {
-                    $configuration = [];
-                    $overrides = getMixed();
-                    if (isset($overrides[$name])) {
-                        $configuration = $overrides[$name];
-                    } elseif (isset($overrides["default"])) {
-                        $configuration = $overrides["default"];
+                function notWritten(array $a, int $i): void {
+                    if (($a["x"] = 1) && is_string($i)) {
+                        echo 1;
                     }
-                    if (!isset($configuration["secret"])) {
-                        $configuration["secret"] = secret();
-                    }
-                    echo count($configuration);
                 }',
         );
 
@@ -187,17 +133,16 @@ final class AssignmentInConditionalTest extends TestCase
 
         self::assertSame(
             [
-                'MixedAssignment 13:21',
-                'MixedAssignment 15:25',
-                'MixedAssignment 17:25',
+                'RedundantCondition 7:52: array{id: int, ...<array-key, mixed>} can never be null',
+                'TypeDoesNotContainType 13:42: Type array{x: 1, ...<array-key, mixed>} for $a is never string',
+                'TypeDoesNotContainType 19:42: Type int for $i is never string',
+                'TypeDoesNotContainType 19:25: Type int for $i is never string',
             ],
-            array_values(array_map(
-                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
-                array_filter(
-                    IssueBuffer::getIssuesDataForFile($file_path),
-                    static fn(IssueData $issue): bool => $issue->type === 'MixedAssignment',
-                ),
-            )),
+            array_map(
+                static fn(IssueData $issue): string
+                    => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
         );
     }
 

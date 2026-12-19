@@ -920,9 +920,8 @@ final class IfElseAnalyzer
         $typed_vars = [];
 
         foreach ($if_context->assigned_var_ids as $var_id => $assignment_position) {
-            // assigned in the if, not only before it, and not only changed by an offset write
-            if ($assignment_position !== -1
-                && $assignment_position !== ($post_if_context->assigned_var_ids[$var_id] ?? null)
+            // assigned in the if, not only before it
+            if ($assignment_position !== ($post_if_context->assigned_var_ids[$var_id] ?? null)
                 && isset($context->vars_in_scope[$var_id], $else_context->vars_in_scope[$var_id])
                 && !$else_context->vars_in_scope[$var_id]->hasMixed()
                 && !self::leavesAMixedAssignment($if_scope, $if_context, $post_if_context, $var_id)
