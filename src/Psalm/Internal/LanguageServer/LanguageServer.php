@@ -15,7 +15,6 @@ use Amp\Sync\LocalMutex;
 use Amp\Sync\Mutex;
 use Fiber;
 use InvalidArgumentException;
-use JsonMapper;
 use LanguageServerProtocol\ClientCapabilities;
 use LanguageServerProtocol\ClientInfo;
 use LanguageServerProtocol\CodeDescription;
@@ -180,13 +179,6 @@ final class LanguageServer extends Dispatcher
 
     /** What psalm-mcp asks, if this process is the one that shares its codebase */
     private ?SharedSession $shared_session = null;
-
-    /**
-     * This should actually be a private property on `parent`
-     *
-     * @psalm-suppress UnusedProperty
-     */
-    protected JsonMapper $mapper;
 
     public function __construct(
         protected ProtocolReader $protocolReader,

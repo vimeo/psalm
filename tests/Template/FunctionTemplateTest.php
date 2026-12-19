@@ -8481,6 +8481,22 @@ final class FunctionTemplateTest extends TestCase
                         return null;
                     }',
             ],
+            'valuesOfTwoTemplatesWhoseBoundsShareOnlyTheEmptyArrayCanBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template TFirst of array<int, int>|int
+                     * @template TSecond of array<int, string>|string
+                     * @param TFirst $first
+                     * @param TSecond $second
+                     */
+                    function isSame($first, $second): bool {
+                        if ($first === $second) {
+                            return true;
+                        }
+
+                        return false;
+                    }',
+            ],
             'valuesOfTwoTemplatesBoundByUnionsCanBeLooselyEqualWithDifferentTypes' => [
                 'code' => '<?php
                     /**
