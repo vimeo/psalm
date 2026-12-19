@@ -1824,6 +1824,7 @@ final class MethodCallPurityAnalyzer
             $class_storage->name,
             $name,
             $class_storage,
+            $class_template_params,
         );
 
         if ($declared_type === null && !isset($class_storage->declaring_property_ids[$name])) {
