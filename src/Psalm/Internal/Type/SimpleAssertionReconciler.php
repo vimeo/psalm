@@ -152,6 +152,16 @@ final class SimpleAssertionReconciler extends Reconciler
             return $loose_type;
         }
 
+        if ($assertion instanceof IsLooselyEqual
+            && $existing_var_type->hasMixed()
+            && ($loosely_equal_atomic = $assertion->getAtomicType())
+            && !$loosely_equal_atomic instanceof Scalar
+            && ($loosely_equal_atomic->isObjectType() || $loosely_equal_atomic instanceof TArray
+                || $loosely_equal_atomic instanceof TKeyedArray)
+        ) {
+            return self::getLooselyEqualNonScalarType($codebase, $loosely_equal_atomic);
+        }
+
         $reconciled_type = self::reconcileAssertion(
             $assertion,
             $codebase,
@@ -454,6 +464,7 @@ final class SimpleAssertionReconciler extends Reconciler
             && $assertion_type->type_params[1]->isMixed()
         ) {
             return self::reconcileArray(
+                $codebase,
                 $assertion,
                 $existing_var_type,
                 $key,
@@ -2459,6 +2470,7 @@ final class SimpleAssertionReconciler extends Reconciler
      * @param Reconciler::RECONCILIATION_* $failed_reconciliation
      */
     private static function reconcileArray(
+        Codebase $codebase,
         Assertion $assertion,
         Union $existing_var_type,
         ?string $key,
@@ -2472,20 +2484,30 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
 
+        $atomic_assertion_type = $assertion->getAtomicType();
+
+        // null and false are loosely equal to an empty array
+        $keeps_null = $assertion instanceof IsLooselyEqual
+            && $atomic_assertion_type
+            && self::getLooselyEqualJuggledAtomic(new TNull(), $atomic_assertion_type);
+
         if ($existing_var_type->hasMixed()) {
-            if ($assertion->getAtomicType()) {
-                return new Union([$assertion->getAtomicType()]);
+            if ($assertion instanceof IsLooselyEqual && $atomic_assertion_type) {
+                return self::getLooselyEqualNonScalarType($codebase, $atomic_assertion_type);
+            }
+            if ($atomic_assertion_type) {
+                return new Union([$atomic_assertion_type]);
             }
             return Type::getArray();
         }
-
-        $atomic_assertion_type = $assertion->getAtomicType();
 
         $array_types = [];
         $redundant = true;
 
         foreach ($existing_var_atomic_types as $type) {
-            if ($type instanceof TArray) {
+            if ($type instanceof TNull && $keeps_null) {
+                $array_types[] = $type;
+            } elseif ($type instanceof TArray) {
                 if ($atomic_assertion_type instanceof TNonEmptyArray) {
                     if (!$type instanceof TNonEmptyArray) {
                         $redundant = false;
@@ -2533,6 +2555,7 @@ final class SimpleAssertionReconciler extends Reconciler
                     || $bound->hasMixed()
                 ) {
                     $type = $type->replaceAs(self::reconcileArray(
+                        $codebase,
                         $assertion,
                         $type->as,
                         null,
@@ -3745,6 +3768,44 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
+     * The values loosely equal to a non-scalar: a string where it is an object with `__toString()`, true where it can
+     * be truthy, null and false where it is an array that can be empty
+     */
+    private static function getLooselyEqualNonScalarType(Codebase $codebase, Atomic $new_type_part): Union
+    {
+        $types = [$new_type_part];
+
+        if (self::canBeStringableObject($codebase, $new_type_part)) {
+            $types[] = new TString();
+        }
+
+        if (self::canBeLooselyEqualToTrue($new_type_part)) {
+            $types[] = new TTrue();
+        }
+
+        if (self::getLooselyEqualJuggledAtomic(new TNull(), $new_type_part)) {
+            $types[] = new TNull();
+            $types[] = new TFalse();
+        }
+
+        return TypeCombiner::combine($types, $codebase);
+    }
+
+    /**
+     * Whether a non-scalar can be truthy, and so loosely equal to true: any object, and an array that can be non-empty
+     *
+     * @psalm-pure
+     */
+    private static function canBeLooselyEqualToTrue(Atomic $type): bool
+    {
+        if ($type instanceof TArray) {
+            return !$type->isEmptyArray();
+        }
+
+        return $type instanceof TKeyedArray || $type->isObjectType();
+    }
+
+    /**
      * The part of a type that can be loosely equal to a value of another kind (`1.0 == 1`, `"1" == 1.0`,
      * `true == "a"`, `false == []`): null when both are of the same kind or aren't juggled, false when no value of it
      * can be equal
@@ -3765,6 +3826,18 @@ final class SimpleAssertionReconciler extends Reconciler
         // every value is loosely equal to true or to false
         if ($existing_type_part instanceof TBool) {
             return $new_type_part instanceof TBool ? null : $existing_type_part;
+        }
+
+        if ($new_type_part instanceof TBool) {
+            return $existing_type_part;
+        }
+
+        // null is loosely equal to an empty array
+        if ($existing_type_part instanceof TNull
+            && (($new_type_part instanceof TArray && !$new_type_part instanceof TNonEmptyArray)
+                || ($new_type_part instanceof TKeyedArray && !$new_type_part->isNonEmpty()))
+        ) {
+            return $existing_type_part;
         }
 
         if ($new_type_part instanceof TString) {
