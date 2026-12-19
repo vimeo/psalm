@@ -215,19 +215,6 @@ final class AtomicPropertyFetchAnalyzer
         if (!$codebase->classExists($lhs_type_part->value, null, $context)
             && !$codebase->classlikes->enumExists($lhs_type_part->value, null, $context)
         ) {
-            // `class_exists()` found the class, of which nothing is known
-            if ($context->isPhantomClass($lhs_type_part->value)
-                && self::findClassWithProperty($codebase, $intersection_types, $prop_name) === null
-            ) {
-                $has_valid_fetch_type = true;
-                $statements_analyzer->node_data->setType(
-                    $stmt,
-                    self::combineWithTypeOfEarlierParts($statements_analyzer, $stmt, Type::getMixed()),
-                );
-
-                return;
-            }
-
             $interface_exists = false;
             $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
 
@@ -242,12 +229,14 @@ final class AtomicPropertyFetchAnalyzer
                 $interface_exists,
                 $fq_class_name,
                 $override_property_visibility,
-                $context->inside_isset,
+                $context,
                 $intersected_with_class,
                 $property_var_id !== null && $context->hasFoundProperty($property_var_id),
             );
 
             if (!$class_exists && !$interface_exists) {
+                $has_valid_fetch_type = $has_valid_fetch_type || $context->isPhantomClass($lhs_type_part->value);
+
                 return;
             }
         } else {
@@ -1695,10 +1684,12 @@ final class AtomicPropertyFetchAnalyzer
         bool &$interface_exists,
         string &$fq_class_name,
         bool &$override_property_visibility,
-        bool $inside_isset,
+        Context $context,
         bool $intersected_with_class,
         bool $property_was_found,
     ): bool {
+        $inside_isset = $context->inside_isset;
+
         if ($codebase->interfaceExists($lhs_type_part->value)) {
             $interface_exists = true;
             $interface_storage = $codebase->classlike_storage_provider->get($lhs_type_part->value);
@@ -1784,17 +1775,14 @@ final class AtomicPropertyFetchAnalyzer
                 $missing_class_type = $inside_isset ? null : self::findMissingClass($codebase, $intersection_types);
 
                 // the missing class may have the property
-                if ($missing_class_type !== null
-                    && PropertyAccessAnalyzer::reportUndefinedClass(
-                        $statements_analyzer,
-                        $stmt,
-                        $missing_class_type,
-                        false,
-                    )
-                ) {
-                    $interface_exists = false;
+                if ($missing_class_type !== null) {
+                    $is_reported = self::reportMissingClass($statements_analyzer, $context, $stmt, $missing_class_type);
 
-                    return true;
+                    if ($is_reported || $context->isPhantomClass($missing_class_type->value)) {
+                        $interface_exists = false;
+
+                        return $is_reported;
+                    }
                 }
 
                 // isset() and ?? only test whether the property is there, one that property_exists() found is
@@ -1816,10 +1804,31 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         if (!$class_exists && !$interface_exists) {
-            return PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, false);
+            return self::reportMissingClass($statements_analyzer, $context, $stmt, $lhs_type_part);
         }
 
         return false;
+    }
+
+    /**
+     * @return bool false when the analysis goes on: the issue is suppressed, or `class_exists()` found the class
+     */
+    private static function reportMissingClass(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PropertyFetch $stmt,
+        TNamedObject $class,
+    ): bool {
+        if ($context->isPhantomClass($class->value)) {
+            $statements_analyzer->node_data->setType(
+                $stmt,
+                self::combineWithTypeOfEarlierParts($statements_analyzer, $stmt, Type::getMixed()),
+            );
+
+            return false;
+        }
+
+        return PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $class, false);
     }
 
     /**

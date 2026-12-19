@@ -11,7 +11,6 @@ use Psalm\Context;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 
-use function array_all;
 use function count;
 use function in_array;
 use function is_string;
@@ -105,8 +104,10 @@ final class UnanalyzedCodeReferences
                 }
             } elseif ($node instanceof Expr\Array_) {
                 // the callable `[$object, 'name']`
-                if (self::mayBeACallable($node) && $node->items[1]->value instanceof PhpParser\Node\Scalar\String_) {
-                    $member = strtolower($node->items[1]->value->value);
+                $method = self::getCallableParts($node)[1] ?? null;
+
+                if ($method instanceof PhpParser\Node\Scalar\String_) {
+                    $member = strtolower($method->value);
                 }
             } elseif (($node instanceof Expr\MethodCall
                     || $node instanceof Expr\NullsafeMethodCall
@@ -168,7 +169,9 @@ final class UnanalyzedCodeReferences
     private static function isDynamicReference(PhpParser\Node $node): bool
     {
         if ($node instanceof Expr\Array_) {
-            return self::mayBeACallable($node) && !$node->items[1]->value instanceof PhpParser\Node\Scalar\String_;
+            $parts = self::getCallableParts($node);
+
+            return $parts !== null && !$parts[1] instanceof PhpParser\Node\Scalar\String_;
         }
 
         return ($node instanceof Expr\MethodCall
@@ -181,25 +184,34 @@ final class UnanalyzedCodeReferences
     }
 
     /**
-     * Whether the array has the two items of a callable, none of which is a number or an array
+     * The object or class, and the method, of an array that may be a callable: two items without a key, none of which
+     * is a number or an array
      *
+     * @return array{Expr, Expr}|null
      * @psalm-capabilities read-props
      */
-    private static function mayBeACallable(Expr\Array_ $array): bool
+    private static function getCallableParts(Expr\Array_ $array): ?array
     {
-        return count($array->items) === 2
-            && array_all(
-                $array->items,
-                static fn(PhpParser\Node\ArrayItem $item): bool => $item->key === null
-                    && !$item->unpack
-                    && !$item->value instanceof PhpParser\Node\Scalar\Int_
-                    && !$item->value instanceof PhpParser\Node\Scalar\Float_
-                    && !$item->value instanceof Expr\Array_,
-            );
+        $parts = [];
+
+        foreach ($array->items as $item) {
+            if ($item->key !== null
+                || $item->unpack
+                || $item->value instanceof PhpParser\Node\Scalar\Int_
+                || $item->value instanceof PhpParser\Node\Scalar\Float_
+                || $item->value instanceof Expr\Array_
+            ) {
+                return null;
+            }
+
+            $parts[] = $item->value;
+        }
+
+        return count($parts) === 2 ? $parts : null;
     }
 
     /**
-     * The class whose member a dynamic name is, when the code names it
+     * The class whose member a dynamic name may be: only the class of the code calls its own private members
      */
     private static function getClassOfDynamicReference(
         PhpParser\Node $node,
@@ -212,7 +224,7 @@ final class UnanalyzedCodeReferences
             $node instanceof Expr\PropertyFetch,
             $node instanceof Expr\NullsafePropertyFetch => $node->var,
             $node instanceof Expr\StaticCall, $node instanceof Expr\StaticPropertyFetch => $node->class,
-            $node instanceof Expr\Array_ => $node->items[0]->value,
+            $node instanceof Expr\Array_ => self::getCallableParts($node)[0] ?? null,
             default => null,
         };
 
@@ -224,12 +236,15 @@ final class UnanalyzedCodeReferences
         }
 
         if ($class instanceof Expr\Variable) {
-            return $class->name === 'this' ? $context->self : null;
+            // most arrays of two variables are no callable
+            return $class->name === 'this' || !$node instanceof Expr\Array_ ? $context->self : null;
         }
 
-        return $class instanceof PhpParser\Node\Name
-            ? self::getClassName($class, $statements_analyzer, $context)
-            : null;
+        if ($class instanceof PhpParser\Node\Name) {
+            return self::getClassName($class, $statements_analyzer, $context);
+        }
+
+        return $node instanceof Expr\Array_ ? null : $context->self;
     }
 
     private static function getClassName(

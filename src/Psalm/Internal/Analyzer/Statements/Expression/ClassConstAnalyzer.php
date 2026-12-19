@@ -244,6 +244,62 @@ final class ClassConstAnalyzer
         ) === false;
     }
 
+    /**
+     * Analyses `Foo::class`
+     */
+    private static function analyzeClassNameFetch(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ClassConstFetch $stmt,
+        PhpParser\Node\Name $class,
+        string $fq_class_name,
+        Context $context,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        if ($codebase->classlikes->classOrInterfaceOrEnumExists($fq_class_name, null, $context)) {
+            $const_class_storage = $codebase->classlike_storage_provider->get(
+                $codebase->classlikes->getUnAliasedName($fq_class_name),
+            );
+            ClassLikeAnalyzer::checkClassReferenceProhibitions(
+                $statements_analyzer,
+                $context,
+                $const_class_storage,
+                $const_class_storage->name,
+                $class,
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                false,
+            );
+
+            // the literal keeps the spelling of an alias of an interface or an enum
+            if (!$const_class_storage->is_interface && !$const_class_storage->is_enum) {
+                $fq_class_name = $const_class_storage->name;
+            }
+        }
+
+        if (strtolower($class->toString()) === 'static') {
+            $static_named_object = new TNamedObject($fq_class_name, true);
+
+            $statements_analyzer->node_data->setType(
+                $stmt,
+                new Union([
+                    new TClassString($fq_class_name, $static_named_object),
+                ]),
+            );
+        } else {
+            $statements_analyzer->node_data->setType($stmt, Type::getLiteralClassString($fq_class_name, true));
+        }
+
+        if ($codebase->store_node_types
+            && !$context->collect_initializations
+        ) {
+            $codebase->analyzer->addNodeReference(
+                $statements_analyzer->getFilePath(),
+                $class,
+                $fq_class_name,
+            );
+        }
+    }
+
     public static function analyzeFetch(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\ClassConstFetch $stmt,
@@ -327,48 +383,7 @@ final class ClassConstAnalyzer
             }
 
             if ($stmt->name instanceof PhpParser\Node\Identifier && $stmt->name->toLowerString() === 'class') {
-                if ($codebase->classlikes->classOrInterfaceOrEnumExists($fq_class_name, null, $context)) {
-                    $const_class_storage = $codebase->classlike_storage_provider->get(
-                        $codebase->classlikes->getUnAliasedName($fq_class_name),
-                    );
-                    ClassLikeAnalyzer::checkClassReferenceProhibitions(
-                        $statements_analyzer,
-                        $context,
-                        $const_class_storage,
-                        $const_class_storage->name,
-                        $stmt->class,
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        false,
-                    );
-
-                    // the literal keeps the spelling of an alias of an interface or an enum
-                    if (!$const_class_storage->is_interface && !$const_class_storage->is_enum) {
-                        $fq_class_name = $const_class_storage->name;
-                    }
-                }
-
-                if ($class_name_lc === 'static') {
-                    $static_named_object = new TNamedObject($fq_class_name, true);
-
-                    $statements_analyzer->node_data->setType(
-                        $stmt,
-                        new Union([
-                            new TClassString($fq_class_name, $static_named_object),
-                        ]),
-                    );
-                } else {
-                    $statements_analyzer->node_data->setType($stmt, Type::getLiteralClassString($fq_class_name, true));
-                }
-
-                if ($codebase->store_node_types
-                    && !$context->collect_initializations
-                ) {
-                    $codebase->analyzer->addNodeReference(
-                        $statements_analyzer->getFilePath(),
-                        $stmt->class,
-                        $fq_class_name,
-                    );
-                }
+                self::analyzeClassNameFetch($statements_analyzer, $stmt, $stmt->class, $fq_class_name, $context);
 
                 return true;
             }

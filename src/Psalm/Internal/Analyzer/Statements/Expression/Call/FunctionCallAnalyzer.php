@@ -3140,43 +3140,62 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 && (!self::isOnlyLiteralMethodsOfObjects($stmt_name_type)
                     || $stmt_name_type->containsFromTypeVariable())
             ) {
-                assert($statements_analyzer->data_flow_graph !== null);
-                $arg_location = new CodeLocation($statements_analyzer->getSource(), $function_name);
-
-                $custom_call_sink = DataFlowNode::getForCallableArg(
-                    'dynamic-function-call',
-                    'variable-call',
-                    0,
-                    $arg_location,
-                    TaintKind::INPUT_CALLABLE,
-                );
-
-                $statements_analyzer->taint_flow_graph->addSink($custom_call_sink);
-
-                $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-                $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-                $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
-
-                $taints = $added_taints & ~$removed_taints;
-                if ($taints !== 0) {
-                    $taint_source = $custom_call_sink->setTaints($taints);
-                    $statements_analyzer->taint_flow_graph->addSource($taint_source);
-                }
-
-                foreach ($stmt_name_type->parent_nodes as $parent_node) {
-                    $statements_analyzer->data_flow_graph->addPath(
-                        $parent_node,
-                        $custom_call_sink,
-                        'call',
-                        $added_taints,
-                        $removed_taints,
-                    );
-                }
+                self::taintDynamicCall($statements_analyzer, $context, $stmt, $function_name, $stmt_name_type);
             }
         }
 
         return $function_call_info;
+    }
+
+    /**
+     * Whoever controls the name of the function called runs any function
+     */
+    private static function taintDynamicCall(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Expr $function_name,
+        Union $function_name_type,
+    ): void {
+        if (!$statements_analyzer->taint_flow_graph) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        assert($statements_analyzer->data_flow_graph !== null);
+        $arg_location = new CodeLocation($statements_analyzer->getSource(), $function_name);
+
+        $custom_call_sink = DataFlowNode::getForCallableArg(
+            'dynamic-function-call',
+            'variable-call',
+            0,
+            $arg_location,
+            TaintKind::INPUT_CALLABLE,
+        );
+
+        $statements_analyzer->taint_flow_graph->addSink($custom_call_sink);
+
+        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
+
+        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
+        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+
+        $taints = $added_taints & ~$removed_taints;
+        if ($taints !== 0) {
+            $taint_source = $custom_call_sink->setTaints($taints);
+            $statements_analyzer->taint_flow_graph->addSource($taint_source);
+        }
+
+        foreach ($function_name_type->parent_nodes as $parent_node) {
+            $statements_analyzer->data_flow_graph->addPath(
+                $parent_node,
+                $custom_call_sink,
+                'call',
+                $added_taints,
+                $removed_taints,
+            );
+        }
     }
 
     /**

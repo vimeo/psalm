@@ -401,7 +401,7 @@ final class LoopAnalyzer
             IssueBuffer::stopRecording();
 
             $first_pass_issues = $recorded_issues;
-            $missing_classes_at_stops = self::getMissingClassesAtStop($statements_analyzer, $recorded_issues);
+            $issues_at_stops = self::getIssuesAtStop($statements_analyzer, $recorded_issues);
 
             // the data flow of the last pass is linked to the reads of the first one by one more pass
             $max_passes = $assignment_depth;
@@ -787,7 +787,7 @@ final class LoopAnalyzer
 
                 IssueBuffer::stopRecording();
 
-                $missing_classes_at_stops += self::getMissingClassesAtStop($statements_analyzer, $recorded_issues);
+                $issues_at_stops += self::getIssuesAtStop($statements_analyzer, $recorded_issues);
 
                 // a range the passes keep shifting (`$i += rand(1, 3)`) would go further on the iterations not
                 // analysed: its bound is moved to the next int the loop compares it with (`if ($i < 10) $i++`) and
@@ -976,14 +976,11 @@ final class LoopAnalyzer
             $stopping_node = $statements_analyzer->stopping_node;
 
             if ($stopping_node !== null) {
-                // the value the analysis stopped for may be another one in the last pass
-                $recorded_issues = [
-                    ...array_diff_key(
-                        $missing_classes_at_stops[spl_object_id($stopping_node)] ?? [],
-                        self::getMissingClassIssues($recorded_issues, $stopping_node),
-                    ),
-                    ...$recorded_issues,
-                ];
+                $recorded_issues = self::mergeIssuesAtStop(
+                    $issues_at_stops[spl_object_id($stopping_node)] ?? [],
+                    $recorded_issues,
+                    $stopping_node,
+                );
             }
 
             if ($recorded_issues) {
@@ -3917,40 +3914,78 @@ final class LoopAnalyzer
     }
 
     /**
-     * The missing classes a pass stopped for, by the object id of the node it stopped at
+     * The issues of the node a pass stopped at, by the object id of that node
      *
      * @param array<CodeIssue> $issues
      * @return array<int, array<string, CodeIssue>>
      */
-    private static function getMissingClassesAtStop(StatementsAnalyzer $statements_analyzer, array $issues): array
+    private static function getIssuesAtStop(StatementsAnalyzer $statements_analyzer, array $issues): array
     {
         $stopping_node = $statements_analyzer->stopping_node;
 
-        return $stopping_node === null
-            ? []
-            : [spl_object_id($stopping_node) => self::getMissingClassIssues($issues, $stopping_node)];
-    }
+        if ($stopping_node === null) {
+            return [];
+        }
 
-    /**
-     * @param array<CodeIssue> $issues
-     * @return array<string, CodeIssue>
-     */
-    private static function getMissingClassIssues(array $issues, PhpParser\Node $node): array
-    {
-        $missing_class_issues = [];
+        $issues_at_stop = [];
 
         foreach ($issues as $issue) {
-            if (($issue instanceof UndefinedClass
-                    || $issue instanceof UndefinedDocblockClass
-                    || $issue instanceof MissingDependency)
-                && $issue->code_location->raw_file_start >= $node->getStartFilePos()
-                && $issue->code_location->raw_file_end <= $node->getEndFilePos() + 1
-            ) {
-                $missing_class_issues[self::getIssueKey($issue)] = $issue;
+            if (self::isIssueIn($issue, $stopping_node)) {
+                $issues_at_stop[self::getIssueKey($issue)] = $issue;
             }
         }
 
-        return $missing_class_issues;
+        return [spl_object_id($stopping_node) => $issues_at_stop];
+    }
+
+    /**
+     * The value the analysis stopped for may be another one in the last pass, which then reports what isn't wrong
+     * with the first one. Of the node it stopped at, the first pass that did gives the missing classes, and the other
+     * issues are those both passes report.
+     *
+     * @param array<string, CodeIssue> $issues_at_stop the issues of the first pass that stopped there
+     * @param array<CodeIssue> $issues
+     * @return list<CodeIssue>
+     */
+    private static function mergeIssuesAtStop(
+        array $issues_at_stop,
+        array $issues,
+        PhpParser\Node $stopping_node,
+    ): array {
+        $issues_before = [];
+        $other_issues = [];
+
+        foreach ($issues as $issue) {
+            if ($issue->code_location->raw_file_start < $stopping_node->getStartFilePos()) {
+                $issues_before[] = $issue;
+            } elseif (!self::isIssueIn($issue, $stopping_node)
+                || (!self::isOfAMissingClass($issue) && isset($issues_at_stop[self::getIssueKey($issue)]))
+            ) {
+                $other_issues[] = $issue;
+            }
+        }
+
+        return [
+            ...$issues_before,
+            ...array_values(array_filter($issues_at_stop, self::isOfAMissingClass(...))),
+            ...$other_issues,
+        ];
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isOfAMissingClass(CodeIssue $issue): bool
+    {
+        return $issue instanceof UndefinedClass
+            || $issue instanceof UndefinedDocblockClass
+            || $issue instanceof MissingDependency;
+    }
+
+    private static function isIssueIn(CodeIssue $issue, PhpParser\Node $node): bool
+    {
+        return $issue->code_location->raw_file_start >= $node->getStartFilePos()
+            && $issue->code_location->raw_file_end <= $node->getEndFilePos() + 1;
     }
 
     /**
