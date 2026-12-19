@@ -1187,7 +1187,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $function_stmts,
                 $statements_analyzer,
                 $closure_declared_return_type,
-                $this->source->getFQCLN(),
+                $context->self ?? $this->source->getFQCLN(),
                 $storage->return_type_location,
                 $context->has_returned,
                 $global_context && ($global_context->inside_call || $global_context->inside_return),
@@ -4098,17 +4098,19 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         self::$no_effects_hashes = [];
     }
 
-    public function getLocalReturnType(Union $storage_return_type, bool $final = false): Union
+    public function getLocalReturnType(Union $storage_return_type, bool $final = false, ?string $self = null): Union
     {
         if ($this->local_return_type) {
             return $this->local_return_type;
         }
 
+        $self ??= $this->getFQCLN();
+
         $this->local_return_type = TypeExpander::expandUnion(
             $this->codebase,
             $storage_return_type,
-            $this->getFQCLN(),
-            $this->getFQCLN(),
+            $self,
+            $self,
             $this->getParentFQCLN(),
             true,
             true,
