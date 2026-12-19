@@ -10,12 +10,10 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\PhpVisitor\SharedVariableWritesVisitor;
 use Psalm\Internal\PhpVisitor\ShortClosureVisitor;
-use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\FinallyScope;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\TypeVisitor\CapturedValueVisitor;
@@ -54,7 +52,6 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_diff;
-use function array_map;
 use function count;
 use function in_array;
 use function is_array;
@@ -651,109 +648,33 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         Context $context,
     ): Union {
         $scope = $statements_analyzer;
+        $function = $scope->getSource();
 
         // a closure that captured the variable by reference shares it with the scope it was made in
-        while (($function = $scope->getSource()) instanceof self
+        while ($function instanceof self
             && $function->storage instanceof FunctionStorage
             && isset($function->storage->byref_uses[$var_name])
             && $function->source instanceof StatementsAnalyzer
         ) {
             $scope = $function->source;
+            $function = $scope->getSource();
         }
 
         $writes = SharedVariableWritesVisitor::getWrites(
             $function instanceof FunctionLikeAnalyzer
-                ? $function->function->getStmts() ?? []
+                ? $function->function->getStmts()
                 : $scope->getOutermostStatements(),
             $var_name,
             $stmt,
         );
 
-        $written_types = [];
-        $writes_offset = false;
-
-        foreach ($writes as $write) {
-            if (($write instanceof PhpParser\Node\Expr\Assign || $write instanceof PhpParser\Node\Expr\AssignOp)
-                && $write->var instanceof PhpParser\Node\Expr\ArrayDimFetch
-            ) {
-                $writes_offset = true;
-            } else {
-                $written_types[] = self::getWrittenType($statements_analyzer, $write, $context);
-            }
-        }
-
-        $codebase = $statements_analyzer->getCodebase();
-        $type = Type::combineUnionTypeArray([$type, ...$written_types], $codebase);
-
-        // writing an offset of null makes it an array
-        return $writes_offset && $type->isNull()
-            ? Type::combineUnionTypes($type, Type::getArray(), $codebase)
-            : $type;
-    }
-
-    /**
-     * What the node leaves in the variable it writes, as far as it can be told before the node is analysed
-     */
-    private static function getWrittenType(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node $write,
-        Context $context,
-    ): Union {
-        if ($write instanceof PhpParser\Node\Stmt\Catch_) {
-            return new Union(array_map(
-                static fn(PhpParser\Node\Name $name): TNamedObject => new TNamedObject(
-                    ClassLikeAnalyzer::getFQCLNFromNameObject($name, $statements_analyzer->getAliases()),
-                ),
-                $write->types,
-            ));
-        }
-
-        if ($write instanceof PhpParser\Node\Expr\PreInc || $write instanceof PhpParser\Node\Expr\PostInc) {
-            return Type::getInt();
-        }
-
-        if ($write instanceof PhpParser\Node\Expr\AssignOp\Concat) {
-            return Type::getString();
-        }
-
-        if ($write instanceof PhpParser\Node\Expr\AssignOp
-            && !$write instanceof PhpParser\Node\Expr\AssignOp\Coalesce
-        ) {
-            return new Union([new TInt(), new TFloat()]);
-        }
-
-        // destructuring, foreach and references
-        if ((!$write instanceof PhpParser\Node\Expr\Assign && !$write instanceof PhpParser\Node\Expr\AssignOp\Coalesce)
-            || !$write->var instanceof PhpParser\Node\Expr\Variable
-        ) {
-            return Type::getMixed();
-        }
-
-        $value = $write->expr;
-
-        while ($value instanceof PhpParser\Node\Expr\Assign) {
-            $value = $value->expr;
-        }
-
-        if ($value instanceof PhpParser\Node\Expr\Closure || $value instanceof PhpParser\Node\Expr\ArrowFunction) {
-            return new Union([new TNamedObject('Closure')]);
-        }
-
-        if ($value instanceof PhpParser\Node\Expr\New_
-            && $value->class instanceof PhpParser\Node\Name
-            && $value->class->isSpecialClassName()
-        ) {
-            return $context->self !== null && strtolower($value->class->toString()) !== 'parent'
-                ? new Union([new TNamedObject($context->self, strtolower($value->class->toString()) === 'static')])
-                : Type::getMixed();
-        }
-
-        return SimpleTypeInferer::infer(
-            $statements_analyzer->getCodebase(),
-            new NodeDataProvider(),
-            $value,
-            $statements_analyzer->getAliases(),
-        ) ?? Type::getMixed();
+        return SharedVariableWriteAnalyzer::addWrittenTypes(
+            $statements_analyzer,
+            $context,
+            $type,
+            $var_name,
+            $writes,
+        );
     }
 
     /**
