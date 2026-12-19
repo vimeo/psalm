@@ -398,10 +398,13 @@ final class IfAnalyzer
                 )
                     && !array_key_exists($var_id, $reconciled_var_ids)
                     && !array_key_exists($var_id, $cond_referenced_var_ids)
-                    // an asserted offset keeps its type, unless the narrowed var is its index or it is mixed
+                    // an asserted offset of an array keeps its type, unless the narrowed var is its index or it is
+                    // mixed. One of anything else (a string, a callable) is read again from what that was narrowed to
                     && (!isset($asserted_types[$var_id])
                         || str_contains($var_id, '[' . $changed_var_id . ']')
-                        || $branch_context->vars_in_scope[$var_id]->isMixed())
+                        || $branch_context->vars_in_scope[$var_id]->isMixed()
+                        || !isset($branch_context->vars_in_scope[$changed_var_id])
+                        || !$branch_context->vars_in_scope[$changed_var_id]->isArray())
                     && !Reconciler::narrowingKeepsDescendant(
                         $codebase,
                         $types_before[$changed_var_id] ?? null,
