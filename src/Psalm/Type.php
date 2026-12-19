@@ -82,6 +82,7 @@ use function ksort;
 use function preg_quote;
 use function preg_replace;
 use function str_contains;
+use function strcasecmp;
 use function stripos;
 use function strlen;
 use function strpos;
@@ -180,10 +181,12 @@ abstract class Type
 
             $candidate_parts = explode('\\', $candidate);
 
-            if (!isset($aliased_classes[strtolower($candidate_parts[0])])) {
+            if (!isset($aliased_classes[strtolower($candidate_parts[0])])
+                && !self::isAnAlias($candidate_parts[0], $aliased_classes)
+            ) {
                 return $candidate;
             }
-        } elseif (!$namespace && !str_contains($value, '\\')) {
+        } elseif (!$namespace && !str_contains($value, '\\') && !self::isAnAlias($value, $aliased_classes)) {
             return $value;
         }
 
@@ -204,6 +207,23 @@ abstract class Type
         }
 
         return '\\' . $value;
+    }
+
+    /**
+     * Whether an import gives $name to a class
+     *
+     * @param array<lowercase-string, string> $aliased_classes
+     * @psalm-pure
+     */
+    private static function isAnAlias(string $name, array $aliased_classes): bool
+    {
+        foreach ($aliased_classes as $alias) {
+            if (strcasecmp($alias, $name) === 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -690,7 +710,7 @@ abstract class Type
     public static function combineArrayWithWrite(
         Union $array_type,
         Union $written_array_type,
-        Codebase $codebase,
+        ?Codebase $codebase,
         bool $overwrite_array_values,
     ): Union {
         return self::combineUnions(
@@ -746,7 +766,9 @@ abstract class Type
         }
 
         if ($type_1->isVanillaMixed() && $type_2->isVanillaMixed()) {
-            $combined_type = self::getMixed();
+            $combined_type = $type_1->had_template && $type_2->had_template
+                ? self::getMixed()->setProperties(['had_template' => true])
+                : self::getMixed();
         } else {
             $both_failed_reconciliation = false;
 
@@ -801,6 +823,10 @@ abstract class Type
                 $combined_type->from_calculation = true;
             }
 
+            if ($type_1->from_array_key || $type_2->from_array_key) {
+                $combined_type->from_array_key = true;
+            }
+
             if ($type_1->ignore_nullable_issues || $type_2->ignore_nullable_issues) {
                 $combined_type->ignore_nullable_issues = true;
             }
@@ -821,6 +847,10 @@ abstract class Type
                 $combined_type->possibly_filled_by_include = true;
             }
 
+            if ($type_1->possibly_missing_offset || $type_2->possibly_missing_offset) {
+                $combined_type->possibly_missing_offset = true;
+            }
+
             if ($type_1->had_template && $type_2->had_template) {
                 $combined_type->had_template = true;
             }
@@ -835,6 +865,11 @@ abstract class Type
 
             if ($type_1->closure_state && $type_2->closure_state) {
                 $combined_type->closure_state = true;
+            }
+
+            // `$this` of a mutation-free method stays immutable in every branch
+            if (!$type_1->allow_mutations || !$type_2->allow_mutations) {
+                $combined_type->allow_mutations = false;
             }
 
             $combined_type->int_mask_bits = IntMask::combineBits($type_1, $type_2);
@@ -1094,6 +1129,10 @@ abstract class Type
 
                 if ($type_1->from_calculation && $type_2->from_calculation) {
                     $combined_type->from_calculation = true;
+                }
+
+                if ($type_1->from_array_key && $type_2->from_array_key) {
+                    $combined_type->from_array_key = true;
                 }
 
                 if ($type_1->ignore_nullable_issues && $type_2->ignore_nullable_issues) {

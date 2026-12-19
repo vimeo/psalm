@@ -204,11 +204,38 @@ final class Functions
     }
 
     /**
+     * Whether a function is a native one with several signatures, of which its storage has only the first
+     */
+    public function hasSeveralSignatures(string $function_id, FunctionStorage $storage): bool
+    {
+        return $storage->builtin
+            && !$this->hasStubbedFunction($function_id)
+            && count(InternalCallMapHandler::getCallablesFromCallMap($function_id) ?? []) > 1;
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function addGlobalFunction(string $function_id, FunctionStorage $storage): void
     {
         self::$stubbed_functions[strtolower($function_id)] = $storage;
+    }
+
+    /**
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    public function removeGlobalFunctionsOfFile(FileStorage $file_storage): void
+    {
+        foreach ($file_storage->functions as $function_id => $_) {
+            $function_id_lc = strtolower($function_id);
+
+            // a stub may have replaced the function
+            if ((self::$stubbed_functions[$function_id_lc] ?? null)?->location?->file_path
+                === $file_storage->file_path
+            ) {
+                unset(self::$stubbed_functions[$function_id_lc]);
+            }
+        }
     }
 
     /**
@@ -405,13 +432,13 @@ final class Functions
         string $file_path,
         Codebase $codebase,
     ): array {
-        if ($stub[0] === '*') {
+        if (str_starts_with($stub, '*')) {
             $stub = substr($stub, 1);
         }
 
         $fully_qualified = false;
 
-        if ($stub[0] === '\\') {
+        if (str_starts_with($stub, '\\')) {
             $fully_qualified = true;
             $stub = substr($stub, 1);
             $stub_namespace = '';
@@ -490,7 +517,7 @@ final class Functions
                     $cased_name_parts = explode('\\', $function->cased_name);
                     $pattern_parts = explode('\\', $pattern);
 
-                    if (end($cased_name_parts)[0] !== end($pattern_parts)[0]) {
+                    if (substr(end($cased_name_parts), 0, 1) !== substr(end($pattern_parts), 0, 1)) {
                         continue;
                     }
                 }
@@ -698,10 +725,7 @@ final class Functions
             null,
         );
 
-        if (!isset($function_callable->params)
-            || ($args !== null && count($args) === 0)
-            || ($function_callable->return_type && $function_callable->return_type->isVoid())
-        ) {
+        if (!isset($function_callable->params) || ($args !== null && count($args) === 0)) {
             return Capabilities::ALL;
         }
 
@@ -742,6 +766,11 @@ final class Functions
                 $must_use = false;
                 $writes_refs = true;
             }
+        }
+
+        // a function returning nothing is called for an effect: writing its by-reference arguments, or an unknown one
+        if (!$writes_refs && $function_callable->return_type && $function_callable->return_type->isVoid()) {
+            return Capabilities::ALL;
         }
 
         // what this costs depends on the argument: see ByRefArgumentAnalyzer

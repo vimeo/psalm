@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use PhpParser\Node\Arg;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
 
+use function array_any;
 use function count;
 
 /**
@@ -33,12 +36,15 @@ final class ArrayChunkReturnTypeProvider implements FunctionReturnTypeProviderIn
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
         $call_args = $event->getCallArgs();
+        // an unpacked argument may give several
+        if (array_any($call_args, static fn(Arg $arg): bool => $arg->unpack)) {
+            return null;
+        }
         $statements_source = $event->getStatementsSource();
         if (count($call_args) >= 2
             && ($array_arg_type = $statements_source->getNodeTypeProvider()->getType($call_args[0]->value))
-            && $array_arg_type->isSingleAtomic()
-            && $array_arg_type->hasArray()
-            && ($array_type = ArrayType::infer($array_arg_type->getArray()))
+            && ($array = ArrayType::getOnlyArray($array_arg_type))
+            && ($array_type = ArrayType::infer($array))
         ) {
             $preserve_keys_arg_type = isset($call_args[2])
                 ? $statements_source->getNodeTypeProvider()->getType($call_args[2]->value)
@@ -56,7 +62,9 @@ final class ArrayChunkReturnTypeProvider implements FunctionReturnTypeProviderIn
                 ]);
             }
 
-            return Type::getList(new Union([$chunk_type]));
+            return $array instanceof TNonEmptyArray || ($array instanceof TKeyedArray && $array->isNonEmpty())
+                ? new Union([Type::getNonEmptyListAtomic(new Union([$chunk_type]))])
+                : Type::getList(new Union([$chunk_type]));
         }
 
         return new Union([Type::getListAtomic(Type::getArray())]);

@@ -10,6 +10,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
@@ -26,6 +27,7 @@ use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
@@ -33,7 +35,6 @@ use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TSingleLetter;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
-use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_values;
@@ -64,7 +65,7 @@ final class BitwiseNotAnalyzer
             $type_parts = array_values($stmt_expr_type->getAtomicTypes());
             for ($i = 0; isset($type_parts[$i]); $i++) {
                 $type_part = $type_parts[$i];
-                if ($type_part instanceof TTemplateParam && !$type_part->as->isMixed()) {
+                if ($type_part instanceof TTemplateParam) {
                     foreach ($type_part->as->getAtomicTypes() as $bound_part) {
                         $type_parts[] = $bound_part;
                     }
@@ -123,6 +124,10 @@ final class BitwiseNotAnalyzer
 
                     $acceptable_types[] = $type_part;
                     $has_valid_operand = true;
+                } elseif ($type_part instanceof TMixed) {
+                    // ~-1 is 0: what a non-empty-mixed gives may be falsy
+                    $acceptable_types[] = new TMixed();
+                    $has_valid_operand = true;
                 } elseif (!$unacceptable_type) {
                     $unacceptable_type = $type_part;
                 }
@@ -158,6 +163,12 @@ final class BitwiseNotAnalyzer
             }
         }
 
+        // the value may be a string, whatever type the analysis knows
+        $result_type = $statements_analyzer->node_data->getType($stmt);
+        if ($result_type && $stmt_expr_type?->isFromTypeVariable()) {
+            $statements_analyzer->node_data->setType($stmt, $result_type->setFromTypeVariable(true));
+        }
+
         self::addDataFlow($statements_analyzer, $stmt, $stmt->expr);
 
         return true;
@@ -182,8 +193,24 @@ final class BitwiseNotAnalyzer
             $statements_analyzer->node_data->setType($stmt, $result_type);
 
             if ($stmt_value_type && $stmt_value_type->parent_nodes) {
+                $input_taints = $statements_analyzer->getCodebase()->getInputTaints();
+                // who chooses a string chooses the characters its ~ gives. The ~ of anything else is a number
+                // (see BinaryOpAnalyzer::addDataFlow())
+                $removed_taints = $result_type->getTaintsToRemove($input_taints);
+                if (!$stmt_value_type->isFromTypeVariable() && !CastAnalyzer::mayBeString($stmt_value_type)) {
+                    $removed_taints |= Type::getFloat()->getTaintsToRemove($input_taints);
+                }
+
                 foreach ($stmt_value_type->parent_nodes as $parent_node) {
-                    $graph->addPath($parent_node, $new_parent_node, 'bitwisenot', 0, TaintKind::ALL);
+                    $graph->addPath(
+                        $parent_node,
+                        $new_parent_node,
+                        'bitwisenot',
+                        0,
+                        $removed_taints,
+                        0,
+                        TaintShadows::ALL,
+                    );
                 }
             }
         }

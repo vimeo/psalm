@@ -39,7 +39,7 @@ final class ErrorFixTest extends TestCase
 
         $providers = new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             null,
             null,
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -50,7 +50,7 @@ final class ErrorFixTest extends TestCase
             $config,
             $providers,
         );
-        $this->project_analyzer->setPhpVersion('7.3', 'tests');
+        $this->project_analyzer->setPhpVersion('7.4', 'tests');
     }
 
     /**
@@ -619,6 +619,74 @@ final class ErrorFixTest extends TestCase
                     ],
                 ],
                 'error_counts' => [2, 2],
+            ],
+            'closureAnUnchangedConstructorReachesNoLongerReturns' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            final class A {
+                                private int $a;
+
+                                public function __construct(?int $a) {
+                                    $this->init($a);
+                                }
+
+                                private function init(?int $a): void {
+                                    $fail = function () { B::fail(); };
+
+                                    if ($a === null) {
+                                        $fail();
+                                    } else {
+                                        $this->a = $a;
+                                    }
+                                }
+
+                                public function getA(): int {
+                                    return $this->a;
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            final class B {
+                                /** @return void */
+                                public static function fail() {
+                                    echo "no";
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            final class A {
+                                private int $a;
+
+                                public function __construct(?int $a) {
+                                    $this->init($a);
+                                }
+
+                                private function init(?int $a): void {
+                                    $fail = function () { B::fail(); };
+
+                                    if ($a === null) {
+                                        $fail();
+                                    } else {
+                                        $this->a = $a;
+                                    }
+                                }
+
+                                public function getA(): int {
+                                    return $this->a;
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            final class B {
+                                /** @return never */
+                                public static function fail() {
+                                    throw new Exception("no");
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [1, 0],
+                'ignored_issues' => ['MissingClosureReturnType' => Config::REPORT_SUPPRESS],
             ],
             'missingConstructorForInheritedProperties' => [
                 'files' => [

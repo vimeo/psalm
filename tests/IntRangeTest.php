@@ -654,6 +654,7 @@ final class IntRangeTest extends TestCase
                     $mixed = 1;
                     /** @var int<min, -3> $negativeRange */
                     $negativeRange = -5;
+                    /** @var int $anything */
                     $anything = rand();
 
                     $a = $positive % -5;
@@ -1819,6 +1820,50 @@ final class IntRangeTest extends TestCase
                             /** @psalm-check-type-exact $s = null|string */;
                         }
                     }',
+            ],
+            'intRangeBoundComparisonWithACallNarrowsTheVariable' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function f(array $names): array {
+                        $attrs = ["surname", "firstname", "middlename", "prefix", "suffix"];
+                        $pairs = [];
+
+                        for ($i = 0; $i < min(count($names), count($attrs)); $i++) {
+                            $pairs[$attrs[$i]] = $names[$i];
+                        }
+
+                        $k = rand(0, 10);
+                        if (rand(0, 5) > $k) {
+                            $smaller = $k;
+                        } else {
+                            $smaller = null;
+                        }
+
+                        return [$pairs, $smaller];
+                    }
+
+                    $k = rand(0, 10);
+                    $bounded = $k < min(rand(0, 3), 7) ? $k : null;',
+                'assertions' => [
+                    '$bounded===' => 'int<0, 2>|null',
+                ],
+            ],
+            'intRangeBoundComparisonIgnoresACallThatWritesTheVariable' => [
+                'code' => '<?php
+                    /** @return int<0, 5> */
+                    function change(int &$n): int {
+                        $n = 100;
+                        return 5;
+                    }
+
+                    $j = rand(0, 10);
+                    $bounded = $j < change($j) ? $j : null;
+                    $k = rand(0, 10);
+                    $assigned = $k < ($k = rand(0, 5)) ? $k : null;',
+                'assertions' => [
+                    '$bounded===' => 'int|null',
+                    '$assigned===' => 'int<0, 5>|null',
+                ],
             ],
             'intRangeBoundComparisonIgnoresOperandsThatAreNotPlainVariables' => [
                 'code' => '<?php

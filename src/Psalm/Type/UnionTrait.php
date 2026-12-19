@@ -65,6 +65,7 @@ use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TVoid;
 
+use function array_all;
 use function array_any;
 use function array_diff;
 use function array_filter;
@@ -158,6 +159,10 @@ trait UnionTrait
 
         if ($this->from_calculation) {
             $properties['from_calculation'] = true;
+        }
+
+        if ($this->from_array_key) {
+            $properties['from_array_key'] = true;
         }
 
         if ($this->int_mask_bits !== null) {
@@ -942,14 +947,13 @@ trait UnionTrait
      */
     public function hasString(): bool
     {
-        return isset($this->types['string'])
-            || isset($this->types['class-string'])
-            || isset($this->types['trait-string'])
-            || isset($this->types['numeric-string'])
-            || isset($this->types['callable-string'])
-            || isset($this->types['array-key'])
-            || $this->literal_string_types
-            || $this->typed_class_strings;
+        foreach ($this->types as $type) {
+            if ($type instanceof TString || $type instanceof TArrayKey) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1066,6 +1070,30 @@ trait UnionTrait
                 return true;
             }
         }
+        return false;
+    }
+
+    /**
+     * Whether a template of the type is bounded by `mixed`, directly or through another template, and so takes null.
+     * isNullable() tells about a template whose bound has null.
+     *
+     * @psalm-mutation-free
+     */
+    public function hasUnconstrainedMixedTemplate(): bool
+    {
+        foreach ($this->types as $type) {
+            // a template intersected with a class is an object
+            if ($type instanceof TTemplateParam
+                && array_all(
+                    [$type, ...$type->extra_types],
+                    static fn(Atomic $part): bool => $part instanceof TTemplateParam
+                        && ($part->as->hasUnconstrainedMixed() || $part->as->hasUnconstrainedMixedTemplate()),
+                )
+            ) {
+                return true;
+            }
+        }
+
         return false;
     }
 

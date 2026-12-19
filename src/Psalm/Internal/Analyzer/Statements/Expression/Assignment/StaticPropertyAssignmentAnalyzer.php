@@ -45,6 +45,8 @@ final class StaticPropertyAssignmentAnalyzer
         Union $assignment_value_type,
         Context $context,
     ): ?bool {
+        $stmt->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, null);
+
         $var_id = ExpressionIdentifier::getExtendedVarId(
             $stmt,
             $context->self,
@@ -85,6 +87,9 @@ final class StaticPropertyAssignmentAnalyzer
                 ];
             }
         }
+
+        $stored_value_type = null;
+        $is_converted = false;
 
         foreach ($fq_class_names as $fq_class_name) {
             if (!$prop_name instanceof PhpParser\Node\Identifier) {
@@ -218,7 +223,10 @@ final class StaticPropertyAssignmentAnalyzer
             }
 
             if ($class_property_type->hasMixed()) {
-                return null;
+                // a property of any type stores the value as it is
+                $stored_value_type = Type::combineUnionTypes($stored_value_type, $assignment_value_type, $codebase);
+
+                continue;
             }
 
             $class_property_type = TypeExpander::expandUnion(
@@ -279,10 +287,32 @@ final class StaticPropertyAssignmentAnalyzer
                 $mismatch_reporter->reportNullAndFalse();
             }
 
+            $stored_type = InstancePropertyAssignmentAnalyzer::getStoredType(
+                $codebase,
+                $assignment_value_type,
+                $class_storage->properties[$prop_name->name]->signature_type ?? null,
+            );
+
+            // the value of the assignment is what the property of any of the classes holds
+            $is_converted = $is_converted || $stored_type !== $assignment_value_type;
+            $stored_value_type = Type::combineUnionTypes($stored_value_type, $stored_type, $codebase);
+
             if ($var_id) {
                 self::forgetAliasesOfStaticProperty($codebase, $context, $var_id);
-                $context->vars_in_scope[$var_id] = $assignment_value_type;
+                $context->vars_in_scope[$var_id] = $stored_type;
             }
+
+            if ($type_match_found) {
+                InstancePropertyAssignmentAnalyzer::bindObjectsBuiltEmpty(
+                    $codebase,
+                    $context,
+                    $union_comparison_results,
+                );
+            }
+        }
+
+        if ($is_converted) {
+            $stmt->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, $stored_value_type);
         }
 
         return null;

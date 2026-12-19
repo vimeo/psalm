@@ -17,6 +17,8 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use function array_filter;
 use function array_map;
 use function array_values;
+use function explode;
+use function getcwd;
 use function sort;
 
 use const DIRECTORY_SEPARATOR;
@@ -665,6 +667,30 @@ final class CapabilitiesTest extends TestCase
                     /** @psalm-pure */
                     function keyPair(string $seed): string {
                         return sodium_crypto_sign_seed_keypair($seed);
+                    }',
+            ],
+            'parseStrIntoALocalVariableIsPure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function parseQuery(string $query): array {
+                        parse_str($query, $result);
+                        return $result;
+                    }',
+            ],
+            'mbParseStrIntoALocalVariableIsPure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function parseQuery(string $query): array {
+                        mb_parse_str($query, $result);
+                        return $result;
+                    }',
+            ],
+            'sodiumIncrementOfALocalVariableIsPure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function nextNonce(string $nonce): string {
+                        sodium_increment($nonce);
+                        return $nonce;
                     }',
             ],
             'externalMutationFreeCalleesCostWriteRefsOnlyThroughTheirByReferenceArguments' => [
@@ -1656,6 +1682,13 @@ final class CapabilitiesTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedMethod'],
             ],
+            'pdoStatementSubclassAcceptsImpureGetIterator' => [
+                'code' => '<?php
+                    /** @extends PDOStatement<array<string, mixed>> */
+                    final class Statement extends PDOStatement {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'fillingAFreshSplObjectStorageWithoutATypeIsPure' => [
                 'code' => '<?php
                     /** @psalm-capabilities pure */
@@ -2162,7 +2195,7 @@ final class CapabilitiesTest extends TestCase
                      * @return list<array-key>
                      */
                     function find(Name $name, array $names, array $ids, array $known, string $s): array {
-                        return in_array($name, $known, true) || in_array($name, $ids) || in_array($s, ["name"])
+                        return in_array($name, $known, true) || in_array($name, $ids, false) || in_array($s, ["name"], false)
                             ? array_keys($names, $name, true)
                             : [];
                     }',
@@ -2180,7 +2213,7 @@ final class CapabilitiesTest extends TestCase
                      * @param list<class-string-map<T of Foo, T>> $maps
                      */
                     function has(Name $name, array $maps): bool {
-                        return in_array($name, $maps);
+                        return in_array($name, $maps, false);
                     }',
             ],
             'noToStringInLooseSearchAmongConditionalNonStrings' => [
@@ -2196,7 +2229,7 @@ final class CapabilitiesTest extends TestCase
                      * @param list<(T is true ? int : float)> $values
                      */
                     function has(Name $name, bool $flag, array $values): bool {
-                        return in_array($name, $values);
+                        return in_array($name, $values, false);
                     }',
             ],
             'noToStringOfValuesNotComparedAsStrings' => [
@@ -2228,7 +2261,7 @@ final class CapabilitiesTest extends TestCase
                         return array_unique($names, SORT_REGULAR) !== []
                             && array_unique($names, SORT_NUMERIC) !== []
                             && in_array($s, $names_or_strings, true)
-                            && in_array(1, $names_or_ints)
+                            && in_array(1, $names_or_ints, false)
                             && implode(",", $strings) !== ""
                             && array_diff_key($names, ["a"]) !== []
                             && max($some_names) !== min($some_names[0], $some_names[0]);
@@ -2310,7 +2343,7 @@ final class CapabilitiesTest extends TestCase
                             && implode(",", $names) !== ""
                             && array_diff($names, ["a"]) !== []
                             && array_unique($names) !== []
-                            && in_array($s, $names);
+                            && in_array($s, $names, false);
                     }',
             ],
             'pureToStringInEchoPrintAndStringArguments' => [
@@ -2326,7 +2359,7 @@ final class CapabilitiesTest extends TestCase
                     function show(Name $name, Name|int $maybe): void {
                         echo $name, $maybe;
                         print $name;
-                        echo strlen($name), sprintf("%s", $name), in_array($name, ["name"]) ? "y" : "n";
+                        echo strlen($name), sprintf("%s", $name), in_array($name, ["name"], false) ? "y" : "n";
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['ImplicitToStringCast'],
@@ -2701,6 +2734,24 @@ final class CapabilitiesTest extends TestCase
                         };
                         $f();
                         return $f();
+                    }',
+            ],
+            'closureMayWriteANarrowedObjectItCapturedFromTheScopeCreatingIt' => [
+                'code' => '<?php
+                    class Box {
+                        public int $n = 0;
+                    }
+
+                    final class BigBox extends Box {}
+
+                    /** @psalm-pure */
+                    function f(): Closure {
+                        $b = new Box();
+                        return /** @psalm-capabilities write-this-props */ static function () use ($b): void {
+                            if ($b instanceof BigBox) {
+                                $b->n = 1;
+                            }
+                        };
                     }',
             ],
             'classMayWriteItsOwnAndFreshInstances' => [
@@ -4175,6 +4226,390 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'methodWithAConditionalReturnSelectingItsThisBranchReturnsThis' => [
+                'code' => '<?php
+                    class Route {
+                        private int $seconds = 0;
+
+                        /** @return ($seconds is null ? int : $this) */
+                        public function lock(?int $seconds = null): int|static {
+                            if ($seconds === null) {
+                                return $this->seconds;
+                            }
+                            $this->seconds = $seconds;
+                            return $this;
+                        }
+
+                        /** @return ($a is null ? int : ($b is null ? $this : string)) */
+                        public function pick(?int $a, ?int $b): int|string|static {
+                            if ($a === null) {
+                                return 0;
+                            }
+                            return $b === null ? $this : "";
+                        }
+
+                        /** @return $this */
+                        public function withoutLock(): static {
+                            return $this->lock(0);
+                        }
+
+                        /** @return $this */
+                        public function withNamedLock(): static {
+                            return $this->lock(seconds: 5)->withoutLock();
+                        }
+
+                        /** @return $this */
+                        public function picked(): static {
+                            return $this->pick(1, null);
+                        }
+                    }
+
+                    final class CachedRoute extends Route {
+                        #[Override]
+                        public function lock(?int $seconds = null): int|static {
+                            return $seconds === null ? 1 : $this;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'parentMethodWithAConditionalReturnSelectingItsThisBranchReturnsThis' => [
+                'code' => '<?php
+                    class Route {
+                        /** @return ($seconds is null ? int : $this) */
+                        public function lock(?int $seconds = null): int|static {
+                            return $seconds === null ? 0 : $this;
+                        }
+                    }
+
+                    final class CachedRoute extends Route {
+                        /** @return $this */
+                        public function withoutLock(): static {
+                            return parent::lock(0);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideWithoutAReturnTypeSelectingTheThisBranchItInheritsReturnsThis' => [
+                'code' => '<?php
+                    class Route {
+                        /** @return ($seconds is null ? int : $this) */
+                        public function lock($seconds = null) {
+                            return $seconds === null ? 0 : $this;
+                        }
+                    }
+
+                    class CachedRoute extends Route {
+                        #[Override]
+                        public function lock($seconds = null) {
+                            return $seconds === null ? 1 : $this;
+                        }
+
+                        /** @return $this */
+                        public function withoutLock(): static {
+                            return $this->lock(0);
+                        }
+                    }
+
+                    final class SignedRoute extends CachedRoute {
+                        /** @return $this */
+                        public function signed(): static {
+                            return $this->lock(0);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingParamType'],
+                'php_version' => '8.0',
+            ],
+            'finalOverrideReturningAnObjectAnotherBranchOfItsParentAcceptsIsFine' => [
+                'code' => '<?php
+                    class Route {
+                        /** @return ($copy is true ? static : $this) */
+                        public function get(bool $copy): static {
+                            return $copy ? clone $this : $this;
+                        }
+                    }
+
+                    final class CachedRoute extends Route {
+                        #[Override]
+                        public function get(bool $copy): static {
+                            return clone $this;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'overridesRedeclaringTheConditionalOfTheMethodsTheyOverrideReturningThisAreFine' => [
+                'code' => '<?php
+                    interface Lockable {
+                        /** @return ($copy is true ? int : $this) */
+                        public function lock(bool $copy): int|static;
+                    }
+
+                    class Lock implements Lockable {
+                        /** @return ($copy is true ? int : $this) */
+                        #[Override]
+                        public function lock(bool $copy): int|static {
+                            return $copy ? 0 : $this;
+                        }
+                    }
+
+                    final class SharedLock extends Lock {
+                        /** @return ($copy is true ? int : $this) */
+                        #[Override]
+                        public function lock(bool $copy): int|static {
+                            return $copy ? 1 : $this;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodWithAConditionalReturnUsingThisOnlyAsATypeArgumentNeedNotReturnThis' => [
+                'code' => '<?php
+                    /** @template TParent */
+                    class Def {}
+
+                    /**
+                     * @template TParent
+                     * @extends Def<TParent>
+                     */
+                    final class ArrayDef extends Def {}
+
+                    /**
+                     * @template TParent
+                     * @extends Def<TParent>
+                     */
+                    final class ScalarDef extends Def {}
+
+                    class Builder {
+                        /**
+                         * @template T of \'array\'|\'scalar\'
+                         * @param T $type
+                         * @return (T is \'array\' ? ArrayDef<$this> : ScalarDef<$this>)
+                         */
+                        public function exact(string $type): Def {
+                            /** @var ArrayDef<$this> */
+                            $a = new ArrayDef();
+                            return $a;
+                        }
+                    }',
+            ],
+            'methodWithNestedConditionalReturnsUsingThisOnlyAsATypeArgumentNeedNotReturnThis' => [
+                'code' => '<?php
+                    /** @template TParent */
+                    class Def {}
+
+                    /**
+                     * @template TParent
+                     * @extends Def<TParent>
+                     */
+                    final class ArrayDef extends Def {}
+
+                    /**
+                     * @template TParent
+                     * @extends Def<TParent>
+                     */
+                    final class VariableDef extends Def {}
+
+                    /**
+                     * @template TParent
+                     * @extends Def<TParent>
+                     */
+                    final class ScalarDef extends Def {}
+
+                    class Builder {
+                        /**
+                         * @template T of \'array\'|\'variable\'|\'scalar\'
+                         * @param T $type
+                         * @return (T is \'array\' ? ArrayDef<$this> : (T is \'variable\' ? VariableDef<$this> : ScalarDef<$this>))
+                         */
+                        public function node(string $type): Def {
+                            /** @var ScalarDef<$this> */
+                            $a = new ScalarDef();
+                            return $a;
+                        }
+                    }',
+            ],
+            'assigningToAPropertyOfACallSelectingItsThisBranchOnlyMutatesThis' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 0;
+
+                        /**
+                         * @return ($count is true ? int : $this)
+                         * @psalm-mutation-free
+                         */
+                        public function get(bool $count): int|static {
+                            return $count ? $this->n : $this;
+                        }
+
+                        /** @psalm-external-mutation-free */
+                        public function reset(): void {
+                            $this->get(false)->n = 0;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodGivingBackWhatItsCallbackReturnsReturnsThis' => [
+                'code' => '<?php
+                    final class Route {
+                        /** @return $this */
+                        public function same(): static {
+                            return $this;
+                        }
+
+                        /** @return $this */
+                        public function inCallback(): static {
+                            return self::run(fn() => $this->same());
+                        }
+
+                        /** @return $this */
+                        public function inNamedCallback(): static {
+                            return self::run(callback: fn() => $this);
+                        }
+
+                        /**
+                         * @template R
+                         * @param callable(): R $callback
+                         * @return R
+                         */
+                        private static function run(callable $callback): mixed {
+                            return $callback();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'functionGivingBackWhatItsCallbackTakingTheTemplateReturnsReturnsThis' => [
+                'code' => '<?php
+                    /**
+                     * @template R
+                     * @param callable(R): R $callback
+                     * @param R $initial
+                     * @return R
+                     */
+                    function reduce(callable $callback, mixed $initial): mixed {
+                        return $callback($initial);
+                    }
+
+                    final class Route {
+                        /** @return $this */
+                        public function same(): static {
+                            return reduce(fn(Route $_route) => $this, $this);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'functionGivingBackWhatItsClosureReturnsReturnsThis' => [
+                'code' => '<?php
+                    /**
+                     * @template R
+                     * @param Closure(): R $callback
+                     * @return R
+                     */
+                    function run(Closure $callback): mixed {
+                        return $callback();
+                    }
+
+                    final class Route {
+                        /** @return $this */
+                        public function same(): static {
+                            return $this;
+                        }
+
+                        /** @return $this */
+                        public function inClosure(bool $b): static {
+                            return run(function () use ($b) {
+                                $make = function (): Route {
+                                    return new Route();
+                                };
+                                $make();
+                                if ($b) {
+                                    return $this;
+                                }
+                                return $this->same();
+                            });
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'functionGivingBackWhatItsClosureEndingWithABranchReturnsReturnsThis' => [
+                'code' => '<?php
+                    /**
+                     * @template R
+                     * @param callable(): R $callback
+                     * @return R
+                     */
+                    function run(callable $callback): mixed {
+                        return $callback();
+                    }
+
+                    final class Route {
+                        /** @return $this */
+                        public function ifElse(bool $b): static {
+                            return run(function () use ($b) {
+                                if ($b) {
+                                    return $this;
+                                } else {
+                                    return $this;
+                                }
+                            });
+                        }
+
+                        /** @return $this */
+                        public function switchOrThrow(int $i): static {
+                            return run(function () use ($i) {
+                                switch ($i) {
+                                    case 0:
+                                        return $this;
+                                    default:
+                                        throw new RuntimeException();
+                                }
+                            });
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodGivingBackWhatAFirstClassCallableOfAFluentMethodReturnsReturnsThis' => [
+                'code' => '<?php
+                    final class Route {
+                        /** @return $this */
+                        public function same(): static {
+                            return $this;
+                        }
+
+                        /** @return $this */
+                        public function inCallback(): static {
+                            return $this->run($this->same(...));
+                        }
+
+                        /**
+                         * @template R
+                         * @param callable(): R $callback
+                         * @return R
+                         */
+                        private function run(callable $callback): mixed {
+                            return $callback();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'functionGivingBackItsVariadicThisArgumentsReturnsThis' => [
                 'code' => '<?php
                     /**
@@ -4552,6 +4987,16 @@ final class CapabilitiesTest extends TestCase
                     function incrementAll(array $counters): array {
                         return array_map(static fn(Counter $counter): int => $counter->increment(), $counters);
                     }',
+            ],
+            'dateModifyStartsFromTheDateAndNotFromTheClock' => [
+                'code' => '<?php
+                    /** @psalm-capabilities write-props */
+                    function noon(DateTime $date): DateTime|false {
+                        return date_modify($date, "noon");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'closureReadingAParamIsPure' => [
                 'code' => '<?php
@@ -5182,6 +5627,19 @@ final class CapabilitiesTest extends TestCase
                         return $s;
                     }',
                 'error_message' => 'The context is pure but iterating over It requires write-props',
+            ],
+            'pureForeachOverPdoStatementRequiresImpure' => [
+                'code' => '<?php
+                    /** @psalm-pure
+                     * @param PDOStatement<int> $s */
+                    function fetchAll(PDOStatement $s): int {
+                        $n = 0;
+                        foreach ($s as $row) {
+                            $n++;
+                        }
+                        return $n;
+                    }',
+                'error_message' => 'The context is pure but iterating over PDOStatement<int> requires impure',
             ],
             'returnFreshCannotReturnAHeldObject' => [
                 'code' => '<?php
@@ -7665,6 +8123,42 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - The context is pure but variable $ref passed by reference requires write-refs',
             ],
+            'parseStrIntoAReferenceParameterWritesIt' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function parseQuery(string $query, array &$result): void {
+                        parse_str($query, $result);
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - The context is pure but function call on parse_str requires write-refs',
+            ],
+            'parseStrIntoAPropertyWritesIt' => [
+                'code' => '<?php
+                    final class Request {
+                        public array $query = [];
+                    }
+
+                    /** @psalm-pure */
+                    function parseQuery(Request $request, string $query): void {
+                        parse_str($query, $request->query);
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:43 - The context is pure but property assignment to Request::$query requires write-props',
+            ],
+            'parseStrIntoTheLocalScopeIsImpure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function parseQuery(string $query): void {
+                        parse_str($query);
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - The context is pure but function call on parse_str requires impure',
+            ],
+            'sodiumMemzeroOfAReferenceParameterWritesIt' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function wipe(string &$key): void {
+                        sodium_memzero($key);
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - The context is pure but function call on sodium_memzero requires write-refs',
+            ],
             'igbinaryUnserializeIsImpure' => [
                 'code' => '<?php
                     /** @psalm-pure */
@@ -7778,6 +8272,14 @@ final class CapabilitiesTest extends TestCase
                         return getdate()["year"];
                     }',
                 'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on getdate requires time',
+            ],
+            'localtimeWithoutTimestampReadsTheClock' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function hour(): int {
+                        return localtime()[2];
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on localtime requires time',
             ],
             'getdateWithNullTimestampReadsTheClock' => [
                 'code' => '<?php
@@ -7965,6 +8467,79 @@ final class CapabilitiesTest extends TestCase
                 'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on curl_multi_getcontent requires io',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'dateModifyRequiresWriteProps' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(DateTime $date): DateTime|false {
+                        return date_modify($date, "+1 day");
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on date_modify requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'numfmtSetPatternRequiresWriteProps' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(NumberFormatter $formatter): bool {
+                        return numfmt_set_pattern($formatter, "#");
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on numfmt_set_pattern requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'ftpDeleteRequiresIo' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param resource $ftp
+                     */
+                    function test($ftp): bool {
+                        return ftp_delete($ftp, "a.txt");
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - The context is pure but function call on ftp_delete requires io',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'mysqliFetchRowRequiresIo' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(mysqli_result $result): array|null|false {
+                        return mysqli_fetch_row($result);
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on mysqli_fetch_row requires io',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'mysqliStmtBindParamRequiresIoButNotWriteRefsForALocal' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(mysqli_stmt $statement, int $id): bool {
+                        return mysqli_stmt_bind_param($statement, "i", $id);
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on mysqli_stmt_bind_param requires io',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'strtokRequiresGlobals' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(string $text): string|false {
+                        return strtok($text, " ");
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on strtok requires read-globals|write-globals',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'xmlParseIsImpure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(XMLParser $parser): int {
+                        return xml_parse($parser, "<a/>");
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on xml_parse requires impure',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'writeThisPropsDoesNotIncludeReadProps' => [
                 'code' => '<?php
@@ -8607,6 +9182,22 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
+            'impureToStringInSettype' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function greet(Name $n): string {
+                        settype($n, "string");
+                        return $n;
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
             'impureToStringInEcho' => [
                 'code' => '<?php
                     final class Name {
@@ -8665,7 +9256,7 @@ final class CapabilitiesTest extends TestCase
 
                     /** @psalm-pure */
                     function isKnown(Name $name): bool {
-                        return in_array($name, ["name"]);
+                        return in_array($name, ["name"], false);
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
@@ -8692,7 +9283,7 @@ final class CapabilitiesTest extends TestCase
                      * @param array<string> $names
                      */
                     function find(Name $name, array $names): int|string|false {
-                        return array_search($name, $names);
+                        return array_search($name, $names, false);
                     }',
                 'error_message' => 'ImpureMethodCall',
                 'error_levels' => [],
@@ -8710,7 +9301,7 @@ final class CapabilitiesTest extends TestCase
                      * @return list<array-key>
                      */
                     function find(Name $name, array $names): array {
-                        return array_keys($names, $name);
+                        return array_keys($names, $name, false);
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
@@ -8877,7 +9468,7 @@ final class CapabilitiesTest extends TestCase
 
                     /** @psalm-pure */
                     function isKnown(Name $name): bool {
-                        return In_Array($name, ["name"]);
+                        return In_Array($name, ["name"], false);
                     }',
                 'error_message' => 'possibly-mutating method Name::__toString',
             ],
@@ -9250,7 +9841,7 @@ final class CapabilitiesTest extends TestCase
                      * @param array<Name> $names
                      */
                     function f(string $s, array $names): bool {
-                        return in_array($s, $names);
+                        return in_array($s, $names, false);
                     }',
                 'error_message' => 'possibly-mutating method Name::__toString',
             ],
@@ -9266,7 +9857,7 @@ final class CapabilitiesTest extends TestCase
                      * @return list<array-key>
                      */
                     function f(array $names): array {
-                        return array_keys($names, "name");
+                        return array_keys($names, "name", false);
                     }',
                 'error_message' => 'possibly-mutating method Name::__toString',
             ],
@@ -9281,7 +9872,7 @@ final class CapabilitiesTest extends TestCase
                      * @param array<scalar> $values
                      */
                     function has(Name $name, array $values): bool {
-                        return in_array($name, $values);
+                        return in_array($name, $values, false);
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
@@ -9296,7 +9887,7 @@ final class CapabilitiesTest extends TestCase
                      * @param array<array-key> $values
                      */
                     function has(Name $name, array $values): bool {
-                        return in_array($name, $values);
+                        return in_array($name, $values, false);
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
@@ -9312,7 +9903,7 @@ final class CapabilitiesTest extends TestCase
                      * @param array<T> $values
                      */
                     function has(Name $name, array $values): bool {
-                        return in_array($name, $values);
+                        return in_array($name, $values, false);
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
@@ -9622,6 +10213,21 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'windowsConsoleFunctionsAreImpure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function install(): bool {
+                        return sapi_windows_set_ctrl_handler(null);
+                    }
+
+                    /** @psalm-pure */
+                    function interrupt(): bool {
+                        return sapi_windows_generate_ctrl_event(PHP_WINDOWS_EVENT_CTRL_C);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+                'error_levels' => [],
+                'php_version' => '7.4',
             ],
             'builtinFirstClassCallableIsImpure' => [
                 'code' => '<?php
@@ -10926,6 +11532,397 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'methodWithAConditionalReturnSelectingAStaticBranchIsNotThis' => [
+                'code' => '<?php
+                    final class Route {
+                        /** @return ($copy is true ? static : $this) */
+                        public function get(bool $copy): static {
+                            return $copy ? clone $this : $this;
+                        }
+
+                        /** @return $this */
+                        public function same(): static {
+                            return $this->get(true);
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - The declared return type \'$this\' for Route::same requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodWithAConditionalReturnNotKnowingItsBranchIsNotThis' => [
+                'code' => '<?php
+                    final class Route {
+                        /** @return ($copy is true ? static : $this) */
+                        public function get(bool $copy): static {
+                            return $copy ? clone $this : $this;
+                        }
+
+                        /** @return $this */
+                        public function same(bool $copy): static {
+                            return $this->get($copy);
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - The declared return type \'$this\' for Route::same requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodWithAConditionalReturnSelectingItsThisBranchOnAnotherObjectIsNotThis' => [
+                'code' => '<?php
+                    final class Route {
+                        /** @return ($copy is true ? static : $this) */
+                        public function get(bool $copy): static {
+                            return $copy ? clone $this : $this;
+                        }
+
+                        /** @return $this */
+                        public function same(): static {
+                            return (new self())->get(false);
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - The declared return type \'$this\' for Route::same requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodWithAConditionalReturnWhoseOtherBranchAcceptsAnotherInstanceIsNotThis' => [
+                'code' => '<?php
+                    class Route {
+                        /** @return ($copy is true ? static : $this) */
+                        public function get(bool $copy): static {
+                            return $copy ? clone $this : $this;
+                        }
+
+                        /** @return $this */
+                        public function same(): static {
+                            return $this->get(false);
+                        }
+                    }
+
+                    final class CachedRoute extends Route {
+                        #[Override]
+                        public function get(bool $copy): static {
+                            return clone $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - The declared return type \'$this\' for Route::same requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodWithAConditionalReturnOnATemplateIsNotThis' => [
+                'code' => '<?php
+                    final class Route {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return (T is int ? $this : T)
+                         */
+                        public function with(mixed $value): mixed {
+                            return is_int($value) ? $this : $value;
+                        }
+
+                        /** @return $this */
+                        public function same(): static {
+                            return $this->with(1);
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:36 - The declared return type \'$this\' for Route::same requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodWithAConditionalReturnReturningAnotherObjectForItsThisBranchIsNotThis' => [
+                'code' => '<?php
+                    final class Route {
+                        /** @return ($seconds is null ? int : $this) */
+                        public function lock(?int $seconds = null): int|static {
+                            return $seconds === null ? 0 : clone $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36 - The declared return type \'($seconds is null ? int : $this)\' for Route::lock requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodWithANestedConditionalReturnReturningAnotherObjectForItsThisBranchIsNotThis' => [
+                'code' => '<?php
+                    /** @template TParent */
+                    final class ArrayDef {}
+
+                    final class Builder {
+                        /**
+                         * @template T of \'array\'|\'self\'|\'int\'
+                         * @param T $type
+                         * @return (T is \'array\' ? ArrayDef<$this> : (T is \'self\' ? $this : int))
+                         */
+                        public function node(string $type): ArrayDef|int|static {
+                            return match ($type) {
+                                \'array\' => new ArrayDef(),
+                                \'self\' => clone $this,
+                                default => 0,
+                            };
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36 - The declared return type \'(T is \'array\' ? ArrayDef<$this> : (T is \'self\' ? $this : int))\' for Builder::node requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideReturningAnotherObjectForTheThisBranchOfItsParentIsNotThis' => [
+                'code' => '<?php
+                    class Route {
+                        /** @return ($seconds is null ? int : $this) */
+                        public function lock(?int $seconds = null): int|static {
+                            return $seconds === null ? 0 : $this;
+                        }
+
+                        /** @return $this */
+                        public function withoutLock(): static {
+                            return $this->lock(0);
+                        }
+                    }
+
+                    final class CachedRoute extends Route {
+                        #[Override]
+                        public function lock(?int $seconds = null): int|static {
+                            return clone $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:36 - The declared return type \'($seconds is null ? int : $this)\' for CachedRoute::lock requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideRedeclaringAConditionalWhoseThisBranchItsParentDoesNotHaveIsNotThis' => [
+                'code' => '<?php
+                    class Route {
+                        /** @return ($copy is true ? int : $this) */
+                        public function get(bool $copy): int|static {
+                            return $copy ? 0 : $this;
+                        }
+
+                        /** @return $this */
+                        public function same(): static {
+                            return $this->get(false);
+                        }
+                    }
+
+                    final class SwappedRoute extends Route {
+                        /** @return ($copy is true ? $this : static) */
+                        #[Override]
+                        public function get(bool $copy): static {
+                            return $copy ? $this : clone $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:36 - The declared return type \'($copy is true ? int : $this)\' for SwappedRoute::get requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideRedeclaringAConditionalWhoseThisBranchItsGrandparentDoesNotHaveIsNotThis' => [
+                'code' => '<?php
+                    class Route {
+                        /** @return ($copy is true ? int : $this) */
+                        public function get(bool $copy): int|static {
+                            return $copy ? 0 : $this;
+                        }
+                    }
+
+                    class SignedRoute extends Route {}
+
+                    final class SwappedRoute extends SignedRoute {
+                        /** @return ($copy is true ? $this : static) */
+                        #[Override]
+                        public function get(bool $copy): static {
+                            return $copy ? $this : clone $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:36 - The declared return type \'($copy is true ? int : $this)\' for SwappedRoute::get requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'implementationRedeclaringAConditionalWhoseThisBranchItsInterfaceDoesNotHaveIsNotThis' => [
+                'code' => '<?php
+                    interface Lockable {
+                        /** @return ($copy is true ? int : $this) */
+                        public function lock(bool $copy): int|static;
+                    }
+
+                    final class Lock implements Lockable {
+                        /** @return ($copy is true ? $this : static) */
+                        #[Override]
+                        public function lock(bool $copy): static {
+                            return $copy ? $this : clone $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36 - The declared return type \'($copy is true ? int : $this)\' for Lock::lock requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'functionGivingBackWhatAClosureReturningAnotherObjectReturnsIsNotThis' => [
+                'code' => '<?php
+                    /**
+                     * @template R
+                     * @param callable(): R $callback
+                     * @return R
+                     */
+                    function run(callable $callback): mixed {
+                        return $callback();
+                    }
+
+                    final class Route {
+                        /** @return $this */
+                        public function copyMaybe(bool $b): static {
+                            return run(function () use ($b) {
+                                if ($b) {
+                                    return $this;
+                                }
+                                return clone $this;
+                            });
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:36 - The declared return type \'$this\' for Route::copyMaybe requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'functionGivingBackWhatAFirstClassCallableOfAMethodNotReturningThisReturnsIsNotThis' => [
+                'code' => '<?php
+                    /**
+                     * @template R
+                     * @param callable(): R $callback
+                     * @return R
+                     */
+                    function run(callable $callback): mixed {
+                        return $callback();
+                    }
+
+                    final class Route {
+                        public function copy(): static {
+                            return clone $this;
+                        }
+
+                        /** @return $this */
+                        public function same(): static {
+                            return run($this->copy(...));
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:36 - The declared return type \'$this\' for Route::same requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'functionGivingBackWhatAnArrowFunctionReturningAnotherObjectReturnsIsNotThis' => [
+                'code' => '<?php
+                    /**
+                     * @template R
+                     * @param callable(): R $callback
+                     * @return R
+                     */
+                    function run(callable $callback): mixed {
+                        return $callback();
+                    }
+
+                    final class Route {
+                        /** @return $this */
+                        public function same(): static {
+                            return run(fn() => clone $this);
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:36 - The declared return type \'$this\' for Route::same requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'functionGivingBackWhatItsCallbackOrADefaultReturnsIsNotThis' => [
+                'code' => '<?php
+                    /**
+                     * @template R
+                     * @param callable(): R $callback
+                     * @param R $default
+                     * @return R
+                     */
+                    function orDefault(callable $callback, mixed $default): mixed {
+                        return rand(0, 1) ? $default : $callback();
+                    }
+
+                    final class Route {
+                        /** @return $this */
+                        public function same(): static {
+                            return orDefault(fn() => $this, new self());
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:36 - The declared return type \'$this\' for Route::same requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'functionGivingBackWhatACallbackTakingTheTemplateByReferenceReturnsIsNotThis' => [
+                'code' => '<?php
+                    /**
+                     * @template R
+                     * @param callable(R&): R $callback
+                     * @param R $value
+                     * @return R
+                     */
+                    function modify(callable $callback, mixed $value): mixed {
+                        $callback($value);
+                        return $value;
+                    }
+
+                    final class Route {
+                        /** @return $this */
+                        public function same(): static {
+                            return modify(function (Route &$route): Route {
+                                $route = clone $this;
+                                return $this;
+                            }, $this);
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:36 - The declared return type \'$this\' for Route::same requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'functionGivingBackWhatAClosureNotAlwaysReturningThisReturnsIsNotThis' => [
+                'code' => '<?php
+                    /**
+                     * @template R
+                     * @param callable(): R $callback
+                     * @return R
+                     */
+                    function run(callable $callback): mixed {
+                        return $callback();
+                    }
+
+                    final class Route {
+                        /** @return $this */
+                        public function same(bool $b): static {
+                            return run(function () use ($b) {
+                                if ($b) {
+                                    return $this;
+                                }
+                                return;
+                            });
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:36 - The declared return type \'$this\' for Route::same requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'functionGivingBackWhatAClosureEndingWithoutAReturnReturnsIsNotThis' => [
+                'code' => '<?php
+                    /**
+                     * @template R
+                     * @param callable(): R $callback
+                     * @return R
+                     */
+                    function run(callable $callback): mixed {
+                        return $callback();
+                    }
+
+                    final class Route {
+                        /** @return $this */
+                        public function same(bool $b): static {
+                            return run(function () use ($b) {
+                                if ($b) {
+                                    return $this;
+                                }
+                            });
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:36 - The declared return type \'$this\' for Route::same requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'assigningToAPropertyOfATernaryOfThisWritesThisProps' => [
                 'code' => '<?php
                     final class Counter {
@@ -11001,7 +11998,7 @@ final class CapabilitiesTest extends TestCase
                 'code' => '<?php
                     /** @param Traversable[pure, io]<int, int> $t */
                     function f(Traversable $t): void {}',
-                'error_message' => 'TooManyTemplateParams',
+                'error_message' => 'Traversable[pure, io]<int, int> has too many purity params, expecting 1',
             ],
             'aTypeArgumentInThePurityPosition' => [
                 'code' => '<?php
@@ -11011,7 +12008,26 @@ final class CapabilitiesTest extends TestCase
                             return new ArrayIterator([]);
                         }
                     }',
-                'error_message' => 'TooManyTemplateParams',
+                'error_message' => 'Bag has too many template params when extending IteratorAggregate, expecting 2',
+            ],
+            'aTypeArgumentTooManyIsNotCountedAgainstThePurityTemplate' => [
+                'code' => '<?php
+                    /** @param Traversable<int, string, bool> $t */
+                    function f(Traversable $t): void {}',
+                'error_message' => 'Traversable<int, string, bool> has too many template params, expecting 2',
+            ],
+            'aMissingTypeArgumentIsNotCountedAgainstThePurityTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     * @psalm-purity-template P
+                     */
+                    interface Pairs {}
+
+                    /** @param Pairs<int> $p */
+                    function f(Pairs $p): void {}',
+                'error_message' => 'Pairs has missing template params, expecting 2',
             ],
             'appendingToAPropertyOfACallResultWritesProps' => [
                 'code' => '<?php
@@ -12195,6 +13211,119 @@ final class CapabilitiesTest extends TestCase
             ],
             $issues,
         );
+    }
+
+    public function testATypeArgumentTooManyIsNotAPurityArgument(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /**
+             * @template T
+             * @psalm-purity-template P
+             */
+            interface Doer {}
+
+            /** @param Traversable<int, string, bool> $a */
+            function traversable(Traversable $a): void {}
+            /** @param Iterator<int, string, bool> $a */
+            function iterator(Iterator $a): void {}
+            /** @param Generator<int, string, bool, void, int> $a */
+            function generator(Generator $a): void {}
+            /** @param Doer<int, string> $a */
+            function doer(Doer $a): void {}
+            /** @param Doer[pure, io]<int> $a */
+            function doerPurity(Doer $a): void {}
+
+            /** @implements Doer<int, string> */
+            final class StringDoer implements Doer {}
+
+            /** @implements Doer[pure, io]<int> */
+            final class IntDoer implements Doer {}
+
+            /**
+             * @template T of Closure[P](): void
+             * @psalm-purity-template P
+             */
+            interface Runs {}
+
+            /** @param Runs<Closure(): void, int> $r */
+            function runs(Runs $r): void {}
+
+            /** @template-covariant T */
+            interface Source {
+                /** @return Doer<int, T> */
+                public function doer(): Doer;
+            }
+        ');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): array => [$issue->line_from, $issue->type . ': ' . $issue->message],
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
+        sort($issues);
+
+        self::assertSame(
+            [
+                [8, 'TooManyTemplateParams: Traversable<int, string, bool> has too many template params, expecting 2'],
+                [10, 'TooManyTemplateParams: Iterator<int, string, bool> has too many template params, expecting 2'],
+                [12, 'TooManyTemplateParams: Generator<int, string, bool, void, int> has too many template params,'
+                    . ' expecting 4'],
+                [14, 'TooManyTemplateParams: Doer<int, string> has too many template params, expecting 1'],
+                [16, 'TooManyTemplateParams: Doer[pure, io]<int> has too many purity params, expecting 1'],
+                [20, 'TooManyTemplateParams: StringDoer has too many template params when extending Doer,'
+                    . ' expecting 1'],
+                [23, 'TooManyTemplateParams: IntDoer has too many purity params when extending Doer, expecting 1'],
+                [31, 'TooManyTemplateParams: Runs<Closure[impure]():void, int> has too many template params,'
+                    . ' expecting 1'],
+                // an argument past the templates is invariant, as for a class without purity templates
+                [36, 'InvalidTemplateParam: Template param T of Source is marked covariant and cannot be used here'],
+                [36, 'TooManyTemplateParams: Doer<int, T:Source as mixed> has too many template params, expecting 1'],
+            ],
+            $issues,
+        );
+    }
+
+    public function testBuiltinsOfTheImpureFunctionsListAreImpureCalledOrPassedByName(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $calls = [
+            'microtime' => 'microtime(true)',
+            'gettimeofday' => 'gettimeofday(true)',
+            'getenv' => 'getenv($s)',
+            'str_shuffle' => 'str_shuffle($s)',
+            'realpath' => 'realpath($s)',
+            'uniqid' => 'uniqid($s)',
+        ];
+        $code = '<?php
+            /**
+             * @psalm-pure
+             * @param pure-callable $f
+             */
+            function takesPure(callable $f): int { return 0; }
+            /** @psalm-pure */
+            function call(string $s): int {';
+        $expected = [];
+
+        foreach ($calls as $function_id => $call) {
+            $code .= "\n" . '$_ = ' . $call . ';';
+            $code .= "\n" . 'takesPure("' . $function_id . '");';
+            $expected[] = 'ImpureFunctionCall: $_ = ' . $call . ';';
+            $expected[] = 'ArgumentTypeCoercion: takesPure("' . $function_id . '");';
+        }
+
+        $this->addFile($file_path, $code . "\nreturn 0;\n}");
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $lines = explode("\n", $code);
+
+        $this->assertSame($expected, array_map(
+            static fn(IssueData $issue): string => $issue->type . ': ' . $lines[$issue->line_from - 1],
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
     }
 
     public function testPureNewAndStaticCallsKeepPropertyRefinements(): void

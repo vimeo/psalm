@@ -43,6 +43,7 @@ use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\LanguageServer\Message as MessageBody;
 use Psalm\Tests\TestConfig;
 use Revolt\EventLoop;
+use Revolt\EventLoop\CallbackType;
 
 use function Amp\delay;
 use function array_map;
@@ -98,7 +99,7 @@ final class DiagnosticTest extends AsyncTestCase
 
         $providers = new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             new FileStorageCacheProvider($config, '', CacheMode::Memory),
             new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
             $this->file_reference_cache = new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -148,14 +149,14 @@ final class DiagnosticTest extends AsyncTestCase
         );
 
         $write->on('message', function (Message $message) use ($deferred, $server): void {
-            /** @psalm-suppress NullPropertyFetch,PossiblyNullPropertyFetch,UndefinedPropertyFetch */
+            /** @psalm-suppress MixedPropertyFetch,PossiblyNullPropertyFetch,UndefinedPropertyFetch */
             if ($message->body->method === 'telemetry/event' && ($message->body->params->message ?? null) === 'initialized') {
                 $this->assertFalse($server->clientCapabilities->textDocument->completion->completionItem->snippetSupport);
                 $deferred->complete(null);
                 return;
             }
 
-            /** @psalm-suppress NullPropertyFetch,PossiblyNullPropertyFetch */
+            /** @psalm-suppress MixedPropertyFetch,PossiblyNullPropertyFetch */
             if ($message->body->method === '$/progress'
                 && ($message->body->params->value->kind ?? null) === 'end'
                 && ($message->body->params->value->message ?? null) === 'initialized'
@@ -242,9 +243,8 @@ final class DiagnosticTest extends AsyncTestCase
             }
         });
 
-        delay(0.5); // Wait for debounce
-
         $deferred->getFuture()->await(new TimeoutCancellation(5));
+        self::waitForUnexpectedEvents(0.5);
 
         $this->assertTrue($server->client->clientConfiguration->provideDiagnostics);
     }
@@ -358,14 +358,14 @@ final class DiagnosticTest extends AsyncTestCase
         );
 
         $write->on('message', function (Message $message) use ($server, $deferred): void {
-          /** @psalm-suppress NullPropertyFetch,PossiblyNullPropertyFetch,UndefinedPropertyFetch */
+          /** @psalm-suppress MixedPropertyFetch,PossiblyNullPropertyFetch,UndefinedPropertyFetch */
             if ($message->body->method === 'telemetry/event' && ($message->body->params->message ?? null) === 'initialized') {
                 $this->assertEquals(100, $server->client->clientConfiguration->onChangeDebounceMs);
                 $this->assertTrue($server->client->clientConfiguration->provideDiagnostics);
                 return;
             }
 
-          /** @psalm-suppress NullPropertyFetch */
+          /** @psalm-suppress MixedPropertyFetch */
             if ($message->body->method === '$/progress'
             && ($message->body->params->value->kind ?? null) === 'end'
             && ($message->body->params->value->message ?? null) === 'initialized'
@@ -385,9 +385,8 @@ final class DiagnosticTest extends AsyncTestCase
                 return;
             }
         });
-        delay(0.5); // Wait for debounce
-
         $deferred->getFuture()->await(new TimeoutCancellation(5));
+        self::waitForUnexpectedEvents(0.5);
     }
 
     public function testACancelledRequestIsNotReportedAsAnError(): void
@@ -430,7 +429,7 @@ final class DiagnosticTest extends AsyncTestCase
         });
 
         $initialized->getFuture()->await(new TimeoutCancellation(30));
-        delay(0.1);
+        self::waitForUnexpectedEvents(0.1);
 
         $this->assertSame([], $errors);
     }
@@ -1199,6 +1198,7 @@ final class DiagnosticTest extends AsyncTestCase
         $this->file_reference_cache->setCachedMethodParamUses([]);
         $this->file_reference_cache->setTypeCoverage([]);
         $this->file_reference_cache->setCachedClassLikeFiles([]);
+        $this->file_reference_cache->setCachedClassLikeAliases([]);
 
         $this->publishedDiagnostics(
             [$this->didOpen('a.php', 1, "\nclass A { public function f(): void { \$unused = 1; } }")],
@@ -1722,9 +1722,37 @@ final class DiagnosticTest extends AsyncTestCase
                 . json_encode($published, JSON_THROW_ON_ERROR),
             );
         }
-        delay(0.5);
+        self::waitForUnexpectedEvents(0.5);
 
         return $published;
+    }
+
+    /**
+     * Lets the server handle what it has scheduled or waits for, for at most the time: the notifications and the
+     * assertions of the handlers come in that time, and nothing can come once the loop has no timer and no stream to
+     * wait for.
+     */
+    private static function waitForUnexpectedEvents(float $seconds): void
+    {
+        $end = hrtime(true) + (int) ($seconds * 1e9);
+        for ($quiet = 0; $quiet < 2 && hrtime(true) < $end;) {
+            delay(0.01);
+            $quiet = self::hasPendingCallbacks() ? 0 : $quiet + 1;
+        }
+    }
+
+    private static function hasPendingCallbacks(): bool
+    {
+        foreach (EventLoop::getIdentifiers() as $id) {
+            if (EventLoop::isEnabled($id)
+                && EventLoop::isReferenced($id)
+                && EventLoop::getType($id) !== CallbackType::Signal
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function filePath(string $file_name): string

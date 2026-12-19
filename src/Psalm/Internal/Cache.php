@@ -8,7 +8,10 @@ use Amp\Serialization\Serializer;
 use DirectoryIterator;
 use Generator;
 use Psalm\Config;
+use Psalm\Internal\Fork\IgbinarySerializer;
+use Psalm\Type\TaintKind;
 use RuntimeException;
+use UnexpectedValueException;
 use Webmozart\Assert\Assert;
 
 use function array_filter;
@@ -34,6 +37,7 @@ use function fseek;
 use function fstat;
 use function fwrite;
 use function hash;
+use function hash_file;
 use function hash_final;
 use function hash_init;
 use function hash_update;
@@ -95,6 +99,8 @@ final class Cache
     /** @psalm-suppress PropertyNotSetInConstructor intentional */
     private readonly string $dir;
     private readonly Serializer $serializer;
+    /** Serializes the items packItem() keeps in memory */
+    private readonly Serializer $pack_serializer;
 
     /** @var array<string, list{string, T}> */
     private array $cache = [];
@@ -140,6 +146,9 @@ final class Cache
     ) {
         $this->serializer = $config->getCacheSerializer();
         $this->consolidated_serializer = $this->serializer;
+        // what packItem() keeps is unpacked later in the same run: compressing what igbinary already made compact
+        // costs more time than the memory it saves
+        $this->pack_serializer = $config->use_igbinary ? new IgbinarySerializer() : $this->serializer;
         $this->arrayCache = $config->array_cache;
         $this->persistent = $mode !== CacheMode::Memory;
         $this->read_only = $mode === CacheMode::ReadOnly;
@@ -159,6 +168,9 @@ final class Cache
         hash_update($hash, $this->serializer->serialize($this->serializer));
         hash_update($hash, "\0");
         hash_update($hash, self::LAYOUT_VERSION);
+        hash_update($hash, "\0");
+        // the storages hold taint bits, whose meaning the number of built-in taints sets (see ProjectCacheProvider)
+        hash_update($hash, (string) TaintKind::BUILTIN_TAINT_COUNT);
 
         $dir .= DIRECTORY_SEPARATOR . hash_final($hash);
 
@@ -213,6 +225,25 @@ final class Cache
                 }
             }
         }
+    }
+
+    /**
+     * What keys a cache on files of Psalm: their contents, not their mtimes, which a new checkout or copy of the
+     * same Psalm changes.
+     *
+     * @param non-empty-list<string> $paths
+     * @return non-empty-list<string>
+     */
+    public static function hashFiles(array $paths): array
+    {
+        return array_map(static function (string $path): string {
+            $hash = @hash_file('xxh128', $path);
+            if ($hash === false) {
+                throw new UnexpectedValueException($path . ' must be readable');
+            }
+
+            return $hash;
+        }, $paths);
     }
 
     /**
@@ -527,7 +558,7 @@ final class Cache
             $packed_hash = $this->packed_hashes[$key];
             if ($hash === null || $packed_hash === $hash) {
                 /** @var T */
-                return $this->serializer->unserialize($this->packed[$key]);
+                return $this->pack_serializer->unserialize($this->packed[$key]);
             }
         }
 
@@ -600,9 +631,9 @@ final class Cache
     }
 
     /**
-     * Keeps the item in memory only serialized (and compressed, if the cache compresses), until unpackItem(): it then
-     * takes a fraction of the memory, and each read meanwhile unserializes a copy of its own. An item that the disk
-     * cache holds is read again from there instead.
+     * Keeps the item in memory only serialized (and compressed, if the cache compresses and igbinary is off), until
+     * unpackItem(): it then takes a fraction of the memory, and each read meanwhile unserializes a copy of its own. An
+     * item that the disk cache holds is read again from there instead.
      */
     public function packItem(string $key): void
     {
@@ -621,7 +652,7 @@ final class Cache
         // what the item holds reaches the readers through $this->cache: its serialized copy would lose the keys it
         // holds it under and taint every key the readers fetch
         /** @psalm-taint-escape input */
-        $payload = $this->serializer->serialize($item);
+        $payload = $this->pack_serializer->serialize($item);
         $this->packed[$key] = $payload;
         $this->packed_hashes[$key] = $hash;
     }
@@ -636,7 +667,7 @@ final class Cache
         }
 
         /** @var T $item */
-        $item = $this->serializer->unserialize($this->packed[$key]);
+        $item = $this->pack_serializer->unserialize($this->packed[$key]);
         $this->cache[$key] = [$this->packed_hashes[$key], $item];
         unset($this->packed[$key], $this->packed_hashes[$key]);
     }

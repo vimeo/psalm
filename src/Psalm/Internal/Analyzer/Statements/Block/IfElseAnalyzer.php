@@ -23,6 +23,8 @@ use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\Scope\IfConditionalScope;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Issue\ConflictingReferenceConstraint;
+use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -347,6 +349,10 @@ final class IfElseAnalyzer
             $context->null_array_offsets_read = $if_scope->null_array_offsets_read;
         }
 
+        if ($if_scope->released_references !== null) {
+            $context->keepReferencesReleasedOnEveryPath($if_scope->released_references);
+        }
+
         // vars can only be defined/redefined if there was an else (defined in every block)
         $context->assigned_var_ids = array_merge(
             $context->assigned_var_ids,
@@ -610,6 +616,74 @@ final class IfElseAnalyzer
                 && self::isUnderAssignedVar($var_id, $if_scope->possibly_assigned_var_ids)
             ) {
                 $context->vars_in_scope[$var_id] = Type::combineUnionTypeArray($end_types, $codebase);
+            }
+        }
+
+        self::mergeArraysBeforeItemWrites(
+            $context,
+            $if_scope->end_contexts,
+            $vars_before_redefinitions,
+            $codebase,
+        );
+    }
+
+    /**
+     * After `if (!isset($a[$k])) { $a[$k] = []; }`, the items of the array but `$a[$k]` are those it had before the
+     * write in the branches that write to the item, and those it has in the other branches. An item known before that a
+     * branch forgot is not known after the `if` either.
+     *
+     * @param list<Context> $end_contexts
+     * @param array<string, Union> $vars_before
+     */
+    private static function mergeArraysBeforeItemWrites(
+        Context $context,
+        array $end_contexts,
+        array $vars_before,
+        Codebase $codebase,
+    ): void {
+        $array_var_ids = [];
+        $arrays_before = [];
+
+        foreach ($end_contexts as $i => $end_context) {
+            $arrays_before[$i] = [];
+
+            foreach ($end_context->arrays_before_item_writes as $item_var_id => $item_write) {
+                [$array_before, $array_type_id, $array_var_id] = $item_write;
+
+                if (isset($end_context->vars_in_scope[$array_var_id])
+                    && $end_context->vars_in_scope[$array_var_id]->getId() === $array_type_id
+                    && $end_context->isItemOfItsLastWrite($item_var_id)
+                ) {
+                    $array_var_ids[$item_var_id] = $array_var_id;
+                    $arrays_before[$i][$item_var_id] = $array_before;
+                }
+            }
+        }
+
+        $context->arrays_before_item_writes = [];
+
+        foreach ($array_var_ids as $item_var_id => $array_var_id) {
+            $merged_array_before = null;
+
+            foreach ($end_contexts as $i => $end_context) {
+                $array_before = $arrays_before[$i][$item_var_id] ?? $end_context->vars_in_scope[$array_var_id] ?? null;
+
+                if ($array_before === null
+                    || (isset($vars_before[$item_var_id]) && !isset($end_context->vars_in_scope[$item_var_id]))
+                ) {
+                    continue 2;
+                }
+
+                $merged_array_before = Type::combineUnionTypes($merged_array_before, $array_before, $codebase);
+            }
+
+            if ($merged_array_before !== null && isset($context->vars_in_scope[$array_var_id])) {
+                $context->arrays_before_item_writes[$item_var_id] = [
+                    $merged_array_before,
+                    $context->vars_in_scope[$array_var_id]->getId(),
+                    $array_var_id,
+                    $context->parent_remove_vars,
+                ];
             }
         }
     }
@@ -912,6 +986,7 @@ final class IfElseAnalyzer
             $codebase,
             $if_scope,
             $branch_point,
+            true,
         );
 
         $context->phantom_classes = [
@@ -968,6 +1043,57 @@ final class IfElseAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Applies to what follows the if the constraints one of its blocks leaves on the variables it passes by reference.
+     *
+     * Of two constraints one of which contains the other, the narrowest is kept. A type wider than the one declared for
+     * what the variable is a reference to still conflicts with it: the call may leave in it a value it can't hold.
+     */
+    public static function mergeByRefConstraints(
+        StatementsAnalyzer $statements_analyzer,
+        Context $outer_context,
+        Context $block_context,
+        IfScope $if_scope,
+        PhpParser\Node\Stmt\If_|PhpParser\Node\Stmt\ElseIf_|PhpParser\Node\Stmt\Else_ $block,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        $if_scope->references_rebound_in_blocks
+            += $outer_context->mergeConstraintsOfReferencesReboundIn($block_context, $block->stmts, $codebase);
+
+        foreach ($block_context->byref_constraints as $var_id => $constraint) {
+            if (isset($if_scope->references_rebound_in_blocks[$var_id])) {
+                continue;
+            }
+
+            $outer_constraint = $outer_context->byref_constraints[$var_id] ?? null;
+
+            if (!$constraint->type
+                || !$outer_constraint?->type
+                || UnionTypeComparator::isContainedBy($codebase, $constraint->type, $outer_constraint->type)
+            ) {
+                $outer_context->byref_constraints[$var_id] = $constraint;
+            } elseif (!UnionTypeComparator::isContainedBy($codebase, $outer_constraint->type, $constraint->type)
+                || ($outer_constraint->declared_type
+                    && !UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $constraint->type,
+                        $outer_constraint->declared_type,
+                    ))
+            ) {
+                IssueBuffer::maybeAdd(
+                    new ConflictingReferenceConstraint(
+                        'There is more than one pass-by-reference constraint on ' . $var_id
+                            . ' between ' . $constraint->type->getId()
+                            . ' and ' . $outer_constraint->type->getId(),
+                        new CodeLocation($statements_analyzer, $block, $outer_context->include_location, true),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+        }
     }
 
     /**

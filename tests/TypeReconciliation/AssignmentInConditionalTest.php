@@ -157,6 +157,189 @@ final class AssignmentInConditionalTest extends TestCase
                         }
                     }',
             ],
+            'elseifTestsAgainAVariablePossiblyWrittenByReferenceBefore' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    /** @param-out non-empty-string|null $value */
+                    function fill(?string &$value): bool {
+                        $value = get("b");
+                        return true;
+                    }
+
+                    function f(bool $w, bool $x, bool $z): void {
+                        $tag = get("a");
+
+                        if ($tag === null && $w) {
+                            echo 1;
+                        } elseif ($w && (($x && fill($tag)) || $z) && $tag === null) {
+                            echo 2;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'elseifTestsAgainAVariableATernaryArmAssigns' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    /** @param-out non-empty-string|null $value */
+                    function fill(?string &$value): bool {
+                        $value = get("b");
+                        return true;
+                    }
+
+                    function f(bool $w, bool $x, bool $z): void {
+                        $tag = get("a");
+
+                        if ($tag === null && $w) {
+                            echo 1;
+                        } elseif ($w && ($x ? ($tag = get("b")) === null : $z) && $tag === null) {
+                            echo 2;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'elseifTestsAgainAVariableAMatchArmAssigns' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    /** @param-out non-empty-string|null $value */
+                    function fill(?string &$value): bool {
+                        $value = get("b");
+                        return true;
+                    }
+
+                    function f(bool $w, bool $x, bool $z): void {
+                        $tag = get("a");
+
+                        if ($tag === null && $w) {
+                            echo 1;
+                        } elseif ($w && match (true) { $x => ($tag = get("b")) === null, default => $z } && $tag === null) {
+                            echo 2;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'laterElseifTestsAVariableAnElseifPossiblyAssigned' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    /** @param-out non-empty-string|null $value */
+                    function fill(?string &$value): bool {
+                        $value = get("b");
+                        return true;
+                    }
+
+                    function f(bool $w, bool $x, bool $z): void {
+                        $tag = get("a");
+
+                        if ($tag === null && $w) {
+                            echo 1;
+                        } elseif ($w && ($x ? ($tag = get("b")) === null : $z) && $x) {
+                            echo 2;
+                        } elseif ($w && $tag === null) {
+                            echo 3;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'elseTestsAVariableAnElseifPossiblyWroteByReference' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    /** @param-out non-empty-string|null $value */
+                    function fill(?string &$value): bool {
+                        $value = get("b");
+                        return true;
+                    }
+
+                    function f(bool $w, bool $x, bool $z): void {
+                        $tag = get("a");
+
+                        if ($tag === null && $w) {
+                            echo 1;
+                        } elseif (($x ? fill($tag) : $z) && $w) {
+                            echo 2;
+                        } else {
+                            if ($w && $tag === null) {
+                                echo 3;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variableReassignedInAnElseifConditionKeepsTheValueOfTheBranch' => [
+                'code' => '<?php
+                    function validate(string $name): ?string {
+                        return $name === "" ? "The name is empty" : null;
+                    }
+
+                    function save(string $name, bool $force): void {
+                        $error = null;
+
+                        if ($force) {
+                            echo "forced";
+                        } elseif (($error = validate($name)) !== null) {
+                            echo "invalid";
+                        }
+
+                        if ($error !== null) {
+                            echo $error;
+                        }
+                    }
+
+                    function withElse(string $name, bool $force): void {
+                        $error = null;
+
+                        if ($force) {
+                            echo "forced";
+                        } elseif (($error = validate($name)) !== null) {
+                            echo "invalid";
+                        } else {
+                            /** @psalm-check-type-exact $error = null */;
+                            echo "valid";
+                        }
+                        /** @psalm-check-type-exact $error = string|null */;
+                    }
+
+                    function narrowedByALaterElseif(string $name, bool $force, bool $strict): void {
+                        $error = null;
+
+                        if ($force) {
+                            echo "forced";
+                        } elseif (($error = validate($name)) !== null && $strict) {
+                            return;
+                        } elseif ($error !== null) {
+                            echo "invalid";
+                        }
+                        /** @psalm-check-type-exact $error = string|null */;
+                    }',
+            ],
             'globalBoundToAVariableSomeBranchesDefineIsNullWhenUnset' => [
                 'code' => '<?php
                     if (rand(0, 1)) {
@@ -891,6 +1074,50 @@ final class AssignmentInConditionalTest extends TestCase
                         echo $row[0];
                     }',
             ],
+            'truthyValueAssignedInAnElseIfConditionReachesTheCodeAfterTheIf' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $i = "x";
+                        if ($n) {
+                        } elseif ($i = rand(0, 1) ? 3 : 0) {
+                        }
+
+                        /** @psalm-check-type-exact $i = "x"|0|3 */
+                        echo $i;
+                    }',
+            ],
+            'intRangeAssignedInAnElseIfConditionReachesTheCodeAfterTheIf' => [
+                'code' => '<?php
+                    /** @return int<0, max> */
+                    function g(): int {
+                        return rand(0, 9);
+                    }
+
+                    function f(int $n): void {
+                        $i = 0;
+                        if ($n) {
+                        } elseif ($i = g()) {
+                        }
+
+                        /** @psalm-check-type-exact $i = int<0, max> */
+                        if ($i > 0) {
+                            echo $i;
+                        }
+                    }',
+            ],
+            'valueAssignedInAnElseIfConditionIsNotKeptWhenItsBodyLeaves' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $i = 5;
+                        if ($n) {
+                        } elseif ($i = rand(0, 1) ? 3 : 0) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $i = 0|5 */
+                        echo $i;
+                    }',
+            ],
             'ifNotEqualsFalse' => [
                 'code' => '<?php
                     if (($row = rand(0,10) ? [1] : false) !== false) {
@@ -1472,6 +1699,32 @@ final class AssignmentInConditionalTest extends TestCase
                         echo $x;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:30',
+            ],
+            'elseifTestsAgainAVariableNoOperandAssigns' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    /** @param-out non-empty-string|null $value */
+                    function fill(?string &$value): bool {
+                        $value = get("b");
+                        return true;
+                    }
+
+                    function f(bool $w, bool $x, bool $z): void {
+                        $tag = get("a");
+
+                        if ($tag === null && $w) {
+                            echo 1;
+                        } elseif ($w && ($x ? ($other = get("b")) === null : $z) && $tag === null) {
+                            echo 2;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainNull',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'variableOnlyAnIssetInABranchMentionsIsUndefined' => [
                 'code' => '<?php
