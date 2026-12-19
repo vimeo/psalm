@@ -14,6 +14,8 @@ use Symfony\Component\Process\Process;
 use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
+use function array_filter;
+use function array_key_exists;
 use function array_keys;
 use function array_unique;
 use function array_values;
@@ -24,6 +26,7 @@ use function is_file;
 use function ksort;
 use function preg_match;
 use function str_replace;
+use function strpos;
 use function substr;
 use function sys_get_temp_dir;
 use function tempnam;
@@ -31,9 +34,12 @@ use function uksort;
 use function unlink;
 use function var_export;
 
+use const ARRAY_FILTER_USE_BOTH;
 use const PHP_BINARY;
 use const PHP_MAJOR_VERSION;
 use const PHP_MINOR_VERSION;
+use const Psalm\Internal\Stubs\LATE_CALLMAP_EXTENSIONS;
+use const Psalm\Internal\Stubs\PHP_SRC_EXTENSIONS;
 
 /**
  * @psalm-type TCallMap=array<string, array<int|string, string>>
@@ -280,7 +286,69 @@ final class CallMapTest extends TestCase
         }
         ksort($expected);
 
-        self::assertSame($expected, require self::DICTIONARY_PATH . '/CallMapIntroductions.php');
+        // the symbols of PECL extensions have no introduction: their versions are unrelated to the PHP version
+        require_once dirname(__DIR__, 2) . '/bin/stubs/gen_callmap_utils.php';
+        $extensions = $this->loadExtensions();
+        $expected = array_filter(
+            $expected,
+            static function (int $version, string $key) use ($extensions): bool {
+                $extension = $extensions[$version][$key] ?? '';
+
+                return isset(PHP_SRC_EXTENSIONS[$extension])
+                    && $version > (LATE_CALLMAP_EXTENSIONS[$extension] ?? 0);
+            },
+            ARRAY_FILTER_USE_BOTH,
+        );
+
+        $introductions = require self::DICTIONARY_PATH . '/CallMapIntroductions.php';
+        self::assertSame($expected, $introductions);
+        self::assertSame(73, $introductions['array_key_first']);
+        self::assertArrayNotHasKey('opcache_get_status', $introductions);
+        self::assertArrayNotHasKey('swoole_string', $introductions);
+    }
+
+    public function testExtensionsMatchTheReflectedOnes(): void
+    {
+        $expected = [];
+        foreach ($this->loadExtensions() as $version => $extensions) {
+            foreach ($extensions as $key => $extension) {
+                $separator = strpos($key, '::');
+                if ($separator === false) {
+                    $expected['functions'][$key][$version] = $extension;
+                } else {
+                    $expected['classes'][substr($key, 0, $separator)][$version] = $extension;
+                }
+            }
+        }
+
+        $actual = [];
+        /** @var array<string, array<string, array<int, string|null>>> $map */
+        $map = require self::DICTIONARY_PATH . '/CallMapExtensions.php';
+        foreach ($map as $kind => $symbols) {
+            foreach ($symbols as $symbol => $changes) {
+                $extension = null;
+                foreach ([70, 71, 72, 73, 74, 80, 81, 82, 83, 84, 85, 86] as $version) {
+                    $extension = array_key_exists($version, $changes) ? $changes[$version] : $extension;
+                    if ($extension !== null) {
+                        $actual[$kind][$symbol][$version] = $extension;
+                    }
+                }
+            }
+        }
+
+        self::assertEquals($expected, $actual);
+    }
+
+    /** @return array<int, array<string, string>> */
+    private function loadExtensions(): array
+    {
+        $extensions = [];
+        foreach ([70, 71, 72, 73, 74, 80, 81, 82, 83, 84, 85, 86] as $version) {
+            /** @var array<string, string> */
+            $extensions[$version] = require self::DICTIONARY_PATH . '/autogen/CallMapExtensions_' . $version . '.php';
+        }
+
+        return $extensions;
     }
 
     /**
