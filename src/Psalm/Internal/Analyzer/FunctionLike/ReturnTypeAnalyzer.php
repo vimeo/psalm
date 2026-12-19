@@ -17,7 +17,6 @@ use Psalm\Context;
 use Psalm\Exception\UnresolvableConstantException;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
-use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InterfaceAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
@@ -26,6 +25,7 @@ use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\SourceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -100,21 +100,6 @@ final class ReturnTypeAnalyzer
                 || (!$codebase->classlike_storage_provider->get($fq_class_name)->final
                     && !$codebase->classlike_storage_provider->get($fq_class_name)->anonymous)
             );
-    }
-
-    /**
-     * A return type written in a trait, on a method or on a closure in it, applies to every class using the trait,
-     * but the type inferred for it is the one of the class analyzed.
-     *
-     * @psalm-mutation-free
-     */
-    private static function isDeclaredInTrait(StatementsSource $source): bool
-    {
-        while (!$source instanceof ClassLikeAnalyzer && !$source instanceof FileAnalyzer) {
-            $source = $source->getSource();
-        }
-
-        return $source instanceof TraitAnalyzer;
     }
 
     /**
@@ -903,7 +888,8 @@ final class ReturnTypeAnalyzer
                 false,
                 false,
             )) {
-                $can_be_narrowed = !self::isDeclaredInTrait($source)
+                // a return type written in a trait applies to every class using it, the inferred one only to this class
+                $can_be_narrowed = !CallAnalyzer::isInTrait($source)
                     && !($function_like_storage instanceof MethodStorage && $function_like_storage->inheritdoc);
 
                 if ($codebase->alter_code) {
