@@ -1035,19 +1035,39 @@ final class ArrayFunctionArgumentsAnalyzer
                 $context->vars_in_scope[$var_id] = $array_type;
                 $context->possibly_assigned_var_ids[$var_id] = true;
 
-                if ($arg->value instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-                    AssignmentAnalyzer::assignArrayItemByRef(
-                        $statements_analyzer,
-                        $arg->value,
-                        $array_type,
-                        $context,
-                    );
-                }
+                $parent_type = $parent_of_items !== null && isset($context->vars_in_scope[$parent_of_items[0]])
+                    ? $parent_of_items[1]->setParentNodes($context->vars_in_scope[$parent_of_items[0]]->parent_nodes)
+                    : null;
 
-                if ($parent_of_items !== null && isset($context->vars_in_scope[$parent_of_items[0]])) {
-                    $context->vars_in_scope[$parent_of_items[0]] = $parent_of_items[1]->setParentNodes(
-                        $context->vars_in_scope[$parent_of_items[0]]->parent_nodes,
-                    );
+                if ($arg->value instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                    $parent = $arg->value->var;
+
+                    // an array of disjoint shapes is written whole: writing the item would mix up the shapes
+                    if ($parent_type !== null && $parent instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                        AssignmentAnalyzer::assignArrayItemByRef($statements_analyzer, $parent, $parent_type, $context);
+                    } elseif ($parent_type !== null
+                        && ($parent instanceof PhpParser\Node\Expr\PropertyFetch
+                            || $parent instanceof PhpParser\Node\Expr\StaticPropertyFetch)
+                    ) {
+                        AssignmentAnalyzer::assignByRefParam(
+                            $statements_analyzer,
+                            $parent,
+                            $parent_type,
+                            $parent_type,
+                            $context,
+                        );
+                    } else {
+                        AssignmentAnalyzer::assignArrayItemByRef(
+                            $statements_analyzer,
+                            $arg->value,
+                            $array_type,
+                            $context,
+                        );
+
+                        if ($parent_type !== null && $parent_of_items !== null) {
+                            $context->vars_in_scope[$parent_of_items[0]] = $parent_type;
+                        }
+                    }
                 }
             }
         }
@@ -1187,8 +1207,7 @@ final class ArrayFunctionArgumentsAnalyzer
         Context $context,
         bool $is_array_shift,
     ): ?array {
-        if (!$item->var instanceof PhpParser\Node\Expr\Variable
-            || !($item->dim instanceof PhpParser\Node\Scalar\String_
+        if (!($item->dim instanceof PhpParser\Node\Scalar\String_
                 || $item->dim instanceof PhpParser\Node\Scalar\Int_)
             || ($parent_id = ExpressionIdentifier::getExtendedVarId(
                 $item->var,
