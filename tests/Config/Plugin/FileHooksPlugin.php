@@ -11,6 +11,7 @@ use RuntimeException;
 use SimpleXMLElement;
 
 use function class_exists;
+use function file_exists;
 
 /**
  * Registers the hooks of a class a test writes: `<pluginClass class="..."><hooks class="Hooks" file="/path"/></pluginClass>`.
@@ -22,9 +23,13 @@ final class FileHooksPlugin implements PluginEntryPointInterface
     public function __invoke(PluginRegistrationSocket $registration, ?SimpleXMLElement $config = null): void
     {
         $class = (string) ($config->hooks['class'] ?? '');
+        $file = (string) ($config->hooks['file'] ?? '');
 
-        /** @psalm-suppress UnresolvableInclude */
-        require_once (string) ($config->hooks['file'] ?? '');
+        if (!file_exists($file)) {
+            throw new RuntimeException($file . ' does not exist');
+        }
+
+        require_once $file;
 
         if (!class_exists($class, false)) {
             throw new RuntimeException($class . ' is not in the file');
