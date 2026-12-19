@@ -11,11 +11,11 @@ use Psalm\Tests\TestConfig;
 use Webmozart\Assert\Assert;
 
 use function Psalm\Internal\Stubs\assertEntryParameters;
+use function Psalm\Internal\Stubs\getExtensionChanges;
 use function Psalm\Internal\Stubs\normalizeCallMap;
 use function Psalm\Internal\Stubs\normalizeCallMapDelta;
 use function Psalm\Internal\Stubs\normalizeParameters;
 use function Psalm\Internal\Stubs\writeCallMap;
-use function Psalm\Internal\Stubs\writeCallMapExtensions;
 use function Psalm\Internal\Stubs\writeCallMapIntroductions;
 
 ini_set('memory_limit', '1024M');
@@ -345,7 +345,7 @@ writeCallMapIntroductions(
     $finalMaps,
     $extensionsByVersion,
 );
-writeCallMapExtensions(__DIR__."/../../dictionaries/CallMapExtensions.php", $extensionsByVersion);
+writeCallMap(__DIR__."/../../dictionaries/CallMapExtensions.php", getExtensionChanges($extensionsByVersion));
 unset($finalMaps, $extensionsByVersion);
 
 // Overwrite custom diff maps

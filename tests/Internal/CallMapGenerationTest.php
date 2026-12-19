@@ -14,14 +14,13 @@ use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\Process;
 
 use function Psalm\Internal\Stubs\assertEntryParameters;
-use function Psalm\Internal\Stubs\writeCallMapExtensions;
+use function Psalm\Internal\Stubs\getExtensionChanges;
 use function chmod;
 use function dirname;
 use function file_put_contents;
 use function getenv;
 use function sys_get_temp_dir;
 use function uniqid;
-use function unlink;
 
 use const PHP_OS_FAMILY;
 
@@ -116,28 +115,21 @@ final class CallMapGenerationTest extends TestCase
     {
         require_once dirname(__DIR__, 2) . '/bin/stubs/gen_callmap_utils.php';
 
-        $file = sys_get_temp_dir() . '/psalm-callmap-extensions-' . uniqid() . '.php';
-        try {
-            writeCallMapExtensions($file, [
+        self::assertSame(
+            [
+                'functions' => [
+                    'added' => [81 => 'a'],
+                    'moved' => [80 => 'a', 81 => 'b'],
+                    'removed' => [80 => 'a', 81 => null, 82 => 'a'],
+                ],
+                'classes' => ['c' => [80 => 'a', 82 => 'b']],
+            ],
+            getExtensionChanges([
                 80 => ['removed' => 'a', 'moved' => 'a', 'c::x' => 'b', 'c::y' => 'a', 'c::z' => 'a'],
                 81 => ['moved' => 'b', 'added' => 'a', 'c::x' => 'b', 'c::y' => 'a', 'c::z' => 'a'],
                 82 => ['removed' => 'a', 'moved' => 'b', 'added' => 'a', 'c::x' => 'b'],
-            ]);
-
-            self::assertSame(
-                [
-                    'functions' => [
-                        'added' => [81 => 'a'],
-                        'moved' => [80 => 'a', 81 => 'b'],
-                        'removed' => [80 => 'a', 81 => null, 82 => 'a'],
-                    ],
-                    'classes' => ['c' => [80 => 'a', 82 => 'b']],
-                ],
-                require $file,
-            );
-        } finally {
-            @unlink($file);
-        }
+            ]),
+        );
     }
 
     public function testFailedImagePreventsMergingCallmaps(): void
