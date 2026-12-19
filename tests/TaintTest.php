@@ -9286,6 +9286,74 @@ final class TaintTest extends TestCase
                 'code' => '<?php // --taint-analysis
                     proc_open([PHP_BINARY, "artisan", "-r", (string) $_GET["input"]], [], $pipes);',
             ],
+            'procOpenEscapesUnpackedArgumentsAfterPhpBinary' => [
+                'code' => '<?php // --taint-analysis
+                    function run(string $script): void {
+                        proc_open([\\PHP_BINARY, $script, ...array_slice($_SERVER["argv"] ?? [], 1)], [], $pipes);
+                    }',
+            ],
+            'procOpenEscapesAppendedTaintedArgumentAfterUnpackedArray' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param list<string> $clean */
+                    function run(string $script, array $clean): void {
+                        proc_open([\\PHP_BINARY, $script, ...$clean, (string) ($_GET["x"] ?? "")], [], $pipes);
+                    }',
+            ],
+            'unpackedNestedArrayAfterPrefixDoesNotTaintPrecedingOffset' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param int<0, max> $n */
+                    function run(int $n, string $safe): void {
+                        $tainted = array_fill(0, $n, array_slice($_SERVER["argv"] ?? [], 1));
+                        $arr = [[$safe], ...$tainted];
+                        echo $arr[0][0];
+                    }',
+            ],
+            'unpackedIntArrayAfterPrefixDoesNotTaintPrecedingStringKey' => [
+                'code' => '<?php // --taint-analysis
+                    function run(string $safe): void {
+                        $arr = ["prefix", "k" => $safe, ...explode(",", (string) ($_GET["x"] ?? ""))];
+                        echo $arr["k"];
+                    }',
+            ],
+            'unpackedSecretAfterPrefixDoesNotReportTimingComparisonAtPrecedingOffset' => [
+                'code' => '<?php // --taint-analysis
+                    function check(string $input, string $key): bool {
+                        $secrets = explode(",", hash_hmac("sha256", "a", $key));
+                        $arr = ["prefix", ...$secrets];
+                        return $arr[0] === $input;
+                    }',
+            ],
+            'unpackedArrayAfterPrefixDoesNotLeakValueTaintToKeys' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param array<string, string> $map */
+                    function run(array $map): void {
+                        $arr = ["a", ...$map];
+                        foreach ($arr as $k => $v) {
+                            echo $k;
+                        }
+                    }
+                    run(["safe_key" => (string) ($_GET["x"] ?? "")]);',
+                'php_version' => '8.1',
+            ],
+            'unpackedArrayAfterPrefixDoesNotLeakElementTaintToStringCast' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param string|array<int, string> $x */
+                    function f(string|array $x): void {
+                        echo (string) $x;
+                    }
+                    f(["a", ...array_fill(0, 2, (string) ($_GET["x"] ?? ""))]);',
+            ],
+            'unpackedArrayAfterPrefixInHelperDoesNotCorruptCallerKeys' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param array<string, array<string, string>> $outer */
+                    function helper(array $outer): string {
+                        $a = ["prefix", ...$outer];
+                        return (string) ($a["bad"]["safe"] ?? "");
+                    }
+                    $outer = ["bad" => ["safe" => "clean", "evil" => (string) ($_GET["x"] ?? "")]];
+                    echo helper($outer);',
+                'php_version' => '8.1',
+            ],
             'procOpenEscapesTheArgumentsOfAScriptOfAnInterpreterWithAnOptionOfIt' => [
                 'code' => '<?php // --taint-analysis
                     proc_open(["python3", "/app/script.py", "-c", (string) $_GET["input"]], [], $pipes);',
@@ -40911,6 +40979,32 @@ final class TaintTest extends TestCase
                         echo $b[1];
                     }',
                 'error_message' => 'TaintedHtml',
+            ],
+            'unpackedSecretAfterPrefixReportsTimingComparisonAtOffsetAfterPrefix' => [
+                'code' => '<?php // --taint-analysis
+                    function check(string $input, string $key): bool {
+                        $secrets = explode(",", hash_hmac("sha256", "a", $key));
+                        $arr = ["prefix", ...$secrets];
+                        return $arr[1] === $input;
+                    }',
+                'error_message' => 'TaintedTimingComparison',
+            ],
+            'unpackedArrayAfterPrefixPreservesTaintAtOffsetAfterPrefix' => [
+                'code' => '<?php // --taint-analysis
+                    $arr = ["a", ...array_slice($_SERVER["argv"] ?? [], 1)];
+                    echo $arr[1];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedStringKeyedArrayAfterPrefixPreservesTaintOnStringKey' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param array<string, string> $map */
+                    function run(array $map): void {
+                        $arr = ["a", ...$map];
+                        echo $arr["k"];
+                    }
+                    run(["k" => (string) ($_GET["x"] ?? "")]);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintThroughSpreadOfAnArrayWithAMaybeMissingTaintedItemAndAStringKey' => [
                 'code' => '<?php
