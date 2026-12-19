@@ -143,7 +143,8 @@ final class TemplateInferredTypeReplacer
     }
 
     /**
-     * Replaces the templates generated for the parameters that conditional types are about with their bounds
+     * Replaces the templates generated for the parameters that conditional types are about, and for the `_` purity of
+     * parameters, with their bounds
      *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
@@ -154,7 +155,7 @@ final class TemplateInferredTypeReplacer
         foreach ($type->getTemplateTypes() as $template_type) {
             $name = $template_type->param_name;
 
-            if (str_starts_with($name, 'TGeneratedFromParam')) {
+            if (str_starts_with($name, 'TGeneratedFromParam') || PurityWildcard::isTemplateName($name)) {
                 // a parameter narrowed in between has the same template with another bound
                 $generated_templates[$name][$template_type->defining_class] = Type::combineUnionTypes(
                     $generated_templates[$name][$template_type->defining_class] ?? null,
@@ -167,6 +168,29 @@ final class TemplateInferredTypeReplacer
         return $generated_templates === []
             ? $type
             : self::replace($type, new TemplateResult([], $generated_templates), $codebase);
+    }
+
+    /**
+     * The type as a docblock can name it, or null if there is none to write: a mixed type, or one that promises more
+     * than $type once its generated templates are replaced (`Closure(Closure[_]): int` doesn't accept the impure
+     * closures `Closure(Closure[impure]): int` does)
+     */
+    public static function getWritableType(Union $type, Codebase $codebase): ?Union
+    {
+        // the bounds of a type variable may hold a generated template
+        $resolved_type = $type;
+        (new TypeVariableResolver($codebase, construction_site_only: false))->traverse($resolved_type);
+
+        $writable_type = self::replaceGeneratedTemplates($resolved_type, $codebase);
+
+        if ($writable_type === $resolved_type) {
+            $writable_type = $type;
+        } elseif (!UnionTypeComparator::isContainedBy($codebase, $resolved_type, $writable_type)) {
+            return null;
+        }
+
+        // a template generated for a mixed parameter is no mixed type before it is replaced
+        return $writable_type->hasMixed() ? null : $writable_type;
     }
 
     /**
