@@ -6,6 +6,7 @@ namespace Psalm\Internal\PluginManager;
 
 use DOMDocument;
 use DOMElement;
+use DOMNode;
 use DOMText;
 use Psalm\Config;
 use RuntimeException;
@@ -106,71 +107,62 @@ final class ConfigFile
     }
 
     /**
-     * Appends $child to $parent on a line of its own, indented as the elements of the config are, unless the config is
-     * written on one line
+     * Appends $child to $parent on a line of its own, indented like its last sibling element, or one unit deeper than
+     * $parent, unless the config is written on one line
      */
     private static function appendIndented(DOMElement $parent, DOMElement $child): void
     {
-        $root = $parent->ownerDocument?->documentElement;
-        $root_indents = $root ? self::getIndents($root) : null;
+        $document = $parent->ownerDocument;
+        $root = $document?->documentElement;
+        assert($document !== null && $root !== null);
 
-        if ($root === null || $root_indents === null) {
+        $root_children_indent = $root->firstElementChild ? self::indentOf($root->firstElementChild) : null;
+        if ($root_children_indent === null) {
             $parent->appendChild($child);
 
             return;
         }
 
-        [$root_children_indent, $root_end_indent] = $root_indents;
-        $unit = str_starts_with($root_children_indent, $root_end_indent)
-            ? substr($root_children_indent, strlen($root_end_indent))
-            : $root_children_indent;
+        // the root may be indented itself, as its end tag shows
+        $root_end = $root->lastChild;
+        $root_indent = $root_end instanceof DOMText
+            && trim($root_end->data) === ''
+            && ($line_end = strrpos($root_end->data, "\n")) !== false
+            && str_starts_with($root_children_indent, substr($root_end->data, $line_end + 1))
+                ? substr($root_end->data, $line_end + 1)
+                : '';
+        $unit = substr($root_children_indent, strlen($root_indent));
 
-        [$children_indent, $end_indent] = self::getIndents($parent) ?? [
-            $parent === $root ? $root_children_indent : $root_children_indent . $unit,
-            $parent === $root ? $root_end_indent : $root_children_indent,
-        ];
+        $parent_indent = $parent === $root ? $root_indent : (self::indentOf($parent) ?? $root_indent);
+        $indent = ($parent->lastElementChild ? self::indentOf($parent->lastElementChild) : null)
+            ?? $parent_indent . $unit;
 
-        $document = $root->ownerDocument;
-        assert($document !== null);
-
-        $last_child = $parent->lastChild;
-        if ($last_child instanceof DOMText && trim($last_child->data) === '') {
-            $parent->insertBefore($document->createTextNode("\n" . $children_indent), $last_child);
-            $parent->insertBefore($child, $last_child);
+        $last = $parent->lastChild;
+        if ($last instanceof DOMText && trim($last->data) === '') {
+            $parent->insertBefore($document->createTextNode("\n" . $indent), $last);
+            $parent->insertBefore($child, $last);
         } else {
-            $parent->appendChild($document->createTextNode("\n" . $children_indent));
-            $parent->appendChild($child);
-            $parent->appendChild($document->createTextNode("\n" . $end_indent));
+            $parent->append("\n" . $indent, $child, "\n" . $parent_indent);
         }
     }
 
     /**
-     * The indentation of the child elements of $element and that of its end tag, if its children are on lines of their
-     * own (the parser turns every line ending into "\n")
+     * The whitespace before $node on its line, or null if $node does not start a line (the parser turns every line
+     * ending into "\n")
      *
-     * @return array{string, string}|null
      * @psalm-capabilities read-props
      */
-    private static function getIndents(DOMElement $element): ?array
+    private static function indentOf(DOMNode $node): ?string
     {
-        $first_child = $element->firstChild;
-        $last_child = $element->lastChild;
-
-        if (!$first_child instanceof DOMText
-            || !$last_child instanceof DOMText
-            || $first_child === $last_child
-            || trim($first_child->data) !== ''
-            || trim($last_child->data) !== ''
-            || ($first_line_end = strrpos($first_child->data, "\n")) === false
-            || ($last_line_end = strrpos($last_child->data, "\n")) === false
+        $previous = $node->previousSibling;
+        if (!$previous instanceof DOMText
+            || trim($previous->data) !== ''
+            || ($line_end = strrpos($previous->data, "\n")) === false
         ) {
             return null;
         }
 
-        return [
-            substr($first_child->data, $first_line_end + 1),
-            substr($last_child->data, $last_line_end + 1),
-        ];
+        return substr($previous->data, $line_end + 1);
     }
 
     /**
@@ -178,15 +170,12 @@ final class ConfigFile
      */
     private static function removeWithItsLine(DOMElement $element): void
     {
-        $parent = $element->parentNode;
-        assert($parent !== null);
-
         $previous = $element->previousSibling;
         if ($previous instanceof DOMText && trim($previous->data) === '') {
-            $parent->removeChild($previous);
+            $previous->remove();
         }
 
-        $parent->removeChild($element);
+        $element->remove();
     }
 
     private function readXml(): DOMDocument
