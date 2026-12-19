@@ -1354,6 +1354,26 @@ final class ArrayFunctionCallTest extends TestCase
                     '$popped===' => 'array{q: array<never, never>, tag: \'s\'}|array{q: list{int, int}, tag: \'i\'}',
                 ],
             ],
+            'arrayPopOfAnItemOfDisjointShapesThatAreAnItemOrAPropertyKeepsTheShapesApart' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array{tag: "i", q: list<int>}|array{tag: "s", q: list<string>} */
+                        public array $p = ["tag" => "i", "q" => [1, 2]];
+                    }
+
+                    /** @var array{a: array{tag: "i", q: list{int, int}}|array{tag: "s", q: list{string, string}}} $n */
+                    $n = ["a" => ["tag" => "i", "q" => [1, 2]]];
+                    array_pop($n["a"]["q"]);
+                    $nested = $n;
+
+                    $c = new C();
+                    array_pop($c->p["q"]);
+                    $property = $c->p;',
+                'assertions' => [
+                    '$nested===' => 'array{a: array{q: list{int}, tag: \'i\'}|array{q: list{string}, tag: \'s\'}}',
+                    '$property===' => 'array{q: list<int>, tag: \'i\'}|array{q: list<string>, tag: \'s\'}',
+                ],
+            ],
             'arrayPopOfAnItemOfAShapeInALoopUpdatesTheArrayHoldingIt' => [
                 'code' => '<?php
                     $n = ["q" => [1, 2]];
