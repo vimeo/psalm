@@ -464,6 +464,7 @@ final class SimpleAssertionReconciler extends Reconciler
             && $assertion_type->type_params[1]->isMixed()
         ) {
             return self::reconcileArray(
+                $codebase,
                 $assertion,
                 $existing_var_type,
                 $key,
@@ -1906,13 +1907,6 @@ final class SimpleAssertionReconciler extends Reconciler
         bool $is_equality,
     ): Union {
         if ($existing_var_type->hasMixed()) {
-            if ($assertion instanceof IsLooselyEqual) {
-                $loosely_equal_types = [$assertion_type, new TTrue()];
-                if (self::canBeStringableObject($codebase, $assertion_type)) {
-                    $loosely_equal_types[] = new TString();
-                }
-                return TypeCombiner::combine($loosely_equal_types, $codebase);
-            }
             return new Union([$assertion_type]);
         }
 
@@ -2475,6 +2469,7 @@ final class SimpleAssertionReconciler extends Reconciler
      * @param Reconciler::RECONCILIATION_* $failed_reconciliation
      */
     private static function reconcileArray(
+        Codebase $codebase,
         Assertion $assertion,
         Union $existing_var_type,
         ?string $key,
@@ -2497,15 +2492,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         if ($existing_var_type->hasMixed()) {
             if ($assertion instanceof IsLooselyEqual && $atomic_assertion_type) {
-                $loosely_equal_types = [$atomic_assertion_type];
-                if ($keeps_null) {
-                    $loosely_equal_types[] = new TNull();
-                    $loosely_equal_types[] = new TFalse();
-                }
-                if (self::canBeLooselyEqualToTrue($atomic_assertion_type)) {
-                    $loosely_equal_types[] = new TTrue();
-                }
-                return TypeCombiner::combine($loosely_equal_types);
+                return self::getLooselyEqualNonScalarType($codebase, $atomic_assertion_type);
             }
             if ($atomic_assertion_type) {
                 return new Union([$atomic_assertion_type]);
@@ -2567,6 +2554,7 @@ final class SimpleAssertionReconciler extends Reconciler
                     || $bound->hasMixed()
                 ) {
                     $type = $type->replaceAs(self::reconcileArray(
+                        $codebase,
                         $assertion,
                         $type->as,
                         null,
@@ -3805,7 +3793,7 @@ final class SimpleAssertionReconciler extends Reconciler
      *
      * @psalm-pure
      */
-    public static function canBeLooselyEqualToTrue(Atomic $type): bool
+    private static function canBeLooselyEqualToTrue(Atomic $type): bool
     {
         if ($type instanceof TArray) {
             return !$type->isEmptyArray();
@@ -3972,7 +3960,7 @@ final class SimpleAssertionReconciler extends Reconciler
      *
      * @psalm-pure
      */
-    public static function canBeNumericString(TString $type): bool
+    private static function canBeNumericString(TString $type): bool
     {
         return !$type instanceof TClassString
             && !$type instanceof TCallableString
