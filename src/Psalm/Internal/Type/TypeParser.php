@@ -18,6 +18,7 @@ use Psalm\Internal\Type\ParseTree\ConditionalTree;
 use Psalm\Internal\Type\ParseTree\EncapsulationTree;
 use Psalm\Internal\Type\ParseTree\FieldEllipsis;
 use Psalm\Internal\Type\ParseTree\GenericTree;
+use Psalm\Internal\Type\ParseTree\IndexedAccessTree;
 use Psalm\Internal\Type\ParseTree\IntersectionTree;
 use Psalm\Internal\Type\ParseTree\KeyedArrayPropertyTree;
 use Psalm\Internal\Type\ParseTree\KeyedArrayTree;
@@ -53,6 +54,7 @@ use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TGlobalConstant;
+use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntMask;
 use Psalm\Type\Atomic\TIntMaskOf;
@@ -78,6 +80,7 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TPropertiesOf;
 use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TScalar;
+use Psalm\Type\Atomic\TShapeWithConstantKeys;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
@@ -289,6 +292,7 @@ final class TypeParser
             $template_param_name = self::findTemplateName(
                 $parse_tree->condition->subject,
                 $template_type_map,
+                $type_aliases,
             );
 
             if ($template_param_name === null) {
@@ -423,21 +427,35 @@ final class TypeParser
     }
 
     /**
-     * The first template a type depends on
+     * The first template a type depends on, also in the offset of a type alias (`Row[K]`), which the tree keeps in
+     * the brackets for purity
      *
      * @param array<string, array<string, Union>> $template_type_map
+     * @param array<string, TypeAlias> $type_aliases
      * @psalm-mutation-free
      */
-    private static function findTemplateName(ParseTree $parse_tree, array $template_type_map): ?string
-    {
+    private static function findTemplateName(
+        ParseTree $parse_tree,
+        array $template_type_map,
+        array $type_aliases,
+    ): ?string {
         if (($parse_tree instanceof Value || $parse_tree instanceof GenericTree)
             && isset($template_type_map[$parse_tree->value])
         ) {
             return $parse_tree->value;
         }
 
-        foreach ($parse_tree->children as $child_tree) {
-            $template_name = self::findTemplateName($child_tree, $template_type_map);
+        $child_trees = $parse_tree->children;
+
+        if ($parse_tree instanceof GenericTree
+            && $parse_tree->purity !== null
+            && isset($type_aliases[$parse_tree->value])
+        ) {
+            $child_trees[] = $parse_tree->purity;
+        }
+
+        foreach ($child_trees as $child_tree) {
+            $template_name = self::findTemplateName($child_tree, $template_type_map, $type_aliases);
 
             if ($template_name !== null) {
                 return $template_name;
@@ -523,6 +541,38 @@ final class TypeParser
         if ($parse_tree instanceof CallableTree) {
             return self::getTypeFromCallableTree(
                 $parse_tree,
+                $codebase,
+                $template_type_map,
+                $type_aliases,
+                $from_docblock,
+            );
+        }
+
+        if ($parse_tree instanceof IndexedAccessTree) {
+            if (!$parse_tree->terminated) {
+                throw new TypeParseTreeException('Unterminated offset brackets');
+            }
+
+            $offset_trees = $parse_tree->children[1]->children ?? [];
+
+            if (!isset($parse_tree->children[0]) || count($offset_trees) !== 1) {
+                throw new TypeParseTreeException('A type takes one offset in brackets, as array{a: int}[\'a\']');
+            }
+
+            $array_type = self::getTypeFromTree(
+                $parse_tree->children[0],
+                $codebase,
+                null,
+                $template_type_map,
+                $type_aliases,
+                $from_docblock,
+            );
+
+            return self::getTypeFromIndexedAccess(
+                $array_type instanceof Union
+                    ? $array_type
+                    : new Union([$array_type], ['from_docblock' => $from_docblock]),
+                $offset_trees[0],
                 $codebase,
                 $template_type_map,
                 $type_aliases,
@@ -902,20 +952,31 @@ final class TypeParser
 
         $purity_trees = $parse_tree->purity->children ?? [];
 
-        // `T[K]`, with a template T: an indexed access, as a template takes no purity arguments
+        // `T[K]` and `Shape[K]`, with a template or a type alias: an indexed access, as neither takes purity
+        // arguments
         if ($parse_tree->children === []
             && $purity_trees !== []
             && $parse_tree->text === null
-            && isset($template_type_map[$generic_type])
+            && (isset($template_type_map[$generic_type]) || isset($type_aliases[$generic_type]))
         ) {
             if (count($purity_trees) !== 1) {
                 throw new TypeParseTreeException(
-                    'A template takes one offset in brackets, as ' . $generic_type . '[K]',
+                    (isset($template_type_map[$generic_type]) ? 'A template' : 'A type alias')
+                    . ' takes one offset in brackets, as ' . $generic_type . '[K]',
                 );
             }
 
             return self::getTypeFromIndexedAccess(
-                $generic_type,
+                new Union([Atomic::create(
+                    $generic_type,
+                    null,
+                    $template_type_map,
+                    $type_aliases,
+                    $parse_tree->offset_start,
+                    $parse_tree->offset_end,
+                    null,
+                    $from_docblock,
+                )]),
                 $purity_trees[0],
                 $codebase,
                 $template_type_map,
@@ -980,7 +1041,8 @@ final class TypeParser
                 throw new TypeParseTreeException(
                     $generic_type . '[' . $purity_type->getId() . '] is not valid: the arguments in brackets'
                     . ' must be capability sets (e.g. pure, write-props|io) or templates declared with'
-                    . ' @psalm-purity-template',
+                    . ' @psalm-purity-template; an offset is read from a template, a type alias or an array type,'
+                    . ' as list<int>[0]',
                 );
             }
 
@@ -1204,6 +1266,7 @@ final class TypeParser
                     || $atomic_type instanceof TNever
                     || $atomic_type instanceof TTemplateParam
                     || $atomic_type instanceof TTemplateIndexedAccess
+                    || $atomic_type instanceof TIndexedAccess
                     || $atomic_type instanceof TTemplateValueOf
                     || $atomic_type instanceof TTemplateKeyOf
                     || $atomic_type instanceof TTemplateParamClass
@@ -2212,7 +2275,8 @@ final class TypeParser
 
     /**
      * A declared type where its templates aren't replaced, as in the function declaring them, with each template
-     * intersected with an array as getIntersectedTemplate() gives it, nested ones included
+     * intersected with an array as getIntersectedTemplate() gives it, nested ones included, and each offset access of
+     * the templates read at their bounds
      */
     public static function narrowIntersectedTemplates(Union $type, Codebase $codebase): Union
     {
@@ -2278,7 +2342,19 @@ final class TypeParser
             || $type instanceof TTypeAlias
             || $type instanceof TPropertiesOf
             || $type instanceof TGlobalConstant
-            || $type instanceof TIntersection;
+            || $type instanceof TIntersection
+            || $type instanceof TIndexedAccess
+            || $type instanceof TShapeWithConstantKeys;
+    }
+
+    /**
+     * Whether a type has an offset access, which is read once its templates are bound
+     *
+     * @psalm-pure
+     */
+    public static function hasIndexedAccess(Union $type): bool
+    {
+        return array_any($type->getAtomicTypes(), static fn(Atomic $atomic): bool => $atomic instanceof TIndexedAccess);
     }
 
     /**
@@ -3271,22 +3347,20 @@ final class TypeParser
     }
 
     /**
+     * `X[offset]`: a template alone before the brackets is read where it is bound, another type once it is known
+     *
      * @param array<string, array<string, Union>> $template_type_map
      * @param array<string, TypeAlias> $type_aliases
      * @throws TypeParseTreeException
      */
     private static function getTypeFromIndexedAccess(
-        string $array_param_name,
+        Union $array_type,
         ParseTree $offset_tree,
         Codebase $codebase,
         array $template_type_map,
         array $type_aliases,
         bool $from_docblock,
-    ): TTemplateIndexedAccess {
-        $array_defining_class = array_keys($template_type_map[$array_param_name])[0];
-
-        self::checkNoCallableTemplate($array_defining_class, 'An indexed access');
-
+    ): TTemplateIndexedAccess|TIndexedAccess {
         $offset = self::getTypeFromTree(
             $offset_tree,
             $codebase,
@@ -3301,25 +3375,24 @@ final class TypeParser
         }
 
         $template_collector = new TemplateTypeCollector(true, true, true);
+        $template_collector->traverse($array_type);
         $template_collector->traverse($offset);
 
-        foreach ($template_collector->getTemplateTypes() as $offset_template) {
-            self::checkNoCallableTemplate($offset_template->defining_class, 'An indexed access');
+        foreach ($template_collector->getTemplateTypes() as $template) {
+            self::checkNoCallableTemplate($template->defining_class, 'An indexed access');
         }
 
-        return new TTemplateIndexedAccess(
-            $array_param_name,
-            $offset,
-            $array_defining_class,
-            $from_docblock,
-            new Union([new TTemplateParam(
-                $array_param_name,
-                $template_type_map[$array_param_name][$array_defining_class],
-                $array_defining_class,
-                [],
+        $array_template = $array_type->isSingleAtomic() ? $array_type->getSingleAtomic() : null;
+
+        return $array_template instanceof TTemplateParam && !$array_template->extra_types
+            ? new TTemplateIndexedAccess(
+                $array_template->param_name,
+                $offset,
+                $array_template->defining_class,
                 $from_docblock,
-            )]),
-        );
+                new Union([$array_template]),
+            )
+            : new TIndexedAccess($array_type, $offset, $from_docblock);
     }
 
     /**
@@ -3333,9 +3406,10 @@ final class TypeParser
         array $template_type_map,
         array $type_aliases,
         bool $from_docblock,
-    ): TKeyedArray|TObjectWithProperties|TArray {
+    ): TKeyedArray|TObjectWithProperties|TArray|TShapeWithConstantKeys {
         $properties = [];
         $class_strings = [];
+        $constant_keys = [];
 
         $type = $parse_tree->value;
 
@@ -3363,8 +3437,6 @@ final class TypeParser
         }
 
         foreach ($parse_tree->children as $i => $property_branch) {
-            $class_string = false;
-
             if ($property_branch instanceof FieldEllipsis) {
                 if ($i !== count($parse_tree->children) - 1) {
                     throw new TypeParseTreeException(
@@ -3411,12 +3483,20 @@ final class TypeParser
                     [$fq_classlike_name, $const_name] = explode('::', $property_branch->value);
                     if ($const_name === 'class') {
                         $property_key = $fq_classlike_name;
-                        $class_string = true;
+                        $class_strings[$fq_classlike_name] = true;
                     } elseif ($property_branch->value[0] === '"' || $property_branch->value[0] === "'") {
                         $property_key = $property_branch->value;
-                    } else {
+                    } elseif (str_contains($const_name, '*')) {
                         throw new TypeParseTreeException(
-                            ':: in array key is only allowed for ::class',
+                            'Invalid array shape key ' . $property_branch->value
+                                . ', a class constant key must name a single constant',
+                        );
+                    } else {
+                        $property_key = $property_branch->value;
+                        $constant_keys[$property_key] = new TClassConstant(
+                            $fq_classlike_name,
+                            $const_name,
+                            $from_docblock,
                         );
                     }
                 } elseif (preg_match('/^(?![\'"]).*\*/', $property_branch->value)) {
@@ -3462,9 +3542,6 @@ final class TypeParser
             }
 
             $properties[$property_key] = $property_type;
-            if ($class_string) {
-                $class_strings[$property_key] = true;
-            }
         }
 
         if ($had_explicit && $had_implicit) {
@@ -3472,7 +3549,9 @@ final class TypeParser
         }
 
         if ($type === 'object') {
-            return new TObjectWithProperties($properties, [], [], $from_docblock);
+            return $constant_keys
+                ? new TShapeWithConstantKeys($properties, $constant_keys, [], 'object', false, null, $from_docblock)
+                : new TObjectWithProperties($properties, [], [], $from_docblock);
         }
 
         $callable = str_starts_with($type, 'callable-');
@@ -3553,6 +3632,18 @@ final class TypeParser
             return $is_list
                 ? Type::getListAtomic($fallback_params[1], $from_docblock)
                 : new TArray($fallback_params, $from_docblock);
+        }
+
+        if ($constant_keys) {
+            return new TShapeWithConstantKeys(
+                $properties,
+                $constant_keys,
+                $class_strings,
+                $callable ? 'callable-array' : 'array',
+                $non_empty,
+                $fallback_params ?? ($sealed ? null : [Type::getArrayKey(), Type::getMixed()]),
+                $from_docblock,
+            );
         }
 
         $keyed_array = $callable

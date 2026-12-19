@@ -320,7 +320,7 @@ final class MethodCallReturnTypeFetcher
                 $parent_class,
                 true,
                 false,
-                false,
+                $final_receiver,
                 true,
             );
         } else {
