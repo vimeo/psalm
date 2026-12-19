@@ -3842,10 +3842,13 @@ class Reconciler
             $result_type = $builder->freeze();
         }
 
-        // that an offset of a generic array is missing, null or mixed is nothing new: as an optional one, a read of it
-        // after the branches would be possibly undefined
+        // that an offset of a generic array is missing, null or any mixed value is nothing new: as an optional one, a
+        // read of it after the branches would be possibly undefined
+        $mixed_type = $result_type->getAtomicTypes()['mixed'] ?? null;
         if ($result_type->isNever()
-            || ($is_generic && !$offset_exists && ($result_type->isNull() || $result_type->hasMixed()))
+            || ($is_generic
+                && !$offset_exists
+                && ($result_type->isNull() || ($mixed_type !== null && $mixed_type::class === TMixed::class)))
         ) {
             return null;
         }
