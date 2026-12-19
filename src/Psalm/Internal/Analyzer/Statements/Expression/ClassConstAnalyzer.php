@@ -536,8 +536,7 @@ final class ClassConstAnalyzer
             if (!$codebase->classlikes->classOrInterfaceOrEnumExists($fq_class_name, null, $context)) {
                 $statements_analyzer->node_data->setType($stmt, Type::getMixed());
 
-                return !$lhs_type->isSingle()
-                    || !$lhs_type->getSingleAtomic() instanceof TNamedObject
+                return $context->isPhantomClass($fq_class_name)
                     || ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                         $statements_analyzer,
                         $fq_class_name,

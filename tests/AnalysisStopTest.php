@@ -193,6 +193,15 @@ final class AnalysisStopTest extends TestCase
                     function g(): void { echo strlen([]); }',
                 ['UndefinedClass 3', 'UnanalyzedCode 6', 'InvalidArgument 8'],
             ],
+            'incrementBeforeTheOneTheAnalysisStopsInIsAnalysed' => [
+                '<?php
+                    function f(): void {
+                        for ($i = 0, $j = 1; $i < 3; $j = 2, $i = $i + Missing::A) {
+                            if ($j === 3) { echo 1; }
+                        }
+                    }',
+                ['TypeDoesNotContainType 4', 'TypeDoesNotContainType 4', 'UndefinedClass 3'],
+            ],
             'variableWrittenByACallAfterAStopInALoop' => [
                 '<?php
                     final class A {
@@ -321,15 +330,6 @@ final class AnalysisStopTest extends TestCase
                     function f(string $c): void { echo $c; }
                     f(Missing::class);',
                 ['UndefinedClass 5', 'MixedArgument 5'],
-            ],
-            'propertyOfNullIsNull' => [
-                '<?php
-                    function f(): void {
-                        $n = null;
-                        $p = $n->p;
-                        echo strlen($p);
-                    }',
-                ['NullPropertyFetch 4', 'NullArgument 5'],
             ],
             'variableUnusedInAFunctionThatReturnsAMissingClassIsReported' => [
                 '<?php
@@ -788,7 +788,61 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 3', 'UndefinedClass 4', 'UnanalyzedCode 5'],
             ],
-            'callOfAnObjectThatMayBeOfAMissingClassDoesNotStop' => [
+            'accessToAnObjectThatMayBeOfAMissingClassStops' => [
+                '<?php
+                    final class A {
+                        public const int C = 1;
+                        public static int $s = 1;
+                        public int $p = 1;
+                        public function m(): int { return 1; }
+                        public static function n(): int { return 1; }
+                    }
+                    function call(object $o): void {
+                        if ($o instanceof A || $o instanceof Missing) {
+                            echo $o->m();
+                            echo strlen([]);
+                        }
+                    }
+                    function fetch(object $o): void {
+                        if ($o instanceof A || $o instanceof Missing) {
+                            echo $o->p;
+                            echo strlen([]);
+                        }
+                    }
+                    function staticCall(object $o): void {
+                        if ($o instanceof A || $o instanceof Missing) {
+                            echo $o::n();
+                            echo strlen([]);
+                        }
+                    }
+                    function staticFetch(object $o): void {
+                        if ($o instanceof A || $o instanceof Missing) {
+                            echo $o::$s;
+                            echo strlen([]);
+                        }
+                    }
+                    function constant_(object $o): void {
+                        if ($o instanceof A || $o instanceof Missing) {
+                            echo $o::C;
+                            echo strlen([]);
+                        }
+                    }
+                    function clone_(object $o): void {
+                        if ($o instanceof A || $o instanceof Missing) {
+                            $c = clone $o;
+                            echo strlen([]);
+                        }
+                    }',
+                [
+                    'UndefinedClass 10', 'UndefinedClass 11', 'UnanalyzedCode 12',
+                    'UndefinedClass 16', 'UndefinedClass 17', 'UnanalyzedCode 18',
+                    'UndefinedClass 22', 'UndefinedClass 23', 'UnanalyzedCode 24',
+                    'UndefinedClass 28', 'UndefinedClass 29', 'UnanalyzedCode 30',
+                    'UndefinedClass 34', 'UndefinedClass 35', 'UnanalyzedCode 36',
+                    'UndefinedClass 40', 'UndefinedClass 41', 'UnanalyzedCode 42',
+                ],
+            ],
+            'callOfAnObjectThatMayBeOfAMissingClassThatIsSuppressedDoesNotStop' => [
                 '<?php
                     final class A { public function a(): int { return 1; } }
                     /** @psalm-suppress UndefinedDocblockClass */

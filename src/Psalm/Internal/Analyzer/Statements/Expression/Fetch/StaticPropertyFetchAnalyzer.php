@@ -260,6 +260,7 @@ final class StaticPropertyFetchAnalyzer
         return self::analyzeNamedProperty(
             $statements_analyzer,
             $stmt,
+            $stmt->class,
             $context,
             $fq_class_name,
             $prop_name,
@@ -270,6 +271,7 @@ final class StaticPropertyFetchAnalyzer
     private static function analyzeNamedProperty(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\StaticPropertyFetch $stmt,
+        PhpParser\Node\Name $class,
         Context $context,
         string $fq_class_name,
         string $prop_name,
@@ -360,7 +362,7 @@ final class StaticPropertyFetchAnalyzer
                     self::handleMigration(
                         $statements_analyzer,
                         $stmt,
-                        $stmt->class,
+                        $class,
                         $context,
                         $fq_class_name,
                         $declaring_property_class,
@@ -500,7 +502,7 @@ final class StaticPropertyFetchAnalyzer
             self::handleMigration(
                 $statements_analyzer,
                 $stmt,
-                $stmt->class,
+                $class,
                 $context,
                 $fq_class_name,
                 $declaring_property_class,
@@ -657,7 +659,7 @@ final class StaticPropertyFetchAnalyzer
         $stmt_type = null;
         $other_atomic_types = [];
         $has_class_part = false;
-        $no_class_is_analyzed = true;
+        $is_abandoned = false;
 
         $codebase = $statements_analyzer->getCodebase();
 
@@ -717,8 +719,8 @@ final class StaticPropertyFetchAnalyzer
                         $stmt->getAttributes(),
                     );
 
-                    if (self::analyzeFetch($statements_analyzer, $fake_static_property, $context)) {
-                        $no_class_is_analyzed = false;
+                    if (!self::analyzeFetch($statements_analyzer, $fake_static_property, $context)) {
+                        $is_abandoned = true;
                     }
 
                     $fake_stmt_type = Type::combineUnionTypes(
@@ -743,7 +745,6 @@ final class StaticPropertyFetchAnalyzer
                 }
 
                 $fake_stmt_type = Type::getMixed();
-                $no_class_is_analyzed = false;
             } else {
                 $other_atomic_types[] = $class_atomic_type;
 
@@ -811,7 +812,7 @@ final class StaticPropertyFetchAnalyzer
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
-        return !$has_class_part || $other_atomic_types || !$no_class_is_analyzed;
+        return !$is_abandoned;
     }
 
     /**

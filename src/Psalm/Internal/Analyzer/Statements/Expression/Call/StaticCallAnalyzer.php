@@ -320,7 +320,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $moved_call = false;
         $has_existing_method = false;
         $args_analyzed = false;
-        $every_class_is_missing = false;
+        $has_missing_class = false;
 
         // `$a?->b()::c()` short-circuits the whole chain: null is not a class to call, it is the result
         $class_state = $stmt->class instanceof PhpParser\Node\Expr && $lhs_type->isNullable()
@@ -338,10 +338,10 @@ final class StaticCallAnalyzer extends CallAnalyzer
             $has_existing_method,
             $args_analyzed,
             $template_result,
-            $every_class_is_missing,
+            $has_missing_class,
         );
 
-        if ($every_class_is_missing) {
+        if ($has_missing_class) {
             return false;
         }
 
@@ -471,7 +471,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         bool &$has_existing_method,
         bool &$args_analyzed,
         ?TemplateResult $template_result,
-        bool &$every_class_is_missing,
+        bool &$has_missing_class,
     ): void {
         // `A::$name()` with `$name` one of known strings calls each of those methods
         $name = $stmt->name;
@@ -491,8 +491,6 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         $union_receiver_assertions = UnionReceiverAssertions::startCall($stmt, $context, $target_count);
         $targets_vars = CallTargetsVars::startCall($context, $target_count);
-
-        $missing_class_count = 0;
 
         foreach ($lhs_type_parts as $lhs_type_part) {
             foreach ($method_names as $method_name) {
@@ -523,9 +521,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     $stmt->name = $name;
                 }
 
-                if ($class_is_missing) {
-                    ++$missing_class_count;
-                }
+                $has_missing_class = $has_missing_class || $class_is_missing;
 
                 $found_method = $has_existing_method;
                 $has_existing_method = $had_existing_method || $found_method;
@@ -569,8 +565,6 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 }
             }
         }
-
-        $every_class_is_missing = $target_count > 0 && $missing_class_count === $target_count;
 
         $targets_vars?->endCall($context, $statements_analyzer->getCodebase());
 

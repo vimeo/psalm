@@ -36,7 +36,7 @@ final class ThrowAnalyzer
         Context $context,
     ): bool {
         $context->inside_throw = true;
-        // nothing runs after it in its scope, so what is thrown doesn't have to be known
+        // another part of the expression the throw is in may have stopped it
         $analysis_was_stopped = $statements_analyzer->analysis_stopped;
 
         if (!ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context)) {
