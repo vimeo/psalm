@@ -2479,6 +2479,136 @@ final class MagicPropertyTest extends TestCase
                         takesInt($item);
                     }',
             ],
+            'magicPropertyKeepsItsDocblockTypeAfterAParentMethodWritesAPrivatePropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class DefaultTemplate implements Template {
+                        public string $title = "";
+                    }
+
+                    /**
+                     * @property-read DefaultTemplate $template
+                     */
+                    abstract class Control {
+                        private Template $template;
+
+                        public function __construct() {
+                            $this->template = new DefaultTemplate();
+                        }
+
+                        public function __get(string $name): Template {
+                            return $this->template;
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new DefaultTemplate();
+                        }
+                    }
+
+                    final class Presenter extends Control {
+                        public function render(): void {
+                            $this->flashMessage();
+                            $this->template->title = "Hello";
+                        }
+                    }
+
+                    $presenter = new Presenter();
+                    $presenter->flashMessage();
+                    $template = $presenter->template;',
+                'assertions' => [
+                    '$template===' => 'DefaultTemplate',
+                ],
+            ],
+            'magicPropertyKeepsItsDocblockTypeAfterAParentMethodWritesInWhatAPrivatePropertyOfTheSameNameHolds' => [
+                'code' => '<?php
+                    final class Bag {
+                        /** @var array<mixed> */
+                        public array $items = [];
+                    }
+
+                    final class Labels {
+                        /** @var list<string> */
+                        public array $items = [];
+                    }
+
+                    /**
+                     * @property-read Labels $box
+                     */
+                    abstract class Base {
+                        private Bag $box;
+
+                        public function __construct() {
+                            $this->box = new Bag();
+                        }
+
+                        public function __get(string $name): Labels {
+                            return new Labels();
+                        }
+
+                        public function clear(): void {
+                            $this->box->items = [];
+                        }
+                    }
+
+                    /** @param list<string> $_labels */
+                    function takesLabels(array $_labels): void {}
+
+                    final class Child extends Base {
+                        public function render(): void {
+                            $this->clear();
+                            takesLabels($this->box->items);
+                        }
+                    }',
+            ],
+            'magicPropertyOfAReceiverOfSeveralTypesKeepsItsDocblockTypeAfterAParentMethodWritesAPrivatePropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class DefaultTemplate implements Template {
+                        public string $title = "";
+                    }
+
+                    /**
+                     * @property-read DefaultTemplate $template
+                     */
+                    abstract class Control {
+                        private Template $template;
+
+                        public function __construct() {
+                            $this->template = new DefaultTemplate();
+                        }
+
+                        public function __get(string $name): Template {
+                            return $this->template;
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new DefaultTemplate();
+                        }
+                    }
+
+                    final class Presenter extends Control {}
+
+                    /**
+                     * @property-read DefaultTemplate $template
+                     */
+                    final class Widget {
+                        public function __get(string $name): DefaultTemplate {
+                            return new DefaultTemplate();
+                        }
+
+                        public function flashMessage(): void {}
+                    }
+
+                    function render(Presenter|Widget $component): void {
+                        $component->flashMessage();
+                        $component->template->title = "Hello";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'removeAssertionsAfterCall' => [
                 'code' => '<?php
                     /** @psalm-no-seal-properties */
