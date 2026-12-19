@@ -2495,6 +2495,94 @@ final class TraitTest extends TestCase
 
                     class BChild extends B implements I {}',
             ],
+            'overrideTraitMethodNarrowedInParent' => [
+                'code' => '<?php
+                    trait T {
+                        public function foo(): void {}
+                    }
+
+                    class A {
+                        use T {
+                            foo as protected;
+                        }
+                    }
+
+                    class B extends A {
+                        protected function foo(): void {}
+                    }',
+            ],
+            'overrideTraitMethodNarrowedInGrandparent' => [
+                'code' => '<?php
+                    trait T {
+                        public function foo(): void {}
+                    }
+
+                    class A {
+                        use T {
+                            foo as protected;
+                        }
+                    }
+
+                    class B extends A {}
+
+                    class C extends B {
+                        protected function foo(): void {}
+                    }',
+            ],
+            'overrideAliasedTraitMethodNarrowedInParent' => [
+                'code' => '<?php
+                    trait T {
+                        public function foo(): void {}
+                    }
+
+                    class A {
+                        use T {
+                            foo as protected bar;
+                        }
+                    }
+
+                    class B extends A {
+                        protected function bar(): void {}
+                    }',
+            ],
+            'overridePrivateTraitMethodFromGrandparent' => [
+                'code' => '<?php
+                    trait T {
+                        public function foo(): void {}
+                    }
+
+                    class A {
+                        use T {
+                            foo as private;
+                        }
+                    }
+
+                    class B extends A {}
+
+                    class C extends B {
+                        private function foo(): void {}
+                    }',
+            ],
+            'overrideNestedTraitMethodNarrowedInTrait' => [
+                'code' => '<?php
+                    trait T1 {
+                        public function foo(): void {}
+                    }
+
+                    trait T2 {
+                        use T1 {
+                            foo as protected;
+                        }
+                    }
+
+                    class A {
+                        use T2;
+                    }
+
+                    class B extends A {
+                        protected function foo(): void {}
+                    }',
+            ],
             'allowTraitParentDefinition' => [
                 'code' => '<?php
                     class A {}
@@ -3779,6 +3867,99 @@ final class TraitTest extends TestCase
 
                     (new Narrowing)->f();',
                 'error_message' => 'InaccessibleMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38 - Cannot access protected method Narrowing::f',
+            ],
+            'overrideTraitMethodWidenedInParent' => [
+                'code' => '<?php
+                    trait T {
+                        protected function foo(): void {}
+                    }
+
+                    class A {
+                        use T {
+                            foo as public;
+                        }
+                    }
+
+                    class B extends A {
+                        protected function foo(): void {}
+                    }',
+                'error_message' => 'OverriddenMethodAccess',
+            ],
+            'overrideTraitMethodWidenedInGrandparent' => [
+                'code' => '<?php
+                    trait T {
+                        protected function foo(): void {}
+                    }
+
+                    class A {
+                        use T {
+                            foo as public;
+                        }
+                    }
+
+                    class B extends A {}
+
+                    class C extends B {
+                        protected function foo(): void {}
+                    }',
+                'error_message' => 'OverriddenMethodAccess',
+            ],
+            'overrideAliasedTraitMethodWidenedInParent' => [
+                'code' => '<?php
+                    trait T {
+                        protected function foo(): void {}
+                    }
+
+                    class A {
+                        use T {
+                            foo as public bar;
+                        }
+                    }
+
+                    class B extends A {
+                        protected function bar(): void {}
+                    }',
+                'error_message' => 'OverriddenMethodAccess',
+            ],
+            'overrideNestedTraitMethodWidenedInTrait' => [
+                'code' => '<?php
+                    trait T1 {
+                        protected function foo(): void {}
+                    }
+
+                    trait T2 {
+                        use T1 {
+                            foo as public;
+                        }
+                    }
+
+                    class A {
+                        use T2;
+                    }
+
+                    class B extends A {
+                        protected function foo(): void {}
+                    }',
+                'error_message' => 'OverriddenMethodAccess',
+            ],
+            'reuseTraitMethodWithNarrowerVisibilityThanParent' => [
+                'code' => '<?php
+                    trait T {
+                        protected function foo(): void {}
+                    }
+
+                    class A {
+                        use T {
+                            foo as public;
+                        }
+                    }
+
+                    class B extends A {
+                        use T {
+                            foo as protected;
+                        }
+                    }',
+                'error_message' => 'OverriddenMethodAccess',
             ],
             'constructorCallsAnAliasOfATraitMethodThatTheClassOverrides' => [
                 'code' => '<?php

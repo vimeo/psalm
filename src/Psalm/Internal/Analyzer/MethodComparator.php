@@ -97,6 +97,7 @@ final class MethodComparator
         array $suppressed_issues,
         bool $prevent_abstract_override = true,
         bool $prevent_method_signature_mismatch = true,
+        ?int $guide_visibility = null,
     ): ?bool {
         $implementer_method_id = new MethodIdentifier(
             $implementer_classlike_storage->name,
@@ -134,7 +135,7 @@ final class MethodComparator
             $implementer_classlike_storage,
             $guide_method_storage,
             $implementer_method_storage,
-            $guide_method_storage->visibility,
+            $guide_visibility ?? $guide_method_storage->visibility,
             $implementer_visibility,
             $cased_guide_method_id,
             $cased_implementer_method_id,
@@ -505,11 +506,19 @@ final class MethodComparator
                 $parent_storage = $codebase->classlike_storage_provider->get($overridden_fq_class_name);
 
                 // a call from outside reaches `__call` or `__callStatic` instead of a method that isn't public
-                $visibility_storage = $overridden_method_id === $own_method_id ? $class_storage : $parent_storage;
+                $overridden_visibility = $overridden_method_id === $own_method_id
+                    ? ($class_storage->trait_visibility_map[$pseudo_method_name] ?? $parent_method_storage->visibility)
+                    : ($parent_storage->is_trait
+                        ? self::getOverriddenTraitMethodVisibility(
+                            $codebase,
+                            $class_storage,
+                            $pseudo_method_name,
+                            $overridden_method_id,
+                            $parent_method_storage,
+                        )
+                        : $parent_method_storage->visibility);
 
-                if (($visibility_storage->trait_visibility_map[$overridden_method_id->method_name]
-                        ?? $parent_method_storage->visibility) !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
-                ) {
+                if ($overridden_visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC) {
                     continue;
                 }
 
@@ -529,6 +538,39 @@ final class MethodComparator
                 );
             }
         }
+    }
+
+    /**
+     * Effective visibility of a trait method as inherited by an ancestor of `$class_storage` under `$method_name`
+     *
+     * @param lowercase-string $method_name
+     * @psalm-capabilities read-props
+     */
+    public static function getOverriddenTraitMethodVisibility(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $method_name,
+        MethodIdentifier $overridden_method_id,
+        MethodStorage $overridden_method_storage,
+    ): int {
+        $overridden_method_id_lc = strtolower((string) $overridden_method_id);
+
+        foreach ($class_storage->parent_classes as $ancestor_fq_class_name) {
+            $ancestor_storage = $codebase->classlike_storage_provider->get($ancestor_fq_class_name);
+            $ancestor_appearing_id = $ancestor_storage->appearing_method_ids[$method_name] ?? null;
+            $ancestor_declaring_id = $ancestor_storage->declaring_method_ids[$method_name] ?? null;
+
+            if ($ancestor_appearing_id !== null
+                && $ancestor_declaring_id !== null
+                && strtolower($ancestor_appearing_id->fq_class_name) === strtolower($ancestor_storage->name)
+                && strtolower((string) $ancestor_declaring_id) === $overridden_method_id_lc
+            ) {
+                return $ancestor_storage->trait_visibility_map[$method_name]
+                    ?? $overridden_method_storage->visibility;
+            }
+        }
+
+        return $overridden_method_storage->visibility;
     }
 
     /**
