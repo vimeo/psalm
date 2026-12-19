@@ -70,6 +70,7 @@ use Psalm\Type\MutableUnion;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_key_first;
 use function array_merge;
 use function array_pop;
 use function array_shift;
@@ -797,6 +798,7 @@ abstract class Type
             }
 
             $combined_type = self::holdsLiteral($type_1, $type_2, $literal_limit)
+                || self::haveSameTypes($type_1, $type_2, $literal_limit)
                 // combining keeps the last of equal literals, in the place of the first
                 ? new Union([...$type_1->getAtomicTypes(), ...$type_2->getAtomicTypes()])
                 : TypeCombiner::combine(
@@ -949,6 +951,23 @@ abstract class Type
         }
 
         return true;
+    }
+
+    /**
+     * Whether combining the two types gives the types of either. A combined type is a new union, so each array that
+     * holds it is a new one too: an array a loop writes to would otherwise be combined again with all it holds at each
+     * pass.
+     *
+     * @psalm-mutation-free
+     */
+    private static function haveSameTypes(Union $type_1, Union $type_2, int $literal_limit): bool
+    {
+        // other unions cost little to combine, which merges those made without the combiner (`''|string`)
+        return (array_key_first($type_1->getAtomicTypes()) === 'array' || $type_1->isSingleAtomic())
+            && $type_1->hasSameTypesAs($type_2)
+            // the combiner widens the literals that reach the limit
+            && count($type_1->getAtomicTypes()) < $literal_limit
+            && !$type_1->isFromTypeVariable();
     }
 
     /**

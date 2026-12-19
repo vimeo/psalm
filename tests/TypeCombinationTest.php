@@ -185,6 +185,102 @@ final class TypeCombinationTest extends TestCase
         $this->assertSame('string', $with_string->getId());
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function providerArraysOfTheSameTypes(): iterable
+    {
+        yield 'shape' => ["array{a: 'x', b?: array{c: int, d: list<string>}}"];
+        yield 'unsealedShape' => ["array{a: true, ...<string, 1|2>}"];
+        yield 'shapesKeptApart' => ["array{k: 'a', v: int}|array{k: 'b', w: string}"];
+        yield 'shapesKeptApartBesideTheEmptyArray' => ["array<never, never>|array{k: 'a', v: int}|array{k: 'b', w: string}"];
+        yield 'array' => ['array<string, array<int, mixed>>'];
+        yield 'nonEmptyArray' => ['non-empty-array<string, array{a: float|null}>'];
+        yield 'list' => ['list{0: non-empty-string, 1?: bool}'];
+    }
+
+    #[DataProvider('providerArraysOfTheSameTypes')]
+    public function testArraysOfTheSameTypesAreNotCombinedAgain(string $type): void
+    {
+        $type_1 = Type::parseString($type);
+        $type_2 = Type::parseString($type)->setPossiblyUndefined(true);
+
+        $combined = Type::combineUnionTypes($type_1, $type_2);
+
+        $this->assertSame($type_1->getId(), $combined->getId());
+        $this->assertTrue($combined->possibly_undefined);
+        $this->assertSame($type_2->getArray(), $combined->getArray());
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     */
+    public static function providerArraysThatDiffer(): iterable
+    {
+        yield 'itemThatMayBeMissing' => ['array{a: int}', 'array{a?: int}', 'array{a?: int}'];
+        yield 'literal' => ['array{a: 1}', 'array{a: 2}', 'array{a: 1|2}'];
+        yield 'typeOfTheItem' => ['array{a: array{b: int}}', 'array{a: array{b: string}}', 'array{a: array{b: int|string}}'];
+        yield 'key' => ['array{a: int}', 'array{b: int}', 'array{a: int}|array{b: int}'];
+        yield 'list' => ['list{int}', 'array{0: int}', 'array{0: int}'];
+        yield 'fallback' => [
+            'array{a: int, ...<string, int>}',
+            'array{a: int, ...<string, string>}',
+            'array{a: int, ...<string, int|string>}',
+        ];
+        yield 'sealed' => ['array{a: int}', 'array{a: int, ...<string, int>}', 'array{a: int, ...<string, int>}'];
+        yield 'shapesKeptApart' => [
+            "array{k: 'a', v: int}|array{k: 'b', w: string}",
+            "array{k: 'a', v: int}|array{k: 'c', w: string}",
+            "array{k: 'a', v: int}|array{k: 'b'|'c', w: string}",
+        ];
+        yield 'keyOfAnArray' => ['array<int, int>', 'array<string, int>', 'array<int|string, int>'];
+        yield 'nonEmptyArray' => ['array<int, int>', 'non-empty-array<int, int>', 'array<int, int>'];
+    }
+
+    #[DataProvider('providerArraysThatDiffer')]
+    public function testArraysThatDifferAreCombined(string $type_1, string $type_2, string $expected): void
+    {
+        $this->assertSame(
+            $expected,
+            Type::combineUnionTypes(Type::parseString($type_1), Type::parseString($type_2))->getId(),
+        );
+    }
+
+    public function testItemsOfArraysOfTheSameTypesKeepTheNodesAndFlagsOfEach(): void
+    {
+        $location = new Raw('$a = 1;', 'somefile.php', 'somefile.php', 0, 2);
+        $node_1 = DataFlowNode::getForAssignment('$a', $location);
+        $node_2 = DataFlowNode::getForAssignment('$b', $location);
+        $item = new Union([new TInt()]);
+
+        $combined = Type::combineUnionTypes(
+            new Union([TKeyedArray::make(['k' => $item->setParentNodes([$node_1])])]),
+            new Union([TKeyedArray::make(['k' => $item->setParentNodes([$node_2])
+                ->setProperties(['ignore_nullable_issues' => true])])]),
+        )->getArray();
+
+        $this->assertInstanceOf(TKeyedArray::class, $combined);
+        $this->assertSame([$node_1->id, $node_2->id], array_keys($combined->properties['k']->parent_nodes));
+        $this->assertTrue($combined->properties['k']->ignore_nullable_issues);
+    }
+
+    public function testTheSameTypesOfAUnionThatWasNotCombinedAreCombined(): void
+    {
+        $union = static fn(): Union => new Union([new TLiteralString(''), new TString()]);
+
+        $this->assertSame("''|string", $union()->getId());
+        $this->assertSame('string', Type::combineUnionTypes($union(), $union())->getId());
+    }
+
+    public function testTheSameLiteralsAreWidenedWhenTheyReachTheLimit(): void
+    {
+        $literals = static fn(): Union => new Union([new TLiteralString('a'), new TLiteralString('b')]);
+
+        $this->assertSame(
+            'non-falsy-string',
+            Type::combineUnionTypes($literals(), $literals(), null, false, true, 2)->getId(),
+        );
+    }
     public function testEntriesOfManyKeyedArraysCombineTheirLiteralsOneArrayAtATime(): void
     {
         $location = new Raw('$a = 1;', 'somefile.php', 'somefile.php', 0, 2);
