@@ -564,12 +564,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
-     * The enclosing scope can change a captured reference after the closure is created, so the value it held
-     * at that point says nothing about the value the closure sees.
+     * $type with its literal values widened to their types, for a value another one of its type may replace
      *
      * @psalm-pure
      */
-    private static function widenLiteralsOfByRefCapture(Union $type): Union
+    public static function widenLiterals(Union $type): Union
     {
         $widened = [];
         $changed = false;
@@ -594,14 +593,14 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 $properties_changed = false;
 
                 foreach ($atomic->properties as $key => $property) {
-                    $properties[$key] = self::widenLiteralsOfByRefCapture($property);
+                    $properties[$key] = self::widenLiterals($property);
                     $properties_changed = $properties_changed || $properties[$key] !== $property;
                 }
 
                 $fallback_params = $atomic->fallback_params;
 
                 if ($fallback_params !== null) {
-                    $fallback_value = self::widenLiteralsOfByRefCapture($fallback_params[1]);
+                    $fallback_value = self::widenLiterals($fallback_params[1]);
 
                     if ($fallback_value !== $fallback_params[1]) {
                         $fallback_params = [$fallback_params[0], $fallback_value];
@@ -621,7 +620,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             } elseif ($atomic instanceof TArray) {
                 $atomic = $atomic->setTypeParams([
                     $atomic->type_params[0],
-                    self::widenLiteralsOfByRefCapture($atomic->type_params[1]),
+                    self::widenLiterals($atomic->type_params[1]),
                 ]);
             }
 
@@ -1015,8 +1014,10 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                     $was_by_ref[$use_var_id] = $context->hasVariable($use_var_id)
                         && $context->vars_in_scope[$use_var_id]->by_ref;
 
+                    // the enclosing scope can change a captured reference after the closure is created, so the
+                    // value it held at that point says nothing about the value the closure sees
                     $captured_type = $use_context->vars_in_scope[$use_var_id];
-                    $use_context->vars_in_scope[$use_var_id] = self::widenLiteralsOfByRefCapture(
+                    $use_context->vars_in_scope[$use_var_id] = self::widenLiterals(
                         $captured_type->isNull()
                             ? self::addTypesWrittenToSharedVariable(
                                 $statements_analyzer,
@@ -1052,7 +1053,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                         // closure is created, so can it its offsets and properties: their literals are widened too
                         $captured_type = self::getCapturedType($type);
                         $use_context->vars_in_scope[$var_id] = $use->byRef
-                            ? self::widenLiteralsOfByRefCapture($captured_type)
+                            ? self::widenLiterals($captured_type)
                             : $captured_type;
 
                         if ($use->byRef && $use_context->vars_in_scope[$var_id]->getId() !== $captured_type->getId()) {

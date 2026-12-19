@@ -12,6 +12,7 @@ use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\FileIncludeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
@@ -29,6 +30,12 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyString;
+use Psalm\Type\Atomic\TString;
+use Psalm\Type\Union;
 use Symfony\Component\Filesystem\Path;
 
 use function array_any;
@@ -55,6 +62,168 @@ use const DIRECTORY_SEPARATOR;
  */
 final class ExpressionScanner
 {
+    /**
+     * Marks the define() calls that only run when the constant isn't defined yet (see markDefaultDefines())
+     */
+    private const DEFAULT_DEFINE_ATTRIBUTE = 'psalmDefaultDefine';
+
+    /**
+     * Marks the define() calls $node runs only when the constant they define isn't defined yet, which give the
+     * constant a default value: `if (!defined('X')) { define('X', 1); }`, `defined('X') || define('X', 1)` and
+     * `!defined('X') && define('X', 1)`, also with `or` and `and`
+     */
+    public static function markDefaultDefines(PhpParser\Node $node): void
+    {
+        if ($node instanceof PhpParser\Node\Stmt\If_) {
+            // a branch is taken where the conditions before it are false: `else` after `if (defined('X'))` too
+            $undefined_before = [];
+
+            foreach ([$node, ...$node->elseifs] as $branch) {
+                self::markDefaultDefinesOfBranch(
+                    $branch->stmts,
+                    [...$undefined_before, ...self::getUndefinedConstantNames($branch->cond)],
+                );
+
+                $undefined_before = [...$undefined_before, ...self::getConstantNamesUndefinedWhenFalse($branch->cond)];
+            }
+
+            if ($node->else !== null) {
+                self::markDefaultDefinesOfBranch($node->else->stmts, $undefined_before);
+            }
+        } elseif ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
+        ) {
+            $defined_name = self::getDefinedConstantName($node->left);
+
+            if ($defined_name !== null) {
+                self::markDefaultDefine($node->right, [$defined_name]);
+            }
+        } elseif ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+        ) {
+            self::markDefaultDefine($node->right, self::getUndefinedConstantNames($node->left));
+        }
+    }
+
+    /**
+     * The type of the values another definition of a constant given $type by default may give it: a string keeps
+     * whether it may be empty or falsy
+     *
+     * @psalm-pure
+     */
+    private static function widenDefaultValue(Union $type): Union
+    {
+        $atomics = [];
+
+        foreach ($type->getAtomicTypes() as $key => $atomic) {
+            if ($atomic instanceof TLiteralString && !$atomic instanceof TLiteralClassString) {
+                $atomic = $atomic->value === ''
+                    ? new TString()
+                    : ($atomic->value === '0' ? new TNonEmptyString() : new TNonFalsyString());
+                $key = $atomic->getKey();
+            }
+
+            $atomics[$key] = $atomic;
+        }
+
+        return ClosureAnalyzer::widenLiterals($type->setTypes($atomics));
+    }
+
+    /**
+     * @param list<string> $names
+     */
+    private static function markDefaultDefine(PhpParser\Node\Expr $expr, array $names): void
+    {
+        if ($expr instanceof PhpParser\Node\Expr\FuncCall
+            && $expr->name instanceof PhpParser\Node\Name
+            && $expr->name->toLowerString() === 'define'
+            && !$expr->isFirstClassCallable()
+            && isset($expr->getArgs()[0])
+            && $expr->getArgs()[0]->value instanceof PhpParser\Node\Scalar\String_
+            && in_array($expr->getArgs()[0]->value->value, $names, true)
+        ) {
+            $expr->setAttribute(self::DEFAULT_DEFINE_ATTRIBUTE, true);
+        }
+    }
+
+    /**
+     * The constants $cond is only true for when they aren't defined
+     *
+     * @return list<string>
+     */
+    private static function getUndefinedConstantNames(PhpParser\Node\Expr $cond): array
+    {
+        if ($cond instanceof PhpParser\Node\Expr\BooleanNot) {
+            $name = self::getDefinedConstantName($cond->expr);
+
+            return $name === null ? [] : [$name];
+        }
+
+        if ($cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+        ) {
+            return [...self::getUndefinedConstantNames($cond->left), ...self::getUndefinedConstantNames($cond->right)];
+        }
+
+        return [];
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @param list<string> $undefined_names
+     */
+    private static function markDefaultDefinesOfBranch(array $stmts, array $undefined_names): void
+    {
+        if ($undefined_names === []) {
+            return;
+        }
+
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Expression) {
+                self::markDefaultDefine($stmt->expr, $undefined_names);
+            }
+        }
+    }
+
+    /**
+     * The constants that are not defined where $cond is false: `defined('X')`, `defined('X') || defined('Y')`
+     *
+     * @return list<string>
+     */
+    private static function getConstantNamesUndefinedWhenFalse(PhpParser\Node\Expr $cond): array
+    {
+        if ($cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
+        ) {
+            return [
+                ...self::getConstantNamesUndefinedWhenFalse($cond->left),
+                ...self::getConstantNamesUndefinedWhenFalse($cond->right),
+            ];
+        }
+
+        $name = self::getDefinedConstantName($cond);
+
+        return $name === null ? [] : [$name];
+    }
+
+    /**
+     * The constant $expr checks is defined with defined('X')
+     */
+    private static function getDefinedConstantName(PhpParser\Node\Expr $expr): ?string
+    {
+        if ($expr instanceof PhpParser\Node\Expr\FuncCall
+            && $expr->name instanceof PhpParser\Node\Name
+            && $expr->name->toLowerString() === 'defined'
+            && !$expr->isFirstClassCallable()
+            && isset($expr->getArgs()[0])
+            && $expr->getArgs()[0]->value instanceof PhpParser\Node\Scalar\String_
+        ) {
+            return $expr->getArgs()[0]->value->value;
+        }
+
+        return null;
+    }
+
     public static function scan(
         Codebase $codebase,
         FileScanner $file_scanner,
@@ -597,6 +766,15 @@ final class ExpressionScanner
                         $second_arg_value,
                         $aliases,
                     );
+
+                    // the constant may have been defined before, with another value, unless it polyfills a native
+                    // constant, which has the value it is given
+                    if ($const_type !== null
+                        && $node->getAttribute(self::DEFAULT_DEFINE_ATTRIBUTE) === true
+                        && !ConstFetchAnalyzer::isNative($const_name)
+                    ) {
+                        $const_type = self::widenDefaultValue($const_type);
+                    }
 
                     // allow docblocks to override the declared value to make constants in stubs configurable
                     $doc_comment = $second_arg_value->getDocComment();
