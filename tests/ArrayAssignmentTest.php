@@ -1281,6 +1281,25 @@ final class ArrayAssignmentTest extends TestCase
                     '$r===' => 'ArrayObject<string, int>|array{n: int, ...<non-empty-string, 2>}',
                 ],
             ],
+            'nestedWriteUnderAnUnknownKeyOfAnItemThatMayAlsoBeAScalarLeavesOnlyTheArray' => [
+                'code' => '<?php
+                    /** @var array{x: array{n: int}|false} $f */
+                    $f = ["x" => ["n" => 1]];
+                    /** @var array{x: array{n: int}|int} $i */
+                    $i = ["x" => ["n" => 1]];
+                    /** @var non-empty-string $key */
+                    $key = "k";
+                    /** @psalm-suppress PossiblyInvalidArrayAssignment */
+                    $f["x"][$key] = 2;
+                    /** @psalm-suppress PossiblyInvalidArrayAssignment */
+                    $i["x"][$key] = 2;
+                    $rf = $f["x"];
+                    $ri = $i["x"];',
+                'assertions' => [
+                    '$rf===' => 'array{n: int, ...<non-empty-string, 2>}',
+                    '$ri===' => 'array{n: int, ...<non-empty-string, 2>}',
+                ],
+            ],
             'nestedWriteUnderAKeyTheListDoesNotHaveCreatesIt' => [
                 'code' => '<?php
                     $string_key = [1];
