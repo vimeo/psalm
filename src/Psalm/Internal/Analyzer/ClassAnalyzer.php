@@ -2698,13 +2698,18 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         StatementsSource $source,
         bool $docblock_only = false,
     ): void {
+        $codebase = $project_analyzer->getCodebase();
+        $inferred_type = TemplateInferredTypeReplacer::getWritableType($inferred_type, $codebase);
+
+        if ($inferred_type === null) {
+            return;
+        }
+
         $manipulator = PropertyDocblockManipulator::getForProperty(
             $project_analyzer,
             $source->getFilePath(),
             $property,
         );
-
-        $codebase = $project_analyzer->getCodebase();
 
         $allow_native_type = !$docblock_only
             && $codebase->analysis_php_version_id >= 7_04_00
