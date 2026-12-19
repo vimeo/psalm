@@ -33,6 +33,17 @@ final class ScopeAnalyzer
     public const ACTION_RETURN = 'RETURN';
 
     /**
+     * Whether a goto is somewhere in the statements: it is no control action, but it leaves the code around it, so
+     * what follows a loop that has one is not known to be unreachable
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     */
+    public static function containsGoto(array $stmts): bool
+    {
+        return (new NodeFinder())->findFirstInstanceOf($stmts, PhpParser\Node\Stmt\Goto_::class) !== null;
+    }
+
+    /**
      * @param array<PhpParser\Node> $stmts
      * @param list<'loop'|'switch'|'outer_switch'> $break_types an outer switch is one around the switch whose
      *                                                         case actions these are
@@ -234,12 +245,7 @@ final class ScopeAnalyzer
 
                     $case_actions = $case_action_map[$d];
 
-                    if (array_intersect([
-                        self::ACTION_LEAVE_SWITCH,
-                        self::ACTION_BREAK,
-                        self::ACTION_CONTINUE,
-                    ], $case_actions)
-                    ) {
+                    if (in_array(self::ACTION_LEAVE_SWITCH, $case_actions, true)) {
                         // Other cases may exit an enclosing loop or return.
                         $control_actions = array_values(array_unique([
                             ...$control_actions,
@@ -253,9 +259,10 @@ final class ScopeAnalyzer
                         $has_non_breaking_default = true;
                     }
 
+                    // a case that leaves through an enclosing loop or switch never reaches the end of this one
                     $case_does_end = !array_diff(
                         $case_actions,
-                        [self::ACTION_END, self::ACTION_RETURN],
+                        [self::ACTION_END, self::ACTION_RETURN, self::ACTION_BREAK, self::ACTION_CONTINUE],
                     );
 
                     if ($case_does_end) {
@@ -304,6 +311,10 @@ final class ScopeAnalyzer
                     $return_is_exit,
                     $skip_impossible_else,
                 );
+
+                // what leaves an enclosing loop before this one, such as an earlier break of the loop whose body
+                // this is, still does after it: only this loop's own LEAVE_LOOP stays inside it
+                $enclosing_actions = $control_actions;
 
                 $control_actions = array_filter(
                     [...$control_actions, ...$loop_actions],
@@ -371,10 +382,14 @@ final class ScopeAnalyzer
                     }
                 }
 
-                $control_actions = array_filter(
-                    $control_actions,
-                    static fn(string $action): bool => $action !== self::ACTION_LEAVE_LOOP,
-                );
+                $control_actions = [
+                    ...$enclosing_actions,
+                    ...array_filter(
+                        $loop_actions,
+                        static fn(string $action): bool => $action !== self::ACTION_NONE
+                            && $action !== self::ACTION_LEAVE_LOOP,
+                    ),
+                ];
             }
 
             if ($stmt instanceof PhpParser\Node\Stmt\TryCatch) {
@@ -391,10 +406,9 @@ final class ScopeAnalyzer
                     static fn(string $action): bool => $action === self::ACTION_NONE,
                 );
 
-                $all_catch_actions = [];
-
                 if ($stmt->catches) {
                     $all_leave = $try_leaves;
+                    $all_catch_actions = [];
 
                     foreach ($stmt->catches as $catch) {
                         $catch_actions = self::getControlActions(

@@ -20,11 +20,13 @@ use Psalm\Type\Atomic\TLiteralString;
  * @psalm-type TProperties=array{
  *      from_docblock?: bool,
  *      from_calculation?: bool,
+ *      from_array_key?: bool,
  *      int_mask_bits?: ?int,
  *      from_property?: bool,
  *      from_static_property?: bool,
  *      from_global_state?: bool,
  *      possibly_filled_by_include?: bool,
+ *      possibly_missing_offset?: bool,
  *      initialized?: bool,
  *      initialized_class?: ?string,
  *      checked?: bool,
@@ -71,6 +73,12 @@ final class Union implements TypeNode
     public bool $from_calculation = false;
 
     /**
+     * Whether the type holds a string key read from an array. PHP casts keys like `'5'` to ints, so the value may be
+     * an int.
+     */
+    public bool $from_array_key = false;
+
+    /**
      * Set when the value is a bit set: declared as `int-mask` or `int-mask-of`, or derived from one
      * with `&`, `|` or `^`. It holds every bit the value may have. Such a value may only be compared
      * by value with 0 (no bit set) or with all of these bits, see IntMaskComparison.
@@ -104,6 +112,12 @@ final class Union implements TypeNode
      * it gives a value Psalm doesn't know rather than none
      */
     public bool $possibly_filled_by_include = false;
+
+    /**
+     * Whether this item of an array was derived from the array for an assertion on one of its offsets: it is what a
+     * read of the item gives, which isn't reported possibly undefined, but the array may not have it
+     */
+    public bool $possibly_missing_offset = false;
 
     /**
      * Whether the property that this type has been derived from has been initialized in a constructor
@@ -324,7 +338,7 @@ final class Union implements TypeNode
     {
         $from_try ??= $this->possibly_undefined_from_try;
         if ($this->possibly_undefined === $possibly_undefined
-            && $this->possibly_undefined_from_try == $from_try
+            && $this->possibly_undefined_from_try === $from_try
         ) {
             return $this;
         }
@@ -359,6 +373,7 @@ final class Union implements TypeNode
 
     /**
      * @psalm-mutation-free
+     * @psalm-return-fresh
      */
     public function getBuilder(): MutableUnion
     {

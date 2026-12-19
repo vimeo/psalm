@@ -36,6 +36,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
+use function array_slice;
 use function array_values;
 
 /**
@@ -70,26 +71,36 @@ final class AtomicParts
             if ($other instanceof TNamedObject) {
                 // a Closure of the signature of the callable
                 return $other->value === 'Closure'
-                    ? [new TClosure($type->params, $type->return_type, $type->purity, [], [], $from_docblock)]
+                    ? [new TClosure(
+                        $type->params,
+                        $type->return_type,
+                        $type->purity,
+                        [],
+                        [],
+                        $from_docblock,
+                        templates: $type->templates,
+                    )]
                     : null;
             }
 
-            $string_and_array = [
-                new TCallableString($from_docblock),
-                Atomic::create('callable-array', null, [], [], null, null, null, $from_docblock),
-            ];
+            $parts = self::splitCallable($type);
 
             // as with a class, whether a Traversable may be invokable is up to the comparators
-            return $other instanceof TIterable
-                ? $string_and_array
-                : [
-                    ...$string_and_array,
-                    new TCallableObject(
-                        $from_docblock,
-                        $type->params !== null || $type->return_type !== null ? $type : null,
-                    ),
-                ];
+            return $other instanceof TIterable ? [$parts[0], $parts[1]] : $parts;
         }
+
+        return self::getKindParts($type);
+    }
+
+    /**
+     * The parts of a type that stands for several kinds: numeric, array-key and the scalars
+     *
+     * @return non-empty-list<Atomic>|null
+     * @psalm-pure
+     */
+    public static function getKindParts(Atomic $type): ?array
+    {
+        $from_docblock = $type->from_docblock;
 
         return match ($type::class) {
             TNumeric::class => [
@@ -214,6 +225,96 @@ final class AtomicParts
         }
 
         return $split_types;
+    }
+
+    /**
+     * The types of a union, with each type that stands for several kinds replaced by them: an array-key by an int
+     * and a string, a numeric or a scalar by each kind of value it may be. With $template_bounds, a template bounded by
+     * one of these types is replaced by the kinds of its bound too
+     *
+     * @param non-empty-array<string, Atomic> $types
+     * @return non-empty-array<string, Atomic>
+     * @psalm-pure
+     */
+    public static function splitKinds(array $types, bool $template_bounds = false): array
+    {
+        $split_types = null;
+        $index = 0;
+
+        foreach ($types as $key => $type) {
+            $parts = self::getKindParts(
+                $template_bounds && $type instanceof TTemplateParam && $type->as->isSingleAtomic()
+                    ? $type->as->getSingleAtomic()
+                    : $type,
+            );
+
+            if ($parts !== null) {
+                // the types before the first one that splits are kept as they are
+                $split_types ??= array_slice($types, 0, $index, true);
+
+                foreach ($parts as $part) {
+                    $split_types[$part->getKey()] = $part;
+                }
+            } elseif ($split_types !== null) {
+                $split_types[$key] = $type;
+            }
+
+            $index++;
+        }
+
+        return $split_types ?? $types;
+    }
+
+    /**
+     * The types of a union, with each iterable and callable replaced by the array and the other types it may be. Next
+     * to an array a callable stays whole, so that the offsets of that array are not reported as missing from the
+     * callable.
+     *
+     * @param non-empty-array<string, Atomic> $types
+     * @return non-empty-array<string, Atomic>
+     */
+    public static function splitIterablesAndCallables(array $types, Codebase $codebase): array
+    {
+        $types = self::splitIterables($types, $codebase);
+
+        if (isset($types['array'])) {
+            return $types;
+        }
+
+        $split_types = [];
+
+        foreach ($types as $key => $type) {
+            if (!$type instanceof TCallable) {
+                $split_types[$key] = $type;
+
+                continue;
+            }
+
+            foreach (self::splitCallable($type) as $part) {
+                $split_types[$part->getKey()] = $part;
+            }
+        }
+
+        return $split_types;
+    }
+
+    /**
+     * The string, the array and the object a callable may be
+     *
+     * @return array{TCallableString, Atomic, TCallableObject}
+     */
+    private static function splitCallable(TCallable $type): array
+    {
+        $from_docblock = $type->from_docblock;
+
+        return [
+            new TCallableString($from_docblock),
+            Atomic::create('callable-array', null, [], [], null, null, null, $from_docblock),
+            new TCallableObject(
+                $from_docblock,
+                $type->params !== null || $type->return_type !== null ? $type : null,
+            ),
+        ];
     }
 
     /**
