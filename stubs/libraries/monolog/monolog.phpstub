@@ -266,9 +266,9 @@ class Logger implements LoggerInterface, ResettableInterface
      *
      * This method allows for compatibility with common interfaces.
      *
-     * @param mixed             $level   The log level (a Monolog, PSR-3 or RFC 5424 level)
-     * @param string|Stringable $message The log message
-     * @param mixed[]           $context The log context
+     * @param mixed                $level   The log level (a Monolog, PSR-3 or RFC 5424 level)
+     * @param string|Stringable[_] $message The log message
+     * @param mixed[]              $context The log context
      *
      * @phpstan-param Level|LogLevel::* $level
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -281,8 +281,8 @@ class Logger implements LoggerInterface, ResettableInterface
      *
      * This method allows for compatibility with common interfaces.
      *
-     * @param string|Stringable $message The log message
-     * @param mixed[]           $context The log context
+     * @param string|Stringable[_] $message The log message
+     * @param mixed[]              $context The log context
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
      */
     public function debug(string|\Stringable $message, array $context = []): void
@@ -293,8 +293,8 @@ class Logger implements LoggerInterface, ResettableInterface
      *
      * This method allows for compatibility with common interfaces.
      *
-     * @param string|Stringable $message The log message
-     * @param mixed[]           $context The log context
+     * @param string|Stringable[_] $message The log message
+     * @param mixed[]              $context The log context
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
      */
     public function info(string|\Stringable $message, array $context = []): void
@@ -305,8 +305,8 @@ class Logger implements LoggerInterface, ResettableInterface
      *
      * This method allows for compatibility with common interfaces.
      *
-     * @param string|Stringable $message The log message
-     * @param mixed[]           $context The log context
+     * @param string|Stringable[_] $message The log message
+     * @param mixed[]              $context The log context
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
      */
     public function notice(string|\Stringable $message, array $context = []): void
@@ -317,8 +317,8 @@ class Logger implements LoggerInterface, ResettableInterface
      *
      * This method allows for compatibility with common interfaces.
      *
-     * @param string|Stringable $message The log message
-     * @param mixed[]           $context The log context
+     * @param string|Stringable[_] $message The log message
+     * @param mixed[]              $context The log context
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
      */
     public function warning(string|\Stringable $message, array $context = []): void
@@ -329,8 +329,8 @@ class Logger implements LoggerInterface, ResettableInterface
      *
      * This method allows for compatibility with common interfaces.
      *
-     * @param string|Stringable $message The log message
-     * @param mixed[]           $context The log context
+     * @param string|Stringable[_] $message The log message
+     * @param mixed[]              $context The log context
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
      */
     public function error(string|\Stringable $message, array $context = []): void
@@ -341,8 +341,8 @@ class Logger implements LoggerInterface, ResettableInterface
      *
      * This method allows for compatibility with common interfaces.
      *
-     * @param string|Stringable $message The log message
-     * @param mixed[]           $context The log context
+     * @param string|Stringable[_] $message The log message
+     * @param mixed[]              $context The log context
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
      */
     public function critical(string|\Stringable $message, array $context = []): void
@@ -353,8 +353,8 @@ class Logger implements LoggerInterface, ResettableInterface
      *
      * This method allows for compatibility with common interfaces.
      *
-     * @param string|Stringable $message The log message
-     * @param mixed[]           $context The log context
+     * @param string|Stringable[_] $message The log message
+     * @param mixed[]              $context The log context
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
      */
     public function alert(string|\Stringable $message, array $context = []): void
@@ -365,8 +365,8 @@ class Logger implements LoggerInterface, ResettableInterface
      *
      * This method allows for compatibility with common interfaces.
      *
-     * @param string|Stringable $message The log message
-     * @param mixed[]           $context The log context
+     * @param string|Stringable[_] $message The log message
+     * @param mixed[]              $context The log context
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
      */
     public function emergency(string|\Stringable $message, array $context = []): void

@@ -5,7 +5,8 @@
 // return types psr/log 3 adds, so that the loggers written for psr/log 1 and 2 still match them.
 //
 // A logger may write files, sockets and buffers (io, the objects it holds), read the request, the process and the
-// clock (read-globals, time) and count in static state (write-globals): every capability but write-refs.
+// clock (read-globals, time) and count in static state (write-globals): every capability but write-refs. The message
+// is a string|\Stringable[_]: a logger may convert it, and a caller passing an object pays for the conversion.
 
 namespace Psr\Log {
 
@@ -29,6 +30,7 @@ interface LoggerInterface
     /**
      * System is unusable.
      *
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -42,6 +44,7 @@ interface LoggerInterface
      * Example: Entire website down, database unavailable, etc. This should
      * trigger the SMS alerts and wake you up.
      *
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -54,6 +57,7 @@ interface LoggerInterface
      *
      * Example: Application component unavailable, unexpected exception.
      *
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -65,6 +69,7 @@ interface LoggerInterface
      * Runtime errors that do not require immediate action but should typically
      * be logged and monitored.
      *
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -78,6 +83,7 @@ interface LoggerInterface
      * Example: Use of deprecated APIs, poor use of an API, undesirable things
      * that are not necessarily wrong.
      *
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -88,6 +94,7 @@ interface LoggerInterface
     /**
      * Normal but significant events.
      *
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -100,6 +107,7 @@ interface LoggerInterface
      *
      * Example: User logs in, SQL logs.
      *
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -110,6 +118,7 @@ interface LoggerInterface
     /**
      * Detailed debug information.
      *
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -121,6 +130,7 @@ interface LoggerInterface
      * Logs with an arbitrary level.
      *
      * @param mixed $level
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      *
      * @throws \Psr\Log\InvalidArgumentException
@@ -136,6 +146,7 @@ interface LoggerInterface
 trait LoggerTrait
 {
     /**
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -144,6 +155,7 @@ trait LoggerTrait
     {
     }
     /**
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -152,6 +164,7 @@ trait LoggerTrait
     {
     }
     /**
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -160,6 +173,7 @@ trait LoggerTrait
     {
     }
     /**
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -168,6 +182,7 @@ trait LoggerTrait
     {
     }
     /**
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -176,6 +191,7 @@ trait LoggerTrait
     {
     }
     /**
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -184,6 +200,7 @@ trait LoggerTrait
     {
     }
     /**
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -192,6 +209,7 @@ trait LoggerTrait
     {
     }
     /**
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -201,6 +219,7 @@ trait LoggerTrait
     }
     /**
      * @param mixed $level
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      *
      * @throws \Psr\Log\InvalidArgumentException
@@ -213,6 +232,7 @@ trait LoggerTrait
 abstract class AbstractLogger implements LoggerInterface
 {
     /**
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -221,6 +241,7 @@ abstract class AbstractLogger implements LoggerInterface
     {
     }
     /**
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -229,6 +250,7 @@ abstract class AbstractLogger implements LoggerInterface
     {
     }
     /**
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -237,6 +259,7 @@ abstract class AbstractLogger implements LoggerInterface
     {
     }
     /**
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -245,6 +268,7 @@ abstract class AbstractLogger implements LoggerInterface
     {
     }
     /**
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -253,6 +277,7 @@ abstract class AbstractLogger implements LoggerInterface
     {
     }
     /**
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -261,6 +286,7 @@ abstract class AbstractLogger implements LoggerInterface
     {
     }
     /**
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -269,6 +295,7 @@ abstract class AbstractLogger implements LoggerInterface
     {
     }
     /**
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
@@ -282,6 +309,7 @@ class NullLogger extends AbstractLogger
 {
     /**
      * @param mixed $level
+     * @param string|\Stringable[_] $message
      * @param mixed[] $context
      *
      * @throws \Psr\Log\InvalidArgumentException

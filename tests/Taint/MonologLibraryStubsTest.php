@@ -329,6 +329,149 @@ final class MonologLibraryStubsTest extends LibraryStubsTestCase
                     'ImpureMethodCall on line 36',
                 ],
             ],
+            'psrLoggerConvertsItsMessage' => [
+                '<?php
+                    final class EchoLogger implements Psr\Log\LoggerInterface {
+                        use Psr\Log\LoggerTrait;
+
+                        /** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time */
+                        public function log($level, string|\Stringable $message, array $context = []): void {
+                            echo (string) $message;
+                            echo "> $message";
+                            echo $message;
+                        }
+                    }
+
+                    final class ForwardingLogger extends Psr\Log\AbstractLogger {
+                        public function __construct(private Psr\Log\LoggerInterface $inner) {}
+
+                        /** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time */
+                        public function log($level, string|\Stringable $message, array $context = []): void {
+                            $this->inner->log($level, $message, $context);
+                        }
+                    }
+
+                    final class BufferingLogger extends Psr\Log\AbstractLogger {
+                        /** @var list<string> */
+                        public array $lines = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function log($level, string|\Stringable $message, array $context = []): void {
+                            $this->lines[] = (string) $message;
+                        }
+                    }',
+                [],
+            ],
+            'psrLoggerUnannotatedImplementations' => [
+                '<?php
+                    final class AuditLogger implements Psr\Log\LoggerInterface {
+                        use Psr\Log\LoggerTrait;
+
+                        public function __construct(private Psr\Log\LoggerInterface $parent) {}
+
+                        public function log($level, string|\Stringable $message, array $context = []): void {
+                            $this->parent->log($level, $message, $context);
+                        }
+                    }
+
+                    final class StderrLogger implements Psr\Log\LoggerInterface {
+                        use Psr\Log\LoggerTrait;
+
+                        public function log($level, string|\Stringable $message, array $context = []): void {
+                            file_put_contents("php://stderr", "$message\n", FILE_APPEND);
+                        }
+                    }
+
+                    final class CastLogger extends Psr\Log\AbstractLogger {
+                        public function log($level, string|\Stringable $message, array $context = []): void {
+                            echo (string) $message;
+                        }
+                    }',
+                [],
+            ],
+            'psrLoggerObjectMessageCapabilities' => [
+                '<?php
+                    final class Uuid {
+                        /** @psalm-pure */
+                        public function __toString(): string {
+                            return "x";
+                        }
+                    }
+
+                    final class Unannotated {
+                        public function __toString(): string {
+                            return "x";
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time */
+                    function logAll(
+                        Psr\Log\LoggerInterface $logger,
+                        Monolog\Logger $monolog,
+                        Uuid $uuid,
+                        Unannotated $unannotated,
+                        \Stringable $stringable,
+                        string|Unannotated $maybe
+                    ): void {
+                        $logger->info("message");
+                        $logger->info($uuid);
+                        $logger->info($unannotated);
+                        $logger->info($stringable);
+                        $logger->info($maybe);
+                        $monolog->info($uuid);
+                        $monolog->info($unannotated);
+                    }',
+                [
+                    'ImpureMethodCall on line 26',
+                    'ImpureMethodCall on line 27',
+                    'ImpureMethodCall on line 28',
+                    'ImpureMethodCall on line 30',
+                ],
+            ],
+            'psrLoggerRedocumentingItsMessage' => [
+                '<?php
+                    final class Unknown {
+                        public function __toString(): string {
+                            return "x";
+                        }
+                    }
+
+                    final class EchoLogger extends Psr\Log\AbstractLogger {
+                        /**
+                         * @param string|\Stringable $message
+                         * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
+                         */
+                        public function log($level, string|\Stringable $message, array $context = []): void {
+                            echo (string) $message;
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time */
+                    function logIt(EchoLogger $logger, Unknown $unknown): void {
+                        $logger->log("info", "message");
+                        $logger->log("info", $unknown);
+                    }',
+                [
+                    'ImpureMethodCall on line 21',
+                ],
+            ],
+            'psrLoggerObjectMessageCostsItsConversion' => [
+                '<?php
+                    final class Message {
+                        /** @psalm-capabilities write-this-props|write-props|read-globals|write-globals|write-refs|io|time */
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time */
+                    function logIt(Psr\Log\LoggerInterface $logger, Message $message): void {
+                        echo (string) $message;
+                        $logger->info($message);
+                    }',
+                [],
+            ],
             'handlerSetupCapabilities' => [
                 '<?php
                     /** @psalm-capabilities write-this-props|read-globals|io */
