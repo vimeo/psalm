@@ -299,6 +299,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             && !$result->has_mixed_method_call
             && $stmt->name instanceof PhpParser\Node\Identifier
             && strtolower($stmt->name->name) === 'getattributes'
+            && !$stmt->isPartialFunctionApplication()
         ) {
             AttributesAnalyzer::analyzeGetAttributesCall(
                 $statements_analyzer,
