@@ -123,6 +123,35 @@ $key = hash_pbkdf2('sha256', $password, random_bytes(16), 600000); // no issue
 Use `password_hash()` without a salt for passwords, and a salt from `random_bytes()`, stored with the hash, for the
 others.
 
+## MACs computed with a plain hash
+
+A plain hash of data joined with a secret (`md5($secret . $data)`) is a MAC: whoever has the secret can sign any data.
+Where a plain hash is compared with user input, Psalm reports a string of at least three letters or digits written in
+the code in what it is computed from:
+
+```php
+<?php // --taint-analysis
+
+function sign(string $path): string {
+    return md5('my secret' . $path);
+}
+
+$path = (string) $_GET['path'];
+$signature = (string) $_GET['signature'];
+
+if (hash_equals(sign($path), $signature)) {} // TaintedHardcodedSecret
+if (hash_equals(md5("{$path}|v2"), $signature)) {} // no issue: a separator and a short part
+if (hash_equals(md5("amount={$path}"), $signature)) {} // no issue: the name of the field after it
+if (hash_equals(md5(sprintf('%s:%d', $path, 1)), $signature)) {} // no issue: a format
+if (hash_equals(hash('crc32b', 'my secret' . $path), $signature)) {} // no issue: a checksum
+if (str_starts_with(md5('my secret' . $path), $signature)) {} // TaintedTimingComparison: no check of the MAC
+if (hash_equals(hash_hmac('sha256', $path, (string) getenv('URL_KEY')), $signature)) {} // no issue
+```
+
+The plain hashes are those of `md5()`, `sha1()`, `hash()`, `openssl_digest()` and `sodium_crypto_generichash()`
+without a key. Psalm doesn't follow a value stored in a property or a global variable into the data. Use `hash_hmac()`
+with a key kept out of the code.
+
 ## Default values
 
 The default value of a parameter, of a property or of an option is a key written in the code too, used whenever no other
