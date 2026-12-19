@@ -1,6 +1,6 @@
 # Overlay analysis
 
-Overlay analysis answers one question: which issues would this project have if some files had other contents, that it does not have now? Mutation testing (a mutant either breaks the types or not), editors and coding agents ask it. The files on disk and the cache are never changed.
+Overlay analysis answers one question: which issues would this project have if some files had other contents, that it does not have now? Mutation testing (a mutant either breaks the types or not), editors and coding agents ask it. The project files and what the cache holds about them are never changed.
 
 ```php
 <?php // src/A.php
