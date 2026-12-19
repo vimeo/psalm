@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
@@ -571,6 +572,15 @@ final class ArrayAnalyzer
             $codebase,
         );
 
+        $min_int_key = $array_creation_info->int_offset_bounded
+            && $array_creation_info->int_key_seen
+            && $array_creation_info->int_offset < PHP_INT_MAX
+            ? $array_creation_info->int_offset + 1
+            : null;
+        $may_have_string_keys = $min_int_key !== null
+            && $statements_analyzer->data_flow_graph !== null
+            && self::unpackedArrayMayHaveStringKeys($unpacked_array_type);
+
         $has_items_at_unknown_keys = self::handleUnpackedArray(
             $statements_analyzer,
             $array_creation_info,
@@ -587,6 +597,8 @@ final class ArrayAnalyzer
                 ),
                 $unpacked_array_type->parent_nodes,
                 $has_items_at_unknown_keys,
+                $min_int_key,
+                $may_have_string_keys,
             ];
         }
 
@@ -646,6 +658,15 @@ final class ArrayAnalyzer
                     $key_path_suffix = $item_key_value !== null && $item_key_type?->isFromTypeVariable() !== true
                         ? '-\'' . $item_key_value . '\''
                         : ArrayFetchAnalyzer::getKeyPrefixPathSuffix($statements_analyzer, $item->key) ?? '';
+
+                    if ($key_path_suffix === ''
+                        && $item_key_type?->isFromTypeVariable() !== true
+                        && $key_type->isSingleAtomic()
+                        && ($single_key_type = $key_type->getSingleAtomic()) instanceof TIntRange
+                        && $single_key_type->min_bound !== null
+                    ) {
+                        $key_path_suffix = '-' . DataFlowGraph::getIntKeyFrom($single_key_type->min_bound);
+                    }
 
                     $new_parent_node = DataFlowNode::getForAssignment(
                         'array' . ($key_path_suffix !== '' ? '[' . substr($key_path_suffix, 1) . ']' : ''),
@@ -1217,7 +1238,13 @@ final class ArrayAnalyzer
             $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
             $type = new Union([$array_type]);
 
-            foreach ($array_creation_info->unpacked_nodes as [$unpacked_node, $unpacked_parent_nodes, $unknown_keys]) {
+            foreach ($array_creation_info->unpacked_nodes as [
+                $unpacked_node,
+                $unpacked_parent_nodes,
+                $unknown_keys,
+                $min_int_key,
+                $may_have_string_keys,
+            ]) {
                 $location = $unpacked_node->code_location;
 
                 if (!$location) {
@@ -1248,7 +1275,13 @@ final class ArrayAnalyzer
                         $graph->addPath($unpacked_parent_node, $key_node, 'arraykey-fetch', 0, $removed_taints);
                     }
 
-                    $graph->addPath($value_node, $unpacked_node, 'arrayvalue-assignment');
+                    $assignment_path_type = $min_int_key !== null
+                        ? 'arrayvalue-assignment-' . ($may_have_string_keys
+                            ? DataFlowGraph::getNonIntOrIntKeyFrom($min_int_key)
+                            : DataFlowGraph::getIntKeyFrom($min_int_key))
+                        : 'arrayvalue-assignment';
+
+                    $graph->addPath($value_node, $unpacked_node, $assignment_path_type);
                     $graph->addPath($key_node, $unpacked_node, 'arraykey-assignment');
                 } elseif (!$has_item_paths) {
                     continue;
@@ -1260,6 +1293,41 @@ final class ArrayAnalyzer
         }
 
         return new Union([$array_type], ['parent_nodes' => $parent_nodes]);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function unpackedArrayMayHaveStringKeys(Union $unpacked_array_type): bool
+    {
+        foreach ($unpacked_array_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TKeyedArray) {
+                if ($atomic_type->is_list) {
+                    continue;
+                }
+
+                foreach ($atomic_type->properties as $key => $_) {
+                    if (is_string($key)) {
+                        return true;
+                    }
+                }
+
+                if ($atomic_type->fallback_params !== null
+                    && !$atomic_type->fallback_params[0]->isInt()
+                    && !$atomic_type->fallback_params[0]->isNever()
+                ) {
+                    return true;
+                }
+            } elseif ($atomic_type instanceof TArray) {
+                if (!$atomic_type->type_params[0]->isInt() && !$atomic_type->type_params[0]->isNever()) {
+                    return true;
+                }
+            } else {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function handleUnpackedArray(

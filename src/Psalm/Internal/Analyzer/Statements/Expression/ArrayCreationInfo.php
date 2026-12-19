@@ -120,10 +120,11 @@ final class ArrayCreationInfo
 
     /**
      * The nodes of the unpacked items, whose paths are added once the keys they end up at are
-     * known, with the parent nodes of the arrays unpacked and whether some of their items end up at an
-     * unknown key
+     * known, with the parent nodes of the arrays unpacked, whether some of their items end up at an
+     * unknown key, the lower bound for integer keys produced by the unpack (if bounded), and whether
+     * the unpacked array may have string keys
      *
-     * @var list<array{DataFlowNode, array<string, DataFlowNode>, bool}>
+     * @var list<array{DataFlowNode, array<string, DataFlowNode>, bool, ?int, bool}>
      */
     public array $unpacked_nodes = [];
 
