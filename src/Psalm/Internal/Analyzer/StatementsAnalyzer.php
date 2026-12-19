@@ -167,6 +167,14 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     private ?ParsedDocblock $parsed_docblock = null;
 
+    /**
+     * The code locations whose thrown exception of a class is a value of a template, by the templates
+     * (name:defining entity)
+     *
+     * @var array<string, array<string, array<string, true>>>
+     */
+    private array $thrown_template_hashes = [];
+
     private ?string $fake_this_class = null;
 
     /**
@@ -1789,6 +1797,39 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public function setByRefUses(array $byref_uses): void
     {
         $this->byref_uses = $byref_uses;
+    }
+
+    /**
+     * Records that the exception of a class thrown at a location is a value of the given template (`throw $e` of type
+     * `E`, or a call throwing a template of its callee that is bound to `E`): another class thrown at the same
+     * location is not
+     *
+     * @psalm-external-mutation-free
+     */
+    public function markThrownAsTemplate(
+        string $location_hash,
+        string $thrown_class,
+        string $template_name,
+        string $defining_entity,
+    ): void {
+        $this->thrown_template_hashes[$location_hash][$thrown_class][$template_name . ':' . $defining_entity] = true;
+    }
+
+    /**
+     * @param list<array{string, string}> $templates the template's name and defining entity
+     * @psalm-mutation-free
+     */
+    public function isThrownAsTemplate(string $location_hash, string $thrown_class, array $templates): bool
+    {
+        foreach ($templates as [$template_name, $defining_entity]) {
+            if (isset(
+                $this->thrown_template_hashes[$location_hash][$thrown_class][$template_name . ':' . $defining_entity],
+            )) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
