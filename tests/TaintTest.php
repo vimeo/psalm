@@ -36643,6 +36643,49 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedInputAClosureCopiesInALoopAssigningTheForeachValue' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function f(array $list): void {
+                        $a = "";
+                        $b = "";
+                        foreach ($list as $value) {
+                            $name = (string) $_GET["name"];
+                            echo $a;
+                            if (rand(0, 1)) {
+                                (function () use (&$a, &$b): void { $a = $b; })();
+                            }
+                            $b = $name;
+                            $value = trim($value);
+                            echo strlen($value);
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputAssignedToAForeachReferenceInALaterIteration' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, string> $names
+                     * @param list<bool> $flags
+                     */
+                    function f(array $names, array $flags): void {
+                        $depth = 0;
+                        foreach ($names as &$name) {
+                            if (!array_pop($flags)) {
+                                $depth++;
+                            } elseif ($depth === 0) {
+                                echo $depth;
+                            } else {
+                                $depth--;
+                                echo $depth;
+                                $name = (string) $_GET["name"];
+                                echo strlen($name);
+                            }
+                        }
+                        echo implode($names);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedInputOfABranchReachedInALaterIterationOfNestedLoops' => [
                 'code' => '<?php
                     /** @param list<list<bool>> $flags */
