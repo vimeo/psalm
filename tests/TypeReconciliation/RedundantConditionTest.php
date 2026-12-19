@@ -3763,6 +3763,86 @@ final class RedundantConditionTest extends TestCase
                 'ignored_issues' => ['UnusedFunctionCall'],
                 'php_version' => '8.1',
             ],
+            'propertyOfThisThatAFirstClassCallableOfSelfOrParentWrites' => [
+                'code' => '<?php
+                    class Counter {
+                        public bool $negative = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+                    }
+
+                    final class Child extends Counter {
+                        private bool $zero = false;
+
+                        private function check(int $i): int {
+                            $this->zero = $i === 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            $this->zero = false;
+                            array_map(parent::add(...), $list);
+                            array_map(self::check(...), $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                            if ($this->zero) {
+                                echo "zero";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyStaysNarrowedWhenABuiltinOnlyReadsTheCallable' => [
+                'code' => '<?php
+                    final class Holder {
+                        private ?string $value = null;
+
+                        public function reset(): void {
+                            $this->value = null;
+                        }
+
+                        public function run(): int {
+                            $this->value = "a";
+                            if (!is_callable([$this, "reset"]) || count([$this, "reset"]) !== 2) {
+                                return 0;
+                            }
+                            return strlen($this->value);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
+            ],
+            'propertyOfThisThatACallableGivenToTheOneCallUserFuncCallsWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $called = false;
+
+                        public function mark(): void {
+                            $this->called = true;
+                        }
+
+                        /** @param callable(): void $callback */
+                        public static function apply(callable $callback): void {
+                            $callback();
+                        }
+
+                        public function run(): void {
+                            $this->called = false;
+                            call_user_func([self::class, "apply"], [$this, "mark"]);
+                            if ($this->called) {
+                                echo "called";
+                            }
+                        }
+                    }',
+            ],
             'propertyOfThisThatAClosurePassesThisToAWriterOf' => [
                 'code' => '<?php
                     final class State {
@@ -4287,7 +4367,7 @@ final class RedundantConditionTest extends TestCase
                         }
 
                         /** @param list<int> $list */
-                        public function run(Counter $other, array $list): void {
+                        public function run(array $list): void {
                             $this->done = false;
                             array_map([$this, "add"], $list);
                             array_map($this->add(...), $list);
@@ -4305,7 +4385,6 @@ final class RedundantConditionTest extends TestCase
                 'code' => '<?php
                     final class Counter {
                         public bool $negative = false;
-                        public bool $done = false;
 
                         public function add(int $i): int {
                             $this->negative = $i < 0;
@@ -4330,7 +4409,6 @@ final class RedundantConditionTest extends TestCase
                 'code' => '<?php
                     final class Counter {
                         public bool $negative = false;
-                        public bool $done = false;
 
                         public function add(int $i): int {
                             $this->negative = $i < 0;
@@ -4338,7 +4416,7 @@ final class RedundantConditionTest extends TestCase
                         }
 
                         /** @param list<int> $list */
-                        public function run(Counter $other, array $list): void {
+                        public function run(array $list): void {
                             $this->negative = false;
                             array_map(static fn(int $i): int => $i + 1, $list);
                             if ($this->negative) {
