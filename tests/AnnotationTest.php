@@ -1251,6 +1251,170 @@ final class AnnotationTest extends TestCase
                         }
                     }',
             ],
+            'shapeKeysFromClassConstants' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class User {}
+
+                    final class Field {
+                        public const ID = "id";
+                        public const NAME = "name";
+                        public const NUM = 3;
+                        public const NUMERIC = "5";
+                    }
+
+                    function make(): array {
+                        return [];
+                    }
+
+                    /** @var array{Field::ID: int, Field::NAME: string} $array */
+                    $array = make();
+                    /** @var object{Field::ID: int} $object */
+                    $object = new \stdClass();
+                    /** @var array{Field::NUM: int, Field::NUMERIC: int} $ints */
+                    $ints = make();
+                    /** @var array{Field::ID?: int, name: string} $optional */
+                    $optional = make();
+                    /** @var array{Field::ID: int, ...} $open */
+                    $open = make();
+                    /** @var array{Field::ID: int, ...<string, string>} $unsealed */
+                    $unsealed = make();
+                    /** @var callable-array{Field::ID: int} $callable */
+                    $callable = make();
+                    /** @var non-empty-array{Field::ID?: int, Field::NAME?: string} $nonEmpty */
+                    $nonEmpty = make();
+                    /** @var array{User::class: User, Field::ID: int} $classString */
+                    $classString = make();
+                    /** @var array<string, int>&array{Field::ID: int} $intersection */
+                    $intersection = make();
+                    /** @var list<array{Field::ID: array{Field::ID: object{Field::ID: int}}}>|null $nested */
+                    $nested = make();
+                    /** @var key-of<array{Field::ID: int, Field::NAME: string}> $key */
+                    $key = "id";
+                    /** @var value-of<array{Field::ID: int, Field::NAME: string}> $value */
+                    $value = 1;',
+                'assertions' => [
+                    '$array===' => 'array{id: int, name: string}',
+                    '$object===' => 'object{id:int}',
+                    '$ints===' => 'array{3: int, 5: int}',
+                    '$optional===' => 'array{id?: int, name: string}',
+                    '$open===' => 'array{id: int, ...<array-key, mixed>}',
+                    '$unsealed===' => 'array{id: int, ...<string, string>}',
+                    '$callable===' => 'callable-array{id: int}',
+                    '$nonEmpty===' => 'non-empty-array{id?: int, name?: string}',
+                    '$classString===' => 'array{\'App\\\\User\'::class: App\\User, id: int}',
+                    '$intersection===' => 'array{id: int, ...<string, int>}',
+                    '$nested===' => 'list<array{id: array{id: object{id:int}}}>|null',
+                    '$key===' => '\'id\'|\'name\'',
+                    '$value===' => 'int|string',
+                ],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
+            'shapeKeysOfAClassDeclaredAfterTheFunction' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /**
+                     * @param array{Field::ID: int} $a
+                     * @param object{Field::ID: int} $o
+                     */
+                    function read(array $a, object $o): int {
+                        return $a["id"] + $o->id;
+                    }
+
+                    final class Field {
+                        public const ID = "id";
+                    }',
+            ],
+            'shapeKeysOfSelfAndStaticConstants' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KEY = "base";
+
+                        /** @var array{self::KEY: int} */
+                        public array $prop = ["base" => 1];
+
+                        /** @return array{static::KEY: int} */
+                        public function make(): array {
+                            throw new \LogicException();
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public const KEY = "child";
+                    }
+
+                    $base = (new Base())->make();
+                    $child = (new Child())->make();
+                    $prop = (new Child())->prop;',
+                'assertions' => [
+                    '$base===' => 'array{base: int}',
+                    '$child===' => 'array{child: int}',
+                    '$prop===' => 'array{base: int}',
+                ],
+                'ignored_issues' => ['InvalidClassConstantType', 'UnusedVariable'],
+            ],
+            'shapeKeysOfSelfConstantInATrait' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait HasKey {
+                        /** @param array{self::KEY: int} $a */
+                        public function read(array $a): int {
+                            return $a[self::KEY];
+                        }
+                    }
+
+                    final class UsesKey {
+                        use HasKey;
+
+                        public const KEY = "k";
+                    }
+
+                    echo (new UsesKey())->read(["k" => 1]);',
+            ],
+            'shapeKeysInATypeAlias' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Field {
+                        public const ID = "id";
+                    }
+
+                    /** @psalm-type Row = array{Field::ID: int} */
+                    final class Table {
+                        /** @param Row $row */
+                        public function read(array $row): int {
+                            return $row["id"];
+                        }
+                    }',
+            ],
+            'shapeKeysWithATemplateValue' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Field {
+                        public const ID = "id";
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{Field::ID: T} $a
+                     * @return T
+                     */
+                    function read(array $a) {
+                        return $a["id"];
+                    }
+
+                    $x = read(["id" => 5]);',
+                'assertions' => [
+                    '$x===' => '5',
+                ],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
             'parentConstantInReturnDocblockOfNamespacedClass' => [
                 'code' => '<?php
                     namespace App;
@@ -4326,6 +4490,103 @@ final class AnnotationTest extends TestCase
                         echo $flags;
                     }',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'shapeKeyOfANonLiteralConstant' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Field {
+                        public const RATIO = 1.5;
+                    }
+
+                    /** @param array{Field::RATIO: int} $a */
+                    function read(array $a): void {
+                        echo $a[0];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - '
+                    . 'Class constant App\\Field::RATIO must be a single int or string literal to be a shape key',
+            ],
+            'shapeKeyOfSelfConstantInATraitPropertyIsCheckedForEachClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait HasRow {
+                        /** @var array{self::KEY: int} */
+                        public array $row = ["k" => 1];
+                    }
+
+                    final class Good {
+                        use HasRow;
+
+                        public const KEY = "k";
+                    }
+
+                    final class Bad {
+                        use HasRow;
+
+                        public const KEY = 1.5;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34 - '
+                    . 'Class constant App\\Bad::KEY must be a single int or string literal to be a shape key',
+            ],
+            'shapeKeysGivenTwiceBySelfConstantAndALiteral' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Field {
+                        public const ID = "id";
+
+                        /** @param array{self::ID: int, id: string} $a */
+                        public function read(array $a): void {
+                            echo $a["id"];
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - '
+                    . 'Duplicate key id detected',
+            ],
+            'shapeKeyOfAClassConstantInAListShape' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Field {
+                        public const FIRST = 0;
+                    }
+
+                    /** @param list{Field::FIRST: int} $a */
+                    function read(array $a): void {
+                        echo $a[0];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - '
+                    . 'A list shape cannot describe a non-list',
+            ],
+            'shapeKeyOfAClassConstantWildcard' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Field {
+                        public const ID = "id";
+                    }
+
+                    /** @param array{Field::*: int} $a */
+                    function read(array $a): void {
+                        echo $a["id"];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - '
+                    . 'Invalid array shape key App\\Field::*, a class constant key must name a single constant',
+            ],
+            'shapeKeyConstantDoesNotMatchTheReturnedArray' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Field {
+                        public const ID = "id";
+                    }
+
+                    /** @return array{Field::ID: int} */
+                    function make(): array {
+                        return ["id" => "x"];
+                    }',
+                'error_message' => 'declared return type \'array{id: int}\' for App\\make',
             ],
             'doubledSeparatorInANumberLiteral' => [
                 'code' => '<?php

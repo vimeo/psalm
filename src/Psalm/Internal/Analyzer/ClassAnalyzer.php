@@ -1446,7 +1446,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 && ($property_storage->inherited_type
                     || $property_storage->type?->getId() !== $property_storage->signature_type->getId());
 
-            if ($property_type_location && (!$fleshed_out_type->isMixed() || $has_docblock_over_signature)) {
+            // a type that expands to mixed is checked too: an offset access with nothing at the offset gives mixed
+            if ($property_type_location && (!$property_type->isMixed() || $has_docblock_over_signature)) {
                 $suppressed_issues = self::getSuppressedIssuesOfProperty(
                     $property_storage,
                     $property_class_storage,
@@ -1455,15 +1456,17 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
 
                 if (!$property_storage->inherited_type) {
-                    // expanding the type below replaces the class constants of an intersection; a property of a
-                    // parent class is checked there, with its own constants. One of a trait is not checked: its
-                    // intersection is stored once for every class using the trait
-                    if ($property_class_storage === $storage) {
+                    // expanding the type below replaces the class constants of an intersection, an offset access or
+                    // a shape key; a property of a parent class is checked there, with its own constants. Only the
+                    // shape keys of one of a trait are checked: its type is stored once for every class using it
+                    if ($property_class_storage === $storage || $property_class_storage->is_trait) {
                         TypeChecker::checkDeferredIntersections(
                             $property_type,
                             $statements_source,
                             $property_type_location,
                             $suppressed_issues,
+                            null,
+                            $property_class_storage !== $storage,
                         );
                     }
 
@@ -1539,7 +1542,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 }
             }
 
-            // in its class, a template intersected with an array is the template, with a narrower bound
+            // in its class, a template intersected with an array is the template, with a narrower bound, and an
+            // offset access of the templates is read at their bounds
             $fleshed_out_type = TypeParser::narrowIntersectedTemplates($fleshed_out_type, $codebase);
 
             if ($property_storage->is_static) {
@@ -1989,6 +1993,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $method_context->constructor_exits = new ConstructorExits(
                 $constructor_analyzer->getFunctionLikeStorage(),
             );
+
+            $constructor_analyzer->forgetReturnVars();
 
             $constructor_source = $constructor_analyzer->getSource();
             if ($constructor_source instanceof TraitAnalyzer) {
@@ -3766,7 +3772,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 continue;
             }
 
-            if ($case_value !== null && $storage->enum_type === null) {
+            if (($case_value !== null || $case_storage->non_literal_value_type !== null)
+                && $storage->enum_type === null
+            ) {
                 IssueBuffer::maybeAdd(
                     new InvalidEnumCaseValue(
                         'Case of a non-backed enum should not have a value',
@@ -3774,6 +3782,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $storage->name,
                     ),
                 );
+            } elseif ($case_value === null
+                && $storage->enum_type !== null
+                && $case_storage->non_literal_value_type !== null
+            ) {
+                if ($case_storage->non_literal_value_type !== $storage->enum_type) {
+                    IssueBuffer::maybeAdd(
+                        new InvalidEnumCaseValue(
+                            'Enum case value type should be ' . $storage->enum_type,
+                            $case_storage->stmt_location,
+                            $storage->name,
+                        ),
+                    );
+                }
             } elseif ($case_value === null
                 && $storage->enum_type !== null
                 && !$case_storage->value instanceof TooDeepExpression

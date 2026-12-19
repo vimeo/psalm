@@ -3839,6 +3839,147 @@ final class IssetTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'comparisonOfACoalesceWithItsDefaultNarrowsBothBranches' => [
+                'code' => '<?php
+                    function notDefault(?string $s): void
+                    {
+                        if (($s ?? "") !== "") {
+                            /** @psalm-check-type-exact $s = non-empty-string */
+                        } else {
+                            /** @psalm-check-type-exact $s = ""|null */
+                        }
+                    }
+
+                    function isDefault(?int $i): void
+                    {
+                        if (($i ?? -1) === -1) {
+                            /** @psalm-check-type-exact $i = -1|null */
+                        } else {
+                            /** @psalm-check-type-exact $i = int */
+                        }
+                    }
+
+                    function afterAReturn(?string $s): void
+                    {
+                        if (($s ?? "") !== "") {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $s = ""|null */
+                        if ($s === "") {
+                        }
+                    }',
+            ],
+            'comparisonOfACoalesceWithADefaultTheLeftOperandCannotBeChecksThatItIsSet' => [
+                'code' => '<?php
+                    function ofFalse(?string $s): void
+                    {
+                        if (($s ?? false) !== false) {
+                            /** @psalm-check-type-exact $s = string */
+                        } else {
+                            /** @psalm-check-type-exact $s = null */
+                        }
+                    }
+
+                    function ofAString(?int $i): void
+                    {
+                        if (($i ?? "") === "") {
+                            /** @psalm-check-type-exact $i = null */
+                        } else {
+                            /** @psalm-check-type-exact $i = int */
+                        }
+                    }
+
+                    /** @param array{k?: string} $a */
+                    function ofAnOffset(array $a): string
+                    {
+                        return ($a["k"] ?? 0) !== 0 ? $a["k"] : "";
+                    }',
+            ],
+            'comparisonOfACoalesceWithItsDefaultIsNotRedundantAfterAnIsset' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function afterAnIsset(array $a, bool $b): void
+                    {
+                        if (isset($a["k"]) && ($a["k"] ?? "") !== "") {
+                        }
+
+                        if ($b && isset($a["k"]) && $a["k"] !== "x" && ($a["k"] ?? "") !== "") {
+                        }
+                    }
+
+                    /** @param array<string, string> $a */
+                    function afterAnotherDefault(array $a): void
+                    {
+                        if (($a["k"] ?? "") !== "" && ($a["k"] ?? "0") !== "0") {
+                        }
+                    }',
+            ],
+            'comparisonOfACoalesceWhoseDefaultAssignsTheLeftOperandNarrowsTheAssignedValue' => [
+                'code' => '<?php
+                    function isDefault(?string $s): int
+                    {
+                        if (($s ?? ($s = false)) === false) {
+                            /** @psalm-check-type-exact $s = false */
+                            return 0;
+                        }
+
+                        /** @psalm-check-type-exact $s = string */
+                        return strlen($s);
+                    }
+
+                    function isNotDefault(?string $s): int
+                    {
+                        if (($s ?? ($s = "")) !== "") {
+                            /** @psalm-check-type-exact $s = non-empty-string */
+                            return strlen($s);
+                        }
+
+                        return 0;
+                    }',
+            ],
+            'comparisonOfACoalesceWhoseDefaultAssignsAnotherVariableNarrowsTheLeftOperand' => [
+                'code' => '<?php
+                    function f(?string $s): string
+                    {
+                        if (($s ?? ($missing = "")) === "") {
+                            return "";
+                        }
+
+                        return $s;
+                    }
+
+                    /** @param array{k?: string} $a */
+                    function ofAnOffset(array $a): string
+                    {
+                        if (($a["k"] ?? ($missing = false)) === false) {
+                            return "";
+                        }
+
+                        return $a["k"];
+                    }',
+            ],
+            'comparisonOfACoalesceWithAClassConstantDefaultSetsTheOffset' => [
+                'code' => '<?php
+                    final class C
+                    {
+                        private const NONE = 0;
+
+                        /** @param list{0: string, 1?: int} $m */
+                        public function f(array $m): int
+                        {
+                            return ($m[1] ?? self::NONE) !== self::NONE ? $m[1] : 1;
+                        }
+                    }',
+            ],
+            'listItemThatMayBeMissingIsSetWhereItsCoalesceIsNotTheDefault' => [
+                'code' => '<?php
+                    /** @param list{0: string, 1: string, 2?: string} $m */
+                    function f(array $m): ?int
+                    {
+                        return ($m[2] ?? "") !== "" ? (int) $m[2] : null;
+                    }',
+            ],
             'comparisonOfACoalesceWithALiteralDefaultNarrowsTheLeftOperandWhenTheOperandsAreReversed' => [
                 'code' => '<?php
                     /** @param array{s?: string} $p */
@@ -5508,6 +5649,35 @@ final class IssetTest extends TestCase
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'comparisonOfACoalesceOfAnItemThatIsAlwaysSetWithADefaultItCannotBeIsRedundant' => [
+                'code' => '<?php
+                    /** @param array{k: int} $a */
+                    function f(array $a): void
+                    {
+                        if (($a["k"] ?? "") !== "") {
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
+            'comparisonOfACoalesceWithADefaultTheLeftOperandCannotBeIsRedundantAfterAnIsset' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function f(array $a): void
+                    {
+                        if (isset($a["k"]) && ($a["k"] ?? false) !== false) {
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'comparisonOfACoalesceWithAValueNeitherOperandCanBeIsRedundant' => [
+                'code' => '<?php
+                    function f(?int $i): void
+                    {
+                        if (($i ?? 0) !== "x") {
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
             ],
             'comparisonOfACoalesceWithAFloatDefaultDoesNotSayTheOffsetIsSet' => [
                 'code' => '<?php
