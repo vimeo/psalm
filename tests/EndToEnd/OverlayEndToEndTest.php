@@ -61,6 +61,7 @@ use function unlink;
 use function usleep;
 use function var_export;
 
+use const DIRECTORY_SEPARATOR;
 use const GLOB_ONLYDIR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
@@ -1352,6 +1353,11 @@ final class OverlayEndToEndTest extends TestCase
         ));
         foreach ($files as $file) {
             assert($file instanceof SplFileInfo);
+            // PHP keeps the compiled code of Psalm there, not the analysis
+            if (str_contains((string) $file, DIRECTORY_SEPARATOR . 'opcache' . DIRECTORY_SEPARATOR)) {
+                continue;
+            }
+
             $inventory[(string) $file] = (string) hash_file('xxh128', (string) $file) . ' ' . $file->getMTime();
         }
         ksort($inventory);

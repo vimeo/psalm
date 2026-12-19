@@ -525,6 +525,7 @@ final class Psalm
                 $config->setIncludeCollector($include_collector);
 
                 // before the caches, which are keyed on the plugins
+                /** @var string $plugin_path */
                 foreach ($plugins as $plugin_path) {
                     $config->addPluginPath($plugin_path);
                 }

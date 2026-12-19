@@ -17,7 +17,6 @@ use function is_numeric;
 use function is_string;
 use function json_encode;
 use function microtime;
-use function min;
 use function pcntl_async_signals;
 use function pcntl_fork;
 use function pcntl_signal;
@@ -314,13 +313,12 @@ final class OverlayExitGuard
                     break;
                 }
 
-                $remaining = $deadline === null ? self::WATCH_INTERVAL : $deadline - microtime(true);
-                if ($remaining <= 0.0) {
+                if ($deadline !== null && microtime(true) >= $deadline) {
                     posix_kill($parent, SIGALRM);
                     break;
                 }
 
-                usleep((int) (min($remaining, self::WATCH_INTERVAL) * 1_000_000.0));
+                usleep((int) (self::WATCH_INTERVAL * 1_000_000.0));
             }
 
             posix_kill((int) getmypid(), SIGKILL);
