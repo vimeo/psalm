@@ -400,6 +400,28 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'pairOfASubclassObjectAndAPrivateMethodGivenToAParamThatIsAClosureOrAShape' => [
+                'code' => '<?php
+                    abstract class Display
+                    {
+                        public function pair(FormDisplay $other): void
+                        {
+                            takesClosureOrPair([$other, "compare"]);
+                        }
+
+                        private function compare(string $a, string $b): int
+                        {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    final class FormDisplay extends Display {}
+
+                    /** @param Closure|array{FormDisplay, string} $p */
+                    function takesClosureOrPair($p): void {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'privateMethodCallableOfASubclassObjectInTheClassThatDeclaresIt' => [
                 'code' => '<?php
                     abstract class Display
