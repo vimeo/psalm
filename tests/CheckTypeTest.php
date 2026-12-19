@@ -118,6 +118,36 @@ final class CheckTypeTest extends TestCase
             'ignored_issues' => [],
             'php_version' => '8.0',
         ];
+        yield 'checkOfAValueHoldingATypeVariableLeavesItOpenToLaterBounds' => [
+            'code' => '<?php
+                /** @template T */
+                final class Coll {
+                    /** @var list<T> */
+                    public array $items = [];
+
+                    /** @param T $item */
+                    public function __construct(mixed $item) {
+                        $this->items[] = $item;
+                    }
+
+                    /** @param T $item */
+                    public function add(mixed $item): void {
+                        $this->items[] = $item;
+                    }
+                }
+
+                $c = new Coll(1);
+                /** @psalm-check-type-exact $c = Coll<1> */;
+                $c->add("s");
+                /** @psalm-check-type-exact $c = Coll<1|\'s\'> */;
+                $items = $c->items;
+            ',
+            'assertions' => [
+                '$items===' => "list<`_0:'s'|1>",
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
         yield 'allowType' => [
             'code' => '<?php
                 namespace X;
