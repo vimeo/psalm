@@ -13,6 +13,7 @@ use Psalm\Exception\ConfigCreationException;
 use Psalm\Exception\ConfigException;
 use Psalm\Exception\ConfigNotFoundException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Cli\OverlayExitGuard;
 use Psalm\Internal\Cli\Psalm;
 use Psalm\Internal\Cli\Psalter;
 use Psalm\Internal\Cli\Refactor;
@@ -684,8 +685,9 @@ final class CliUtils
      * the config, plugins and autoloaders it loads, the Shepherd and language client addresses it
      * connects to, and the symbols psalm-refactor moves; Psalm prints them back to that person. Psalm
      * is meant to act on them: they aren't input from a third party, like the paths read from STDIN
-     * (see getPathsToCheckFromStdin()). The other kinds of taint stay, so that an argument still has
-     * to be escaped for a shell, for example.
+     * (see getPathsToCheckFromStdin()). An overlay request is the operator's too, wherever it is read
+     * from. The other kinds of taint stay, so that an argument still has to be escaped for a shell,
+     * for example.
      *
      * @template T of array|string|false
      * @param T $arguments
@@ -703,6 +705,21 @@ final class CliUtils
     public static function chosenByOperator(array|string|false $arguments): array|string|false
     {
         return $arguments;
+    }
+
+    /**
+     * A command for proc_open() as a list, which runs without a shell: the arguments are not shell code. Psalm's
+     * proc_open() sink checks only the program of a list whose first element it knows, not of a list built from
+     * another one. Only for a program Psalm chose (PHP_BINARY): the program of a list is still run.
+     *
+     * @param list<string> $command
+     * @return list<string>
+     * @psalm-pure
+     * @psalm-taint-escape shell
+     */
+    public static function withoutShell(array $command): array
+    {
+        return $command;
     }
 
     /**
@@ -951,6 +968,7 @@ final class CliUtils
                 STDERR,
                 $e->getMessage() . PHP_EOL,
             );
+            OverlayExitGuard::explain($e->getMessage());
             exit(1);
         } finally {
             Config::setAddCommandLinePaths(false);
