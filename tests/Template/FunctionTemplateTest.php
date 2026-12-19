@@ -7620,6 +7620,42 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'genericObjectsWithATemplateRepeatedAndIntersectionsThatMayMeetCanBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    final class Pair {}
+
+                    /** @template T */
+                    interface Box {}
+                    interface Left {}
+                    interface Right {}
+
+                    /**
+                     * @template T of int|string
+                     * @template U of int
+                     * @param Pair<T, T> $p
+                     * @param Pair<U, U> $q
+                     */
+                    function pairs($p, $q): bool {
+                        return $p === $q;
+                    }
+
+                    /**
+                     * @template T
+                     * @template U
+                     * @param Box<T>&Left $a
+                     * @param Box<U>&Right $b
+                     */
+                    function boxes($a, $b): bool {
+                        return $a === $b;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'genericObjectsWithTemplatesInsideListsAsTypeArgumentsCanBeIdentical' => [
                 'code' => '<?php
                     /** @template T */
@@ -8744,6 +8780,48 @@ final class FunctionTemplateTest extends TestCase
                      */
                     function isSameBox(Box $first, Box $second): bool {
                         return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'genericObjectsIntersectedWithClassesNoObjectIsCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+                    final class Left {}
+                    final class Right {}
+
+                    /**
+                     * @template T
+                     * @template U
+                     * @param Box<T>&Left $a
+                     * @param Box<U>&Right $b
+                     */
+                    function boxes($a, $b): bool {
+                        return $a === $b;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'genericObjectsWithATemplateRepeatedWhereTheOtherHasTemplatesOfDisjointBoundsCannotBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    final class Pair {}
+
+                    /**
+                     * @template T of int|string
+                     * @template U of int
+                     * @template V of string
+                     * @param Pair<T, T> $p
+                     * @param Pair<U, V> $q
+                     */
+                    function pairs($p, $q): bool {
+                        return $p === $q;
                     }',
                 'error_message' => 'DocblockTypeContradiction',
                 'error_levels' => [],
