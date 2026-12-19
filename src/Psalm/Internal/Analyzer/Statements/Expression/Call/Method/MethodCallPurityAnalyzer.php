@@ -1176,7 +1176,11 @@ final class MethodCallPurityAnalyzer
         foreach ($this_property_mutations ?? [] as $path => $writes_last) {
             $name = explode('->', $path, 2)[0];
 
-            if (self::isPrivateToAncestor($codebase, $ancestor_storage, $class_storage, $name)) {
+            // nothing is known of a property the caller does not declare, and a read of it is still undefined
+            if ((!isset($class_storage->declaring_property_ids[$name])
+                    && !isset($context->vars_in_scope['$this->' . $name]))
+                || self::isPrivateToAncestor($codebase, $ancestor_storage, $class_storage, $name)
+            ) {
                 unset($this_property_mutations[$path]);
 
                 continue;
