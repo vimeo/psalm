@@ -97,9 +97,16 @@ class FileAnalyzer extends SourceAnalyzer
     /**
      * The constants a `const` or define() of the file was analysed for, in any branch
      *
-     * @var array<lowercase-string, true>
+     * @var array<string, true>
      */
     public array $analysed_constants = [];
+
+    /**
+     * The constants the top-level code of the file declares, null until they are needed
+     *
+     * @var array<string, true>|null
+     */
+    public ?array $declared_constants = null;
 
     public Codebase $codebase;
 
@@ -584,6 +591,7 @@ class FileAnalyzer extends SourceAnalyzer
         $call_context->initialized_methods = $this_context->initialized_methods;
         $call_context->include_location = $this_context->include_location;
         $call_context->calling_method_id = $this_context->calling_method_id;
+        $call_context->analysed_closures = $this_context->analysed_closures;
 
         foreach ($this_context->vars_possibly_in_scope as $var => $_) {
             if (str_starts_with($var, '$this->')) {
@@ -665,7 +673,7 @@ class FileAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|write-globals
      */
     public static function clearCache(): void
     {

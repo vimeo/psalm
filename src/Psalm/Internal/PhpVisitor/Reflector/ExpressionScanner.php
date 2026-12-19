@@ -324,7 +324,7 @@ final class ExpressionScanner
                 || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall)
             && $node->var instanceof PhpParser\Node\Expr\Variable
             && is_string($node->var->name)
-            && $node->var->name !== 'this'
+            && ($node->var->name !== 'this' || !$storage instanceof MethodStorage)
             && $node->name instanceof PhpParser\Node\Identifier
         ) {
             if (!self::isParamOrCapture($storage, $node->var->name)) {
@@ -402,9 +402,8 @@ final class ExpressionScanner
             if (!$var instanceof PhpParser\Node\Expr\Variable
                 || !is_string($var->name)
                 || ($property === null && $var !== $arg->value)
-                || !($var->name === 'this'
-                    ? $storage instanceof MethodStorage
-                    : self::isParamOrCapture($storage, $var->name))
+                || !(($var->name === 'this' && $storage instanceof MethodStorage)
+                    || self::isParamOrCapture($storage, $var->name))
             ) {
                 continue;
             }

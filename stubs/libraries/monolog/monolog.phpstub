@@ -173,6 +173,8 @@ class Logger implements LoggerInterface, ResettableInterface
      *
      * @phpstan-param value-of<Level::VALUES>|Level $level
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
+     * @psalm-taint-sink log $message
+     * @psalm-taint-sink log $context
      */
     public function addRecord(int|Level $level, string $message, array $context = [], JsonSerializableDateTimeImmutable|null $datetime = null): bool
     {

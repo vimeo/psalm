@@ -84,7 +84,7 @@ final class VariableFetchAnalyzer
 
         if ($stmt->name === 'this') {
             if ($statements_analyzer->isStatic()) {
-                return !IssueBuffer::accepts(
+                return !IssueBuffer::acceptsOrRecords(
                     new InvalidScope(
                         'Invalid reference to $this in a static context',
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
@@ -94,7 +94,7 @@ final class VariableFetchAnalyzer
             }
 
             if (!isset($context->vars_in_scope['$this'])) {
-                if (IssueBuffer::accepts(
+                if (IssueBuffer::acceptsOrRecords(
                     new InvalidScope(
                         'Invalid reference to $this in a non-class context',
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
