@@ -447,6 +447,30 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
+            'objectParamTypeWhenAnObjectShapeAndAClassArePassed80' => [
+                'input' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    (new C)->fooFoo(new stdClass());
+                    (new C)->fooFoo((object) ["a" => 1]);',
+                'output' => '<?php
+                    class C {
+                        /**
+                         * @param object|stdClass $a
+                         *
+                         * @psalm-param object{a:1}|stdClass $a
+                         */
+                        public function fooFoo(object $a): void {}
+                    }
+
+                    (new C)->fooFoo(new stdClass());
+                    (new C)->fooFoo((object) ["a" => 1]);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
             'noStringParamTypeParent' => [
                 'input' => '<?php
                     class C {
