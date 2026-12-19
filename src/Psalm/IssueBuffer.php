@@ -13,6 +13,7 @@ use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\ExecutionEnvironment\BuildInfoCollector;
 use Psalm\Internal\ExecutionEnvironment\GitInfoCollector;
+use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Perf\DumpWriter;
 use Psalm\Internal\Provider\FileProvider;
@@ -97,6 +98,7 @@ use const STDOUT;
 
 /**
  * @api
+ * @psalm-import-type Edits from FileManipulationBuffer
  */
 final class IssueBuffer
 {
@@ -1747,6 +1749,33 @@ final class IssueBuffer
     }
 
     /**
+     * Like startRecording(), for an analysis whose issues and edits are dropped: ended by stopDiscardedRecording()
+     *
+     * @internal
+     * @param bool $is_trial see startRecording()
+     * @return Edits the edits made before, for stopDiscardedRecording()
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     */
+    public static function startDiscardedRecording(bool $is_trial = false): array
+    {
+        self::startRecording($is_trial);
+
+        return FileManipulationBuffer::getEdits();
+    }
+
+    /**
+     * @internal
+     * @param Edits $edits_before
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     */
+    public static function stopDiscardedRecording(array $edits_before): void
+    {
+        self::clearRecordingLevel();
+        self::stopRecording();
+        FileManipulationBuffer::restoreEdits($edits_before);
+    }
+
+    /**
      * Like startRecording(), for code that is not analysed again with what this analysis makes of the types: ended by
      * stopUnrepeatedRecording()
      *
@@ -1860,14 +1889,5 @@ final class IssueBuffer
     final public static function captureServer(array $server): void
     {
         self::$server = $server;
-    }
-    /**
-     * @internal
-     * @return array<array-key,mixed>
-     * @psalm-external-mutation-free
-     */
-    final public static function getServer(): array
-    {
-        return self::$server;
     }
 }
