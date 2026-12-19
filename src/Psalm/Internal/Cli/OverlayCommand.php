@@ -177,7 +177,7 @@ final class OverlayCommand
 
             try {
                 $request = Protocol::parseAnalyzeParams(
-                    json_decode(CliUtils::sentByOperator($json), true, 512, JSON_THROW_ON_ERROR),
+                    json_decode($json, true, 512, JSON_THROW_ON_ERROR),
                     $cwd,
                 );
             } catch (JsonException $e) {
