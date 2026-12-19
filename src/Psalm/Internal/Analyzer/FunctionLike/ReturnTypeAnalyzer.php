@@ -1253,6 +1253,7 @@ final class ReturnTypeAnalyzer
                     $project_analyzer,
                     $storage->signature_return_type,
                     $function_like_analyzer->getSource(),
+                    signature_return_type: $storage->signature_return_type,
                 );
 
                 return null;
@@ -1379,7 +1380,10 @@ final class ReturnTypeAnalyzer
         StatementsSource $source,
         bool $docblock_only = false,
         ?FunctionLikeStorage $function_like_storage = null,
+        ?Union $signature_return_type = null,
     ): void {
+        $signature_return_type ??= $function_like_storage?->signature_return_type;
+
         $manipulator = FunctionDocblockManipulator::getForFunction(
             $project_analyzer,
             $source->getFilePath(),
@@ -1425,6 +1429,12 @@ final class ReturnTypeAnalyzer
             ),
             $inferred_return_type->canBeFullyExpressedInPhp($codebase->analysis_php_version_id),
             $function_like_storage->return_type_description ?? null,
+            $signature_return_type?->toPhpString(
+                $source->getNamespace(),
+                $source->getAliasedClassesFlipped(),
+                $source->getFQCLN(),
+                $codebase->analysis_php_version_id,
+            ),
         );
     }
 
