@@ -2406,7 +2406,16 @@ final class AssertionReconciler extends Reconciler
         }
 
         $type_1_properties = $keyed_array->properties;
-        foreach ($type_1_properties as &$type_1_param) {
+        $list_ends_before_optional_item = false;
+
+        foreach ($type_1_properties as $key => $type_1_param) {
+            // a list has no item after the first one it lacks
+            if ($list_ends_before_optional_item) {
+                unset($type_1_properties[$key]);
+
+                continue;
+            }
+
             $filtered_param = $is_iterable_narrowed && $is_loose_equality
                 ? self::filterTypeWithAnother(
                     $codebase,
@@ -2425,18 +2434,31 @@ final class AssertionReconciler extends Reconciler
                     $is_loose_equality,
                 );
 
-            // no array has an item without a value
-            if ($filtered_param === null || ($filtered_param->isNever() && !$type_1_param->possibly_undefined)) {
-                return null;
-            }
+            if ($filtered_param === null || $filtered_param->isNever()) {
+                // no array has an item without a value
+                if (!$type_1_param->possibly_undefined) {
+                    return null;
+                }
 
-            if ($type_1_param->getId() !== $filtered_param->getId()) {
-                $type_1_param = $filtered_param->setPossiblyUndefined($type_1_param->possibly_undefined);
+                if ($keyed_array->is_list) {
+                    // an item no value fits is not there
+                    unset($type_1_properties[$key]);
+                    $list_ends_before_optional_item = true;
+                } elseif ($keyed_array->fallback_params === null
+                    || !UnionTypeComparator::canExpressionTypesBeIdentical(
+                        $codebase,
+                        new Union([is_int($key) ? new TLiteralInt($key) : Type::getAtomicStringFromLiteral($key)]),
+                        $keyed_array->fallback_params[0],
+                    )
+                ) {
+                    unset($type_1_properties[$key]);
+                }
+            } elseif ($type_1_param->getId() !== $filtered_param->getId()) {
+                $type_1_properties[$key] = $filtered_param->setPossiblyUndefined($type_1_param->possibly_undefined);
             }
         }
-        unset($type_1_param);
 
-        if ($keyed_array->fallback_params === null) {
+        if ($keyed_array->fallback_params === null || $list_ends_before_optional_item) {
             $fallback_types = null;
         } else {
             [$fallback_key, $fallback_value] = $keyed_array->fallback_params;
@@ -2459,6 +2481,23 @@ final class AssertionReconciler extends Reconciler
                 );
             // no value fits both types, so there can't be any extra entry
             $fallback_types = $filtered_fallback === null ? null : [$fallback_key, $filtered_fallback];
+        }
+
+        if ($type_1_properties === []) {
+            // none of its optional items fits: the shape is its rest, or the empty array
+            if ($fallback_types !== null) {
+                if ($keyed_array->is_list) {
+                    return $iterable instanceof TNonEmptyArray
+                        ? Type::getNonEmptyListAtomic($fallback_types[1], $keyed_array->from_docblock)
+                        : Type::getListAtomic($fallback_types[1], $keyed_array->from_docblock);
+                }
+
+                return $iterable instanceof TNonEmptyArray
+                    ? new TNonEmptyArray($fallback_types, from_docblock: $keyed_array->from_docblock)
+                    : new TArray($fallback_types, $keyed_array->from_docblock);
+            }
+
+            return $iterable instanceof TNonEmptyArray ? null : Type::getEmptyArrayAtomic();
         }
 
         $filtered_atomic_type = TKeyedArray::make(
