@@ -202,8 +202,7 @@ final class ArithmeticOpAnalyzer
 
             self::combineLiteralResults($literal_results, $result_type);
 
-            // the operations that divide by zero throw, whatever the dividend is
-            if (self::isDivisionByZero($parent, $right_type)) {
+            if (self::alwaysThrows($parent, $right_type)) {
                 $result_type = Type::getNever();
             }
 
@@ -592,6 +591,16 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
+     * Whether the operation throws for every value of its right operand, whatever the left one is
+     *
+     * @psalm-pure
+     */
+    private static function alwaysThrows(PhpParser\Node $operation, Union $right_type): bool
+    {
+        return self::isDivisionByZero($operation, $right_type) || self::isNegativeShift($operation, $right_type);
+    }
+
+    /**
      * `/` by 0 and `%` by anything that converts to the int 0 throw, whatever the dividend is
      *
      * @psalm-pure
@@ -615,6 +624,35 @@ final class ArithmeticOpAnalyzer
             };
 
             if (!$is_zero) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * `<<` and `>>` by a negative number throw, whatever the left operand is
+     *
+     * @psalm-pure
+     */
+    private static function isNegativeShift(PhpParser\Node $operation, Union $shift): bool
+    {
+        if (!$operation instanceof PhpParser\Node\Expr\BinaryOp\ShiftLeft
+            && !$operation instanceof PhpParser\Node\Expr\BinaryOp\ShiftRight
+        ) {
+            return false;
+        }
+
+        foreach ($shift->getAtomicTypes() as $atomic) {
+            $max = match (true) {
+                $atomic instanceof TLiteralInt => $atomic->value,
+                $atomic instanceof TIntRange => $atomic->max_bound,
+                $atomic instanceof TLiteralFloat => LiteralCast::toInt($atomic->value),
+                default => null,
+            };
+
+            if ($max === null || $max >= 0) {
                 return false;
             }
         }
@@ -1259,13 +1297,19 @@ final class ArithmeticOpAnalyzer
                 && $context !== null
                 && $context->inside_loop
                 && ($left_type_part instanceof TIntRange || $right_type_part instanceof TIntRange)
+                && $left_type_part->isNumericType()
+                && $right_type_part->isNumericType()
             ) {
                 $result_type = Type::combineUnionTypes(Type::getInt(), $result_type);
+                $has_valid_right_operand = true;
+                $has_valid_left_operand = true;
                 return null;
             }
 
             if ($left_type_part instanceof TIntRange && $right_type_part instanceof TIntRange) {
                 self::analyzeOperandsBetweenIntRange($parent, $result_type, $left_type_part, $right_type_part);
+                $has_valid_right_operand = true;
+                $has_valid_left_operand = true;
                 return null;
             }
 
@@ -1278,6 +1322,8 @@ final class ArithmeticOpAnalyzer
                     $left_type_part,
                     $right_type_part,
                 );
+                $has_valid_right_operand = true;
+                $has_valid_left_operand = true;
                 return null;
             }
 
@@ -1569,7 +1615,7 @@ final class ArithmeticOpAnalyzer
             $result = $operand1 * $operand2;
         } elseif ($operation instanceof PhpParser\Node\Expr\BinaryOp\Pow) {
             // zero to a negative power is INF, with a deprecation since PHP 8.4
-            if ($operand1 == 0 && $operand2 < 0) {
+            if ((float) $operand1 === 0.0 && $operand2 < 0) {
                 return Type::getFloat();
             }
 

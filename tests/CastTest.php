@@ -5,13 +5,19 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_filter;
 use function array_map;
+use function array_values;
 use function implode;
 use function range;
 use function sort;
+use function str_starts_with;
 
 use const DIRECTORY_SEPARATOR;
 use const SORT_STRING;
@@ -866,6 +872,209 @@ final class CastTest extends TestCase
         ];
     }
 
+    public function testACastOfAValueThatCantExistIsNever(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param positive-int $i */
+                function f(int $i): void {
+                    if ($i <= 0) {
+                        echo (int) $i;
+                        echo (float) $i;
+                        echo (bool) $i;
+                        echo (string) $i;
+                        echo "a $i";
+                        echo count((array) $i);
+                        echo count(get_object_vars((object) $i));
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
+
+        self::assertSame(
+            [
+                'DocblockTypeContradiction 4:25',
+                'NoValue 5:30',
+                'NoValue 6:30',
+                'NoValue 7:30',
+                'NoValue 8:30',
+                'NoValue 9:30',
+                'NoValue 10:36',
+                'NoValue 11:52',
+            ],
+            $issues,
+        );
+    }
+
+    public function testSettypeOfAValueThatCantExistLeavesNever(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param positive-int $i */
+                function toInt(int $i): void {
+                    if ($i <= 0) {
+                        settype($i, "int");
+                        /** @psalm-check-type-exact $i = never */;
+                    }
+                }
+                /** @param positive-int $i */
+                function toFloat(int $i): void {
+                    if ($i <= 0) {
+                        settype($i, "float");
+                        /** @psalm-check-type-exact $i = never */;
+                    }
+                }
+                /** @param positive-int $i */
+                function toString(int $i): void {
+                    if ($i <= 0) {
+                        settype($i, "string");
+                        /** @psalm-check-type-exact $i = never */;
+                    }
+                }
+                /** @param positive-int $i */
+                function toBool(int $i): void {
+                    if ($i <= 0) {
+                        settype($i, "bool");
+                        /** @psalm-check-type-exact $i = never */;
+                    }
+                }
+                /** @param positive-int $i */
+                function toArray(int $i): void {
+                    if ($i <= 0) {
+                        settype($i, "array");
+                        /** @psalm-check-type-exact $i = never */;
+                    }
+                }
+                /** @param positive-int $i */
+                function toObject(int $i): void {
+                    if ($i <= 0) {
+                        settype($i, "object");
+                        /** @psalm-check-type-exact $i = never */;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_values(array_filter(array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ), static fn(string $issue): bool => !str_starts_with($issue, 'DocblockTypeContradiction ')));
+
+        self::assertSame([], $issues);
+    }
+
+    public function testACastOfAKeyOfAnEmptyShapeTemplateIsNeverLikeItsConversionByAFunction(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @template T of array{}
+                 * @param T $arr
+                 * @param key-of<T> $k
+                 */
+                function f($arr, $k): void {
+                    /** @psalm-check-type-exact $a = never */
+                    $a = (bool) $k;
+                    /** @psalm-check-type-exact $b = never */
+                    $b = boolval($k);
+                    /** @psalm-check-type-exact $c = never */
+                    $c = (int) $k;
+                    /** @psalm-check-type-exact $d = never */
+                    $d = (string) $k;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        // assigning a value that can't exist is a NoValue, as for the cast of a plain `never`
+        $issues = array_values(array_filter(array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ), static fn(string $issue): bool => !str_starts_with($issue, 'NoValue ')));
+
+        self::assertSame([], $issues);
+    }
+
+    public function testAConversionOfAValueThatCantExistByAFunctionIsNoInvalidCast(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param positive-int $i */
+                function a(int $i): void {
+                    if ($i <= 0) {
+                        echo intval($i);
+                    }
+                }
+                /** @param positive-int $i */
+                function b(int $i): void {
+                    if ($i <= 0) {
+                        echo floatval($i);
+                    }
+                }
+                /** @param positive-int $i */
+                function c(int $i): void {
+                    if ($i <= 0) {
+                        echo boolval($i);
+                    }
+                }
+                /** @param positive-int $i */
+                function d(int $i): void {
+                    if ($i <= 0) {
+                        echo strlen($i);
+                        echo implode(",", [$i]);
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
+
+        self::assertSame(
+            [
+                'DocblockTypeContradiction 4:25',
+                'NoValue 5:30',
+                'DocblockTypeContradiction 10:25',
+                'NoValue 11:30',
+                'DocblockTypeContradiction 16:25',
+                'NoValue 17:30',
+                'DocblockTypeContradiction 22:25',
+                'NoValue 23:37',
+            ],
+            $issues,
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -948,6 +1157,18 @@ final class CastTest extends TestCase
                 }',
             'error_message' => 'PossiblyInvalidCast - src' . DIRECTORY_SEPARATOR
                 . 'somefile.php:4:29 - array<array-key, string> cannot be cast to string',
+        ];
+        yield 'interpolationOfAValueThatCantExistIsNoValue' => [
+            'code' => '<?php
+                /** @param positive-int $i */
+                function f(int $i): void {
+                    if ($i <= 0) {
+                        throw new \\Error("Invalid argument $i");
+                    }
+                }',
+            'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:5:42 - All possible types for this argument were invalidated',
+            'error_levels' => ['DocblockTypeContradiction'],
         ];
         yield 'objectOrFalseCastToIntIsPossiblyInvalid' => [
             'code' => '<?php
