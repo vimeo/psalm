@@ -551,6 +551,103 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingClosureReturnType'],
                 'safe_types' => true,
             ],
+            'addMissingReturnTypeWithTheBoundOfTheUnderscorePurity' => [
+                'input' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Box<T>
+                     */
+                    function make(mixed $value): Box {
+                        return new Box($value);
+                    }
+
+                    /**
+                     * @param Closure[_](): int $f
+                     */
+                    function same(Closure $f) {
+                        return $f;
+                    }
+
+                    /**
+                     * @param Closure[_](): int $f
+                     */
+                    function box(Closure $f) {
+                        return new Box($f);
+                    }
+
+                    /**
+                     * @param Closure[_](): int $f
+                     */
+                    function viaCall(Closure $f) {
+                        return make($f);
+                    }
+
+                    /**
+                     * @param Box<Closure[_](): int> $box
+                     */
+                    function keep(Box $box) {
+                        return $box;
+                    }',
+                'output' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Box<T>
+                     */
+                    function make(mixed $value): Box {
+                        return new Box($value);
+                    }
+
+                    /**
+                     * @param Closure[_](): int $f
+                     *
+                     * @psalm-return Closure[impure]():int
+                     */
+                    function same(Closure $f): Closure {
+                        return $f;
+                    }
+
+                    /**
+                     * @param Closure[_](): int $f
+                     *
+                     * @psalm-return Box<Closure[impure]():int>
+                     */
+                    function box(Closure $f): Box {
+                        return new Box($f);
+                    }
+
+                    /**
+                     * @param Closure[_](): int $f
+                     *
+                     * @psalm-return Box<Closure[impure]():int>
+                     */
+                    function viaCall(Closure $f): Box {
+                        return make($f);
+                    }
+
+                    /**
+                     * @param Box<Closure[_](): int> $box
+                     */
+                    function keep(Box $box) {
+                        return $box;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
             'addMissingReturnTypeWritesTheClosureClassOfANamespace' => [
                 'input' => '<?php
                     namespace Foo;
