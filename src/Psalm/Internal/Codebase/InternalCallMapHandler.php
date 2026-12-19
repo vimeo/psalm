@@ -9,6 +9,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -302,6 +303,8 @@ final class InternalCallMapHandler
             $lengths[] = count($values);
 
             if (count($variants) * count($lengths) > self::MAX_UNPACKED_LENGTH_VARIANTS) {
+                Perf\Collector::cap('callmap.unpacked_length_variants');
+
                 return [];
             }
 
