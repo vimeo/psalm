@@ -25,6 +25,7 @@ use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
@@ -101,29 +102,44 @@ final class TemplateInferredTypeReplacer
         );
 
         if (!$codebase
-            || !array_any($union->getAtomicTypes(), static fn(Atomic $type): bool => $type instanceof TIntersection)
+            || !array_any(
+                $union->getAtomicTypes(),
+                static fn(Atomic $type): bool => $type instanceof TIntersection || $type instanceof TIndexedAccess,
+            )
         ) {
             return $union;
         }
 
-        // an intersection is intersected once its templates are replaced
+        // an intersection is intersected, and an offset read, once their templates are replaced
         $atomic_types = [];
 
         foreach ($union->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TIntersection) {
+            if (!$atomic_type instanceof TIntersection && !$atomic_type instanceof TIndexedAccess) {
                 $atomic_types[] = $atomic_type;
                 continue;
             }
 
+            // the templates an offset access still holds are read at their bounds, except in a pass that replaces
+            // only the star marks, which leaves them to the pass binding them
             /** @psalm-suppress ImpureMethodCall reads codebase storage */
-            foreach (TypeParser::resolveIntersection($atomic_type, $codebase) as $resolved_type) {
+            $resolved_types = $atomic_type instanceof TIntersection
+                ? TypeParser::resolveIntersection($atomic_type, $codebase)
+                : TypeExpander::expandAtomic(
+                    $codebase,
+                    $atomic_type,
+                    null,
+                    null,
+                    null,
+                    true,
+                    !$template_result->star_marks_only,
+                );
+
+            foreach ($resolved_types as $resolved_type) {
                 $atomic_types[] = $resolved_type;
             }
         }
 
-        return $union->getBuilder()
-            ->setTypes(TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes())
-            ->freeze();
+        return self::combineReplacedTypes($union, $atomic_types, false, $codebase);
     }
 
     /**
@@ -440,6 +456,13 @@ final class TemplateInferredTypeReplacer
         TemplateResult $template_result,
         ?Codebase $codebase,
     ): Atomic {
+        if ($atomic_type instanceof TIndexedAccess) {
+            return $atomic_type->setTypes(
+                self::replace($atomic_type->array_type, $template_result, $codebase),
+                self::replace($atomic_type->offset, $template_result, $codebase),
+            );
+        }
+
         if ((!$atomic_type instanceof TCallable && !$atomic_type instanceof TClosure)
             || $atomic_type->templates === null
         ) {
@@ -555,13 +578,20 @@ final class TemplateInferredTypeReplacer
 
     /**
      * The type that each array of `$array_type` gives at each key of `$offset_type`, or null if one of them has
-     * nothing there; for a shape, the keys that fit a type that is not a literal are read together
+     * nothing there; for a shape, the keys that fit a type that is not a literal are read together, and null, as PHP
+     * reads it, gives null at any offset
      */
     public static function getIndexedAccessType(Union $array_type, Union $offset_type, ?Codebase $codebase): ?Union
     {
         $types = [];
 
         foreach ($array_type->getAtomicTypes() as $array_atomic) {
+            if ($array_atomic instanceof TNull) {
+                $types[] = Type::getNull(true);
+
+                continue;
+            }
+
             foreach ($offset_type->getAtomicTypes() as $offset_atomic) {
                 foreach (self::getOffsetKeys($offset_atomic) as $key_atomic) {
                     if (!($array_atomic instanceof TKeyedArray
@@ -831,6 +861,9 @@ final class TemplateInferredTypeReplacer
                     $atomic_type->defining_class,
                     $template_result,
                 ) || self::isNeverOffsetAsInput($atomic_type->offset, $template_result),
+            $atomic_type instanceof TIndexedAccess
+                => self::isNeverOffsetAsInput($atomic_type->array_type, $template_result)
+                    || self::isNeverOffsetAsInput($atomic_type->offset, $template_result),
             // unlike the types above, these do not grow with the template: what they give for the `X` of a
             // `contravariant X` may not be what they give for the unknown type around it
             $atomic_type instanceof TTemplatePropertiesOf,

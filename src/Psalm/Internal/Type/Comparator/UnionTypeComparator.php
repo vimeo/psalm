@@ -28,6 +28,7 @@ use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
@@ -793,6 +794,7 @@ final class UnionTypeComparator
                 || $part instanceof TTemplateIndexedAccess
                 || $part instanceof TTypeAlias
                 || ConstFetchAnalyzer::isConstantType($codebase, $part)
+                || $part instanceof TIndexedAccess
             ) {
                 return true;
             }
@@ -1763,11 +1765,13 @@ final class UnionTypeComparator
 
             if (!$atomic_type instanceof TTypeAlias
                 && !ConstFetchAnalyzer::isConstantType($codebase, $atomic_type)
+                && !$atomic_type instanceof TIndexedAccess
             ) {
                 $atomic_types[] = $atomic_type;
                 continue;
             }
 
+            // an offset access whose templates are not bound is what it gives at their bounds
             $fq_classlike_name = match (true) {
                 $atomic_type instanceof TTypeAlias => $atomic_type->declaring_fq_classlike_name,
                 $atomic_type instanceof TClassConstant => $atomic_type->fq_classlike_name,
