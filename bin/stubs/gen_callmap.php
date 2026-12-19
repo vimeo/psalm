@@ -11,6 +11,7 @@ use Psalm\Tests\TestConfig;
 use Webmozart\Assert\Assert;
 
 use function Psalm\Internal\Stubs\assertEntryParameters;
+use function Psalm\Internal\Stubs\getExtensionChanges;
 use function Psalm\Internal\Stubs\normalizeCallMap;
 use function Psalm\Internal\Stubs\normalizeCallMapDelta;
 use function Psalm\Internal\Stubs\normalizeParameters;
@@ -333,8 +334,19 @@ foreach ($customMaps as $version => $data) {
     writeCallMap(__DIR__."/../../dictionaries/CallMap_$version.php", $data);
     $finalMaps[(int) $version] = array_fill_keys(array_keys($data), true);
 }
-writeCallMapIntroductions(__DIR__."/../../dictionaries/CallMapIntroductions.php", $finalMaps);
-unset($finalMaps);
+
+$extensionsByVersion = [];
+foreach (array_keys($baseMaps) as $version) {
+    $extensionsByVersion[(int) $version] =
+        require __DIR__ . "/../../dictionaries/autogen/CallMapExtensions_$version.php";
+}
+writeCallMapIntroductions(
+    __DIR__."/../../dictionaries/CallMapIntroductions.php",
+    $finalMaps,
+    $extensionsByVersion,
+);
+writeCallMap(__DIR__."/../../dictionaries/CallMapExtensions.php", getExtensionChanges($extensionsByVersion));
+unset($finalMaps, $extensionsByVersion);
 
 // Overwrite custom diff maps
 writeCallMap(__DIR__."/../../dictionaries/override/CallMap.php", $customMaps[$last]);

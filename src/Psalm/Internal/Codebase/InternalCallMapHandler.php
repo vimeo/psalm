@@ -26,12 +26,10 @@ use ReflectionFunction;
 use UnexpectedValueException;
 
 use function array_filter;
-use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_search;
 use function array_slice;
-use function arsort;
 use function assert;
 use function count;
 use function dirname;
@@ -69,25 +67,6 @@ final class InternalCallMapHandler
     /** The versions of the callmap, from MIN_CALLMAP_VERSION to MAX_CALLMAP_VERSION */
     private const CALLMAP_VERSIONS = [70, 71, 72, 73, 74, 80, 81, 82, 83, 84, 85, 86];
 
-    /**
-     * The extensions of the callmaps that are part of php-src, so their symbols appear in the callmap of the PHP
-     * version that introduced them
-     */
-    private const PHP_SRC_EXTENSIONS = [
-        'bcmath' => true, 'core' => true, 'ctype' => true, 'curl' => true, 'date' => true, 'dom' => true,
-        'ffi' => true, 'fileinfo' => true, 'filter' => true, 'ftp' => true, 'gd' => true, 'gmp' => true,
-        'hash' => true, 'iconv' => true, 'intl' => true, 'json' => true, 'libxml' => true, 'mbstring' => true,
-        'mysqli' => true, 'openssl' => true, 'pcntl' => true, 'pcre' => true, 'pdo' => true, 'pdo_mysql' => true,
-        'pdo_pgsql' => true, 'pdo_sqlite' => true, 'pgsql' => true, 'phar' => true, 'posix' => true,
-        'random' => true, 'readline' => true, 'reflection' => true, 'session' => true, 'simplexml' => true,
-        'snmp' => true, 'soap' => true, 'sodium' => true, 'spl' => true, 'sqlite3' => true, 'standard' => true,
-        'tidy' => true, 'tokenizer' => true, 'uri' => true, 'xml' => true, 'xmlreader' => true,
-        'xmlwriter' => true, 'xsl' => true, 'zend opcache' => true, 'zlib' => true,
-    ];
-
-    /** The first callmap of the extensions PHP had before the callmaps did: opcache is in PHP since 5.5 */
-    private const LATE_CALLMAP_EXTENSIONS = ['zend opcache' => 72];
-
     /** see keepsStateBetweenCalls() */
     private const STATEFUL_FUNCTIONS = ['strtok' => true, 'inflate_add' => true];
 
@@ -112,11 +91,12 @@ final class InternalCallMapHandler
     private static ?array $taint_sink_map = null;
 
     /**
-     * The extension of each function and method, and of each class, of the callmaps loaded, by version
+     * The extension of each function and class of the callmaps, by the callmap version (e.g. 80) it applies from: null
+     * from one that lacks the symbol
      *
-     * @var array<int, array{array<string, string>, array<string, string>}>
+     * @var array<'functions'|'classes', array<string, array<int, string|null>>>|null
      */
-    private static array $extensions = [];
+    private static ?array $extensions = null;
 
     /** @var array<lowercase-string, list<string>>|null */
     private static ?array $newest_param_names = null;
@@ -142,7 +122,7 @@ final class InternalCallMapHandler
     private static ?array $taint_escape_map = null;
 
     /**
-     * The callmap version (e.g. 80) each function/method missing from the oldest callmap first appears in
+     * The callmap version (e.g. 80) each function/method of php-src missing from the oldest callmap first appears in
      *
      * @var ?array<lowercase-string, int>
      */
@@ -715,7 +695,13 @@ final class InternalCallMapHandler
         );
 
         $key = strtolower(ltrim($function_or_class, '\\'));
-        $map = $is_class ? 1 : 0;
+
+        if (self::$extensions === null) {
+            /** @var array<'functions'|'classes', array<string, array<int, string|null>>> */
+            self::$extensions = require(dirname(__DIR__, 4) . '/dictionaries/CallMapExtensions.php');
+        }
+
+        $extensions_by_version = self::$extensions[$is_class ? 'classes' : 'functions'][$key] ?? [];
 
         $extensions = [];
         foreach (self::CALLMAP_VERSIONS as $version) {
@@ -723,14 +709,14 @@ final class InternalCallMapHandler
                 continue;
             }
 
-            $extension = self::getVersionExtensions($version)[$map][$key] ?? null;
+            $extension = self::getExtensionInVersion($extensions_by_version, $version);
             if ($extension === null && $version === $analysis_version) {
                 $index = (int) array_search($version, self::CALLMAP_VERSIONS, true);
                 for ($distance = 1; $extension === null && $distance < count(self::CALLMAP_VERSIONS); $distance++) {
                     foreach ([$index - $distance, $index + $distance] as $other_index) {
                         $other_version = self::CALLMAP_VERSIONS[$other_index] ?? null;
                         if ($other_version !== null) {
-                            $extension ??= self::getVersionExtensions($other_version)[$map][$key] ?? null;
+                            $extension ??= self::getExtensionInVersion($extensions_by_version, $other_version);
                         }
                     }
                 }
@@ -757,36 +743,21 @@ final class InternalCallMapHandler
     }
 
     /**
-     * The extension of each function and method, and of each class, of the callmap of a version
-     *
-     * @return array{array<string, string>, array<string, string>}
-     * @psalm-suppress UnresolvableInclude
+     * @param array<int, string|null> $extensions see $extensions
+     * @psalm-pure
      */
-    private static function getVersionExtensions(int $version): array
+    private static function getExtensionInVersion(array $extensions, int $version): ?string
     {
-        if (isset(self::$extensions[$version])) {
-            return self::$extensions[$version];
-        }
-
-        /** @var array<string, string> $function_extensions */
-        $function_extensions = require(dirname(__DIR__, 4) . "/dictionaries/autogen/CallMapExtensions_$version.php");
-
-        $method_counts = [];
-        foreach ($function_extensions as $method_id => $extension) {
-            $separator = strpos($method_id, '::');
-            if ($separator !== false) {
-                $class = substr($method_id, 0, $separator);
-                $method_counts[$class][$extension] = ($method_counts[$class][$extension] ?? 0) + 1;
+        $extension = null;
+        foreach ($extensions as $since => $extension_since) {
+            if ($since > $version) {
+                break;
             }
+
+            $extension = $extension_since;
         }
 
-        $class_extensions = [];
-        foreach ($method_counts as $class => $counts) {
-            arsort($counts);
-            $class_extensions[$class] = array_key_first($counts);
-        }
-
-        return self::$extensions[$version] = [$function_extensions, $class_extensions];
+        return $extension;
     }
 
     /** The reflected native or tentative return type, independent of analysis overrides. */
@@ -1107,7 +1078,7 @@ final class InternalCallMapHandler
      * or its introduction cannot be dated.
      *
      * The version is the first callmap the key appears in (dictionaries/CallMapIntroductions.php). Only
-     * symbols of the extensions of PHP_SRC_EXTENSIONS are dated: the callmaps are also generated with
+     * symbols of the extensions of php-src are dated: the callmaps are also generated with
      * PECL extensions (swoole, redis, mongodb, ...) whose versions are unrelated to the PHP version.
      */
     public static function getIntroducingPhpVersionId(string $key): ?int
@@ -1127,13 +1098,6 @@ final class InternalCallMapHandler
         // a key already in the oldest callmap predates the callmaps and cannot be dated
         $version = self::$callmap_introductions[$key] ?? null;
         if ($version === null) {
-            return null;
-        }
-
-        $extension = self::getVersionExtensions($version)[0][$key] ?? '';
-        if (!isset(self::PHP_SRC_EXTENSIONS[$extension])
-            || $version <= (self::LATE_CALLMAP_EXTENSIONS[$extension] ?? 0)
-        ) {
             return null;
         }
 

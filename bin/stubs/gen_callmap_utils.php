@@ -14,10 +14,12 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TNull;
 use Throwable;
 
+use function array_filter;
 use function array_intersect_key;
 use function array_key_first;
 use function array_slice;
 use function array_values;
+use function arsort;
 use function count;
 use function explode;
 use function file_put_contents;
@@ -28,10 +30,32 @@ use function ksort;
 use function str_contains;
 use function str_ends_with;
 use function strncmp;
+use function strpos;
 use function strtolower;
 use function substr;
 use function uksort;
 use function var_export;
+
+use const ARRAY_FILTER_USE_BOTH;
+
+/**
+ * The extensions of the callmaps that are part of php-src, so their symbols appear in the callmap of the PHP
+ * version that introduced them
+ */
+const PHP_SRC_EXTENSIONS = [
+    'bcmath' => true, 'core' => true, 'ctype' => true, 'curl' => true, 'date' => true, 'dom' => true,
+    'ffi' => true, 'fileinfo' => true, 'filter' => true, 'ftp' => true, 'gd' => true, 'gmp' => true,
+    'hash' => true, 'iconv' => true, 'intl' => true, 'json' => true, 'libxml' => true, 'mbstring' => true,
+    'mysqli' => true, 'openssl' => true, 'pcntl' => true, 'pcre' => true, 'pdo' => true, 'pdo_mysql' => true,
+    'pdo_pgsql' => true, 'pdo_sqlite' => true, 'pgsql' => true, 'phar' => true, 'posix' => true,
+    'random' => true, 'readline' => true, 'reflection' => true, 'session' => true, 'simplexml' => true,
+    'snmp' => true, 'soap' => true, 'sodium' => true, 'spl' => true, 'sqlite3' => true, 'standard' => true,
+    'tidy' => true, 'tokenizer' => true, 'uri' => true, 'xml' => true, 'xmlreader' => true,
+    'xmlwriter' => true, 'xsl' => true, 'zend opcache' => true, 'zlib' => true,
+];
+
+/** The first callmap of the extensions PHP had before the callmaps did: opcache is in PHP since 5.5 */
+const LATE_CALLMAP_EXTENSIONS = ['zend opcache' => 72];
 
 /**
  * @param array<int|string, string> $entry
@@ -315,11 +339,12 @@ return '.var_export($callMap, true).';');
 }
 
 /**
- * Writes the callmap version (e.g. 83) that introduced each key missing from the oldest callmap.
+ * Writes the callmap version (e.g. 83) that introduced each key of php-src missing from the oldest callmap.
  *
  * @param array<int, array<string, mixed>> $callMaps the callmaps by version
+ * @param array<int, array<string, string>> $extensions the extension of each function and method, by version
  */
-function writeCallMapIntroductions(string $file, array $callMaps): void
+function writeCallMapIntroductions(string $file, array $callMaps, array $extensions): void
 {
     ksort($callMaps);
     $oldest = array_key_first($callMaps);
@@ -341,11 +366,70 @@ function writeCallMapIntroductions(string $file, array $callMaps): void
             }
         }
     }
+    $introductions = array_filter(
+        $introductions,
+        static function (int $version, string $key) use ($extensions): bool {
+            $extension = $extensions[$version][$key] ?? '';
+
+            return isset(PHP_SRC_EXTENSIONS[$extension])
+                && $version > (LATE_CALLMAP_EXTENSIONS[$extension] ?? 0);
+        },
+        ARRAY_FILTER_USE_BOTH,
+    );
     ksort($introductions);
 
     file_put_contents($file, '<?php // phpcs:ignoreFile
 
 return '.var_export($introductions, true).';');
+}
+
+/**
+ * The extension of each function and class by the callmap version it applies from, null from one that lacks the
+ * symbol. A class belongs to the extension of most of its methods.
+ *
+ * @param array<int, array<string, string>> $extensions the extension of each function and method, by version
+ * @return array{functions: array<string, array<int, string|null>>, classes: array<string, array<int, string|null>>}
+ * @psalm-pure
+ */
+function getExtensionChanges(array $extensions): array
+{
+    ksort($extensions);
+    $functions = [];
+    $classes = [];
+    foreach ($extensions as $version => $version_extensions) {
+        $method_counts = [];
+        foreach ($version_extensions as $id => $extension) {
+            $separator = strpos($id, '::');
+            if ($separator === false) {
+                $functions[$id][$version] = $extension;
+            } else {
+                $class = substr($id, 0, $separator);
+                $method_counts[$class][$extension] = ($method_counts[$class][$extension] ?? 0) + 1;
+            }
+        }
+
+        foreach ($method_counts as $class => $counts) {
+            arsort($counts);
+            $classes[$class][$version] = array_key_first($counts);
+        }
+    }
+
+    $changes = ['functions' => [], 'classes' => []];
+    foreach (['functions' => $functions, 'classes' => $classes] as $kind => $symbols) {
+        ksort($symbols);
+        foreach ($symbols as $symbol => $symbol_extensions) {
+            $previous = null;
+            foreach ($extensions as $version => $_) {
+                $extension = $symbol_extensions[$version] ?? null;
+                if ($extension !== $previous) {
+                    $changes[$kind][$symbol][$version] = $extension;
+                    $previous = $extension;
+                }
+            }
+        }
+    }
+
+    return $changes;
 }
 
 /**
