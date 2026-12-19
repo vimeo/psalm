@@ -945,6 +945,8 @@ final class ArgumentsAnalyzer
     /**
      * Whether the argument is given to a builtin function that takes a callable there as any other value, without
      * calling it: `is_callable([$this, 'method'])`, `count([$this, 'method'])`
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function isBuiltinOnlyReadingCallable(?string $method_id, ?FunctionLikeParameter $param): bool
     {
