@@ -1148,6 +1148,20 @@ final class ArrayAssignmentTest extends TestCase
                     'PossiblyInvalidArrayOffset',
                 ],
             ],
+            'unsetBelowOneOfSeveralKeysMakesTheItemOptionalUnderEachKeyTheShapeHas' => [
+                'code' => '<?php
+                    /** @var array{a: array{x: int, y: int}} $one */
+                    $one = unserialize("");
+                    /** @var array{a: array{x: int, y: int}, b: array{x: int, y: int}} $both */
+                    $both = unserialize("");
+                    $k = rand() ? "a" : "b";
+                    unset($one[$k]["x"], $both[$k]["x"]);
+                ',
+                'assertions' => [
+                    '$one===' => 'array{a: array{x?: int, y: int}}',
+                    '$both===' => 'array{a: array{x?: int, y: int}, b: array{x?: int, y: int}}',
+                ],
+            ],
             'writeUnderAnUnknownKeyKeepsTheItemsTheKeyCantBe' => [
                 'code' => '<?php
                     /**
