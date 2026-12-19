@@ -85,8 +85,10 @@ final class TKeyOf extends TArrayKey
             if (!$type instanceof TArray
                 && !$type instanceof TClassConstant
                 && !$type instanceof TKeyedArray
+                && !$type instanceof TShapeWithConstantKeys
                 && !$type instanceof TPropertiesOf
                 && !$type instanceof TTypeAlias
+                && !$type instanceof TIndexedAccess
             ) {
                 return false;
             }
