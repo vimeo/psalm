@@ -38,6 +38,9 @@ final class ScopeAnalyzer
     public const ACTION_NONE = 'NONE';
     public const ACTION_RETURN = 'RETURN';
 
+    /**
+     * @psalm-pure
+     */
     private static function leavesAnEnclosingSwitch(string $action): bool
     {
         return str_starts_with($action, self::ACTION_LEAVE_ENCLOSING_SWITCH . ':');
@@ -46,6 +49,8 @@ final class ScopeAnalyzer
     /**
      * The actions of the cases of a switch as the statements around the switch see them: one that leaves the switch
      * around it leaves that switch's case
+     *
+     * @psalm-pure
      *
      * @param array<string> $actions
      * @return list<string>
