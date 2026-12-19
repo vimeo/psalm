@@ -27,6 +27,7 @@ use function array_diff_assoc;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
+use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -210,7 +211,12 @@ final class AndAnalyzer
             [$right_context->vars_in_scope, $right_context->references_in_scope] =
                 Reconciler::reconcileKeyedTypes(
                     $left_type_assertions,
-                    self::checkLeftAssertions($stmt, $active_left_assertions, $left_changed_var_ids),
+                    self::checkLeftAssertions(
+                        $stmt,
+                        $active_left_assertions,
+                        $left_changed_var_ids,
+                        $left_referenced_var_ids,
+                    ),
                     $right_context->vars_in_scope,
                     $context->references_in_scope,
                     $changed_var_ids,
@@ -553,23 +559,29 @@ final class AndAnalyzer
      *
      * @param array<string, array<int, array<int, Assertion>>> $active_left_assertions
      * @param array<string, int> $left_changed_var_ids
+     * @param array<string, bool> $left_referenced_var_ids
      * @return array<string, array<int, array<int, Assertion>>>
      */
     private static function checkLeftAssertions(
         PhpParser\Node\Expr\BinaryOp $stmt,
         array $active_left_assertions,
         array $left_changed_var_ids,
+        array $left_referenced_var_ids,
     ): array {
         // the types of the variables the condition assigns already assume the part before it
         $checked_left_assertions = self::removeAssignedVarIds($active_left_assertions, $left_changed_var_ids);
 
-        $stmt->setAttribute(self::CHECKED_LEFT_ASSERTIONS, $checked_left_assertions);
+        // the Reconciler reports only about the variables the operand references
+        $stmt->setAttribute(
+            self::CHECKED_LEFT_ASSERTIONS,
+            array_intersect_key($checked_left_assertions, $left_referenced_var_ids),
+        );
 
         return self::removeAssertionsCheckedByTheAnd($stmt->left, $checked_left_assertions);
     }
 
     /**
-     * The active assertions of a condition without those of the left operand of its `&&` that the `&&` checked
+     * The active assertions of a condition without those of the left operand of its `&&`s that the `&&`s checked
      * already, at that operand. The pass of the condition, or of an outer `&&`, takes them from the `&&` this way once
      *
      * @param array<string, array<int, array<int, Assertion>>> $active_assertions
@@ -598,7 +610,8 @@ final class AndAnalyzer
             }
         }
 
-        return $active_assertions;
+        // an `&&` on the right checked its left operand when it was reached
+        return self::removeAssertionsCheckedByTheAnd($cond->right, $active_assertions);
     }
 
     /**

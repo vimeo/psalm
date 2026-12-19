@@ -87,6 +87,61 @@ final class RedundantConditionTest extends TestCase
                 '[($num <= 20) && ($num >= 0)] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
             ],
         ];
+        yield 'parenthesised operands of an && on the right' => [
+            $header . 'if ($c && (($num <= 20) && ($num >= 0))) {return 1;}' . $footer,
+            [
+                '[$c && (($num <= 20) && ($num >= 0))] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+            ],
+        ];
+        yield 'parenthesised operands of an && on the right of the left operand' => [
+            $header . 'if (($c && (($num <= 20) && ($num >= 0))) && ($num < 30)) {return 1;}' . $footer,
+            [
+                '[$c && (($num <= 20) && ($num >= 0))] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '[($c && (($num <= 20) && ($num >= 0))) && ($num < 30)] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always < 30',
+            ],
+        ];
+        yield 'an operand before them that narrows the same variable' => [
+            $header . 'if (($num > 5) && (($num <= 20) && ($num >= 0))) {return 1;}' . $footer,
+            [
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<6, 10> for $num is always <= 20',
+                '[($num > 5) && (($num <= 20) && ($num >= 0))] RedundantConditionGivenDocblockType Docblock-defined type int<6, 10> for $num is always >= 0',
+            ],
+        ];
+        yield 'isset of a property checked before' => [
+            '<?php
+                final class E {
+                    private array $values;
+                    private string $fqcn;
+
+                    public function __construct(array $values, string $fqcn) {
+                        if (rand(0, 1)) {
+                            $this->values = $values;
+                        } else {
+                            $this->fqcn = $fqcn;
+                        }
+                    }
+
+                    public function f(): int {
+                        if (!isset($this->values) && !isset($this->fqcn)) {
+                            return 0;
+                        }
+
+                        if (isset($this->values) && isset($this->fqcn)) {
+                            return 1;
+                        }
+
+                        return 2;
+                    }
+                }',
+            [
+                '[!isset($this->values) && !isset($this->fqcn)] RedundantPropertyInitializationCheck Property $this->fqcn with type string should already be set in the constructor',
+                '[!isset($this->values)] RedundantPropertyInitializationCheck Property $this->values with type array<array-key, mixed> should already be set in the constructor',
+                '[isset($this->values) && isset($this->fqcn)] RedundantPropertyInitializationCheck Property $this->fqcn with type string should already be set in the constructor',
+                '[isset($this->values)] RedundantPropertyInitializationCheck Property $this->values with type array<array-key, mixed> should already be set in the constructor',
+            ],
+        ];
         yield 'comparison with null' => [
             $header . 'if ((null !== $col_type) && ($other !== $col_type)) {return 1;}' . $footer,
             [
