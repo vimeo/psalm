@@ -188,6 +188,19 @@ final class MemoizedStubScannerTest extends TestCase
                 $codebase->scanner->setClassLikeFilePath('amqpconnection', 'AMQPConnection.php');
             },
         ];
+        // ClientInterface::sendRequest(): @throws ClientExceptionInterface If an error happens…
+        yield 'classNamedByAThrowsTagOnly' => [
+            'libraries' . DIRECTORY_SEPARATOR . 'psr' . DIRECTORY_SEPARATOR . 'http-client.phpstub',
+            '<?php echo 1;',
+            '<?php echo 1;',
+            null,
+            static function (Codebase $codebase): void {
+                $codebase->scanner->setClassLikeFilePath(
+                    'psr\http\client\clientexceptioninterface',
+                    'ClientExceptionInterface.php',
+                );
+            },
+        ];
         // an interface of ReflectionMethod, which reflection registers before it
         yield 'ancestorNotNamed' => [
             'Reflection.phpstub',
