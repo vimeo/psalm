@@ -46,11 +46,8 @@ final class FileStorageProvider
     {
         $key = strtolower($file_path);
 
-        if (!isset(self::$storage[$key])) {
-            throw new InvalidArgumentException('Could not get file storage for ' . $file_path);
-        }
-
-        return self::$storage[$key];
+        return self::$storage[$key]
+            ?? throw new InvalidArgumentException('Could not get file storage for ' . $file_path);
     }
 
     /**
