@@ -533,6 +533,8 @@ final class AtomicStaticCallAnalyzer
             // a closure of the method (`A::m(...)`) gives the same access to it as a call, unless __callStatic
             // takes the call instead
             if (!$hidden_by_magic_call) {
+                $codebase->analyzer->addMethodCallable($codebase, $method_id);
+
                 if ($naive_method_exists && !$found_method_and_class_storage) {
                     MethodVisibilityAnalyzer::analyze(
                         $method_id,
@@ -875,7 +877,7 @@ final class AtomicStaticCallAnalyzer
                                 $callstatic_return_type,
                                 $callstatic_self_class ?? $fq_class_name,
                                 $fq_class_name,
-                                $class_storage->parent_class,
+                                $codebase->methods->getParentClassInSignature($callstatic_id),
                             ),
                         );
 
@@ -1532,7 +1534,7 @@ final class AtomicStaticCallAnalyzer
             $method_template_types,
             $self_fq_class_name,
             $static_type,
-            $class_storage->parent_class,
+            $codebase->methods->getParentClassInSignature($method_id),
             $final,
         );
     }

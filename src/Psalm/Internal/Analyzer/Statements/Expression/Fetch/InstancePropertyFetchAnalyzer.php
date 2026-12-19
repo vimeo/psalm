@@ -23,6 +23,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\InvalidPropertyFetch;
@@ -34,6 +35,7 @@ use Psalm\Issue\UninitializedProperty;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -338,6 +340,12 @@ final class InstancePropertyFetchAnalyzer
                     continue;
                 }
 
+                // only the object a callable may be has properties
+                if ($lhs_type_part instanceof TCallable) {
+                    $var_atomic_types = array_merge($var_atomic_types, AtomicParts::splitCallable($lhs_type_part));
+                    continue;
+                }
+
                 AtomicPropertyFetchAnalyzer::analyze(
                     $statements_analyzer,
                     $stmt,
@@ -463,7 +471,11 @@ final class InstancePropertyFetchAnalyzer
                 || !($stmt->name instanceof PhpParser\Node\Identifier
                     && self::isUndeclaredInterfaceProperty($codebase, $stmt_var_type, $stmt->name->name)))
         ) {
-            $context->vars_in_scope[$var_id] = $statements_analyzer->node_data->getType($stmt) ?? Type::getMixed();
+            $context->vars_in_scope[$var_id] = self::keepInitializedByIsset(
+                $context,
+                $var_id,
+                $statements_analyzer->node_data->getType($stmt) ?? Type::getMixed(),
+            );
         }
 
         if (!$in_assignment && !$is_static_access) {
@@ -471,6 +483,19 @@ final class InstancePropertyFetchAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * isset() on a property doesn't initialize it where it is false: the branch where it is true does (see
+     * SimpleAssertionReconciler), so the context keeps what it knew
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function keepInitializedByIsset(Context $context, string $var_id, Union $type): Union
+    {
+        return $context->inside_isset && isset($context->vars_in_scope[$var_id])
+            ? $type->setProperties(['initialized' => $context->vars_in_scope[$var_id]->initialized])
+            : $type;
     }
 
     /**
@@ -704,9 +729,10 @@ final class InstancePropertyFetchAnalyzer
                         && $context->vars_in_scope[$var_id]->isNullable()
                     )
                 ) {
+                    // only the type of the expression: the context keeps the property uninitialized where isset() is
+                    // false, the branch where it holds is narrowed by SimpleAssertionReconciler
                     $stmt_type = $stmt_type->setProperties(['initialized' => true, 'ignore_isset' => true]);
                     $statements_analyzer->node_data->setType($stmt, $stmt_type);
-                    $context->vars_in_scope[$var_id] = $stmt_type;
                 } else {
                     IssueBuffer::maybeAdd(
                         new UninitializedProperty(
@@ -842,7 +868,7 @@ final class InstancePropertyFetchAnalyzer
                         }
                     }
 
-                    $context->vars_in_scope[$var_id] = $stmt_type;
+                    $context->vars_in_scope[$var_id] = self::keepInitializedByIsset($context, $var_id, $stmt_type);
                     $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
                     $declaring_property_class = $codebase->properties->getDeclaringClassForProperty(

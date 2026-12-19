@@ -379,6 +379,9 @@ final class TernaryAnalyzer
 
         $vars_possibly_in_scope_before = $context->vars_possibly_in_scope;
 
+        $context->mergeVariableChecks($if_context);
+        $context->mergeVariableChecks($t_else_context);
+
         $context->vars_possibly_in_scope = [
             ...$context->vars_possibly_in_scope,
             ...$if_context->vars_possibly_in_scope,

@@ -9123,7 +9123,7 @@ final class TaintTest extends TestCase
                     function named(): array { return ["a" => (string) $_GET["a"], "b" => "safe"]; }
 
                     /** @psalm-taint-specialize */
-                    function first(string $a, string $b): string { return $a; }
+                    function first(string $a, string $b, string $c): string { return $a; }
 
                     /** @psalm-taint-specialize */
                     function second(string $a, string $b): string { return $b; }
@@ -34349,6 +34349,16 @@ final class TaintTest extends TestCase
                     }
 
                     [["author" => $author, "text" => $text]] = array_values([getComment()]);
+                    echo $author;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheItemOfANestedDestructuringUnderAKey' => [
+                'code' => '<?php // --taint-analysis
+                    function getComment(): array {
+                        return ["author" => (string) $_GET["author"], "text" => "safe"];
+                    }
+
+                    ["comment" => ["author" => $author], "ok" => $ok] = ["comment" => getComment(), "ok" => true];
                     echo $author;',
                 'error_message' => 'TaintedHtml',
             ],

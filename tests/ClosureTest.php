@@ -2242,6 +2242,103 @@ final class ClosureTest extends TestCase
                         $callback();
                     }',
             ],
+            'byRefCaptureChangedAfterTheClosureIsMadeGivesTheDeclaredReturnType' => [
+                'code' => '<?php
+                    function inspect(callable $run): string {
+                        $result = null;
+                        $getResult = static function () use (&$result): ?string {
+                            return $result;
+                        };
+                        $run(static function () use (&$result): void {
+                            $result = "ok";
+                        });
+                        $settled = $getResult();
+                        if ($settled !== null) {
+                            return $settled;
+                        }
+                        return "none";
+                    }
+
+                    $count = null;
+                    $getCount = static function () use (&$count): ?int {
+                        return $count;
+                    };
+                    $count = 5;
+                    $called = $getCount();
+                    $invoked = $getCount->__invoke();
+                    $mapped = array_map(static fn(int $_): ?int => $getCount(), [1]);',
+                'assertions' => [
+                    '$called===' => 'int|null',
+                    '$invoked===' => 'int|null',
+                    '$mapped===' => 'list{int|null}',
+                ],
+            ],
+            'byRefCaptureChangedAfterTheClosureIsMadeGivesTheDeclaredTypeToEveryConsumer' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable():T $f
+                     * @return T
+                     */
+                    function run(callable $f): mixed {
+                        return $f();
+                    }
+
+                    $count = null;
+                    $getCount = static function () use (&$count): ?int {
+                        return $count;
+                    };
+                    $count = 5;
+                    $templated = run($getCount);
+
+                    $other = null;
+                    $mapped = array_map(static function (int $_) use (&$other): ?int {
+                        return $other;
+                    }, [1]);
+                    $other = 5;',
+                'assertions' => [
+                    '$templated===' => 'int|null',
+                    '$mapped===' => 'list{int|null}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'byRefCaptureUnchangedSinceTheClosureIsMadeKeepsWhatItsBodyReturns' => [
+                'code' => '<?php
+                    $count = null;
+                    $getCount = static function () use (&$count): ?int {
+                        return $count;
+                    };
+                    $called = $getCount();
+
+                    $total = 0;
+                    $generate = function () use (&$total): Generator {
+                        yield 1;
+                    };
+                    $total = 2;
+                    $generator = $generate();',
+                'assertions' => [
+                    '$called===' => 'null',
+                    '$generator===' => 'Generator[pure]<int, 1, mixed, null>',
+                ],
+            ],
+            'byRefCaptureChangedInAClassGivesTheDeclaredReturnTypeOfThatClass' => [
+                'code' => '<?php
+                    final class Node {
+                        public function first(): self {
+                            $first = null;
+                            $get = function () use (&$first): ?self {
+                                return $first;
+                            };
+                            $first = new self();
+                            $node = $get();
+                            if ($node === null) {
+                                throw new RuntimeException();
+                            }
+                            return $node;
+                        }
+                    }',
+            ],
             'byRefCapturedArrayShapeLiteralIsNotItsCaptureTimeLiteral' => [
                 'code' => '<?php
                     function f(): void {
@@ -2870,6 +2967,134 @@ final class ClosureTest extends TestCase
                             $f(new Giver());
                         }
                     }',
+            ],
+            'closureWithSelfReturnInATrait' => [
+                'code' => '<?php
+                    trait Clones {
+                        public function viaClosure(): object {
+                            $f = function (): self { return $this; };
+                            $g = fn(): self => $this;
+                            $f();
+                            return $g();
+                        }
+
+                        public function fresh(): object {
+                            $f = fn(): self => new self();
+                            return $f();
+                        }
+
+                        public function nullable(): ?object {
+                            $f = fn(): ?self => rand(0, 1) ? $this : null;
+                            return $f();
+                        }
+
+                        public static function viaStaticClosure(): object {
+                            $f = static function (): self { return new self(); };
+                            return $f();
+                        }
+                    }
+
+                    final class Sheep {
+                        use Clones;
+                    }
+
+                    class Goat {
+                        use Clones;
+                    }',
+            ],
+            'closureWithStaticReturnInATrait' => [
+                'code' => '<?php
+                    trait Chains {
+                        public function viaClosure(): object {
+                            $f = function (): static { return $this; };
+                            $g = fn(): static => $this;
+                            $f();
+                            return $g();
+                        }
+                    }
+
+                    final class Link {
+                        use Chains;
+                    }
+
+                    class OpenLink {
+                        use Chains;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureWithParentReturnInATrait' => [
+                'code' => '<?php
+                    trait Upcasts {
+                        public function viaClosure(): object {
+                            $f = function (): parent { return $this; };
+                            $g = fn(): parent => $this;
+                            $f();
+                            return $g();
+                        }
+                    }
+
+                    class Animal {}
+
+                    final class Dog extends Animal {
+                        use Upcasts;
+                    }',
+            ],
+            'closureWithSelfReturnInATraitGivesTheUsingClassToItsCaller' => [
+                'code' => '<?php
+                    trait Clones {
+                        public function viaClosure(): string {
+                            $f = fn(): self => $this;
+                            return $f()->name();
+                        }
+                    }
+
+                    final class Sheep {
+                        use Clones;
+
+                        public function name(): string {
+                            return "Dolly";
+                        }
+                    }',
+            ],
+            'closureWithConditionalDocblockAndSelfReturnInATrait' => [
+                'code' => '<?php
+                    trait Clones {
+                        public function viaClosure(): object {
+                            $f =
+                                /** @return ($x is int ? mixed : self) */
+                                fn(int|string $x): self => $this;
+                            return $f("a");
+                        }
+                    }
+
+                    final class Sheep {
+                        use Clones;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureWithSelfReturnInATraitOfAnEnum' => [
+                'code' => '<?php
+                    trait Picks {
+                        public function viaClosure(): object {
+                            $f = fn(): self => $this;
+                            $g = fn(): self => self::Hearts;
+                            $f();
+                            return $g();
+                        }
+                    }
+
+                    enum Suit {
+                        use Picks;
+
+                        case Hearts;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'docblockClosureParamAndTemplatePreservedAcrossTraitUsers' => [
                 'code' => '<?php
@@ -5515,6 +5740,27 @@ final class ClosureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'byRefCaptureChangedAfterTheClosureIsMadeDropsTheInferredTypeOfAWideDeclaredReturn' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return T|null
+                     */
+                    function tpl(mixed $v): mixed {
+                        $x = null;
+                        $get = static function () use (&$x): mixed {
+                            /** @var T|null */
+                            return $x;
+                        };
+                        $x = $v;
+
+                        return $get();
+                    }',
+                'error_message' => 'MixedReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'closureWritingAByRefCaptureInANestedClosureDropsTheClausesOnIt' => [
                 'code' => '<?php
                     final class Bag {
@@ -6344,6 +6590,57 @@ final class ClosureTest extends TestCase
                         }
                     }',
                 'error_message' => 'expects Closure[impure](Taker):void, but Closure[pure](Giver):void provided',
+            ],
+            'closureWithSelfReturnInATraitRejectsAnotherClass' => [
+                'code' => '<?php
+                    trait Clones {
+                        public function viaClosure(): object {
+                            $f = fn(): self => new stdClass();
+                            return $f();
+                        }
+                    }
+
+                    final class Sheep {
+                        use Clones;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:48'
+                    . ' - The inferred type \'stdClass\' does not match the declared return type \'Sheep',
+            ],
+            'closureWithSelfReturnInATraitRejectsTheParentOfTheUsingClass' => [
+                'code' => '<?php
+                    trait Clones {
+                        public function viaClosure(): object {
+                            $f = function (): self { return new Animal(); };
+                            return $f();
+                        }
+                    }
+
+                    class Animal {}
+
+                    final class Sheep extends Animal {
+                        use Clones;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:61'
+                    . ' - The type \'Animal\' is more general than the declared return type \'Sheep',
+            ],
+            'closureWithConditionalDocblockAndSelfReturnInATraitRejectsAnotherClass' => [
+                'code' => '<?php
+                    trait Clones {
+                        public function viaClosure(): object {
+                            $f =
+                                /** @return ($x is int ? mixed : self) */
+                                function (int|string $x): self { return new stdClass(); };
+                            return $f("a");
+                        }
+                    }
+
+                    final class Sheep {
+                        use Clones;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:73'
+                    . ' - The inferred type \'stdClass\' does not match the declared return type \'Sheep',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'inferredClosureParamTypeInArrayDoesNotLeakAcrossTraitUsers' => [
                 'code' => '<?php
