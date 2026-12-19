@@ -650,6 +650,12 @@ final class TryAnalyzer
                     }
                 }
 
+                // an offset or property named by a variable the catch assigned may hold another value after it
+                $context->forgetWhatAssignmentsMadeStale(
+                    $catch_context->vars_in_scope,
+                    [...$new_catch_assigned_var_ids, ...$catch_context->possibly_assigned_var_ids],
+                );
+
                 // what a catch that goes on forgot by assigning its object or array isn't known after the try
                 foreach ($context->getItemsForgottenIn(
                     $catch_context,
@@ -803,6 +809,9 @@ final class TryAnalyzer
                         $context->vars_in_scope[$var_id] = $type_after_finally;
                     }
                 }
+
+                // an offset or property named by a variable the finally assigned may hold another value after it
+                $context->forgetWhatAssignmentsMadeStale($post_try_context->vars_in_scope, $finally_assigned_var_ids);
             }
         }
 

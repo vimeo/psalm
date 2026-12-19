@@ -12,7 +12,6 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
@@ -146,7 +145,7 @@ final class AndAnalyzer
 
         $left_referenced_var_ids = self::removeAssignedVarIds($left_referenced_var_ids, $left_changed_var_ids);
 
-        self::forgetWhatAssignmentsMadeStale($context, $left_context->vars_in_scope, $left_changed_var_ids);
+        $context->forgetWhatAssignmentsMadeStale($left_context->vars_in_scope, $left_changed_var_ids);
 
         // what the left side only assigns on some paths (in an arm of a ternary) may have changed too
         foreach ($left_removed_vars as $var_id => $_) {
@@ -311,8 +310,7 @@ final class AndAnalyzer
 
             $if_body_context = $context->if_body_context;
             $context->vars_in_scope = $right_context->vars_in_scope;
-            self::forgetWhatAssignmentsMadeStale(
-                $if_body_context,
+            $if_body_context->forgetWhatAssignmentsMadeStale(
                 $context->vars_in_scope,
                 [
                     ...$left_assigned_var_ids,
@@ -480,29 +478,6 @@ final class AndAnalyzer
     {
         return $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd;
-    }
-
-    /**
-     * Removes what an operand forgot because an assignment made it stale, an offset or property named by an assigned
-     * variable (`$a[$k]` for `$k`, see Context::removeDescendents()), from a context the operand was not analysed in
-     *
-     * @param array<string, Union> $vars_in_scope_after the variables left after the operand
-     * @param array<string, int> $assigned_var_ids
-     */
-    private static function forgetWhatAssignmentsMadeStale(
-        Context $context,
-        array $vars_in_scope_after,
-        array $assigned_var_ids,
-    ): void {
-        foreach ($assigned_var_ids as $assigned_var_id => $_) {
-            foreach ($context->vars_in_scope as $var_id => $_) {
-                if (!isset($vars_in_scope_after[$var_id])
-                    && ExpressionIdentifier::dependsOnVar($var_id, $assigned_var_id)
-                ) {
-                    $context->remove($var_id, false);
-                }
-            }
-        }
     }
 
     /**

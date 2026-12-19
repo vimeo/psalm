@@ -1740,6 +1740,237 @@ final class RedundantConditionTest extends TestCase
                         return false;
                     }',
             ],
+            'itemKeyAssignedInATernaryBranchMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, bool $b): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = $b ? ($k = $j) : 'q';
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'itemKeyAssignedInAMatchArmMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, int $i): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = match ($i) {
+                            1 => ($k = $j),
+                            default => 'q',
+                        };
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'itemKeyAssignedInACoalesceFallbackMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, ?string $n): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = $n ?? ($k = $j);
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'itemKeyAssignedInACatchMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = 'q';
+
+                        try {
+                            echo 1;
+                        } catch (Exception) {
+                            $k = $j;
+                        }
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'itemKeyAssignedInAFinallyMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = 'q';
+
+                        try {
+                            echo 1;
+                        } finally {
+                            $k = $j;
+                        }
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'itemKeyAssignedInAThreeArmMatchMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, int $i): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = match ($i) {
+                            1 => 'r',
+                            2 => ($k = $j),
+                            default => 'q',
+                        };
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'itemKeyAssignedInAChainedCoalesceMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, ?string $n, ?string $m): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = $n ?? $m ?? ($k = $j);
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'itemKeyAssignedInANestedTernaryMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, bool $b, bool $c): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = $b ? ($c ? ($k = $j) : 'r') : 'q';
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'itemKeyAssignedInTheTernaryBranchThatCompletesMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, bool $b): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = $b ? throw new Exception() : ($k = $j);
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'itemKeyPossiblyAssignedInACatchMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, bool $b): void {
+                        $a = items();
+                        $a[$k] = [];
+                        try {
+                            echo 1;
+                        } catch (Exception) {
+                            if ($b) {
+                                $k = $j;
+                            }
+                        }
+                        if (($a[$k] ?? null) === [1]) {
+                            echo 'x';
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'invalidateAfterAssign' => [
                 'code' => '<?php
                     /**
@@ -4110,6 +4341,28 @@ final class RedundantConditionTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'itemKeyNotAssignedInATernaryBranchKeepsItsType' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, bool $b): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = $b ? ($j = 'a') : 'q';
+
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'countOfANonEmptyArrayIsStillRedundantWithoutAnObject' => [
                 'code' => '<?php
                     /** @param non-empty-array<int, string> $errors */

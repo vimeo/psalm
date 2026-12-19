@@ -26,6 +26,7 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_diff_assoc;
+use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
 use function array_intersect;
@@ -248,6 +249,11 @@ final class TernaryAnalyzer
         if ($if_exits !== $else_exits) {
             $completing_context = $if_exits ? $t_else_context : $if_context;
 
+            $completing_assigned_var_ids = array_diff_key(
+                $completing_context->assigned_var_ids + $completing_context->possibly_assigned_var_ids,
+                $context->assigned_var_ids + $context->possibly_assigned_var_ids,
+            );
+
             $context->detachReferencesReboundIn(
                 $completing_context,
                 $statements_analyzer,
@@ -280,6 +286,9 @@ final class TernaryAnalyzer
 
             $context->keepReferencesPossiblyBoundIn($completing_context);
             $context->keepReferencesReleasedOnEveryPath($completing_context->released_references);
+
+            $context->forgetWhatAssignmentsMadeStale($completing_context->vars_in_scope, $completing_assigned_var_ids);
+            $context->possibly_assigned_var_ids += $completing_context->possibly_assigned_var_ids;
 
             return self::setResultType($statements_analyzer, $stmt, $context);
         }
@@ -344,6 +353,29 @@ final class TernaryAnalyzer
             $assigned_in_conditional_var_ids + $else_rederived_var_ids,
             $stmt,
         );
+
+        // an offset or property named by a variable a branch assigned may hold another value after it
+        $possibly_assigned_in_if = array_diff_key(
+            $if_context->possibly_assigned_var_ids,
+            $context->possibly_assigned_var_ids,
+        );
+        $possibly_assigned_in_else = array_diff_key(
+            $t_else_context->possibly_assigned_var_ids,
+            $context->possibly_assigned_var_ids,
+        );
+
+        $context->forgetWhatAssignmentsMadeStale(
+            $if_context->vars_in_scope,
+            [...$assign_var_ifs, ...$possibly_assigned_in_if],
+        );
+        $context->forgetWhatAssignmentsMadeStale(
+            $t_else_context->vars_in_scope,
+            [...$assign_var_else, ...$possibly_assigned_in_else],
+        );
+
+        // an enclosing ternary needs to know what either branch possibly assigned
+        $context->possibly_assigned_var_ids += $if_context->possibly_assigned_var_ids
+            + $t_else_context->possibly_assigned_var_ids;
 
         $vars_possibly_in_scope_before = $context->vars_possibly_in_scope;
 
