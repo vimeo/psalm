@@ -1457,14 +1457,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
                 if (!$property_storage->inherited_type) {
                     // expanding the type below replaces the class constants of an intersection, an offset access or
-                    // a shape key; a property of a parent class is checked there, with its own constants. One of a
-                    // trait is not checked: its type is stored once for every class using the trait
-                    if ($property_class_storage === $storage) {
+                    // a shape key; a property of a parent class is checked there, with its own constants. Only the
+                    // shape keys of one of a trait are checked: its type is stored once for every class using it
+                    if ($property_class_storage === $storage || $property_class_storage->is_trait) {
                         TypeChecker::checkDeferredIntersections(
                             $property_type,
                             $statements_source,
                             $property_type_location,
                             $suppressed_issues,
+                            null,
+                            $property_class_storage !== $storage,
                         );
                     }
 

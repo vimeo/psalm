@@ -4506,6 +4506,29 @@ final class AnnotationTest extends TestCase
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - '
                     . 'Class constant App\\Field::RATIO must be a single int or string literal to be a shape key',
             ],
+            'shapeKeyOfSelfConstantInATraitPropertyIsCheckedForEachClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait HasRow {
+                        /** @var array{self::KEY: int} */
+                        public array $row = ["k" => 1];
+                    }
+
+                    final class Good {
+                        use HasRow;
+
+                        public const KEY = "k";
+                    }
+
+                    final class Bad {
+                        use HasRow;
+
+                        public const KEY = 1.5;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34 - '
+                    . 'Class constant App\\Bad::KEY must be a single int or string literal to be a shape key',
+            ],
             'shapeKeysGivenTwiceBySelfConstantAndALiteral' => [
                 'code' => '<?php
                     namespace App;
