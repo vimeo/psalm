@@ -3785,7 +3785,7 @@ class Reconciler
 
         $offset_type = null;
         $possibly_undefined = false;
-        $is_declared = true;
+        $is_generic = false;
 
         foreach ($existing_types[$base_key]->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray) {
@@ -3800,7 +3800,6 @@ class Reconciler
                 } elseif ($atomic_type->fallback_params) {
                     $value_type = $atomic_type->fallback_params[1];
                     $possibly_undefined = true;
-                    $is_declared = false;
                 } else {
                     $possibly_undefined = true;
                     continue;
@@ -3813,7 +3812,7 @@ class Reconciler
 
                 $value_type = $atomic_type->type_params[1];
                 $possibly_undefined = true;
-                $is_declared = false;
+                $is_generic = true;
             } elseif ($atomic_type instanceof TNull) {
                 continue;
             } else {
@@ -3843,10 +3842,10 @@ class Reconciler
             $result_type = $builder->freeze();
         }
 
-        // that an offset the array doesn't declare is missing, null or mixed is nothing new: as an optional one, a read
-        // of it after the branches would be possibly undefined
+        // that an offset of a generic array is missing, null or mixed is nothing new: as an optional one, a read of it
+        // after the branches would be possibly undefined
         if ($result_type->isNever()
-            || (!$is_declared && !$offset_exists && ($result_type->isNull() || $result_type->hasMixed()))
+            || ($is_generic && !$offset_exists && ($result_type->isNull() || $result_type->hasMixed()))
         ) {
             return null;
         }

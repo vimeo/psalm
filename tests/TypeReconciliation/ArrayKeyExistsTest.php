@@ -1501,23 +1501,6 @@ final class ArrayKeyExistsTest extends TestCase
                         return $a["x"];
                     }',
             ],
-            'issetOfAnOffsetAShapeDoesNotDeclareLeavesItAsItWasAfterTheBranches' => [
-                'code' => '<?php
-                    /** @param array{a: int, ...<string, ?int>} $a */
-                    function f(array $a): ?int {
-                        if (isset($a["x"])) {}
-                        return $a["x"];
-                    }
-
-                    /**
-                     * @param array{a: int, ...<string, mixed>} $a
-                     * @return mixed
-                     */
-                    function g(array $a) {
-                        if (isset($a["x"])) {}
-                        return $a["x"];
-                    }',
-            ],
             'issetOfAnOffsetOfAGenericArrayKeepsNoNullInTheOtherBranch' => [
                 'code' => '<?php
                     /** @param array<string, ?int> $a */
