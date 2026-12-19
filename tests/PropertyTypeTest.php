@@ -4375,6 +4375,299 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyAssignedByAParentMethodIsForgottenAfterTheParentCall' => [
+                'code' => '<?php
+                    class Form {
+                        protected ?string $error = null;
+
+                        protected function validate(string $email): bool {
+                            $this->error = str_contains($email, "@") ? null : "invalid email";
+
+                            return true;
+                        }
+
+                        protected function check(string $email): void {
+                            $this->validate($email);
+                        }
+
+                        /** @psalm-mutation-free */
+                        final public function getError(): ?string {
+                            return $this->error;
+                        }
+                    }
+
+                    final class SignupForm extends Form {
+                        public function submit(string $email): string {
+                            $this->error = "not validated";
+                            parent::validate($email);
+
+                            if ($this->error === null) {
+                                return "sent";
+                            }
+
+                            return $this->error;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyAssignedByAMethodTheAncestorMethodCallsIsForgottenAfterTheCallNamingTheAncestor' => [
+                'code' => '<?php
+                    class Form {
+                        protected ?string $error = null;
+
+                        protected function validate(string $email): bool {
+                            $this->error = str_contains($email, "@") ? null : "invalid email";
+
+                            return true;
+                        }
+
+                        protected function check(string $email): void {
+                            $this->validate($email);
+                        }
+
+                        /** @psalm-mutation-free */
+                        final public function getError(): ?string {
+                            return $this->error;
+                        }
+                    }
+
+                    class SignupForm extends Form {}
+
+                    final class ShortSignupForm extends SignupForm {
+                        public function submit(string $email): string {
+                            $this->error = "not validated";
+                            Form::check($email);
+
+                            return $this->error === null ? "sent" : $this->error;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyAssignedByAParentMethodIsForgottenInTheRestOfTheCondition' => [
+                'code' => '<?php
+                    class Counter {
+                        protected int $count = 1;
+
+                        protected function reset(): bool {
+                            $this->count = random_int(0, 1);
+
+                            return true;
+                        }
+                    }
+
+                    final class PageCounter extends Counter {
+                        public function restart(): void {
+                            if ($this->count && parent::reset() && $this->count) {
+                                echo "counting";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'getterOfAPropertyAssignedByAParentMethodIsForgottenAfterTheParentCall' => [
+                'code' => '<?php
+                    class Form {
+                        protected ?string $error = null;
+
+                        protected function validate(string $email): bool {
+                            $this->error = str_contains($email, "@") ? null : "invalid email";
+
+                            return true;
+                        }
+
+                        protected function check(string $email): void {
+                            $this->validate($email);
+                        }
+
+                        /** @psalm-mutation-free */
+                        final public function getError(): ?string {
+                            return $this->error;
+                        }
+                    }
+
+                    final class SignupForm extends Form {
+                        public function submit(string $email): string {
+                            if ($this->getError() !== null) {
+                                parent::validate($email);
+
+                                if ($this->getError() === null) {
+                                    return "sent";
+                                }
+                            }
+
+                            return "error";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'getterIsKeptAfterAParentCallOfAnOverriddenMethodWritingNothing' => [
+                'code' => '<?php
+                    class Form {
+                        protected ?string $error = null;
+
+                        protected function log(): void {
+                            $line = "log";
+                            echo $line;
+                        }
+
+                        /** @psalm-mutation-free */
+                        final public function getError(): ?string {
+                            return $this->error;
+                        }
+                    }
+
+                    final class SignupForm extends Form {
+                        #[Override]
+                        protected function log(): void {}
+
+                        public function error(): string {
+                            if ($this->getError() !== null) {
+                                parent::log();
+
+                                return $this->getError();
+                            }
+
+                            return "";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'itemsOfAPropertyWrittenByAParentMethodAreForgottenAfterTheParentCall' => [
+                'code' => '<?php
+                    class Form {
+                        /** @var array<string, string>|null */
+                        protected ?array $errors = null;
+
+                        protected function fail(string $field): void {
+                            $this->errors[$field] = "invalid";
+                        }
+                    }
+
+                    final class SignupForm extends Form {
+                        public function submit(string $field): int {
+                            $this->errors = [];
+                            parent::fail($field);
+
+                            return $this->errors === [] ? 0 : count($this->errors);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyOfAGenericParentAssignedByItsMethodHasTheTypeTheChildBinds' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var T|null */
+                        protected mixed $value = null;
+
+                        /** @param T $value */
+                        protected function set(mixed $value): void {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /** @extends Box<int> */
+                    final class IntBox extends Box {
+                        public function fill(): int {
+                            $this->value = null;
+                            parent::set(3);
+
+                            return $this->value === null ? 0 : $this->value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'privatePropertyWithTheNameOfAPrivateOneAssignedByAParentMethodIsKept' => [
+                'code' => '<?php
+                    class Form {
+                        private ?string $name = null;
+
+                        protected function rename(?string $name): void {
+                            $this->name = $name;
+                        }
+
+                        public function name(): ?string {
+                            return $this->name;
+                        }
+                    }
+
+                    final class SignupForm extends Form {
+                        private ?string $name = null;
+
+                        public function submit(): string {
+                            $this->name = "signup";
+                            parent::rename(null);
+
+                            return $this->name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyAssignedByTheConstructorOfABuiltinParentIsForgottenAfterTheParentCall' => [
+                'code' => '<?php
+                    final class InvalidEmail extends Exception {
+                        public function __construct(string $email) {
+                            $this->message = "invalid";
+                            parent::__construct("invalid " . $email);
+
+                            if ($this->message === "invalid a") {
+                                echo "a";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'magicPropertyAssignedByAParentMethodIsForgottenAfterTheParentCall' => [
+                'code' => '<?php
+                    /** @property ?string $error */
+                    class Form {
+                        /** @var array<string, ?string> */
+                        private array $data = [];
+
+                        public function __get(string $name): ?string {
+                            return $this->data[$name] ?? null;
+                        }
+
+                        public function __set(string $name, ?string $value): void {
+                            $this->data[$name] = $value;
+                        }
+
+                        protected function clear(): void {
+                            $this->error = null;
+                        }
+                    }
+
+                    /** @property ?string $error */
+                    final class SignupForm extends Form {
+                        public function submit(): string {
+                            $this->error = "not validated";
+                            parent::clear();
+
+                            return $this->error === null ? "sent" : "error";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'propertyPassedByReferenceToAFunctionThroughAnotherMethodIsForgottenAfterTheCall' => [
                 'code' => '<?php
                     /** @param list<string> ...$items */
@@ -11701,6 +11994,32 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedThisPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36 - Instance property Admin::$id is not defined',
+            ],
+            'privatePropertyOfAnAncestorWrittenByAParentMethodIsNotDefinedInTheChild' => [
+                'code' => '<?php
+                    class Counter {
+                        private int $count = 0;
+
+                        protected function increment(): void {
+                            $this->count++;
+                        }
+                    }
+
+                    class NamedCounter extends Counter {
+                        protected function incrementTwice(): void {
+                            $this->increment();
+                            $this->increment();
+                        }
+                    }
+
+                    final class PageCounter extends NamedCounter {
+                        public function hit(): int {
+                            parent::incrementTwice();
+
+                            return $this->count;
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:36',
             ],
             'privateTraitPropertyNotInitializedIsStillReportedInTheUsingClass' => [
                 'code' => '<?php

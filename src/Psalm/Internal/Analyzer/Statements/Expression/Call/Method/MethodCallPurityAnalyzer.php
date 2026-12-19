@@ -1132,6 +1132,85 @@ final class MethodCallPurityAnalyzer
     }
 
     /**
+     * Forgets what analyze() does of `$this`, for an instance method of an ancestor called on it as `parent::method()`
+     * or `Ancestor::method()`
+     *
+     * @param ClassLikeStorage $class_storage the class of the caller
+     * @param array<string, array<string, Union>> $class_template_params
+     */
+    public static function forgetWhatAncestorMethodWrites(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        Context $context,
+        MethodIdentifier $method_id,
+        MethodStorage $method_storage,
+        ClassLikeStorage $class_storage,
+        array $class_template_params,
+    ): void {
+        $ancestor_storage = $codebase->classlike_storage_provider->get(
+            $codebase->methods->getAppearingMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name,
+        );
+
+        $this_property_mutations = ParamPropertyMutationResolver::getThisPropertyMutations(
+            $statements_analyzer,
+            $method_storage,
+        ) ?? self::getBuiltinPropertyMutations($method_storage, $ancestor_storage, $method_storage->capabilities);
+
+        self::forgetMemoizedCalls(
+            $codebase,
+            $context,
+            '$this',
+            $method_storage,
+            $class_storage,
+            $this_property_mutations,
+            $method_storage->capabilities,
+            false,
+        );
+
+        // a builtin given `$this` changes what the methods return, not the properties user code declares
+        unset($this_property_mutations[ParamPropertyMutationResolver::UNKNOWN_PROPERTY]);
+
+        foreach ($this_property_mutations ?? [] as $path => $_) {
+            $name = explode('->', $path, 2)[0];
+            $own_declaring_class = $class_storage->declaring_property_ids[$name] ?? null;
+            $written_class = $ancestor_storage->declaring_property_ids[$name] ?? null;
+
+            // the caller does not see a private property of an ancestor, and may have its own of the same name
+            if (($own_declaring_class === null && !isset($context->vars_in_scope['$this->' . $name]))
+                || ($written_class !== null
+                    && $written_class !== $own_declaring_class
+                    && ($codebase->classlike_storage_provider->get($written_class)->properties[$name]->visibility
+                        ?? null) === ClassLikeAnalyzer::VISIBILITY_PRIVATE)
+            ) {
+                unset($this_property_mutations[$path]);
+            }
+        }
+
+        if ($this_property_mutations === null || $this_property_mutations === []) {
+            return;
+        }
+
+        self::resetWrittenProperties(
+            $codebase,
+            $context,
+            new AtomicMethodCallAnalysisResult(),
+            '$this',
+            $method_storage,
+            $this_property_mutations,
+            ParamPropertyMutationResolver::getThisPropertyMutationsOfCalls($statements_analyzer, $method_storage),
+            $class_storage,
+            $class_template_params,
+            false,
+        );
+
+        if ($context->inside_conditional) {
+            foreach ($this_property_mutations as $name => $_) {
+                $context->assigned_var_ids['$this->' . $name] ??= 0;
+            }
+        }
+    }
+
+    /**
      * What analyze() tells about the memoized calls, for the initialization pass, which reports no impurity and
      * follows the writes to the properties of `$this` itself
      *
@@ -1296,6 +1375,7 @@ final class MethodCallPurityAnalyzer
      *
      * @param array<string, bool>|null $this_property_mutations
      * @param CapabilitySet $callee_capabilities
+     * @param bool $runs_override whether an override of the method may run, unlike for `parent::method()`
      */
     private static function forgetMemoizedCalls(
         Codebase $codebase,
@@ -1305,10 +1385,11 @@ final class MethodCallPurityAnalyzer
         ClassLikeStorage $class_storage,
         ?array $this_property_mutations,
         int $callee_capabilities,
+        bool $runs_override = true,
     ): void {
         // an override may do anything
         $writes_only_this_properties = $method_storage->writes_only_this_properties
-            && !$method_storage->overridden_downstream;
+            && !($runs_override && $method_storage->overridden_downstream);
 
         if ($this_property_mutations !== null && $this_property_mutations !== []) {
             // Even a fresh receiver can change: the capabilities charged to the caller
