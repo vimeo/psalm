@@ -15,6 +15,7 @@ use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ConditionalTemplateVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
@@ -740,7 +741,7 @@ final class TemplateStandinTypeReplacer
 
         if ($replace
             && $atomic_type instanceof TTemplateParamClass
-            && ($class_string = self::replaceTemplateBound(
+            && ($class_strings = self::replaceTemplateBound(
                 $atomic_type,
                 $template_result,
                 $codebase,
@@ -750,9 +751,9 @@ final class TemplateStandinTypeReplacer
                 $calling_function,
                 $bound_equality_classlike,
                 $depth,
-            ))
+            )) !== null
         ) {
-            return [$class_string];
+            return $class_strings;
         }
 
         if ($atomic_type instanceof TTemplateIndexedAccess) {
@@ -2793,6 +2794,8 @@ final class TemplateStandinTypeReplacer
     /**
      * The class-string of a template that is not replaced, with the template it is bounded by replaced
      * (`@template C of T`, T of the receiver)
+     *
+     * @return non-empty-list<TClassString>|null
      */
     private static function replaceTemplateBound(
         TTemplateParamClass $atomic_type,
@@ -2804,7 +2807,7 @@ final class TemplateStandinTypeReplacer
         ?string $calling_function,
         ?string $bound_equality_classlike,
         int $depth,
-    ): ?TTemplateParamClass {
+    ): ?array {
         $template_bound = $atomic_type->template_bound;
 
         if ($template_bound === null
@@ -2814,7 +2817,7 @@ final class TemplateStandinTypeReplacer
             return null;
         }
 
-        return $atomic_type->replaceTemplateBound(self::replace(
+        $bound = self::replace(
             new Union([$template_bound]),
             $template_result,
             $codebase,
@@ -2827,7 +2830,16 @@ final class TemplateStandinTypeReplacer
             false,
             $bound_equality_classlike,
             $depth + 1,
-        ));
+        );
+
+        if ($bound->isSingleAtomic()) {
+            return [$atomic_type->replaceTemplateBound($bound)];
+        }
+
+        // a template can't be bounded by several classes: the class-string is then one of those of the bound
+        $class_strings = TypeLocalizer::getClassStringsOf($bound->getAtomicTypes(), $atomic_type);
+
+        return $class_strings === [] ? null : $class_strings;
     }
 
     /**

@@ -146,6 +146,30 @@ final class FunctionClassStringTemplateTest extends TestCase
                         return $adopted;
                     }',
             ],
+            'classStringOfAMethodTemplateBoundedByAClassTemplateOfAReceiverOfSeveralClassesTakesTheClassGiven' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+                    final class Cat extends Animal {}
+
+                    /** @template T of Animal */
+                    interface Shelter {
+                        /**
+                         * @template C of T
+                         * @param class-string<C> $class
+                         * @return C
+                         */
+                        public function adopt(string $class): Animal;
+                    }
+
+                    /** @param Shelter<Dog|Cat> $shelter */
+                    function test(Shelter $shelter): Dog {
+                        $adopted = $shelter->adopt(Dog::class);
+                        /** @psalm-check-type-exact $adopted = Dog */;
+
+                        return $adopted;
+                    }',
+            ],
             'genericChildRedeclaringAMethodTemplateBoundedByTheClassTemplate' => [
                 'code' => '<?php
                     class Animal {}
@@ -2169,6 +2193,56 @@ final class FunctionClassStringTemplateTest extends TestCase
                         $shelter->adopt(Animal::class);
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'classStringOfAMethodTemplateBoundedByAClassTemplateOfAReceiverOfSeveralClassesTakesOneOfThem' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+                    final class Cat extends Animal {}
+                    final class Fish {}
+
+                    /** @template T of Animal */
+                    interface Shelter {
+                        /**
+                         * @template C of T
+                         * @param class-string<C> $class
+                         * @return C
+                         */
+                        public function adopt(string $class): Animal;
+                    }
+
+                    /** @param Shelter<Dog|Cat> $shelter */
+                    function test(Shelter $shelter): void {
+                        $shelter->adopt(Fish::class);
+                    }',
+                'error_message' => 'Argument 1 of Shelter::adopt expects class-string<Cat>|class-string<Dog>, but Fish::class',
+            ],
+            'classStringOfAMethodTemplateBoundedByAClassTemplateExtendedWithSeveralClassesTakesOneOfThem' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+                    final class Cat extends Animal {}
+                    final class Fish {}
+
+                    /** @template T of Animal */
+                    abstract class Shelter {
+                        /**
+                         * @template C of T
+                         * @param class-string<C> $class
+                         */
+                        abstract public function adopt(string $class): void;
+                    }
+
+                    /** @extends Shelter<Dog|Cat> */
+                    final class PetShelter extends Shelter {
+                        #[Override]
+                        public function adopt(string $class): void {}
+                    }
+
+                    (new PetShelter())->adopt(Fish::class);',
+                'error_message' => 'Argument 1 of PetShelter::adopt expects class-string<Cat>|class-string<Dog>, but Fish::class',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
         ];
     }
