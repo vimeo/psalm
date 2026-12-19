@@ -135,6 +135,15 @@ abstract class DataFlowGraph
         return self::NON_INT_OR_INT_KEY_FROM_PREFIX . $min;
     }
 
+    /**
+     * @psalm-pure
+     */
+    public static function isBoundedIntKey(string $key): bool
+    {
+        return str_starts_with($key, self::INT_KEY_FROM_PREFIX)
+            || str_starts_with($key, self::NON_INT_OR_INT_KEY_FROM_PREFIX);
+    }
+
     /** @var array<string, array<string, Path>> */
     protected array $forward_edges = [];
 
