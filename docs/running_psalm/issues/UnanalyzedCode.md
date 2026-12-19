@@ -1,0 +1,17 @@
+# UnanalyzedCode
+
+Emitted when Psalm stops the analysis of a function, because what follows may depend on the value of a class that doesn't exist
+
+```php
+<?php
+
+function foo(): void {
+    $a = new Missing(); // UndefinedClass
+    $a->run(); // UnanalyzedCode: from here on, Psalm reports nothing in the function
+    echo strlen([]); // not analyzed
+}
+```
+
+## How to fix
+
+Fix the issue reported just before: the class often comes from a dependency that isn't installed, or that Psalm doesn't load.

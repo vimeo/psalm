@@ -365,6 +365,7 @@ final class DocumentationTest extends TestCase
                 case 'PluginClass':
                 case 'RedundantIdentityWithTrue':
                 case 'TraitMethodSignatureMismatch':
+                case 'UnanalyzedCode': // reported after the issue that stops the analysis: see AnalysisStopTest
                 case 'UncaughtThrowInGlobalScope':
                 case UnusedBaselineEntry::getIssueType():
                 case UnusedIssueHandlerSuppression::getIssueType():

@@ -96,6 +96,31 @@ final class StaticPropertyFetchAnalyzer
         return $analyzed;
     }
 
+    /**
+     * @return bool|null as ClassLikeAnalyzer::checkFullyQualifiedClassLikeName()
+     */
+    private static function checkClass(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Name $class,
+        string $fq_class_name,
+        Context $context,
+    ): ?bool {
+        if (!$context->check_classes
+            || ClassLikeAnalyzer::checkTraitMemberAccess($statements_analyzer, $fq_class_name, $class)
+        ) {
+            return true;
+        }
+
+        return ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+            $statements_analyzer,
+            $fq_class_name,
+            new CodeLocation($statements_analyzer->getSource(), $class),
+            $context,
+            $statements_analyzer->getSuppressedIssues(),
+            new ClassLikeNameOptions(context: $context, required_at_runtime: true),
+        );
+    }
+
     private static function analyzeFetch(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\StaticPropertyFetch $stmt,
@@ -139,25 +164,12 @@ final class StaticPropertyFetchAnalyzer
 
             ConstFetchAnalyzer::checkClassDeclaredLater($statements_analyzer, $context, $stmt, $fq_class_name, null);
 
-            if ($context->check_classes
-                && !ClassLikeAnalyzer::checkTraitMemberAccess($statements_analyzer, $fq_class_name, $stmt->class)
-            ) {
-                $class_exists = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
-                    $statements_analyzer,
-                    $fq_class_name,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->class),
-                    $context,
-                    $statements_analyzer->getSuppressedIssues(),
-                    new ClassLikeNameOptions(context: $context, required_at_runtime: true),
-                );
+            $class_exists = self::checkClass($statements_analyzer, $stmt->class, $fq_class_name, $context);
 
-                if ($class_exists === false) {
-                    return false;
-                }
-
-                if ($class_exists === null) {
-                    return self::analyzeName($statements_analyzer, $stmt->name, $context);
-                }
+            if ($class_exists !== true) {
+                // a missing class that isn't reported doesn't stop the analysis
+                return $class_exists === null
+                    && self::analyzeName($statements_analyzer, $stmt->name, $context);
             }
         }
 

@@ -12,7 +12,7 @@ use Psalm\IssueBuffer;
 use function array_map;
 
 /**
- * The analysis stops where the rest of the scope depends on a value Psalm knows nothing about, as that of a class that
+ * The analysis of a scope stops where the rest of it depends on a value Psalm knows nothing about, as that of a class that
  * is missing. Other issues don't stop it. Each `strlen([])` tells whether the analysis gets to it.
  */
 final class AnalysisStopTest extends TestCase
@@ -40,7 +40,7 @@ final class AnalysisStopTest extends TestCase
                         $m->run();
                         echo strlen([]);
                     }',
-                ['UndefinedClass 3'],
+                ['UndefinedClass 3', 'UnanalyzedCode 4'],
             ],
             'newOfAMissingClassStopsInALoop' => [
                 '<?php
@@ -52,7 +52,7 @@ final class AnalysisStopTest extends TestCase
                         }
                         echo strlen([]);
                     }',
-                ['UndefinedClass 5'],
+                ['UndefinedClass 5', 'UnanalyzedCode 6'],
             ],
             'newOfAMissingClassSuppressedDoesNotStop' => [
                 '<?php
@@ -87,7 +87,7 @@ final class AnalysisStopTest extends TestCase
                         echo $a;
                         echo strlen([]);
                     }',
-                ['UndefinedClass 3'],
+                ['UndefinedClass 3', 'UnanalyzedCode 4'],
             ],
             'staticCallOfAMissingClassStopsInALoop' => [
                 '<?php
@@ -98,7 +98,7 @@ final class AnalysisStopTest extends TestCase
                             echo $a;
                         }
                     }',
-                ['UndefinedClass 5'],
+                ['UndefinedClass 5', 'UnanalyzedCode 6'],
             ],
             'staticPropertyOfAMissingClassStops' => [
                 '<?php
@@ -107,7 +107,7 @@ final class AnalysisStopTest extends TestCase
                         echo $a;
                         echo strlen([]);
                     }',
-                ['UndefinedClass 3'],
+                ['UndefinedClass 3', 'UnanalyzedCode 4'],
             ],
             'staticPropertyOfAMissingClassSuppressedDoesNotStop' => [
                 '<?php
@@ -137,63 +137,6 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 3', 'InvalidArgument 6'],
             ],
-            'callOfAnObjectOfAMissingClassStopsItsBranch' => [
-                '<?php
-                    function f(object $o): int {
-                        if ($o instanceof Missing) {
-                            $a = $o->a();
-                            return $a->b();
-                        }
-                        return strlen([]);
-                    }',
-                ['UndefinedClass 3', 'UndefinedClass 4', 'InvalidArgument 7'],
-            ],
-            'callOfAnObjectThatMayBeOfAMissingClassDoesNotStop' => [
-                '<?php
-                    final class A { public function a(): int { return 1; } }
-                    /** @psalm-suppress UndefinedDocblockClass */
-                    final class B {
-                        /** @var A|Missing */
-                        private object $o;
-                        public function __construct(A $o) { $this->o = $o; }
-                        public function f(): void {
-                            echo $this->o->a();
-                            echo strlen([]);
-                        }
-                    }',
-                ['InvalidArgument 10'],
-            ],
-            'branchThatLeavesDoesNotStopTheCodeAfterIt' => [
-                '<?php
-                    function f(int $i): int {
-                        if ($i === 1) {
-                            $m = new Missing();
-                            return $m->run();
-                        } elseif ($i === 2) {
-                            $m = new Missing();
-                            throw $m->getException();
-                        } else {
-                            $i = 4;
-                        }
-                        echo $i;
-                        return strlen([]);
-                    }',
-                ['UndefinedClass 4', 'UndefinedClass 7', 'InvalidArgument 13'],
-            ],
-            'elseThatLeavesDoesNotStopTheCodeAfterIt' => [
-                '<?php
-                    function f(int $i): int {
-                        if ($i === 1) {
-                            $i = 4;
-                        } else {
-                            $m = new Missing();
-                            return $m->run();
-                        }
-                        echo $i;
-                        return strlen([]);
-                    }',
-                ['UndefinedClass 6', 'InvalidArgument 10'],
-            ],
             'branchThatGoesOnStopsTheCodeAfterIt' => [
                 '<?php
                     function f(bool $b): void {
@@ -205,7 +148,7 @@ final class AnalysisStopTest extends TestCase
                             echo strlen([]);
                         }
                     }',
-                ['UndefinedClass 5'],
+                ['UndefinedClass 5', 'UnanalyzedCode 7'],
             ],
             'throwOfAMissingClassDoesNotStopTheCodeAfterItsBranch' => [
                 '<?php
@@ -233,7 +176,7 @@ final class AnalysisStopTest extends TestCase
                         }
                         return 0;
                     }',
-                ['UndefinedClass 6'],
+                ['UndefinedClass 6', 'UnanalyzedCode 9'],
             ],
             'switchTheAnalysisStopsInStopsTheCodeAfterIt' => [
                 '<?php
@@ -248,22 +191,7 @@ final class AnalysisStopTest extends TestCase
                         }
                         return $b;
                     }',
-                ['UndefinedClass 5'],
-            ],
-            'caseThatLeavesDoesNotStopTheCodeAfterTheSwitch' => [
-                '<?php
-                    function f(int $i): int {
-                        switch ($i) {
-                            case 1:
-                                $m = new Missing();
-                                return $m->run();
-                            default:
-                                $b = 2;
-                        }
-                        echo $b;
-                        return strlen([]);
-                    }',
-                ['UndefinedClass 5', 'InvalidArgument 11'],
+                ['UndefinedClass 5', 'UnanalyzedCode 6'],
             ],
             'catchTheAnalysisStopsInStopsTheCodeAfterIt' => [
                 '<?php
@@ -276,21 +204,7 @@ final class AnalysisStopTest extends TestCase
                         }
                         return $a;
                     }',
-                ['UndefinedClass 6'],
-            ],
-            'catchThatLeavesDoesNotStopTheCodeAfterIt' => [
-                '<?php
-                    function f(): int {
-                        try {
-                            $a = random_int(1, 2);
-                        } catch (Exception $_) {
-                            $m = new Missing();
-                            return $m->run();
-                        }
-                        echo $a;
-                        return strlen([]);
-                    }',
-                ['UndefinedClass 6', 'InvalidArgument 10'],
+                ['UndefinedClass 6', 'UnanalyzedCode 7'],
             ],
             'variableOnlyReadAfterTheAnalysisStoppedIsNotUnused' => [
                 '<?php
@@ -303,7 +217,7 @@ final class AnalysisStopTest extends TestCase
                         }
                         return 1;
                     }',
-                ['UndefinedClass 6'],
+                ['UndefinedClass 6', 'UnanalyzedCode 7'],
             ],
             'propertySetAfterTheAnalysisStoppedIsNotUninitialized' => [
                 '<?php
@@ -319,7 +233,7 @@ final class AnalysisStopTest extends TestCase
                         private function setB(): void { $this->b = 2; }
                         public function get(): array { return [$this->a, $this->b, $this->m]; }
                     }',
-                ['UndefinedClass 7'],
+                ['UndefinedClass 7', 'UnanalyzedCode 8'],
             ],
             'propertySetInAMethodTheAnalysisStoppedInIsNotUninitialized' => [
                 '<?php
@@ -334,7 +248,7 @@ final class AnalysisStopTest extends TestCase
                         }
                         public function get(): int { return $this->a; }
                     }',
-                ['UndefinedClass 8'],
+                ['UndefinedClass 8', 'UnanalyzedCode 9'],
             ],
             'propertyNeverSetIsReported' => [
                 '<?php
@@ -388,18 +302,6 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['DuplicateParam 3', 'UnusedVariable 3', 'InvalidArgument 4'],
             ],
-            'suppressionOfAStatementTheAnalysisStopsAtEndsWithIt' => [
-                '<?php
-                    function f(bool $b): int {
-                        if ($b) {
-                            /** @psalm-suppress InvalidArgument */
-                            $m = new Missing(strlen([]));
-                            return $m->run();
-                        }
-                        return strlen([]);
-                    }',
-                ['UndefinedClass 5', 'InvalidArgument 8'],
-            ],
             'suppressionOfAStatementThatNeverRunsEndsWithIt' => [
                 '<?php
                     function f(bool $b): void {
@@ -411,6 +313,309 @@ final class AnalysisStopTest extends TestCase
                         echo strlen([]);
                     }',
                 ['UnevaluatedCode 6', 'InvalidArgument 8', 'UnusedPsalmSuppress 5'],
+            ],
+            'branchThatLeavesAlsoStopsTheCodeAfterIt' => [
+                '<?php
+                    function f(int $i): int {
+                        if ($i === 1) {
+                            $m = new Missing();
+                            return $m->run();
+                        } elseif ($i === 2) {
+                            $m = new Missing();
+                            throw $m->getException();
+                        } else {
+                            $i = 4;
+                        }
+                        echo $i;
+                        return strlen([]);
+                    }',
+                ['UndefinedClass 4', 'UnanalyzedCode 5'],
+            ],
+            'elseThatLeavesAlsoStopsTheCodeAfterIt' => [
+                '<?php
+                    function f(int $i): int {
+                        if ($i === 1) {
+                            $i = 4;
+                        } else {
+                            $m = new Missing();
+                            return $m->run();
+                        }
+                        echo $i;
+                        return strlen([]);
+                    }',
+                ['UndefinedClass 6', 'UnanalyzedCode 7'],
+            ],
+            'caseThatLeavesAlsoStopsTheCodeAfterTheSwitch' => [
+                '<?php
+                    function f(int $i): int {
+                        switch ($i) {
+                            case 1:
+                                $m = new Missing();
+                                return $m->run();
+                            default:
+                                $b = 2;
+                        }
+                        echo $b;
+                        return strlen([]);
+                    }',
+                ['UndefinedClass 5', 'UnanalyzedCode 6'],
+            ],
+            'catchThatLeavesAlsoStopsTheCodeAfterIt' => [
+                '<?php
+                    function f(): int {
+                        try {
+                            $a = random_int(1, 2);
+                        } catch (Exception $_) {
+                            $m = new Missing();
+                            return $m->run();
+                        }
+                        echo $a;
+                        return strlen([]);
+                    }',
+                ['UndefinedClass 6', 'UnanalyzedCode 7'],
+            ],
+            'callOfAnObjectOfAMissingClassStops' => [
+                '<?php
+                    function f(object $o): int {
+                        if ($o instanceof Missing) {
+                            $a = $o->a();
+                            return $a->b();
+                        }
+                        return strlen([]);
+                    }',
+                ['UndefinedClass 3', 'UndefinedClass 4', 'UnanalyzedCode 5'],
+            ],
+            'callOfAnObjectThatMayBeOfAMissingClassDoesNotStop' => [
+                '<?php
+                    final class A { public function a(): int { return 1; } }
+                    /** @psalm-suppress UndefinedDocblockClass */
+                    final class B {
+                        /** @var A|Missing */
+                        private object $o;
+                        public function __construct(A $o) { $this->o = $o; }
+                        public function f(): void {
+                            echo $this->o->a();
+                            echo strlen([]);
+                        }
+                    }',
+                ['InvalidArgument 10'],
+            ],
+            'loopWithSeveralPassesKeepsItsIssues' => [
+                '<?php
+                    /** @param list<int> $l */
+                    function f(array $l): void {
+                        $n = 0;
+                        foreach ($l as $x) {
+                            echo strlen([]);
+                            $n = $n + $x;
+                            $m = new Missing($n);
+                            $m->run();
+                        }
+                        echo strlen([]);
+                    }',
+                ['InvalidArgument 6', 'UndefinedClass 8', 'UnanalyzedCode 9'],
+            ],
+            'doLoopWithSeveralPassesKeepsItsIssues' => [
+                '<?php
+                    function f(int $x): void {
+                        $n = 0;
+                        do {
+                            echo strlen([]);
+                            $n = $n + $x;
+                            $m = new Missing($n);
+                            $m->run();
+                        } while ($n < 10);
+                        echo $n;
+                    }',
+                ['InvalidArgument 5', 'UndefinedClass 7', 'UnanalyzedCode 8'],
+            ],
+            'loopWhoseConditionWaitsForTheCodeNotAnalysed' => [
+                '<?php
+                    function f(): void {
+                        $found = false;
+                        while (!$found) {
+                            $m = new Missing();
+                            $found = true;
+                        }
+                        echo strlen([]);
+                    }',
+                ['UndefinedClass 5', 'UnanalyzedCode 6'],
+            ],
+            'loopWhoseConditionStopsTheAnalysis' => [
+                '<?php
+                    function f(): void {
+                        while (Missing::a()) {
+                            echo 1;
+                        }
+                        echo strlen([]);
+                    }',
+                ['UndefinedClass 3', 'UnanalyzedCode 6'],
+            ],
+            'caseAfterTheOneTheAnalysisStopsInDoesNotResumeIt' => [
+                '<?php
+                    function f(int $i): int {
+                        switch ($i) {
+                            case 1:
+                                new Missing();
+                                $b = 1;
+                                break;
+                            case 2:
+                                echo 1;
+                                return 0;
+                            default:
+                                $b = 2;
+                        }
+                        return $b;
+                    }',
+                ['UndefinedClass 5', 'UnanalyzedCode 6'],
+            ],
+            'caseValueStopsTheAnalysis' => [
+                '<?php
+                    function f(int $i): int {
+                        switch ($i) {
+                            case Missing::A:
+                                $b = 1;
+                                break;
+                            default:
+                                $b = 2;
+                        }
+                        return $b;
+                    }',
+                ['UndefinedClass 4', 'UnanalyzedCode 10'],
+            ],
+            'finallyIsNotAnalysedAfterAStop' => [
+                '<?php
+                    function f(bool $b): int {
+                        $a = null;
+                        try {
+                            if ($b) {
+                                $m = new Missing();
+                                $a = "x";
+                                return $m->run();
+                            }
+                        } finally {
+                            if ($a !== null) {
+                                echo $a;
+                            }
+                        }
+                        return 1;
+                    }',
+                ['UndefinedClass 6', 'UnanalyzedCode 7'],
+            ],
+            'nestedBlockStopsTheCodeAfterIt' => [
+                '<?php
+                    function f(): void {
+                        {
+                            $m = new Missing();
+                            $m->run();
+                        }
+                        echo strlen([]);
+                    }',
+                ['UndefinedClass 4', 'UnanalyzedCode 5'],
+            ],
+            'propertyOfAnObjectOfAMissingClassStops' => [
+                '<?php
+                    function f(object $o): void {
+                        if ($o instanceof Missing) {
+                            $a = $o->foo;
+                            $a->bar();
+                        }
+                    }',
+                ['UndefinedClass 3', 'UndefinedClass 4', 'UnanalyzedCode 5'],
+            ],
+            'propertyOfAnObjectOfAMissingClassInIssetDoesNotStop' => [
+                '<?php
+                    function f(object $o): void {
+                        if ($o instanceof Missing) {
+                            echo isset($o->foo) ? 1 : 2;
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 3', 'UndefinedClass 4', 'InvalidArgument 5'],
+            ],
+            'writeOfAPropertyOfAnObjectOfAMissingClassDoesNotStop' => [
+                '<?php
+                    function f(object $o): void {
+                        if ($o instanceof Missing) {
+                            $o->foo = 1;
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 3', 'UndefinedClass 4', 'InvalidArgument 5'],
+            ],
+            'closureTheAnalysisStopsInStopsOnlyItself' => [
+                '<?php
+                    function f(): void {
+                        $v = 1;
+                        $c = function () use (&$v): void {
+                            $m = new Missing();
+                            $v = 3;
+                            $m->run();
+                        };
+                        $c();
+                        if ($v === 3) {
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 5', 'UnanalyzedCode 6', 'InvalidArgument 11'],
+            ],
+            'byRefParamSetAfterAStop' => [
+                '<?php
+                    /** @param-out int $o */
+                    function f(?int &$o): void {
+                        $m = new Missing();
+                        $o = 1;
+                    }',
+                ['UndefinedClass 4', 'UnanalyzedCode 5'],
+            ],
+            'generatorThatYieldsAfterAStop' => [
+                '<?php
+                    /** @return Generator<int, int> */
+                    function f(): Generator {
+                        $m = new Missing();
+                        yield 1;
+                    }',
+                ['UndefinedClass 4', 'UnanalyzedCode 5'],
+            ],
+            'functionsDeclaredAfterAStopAreAnalysed' => [
+                '<?php
+                    $app = new Missing();
+                    $app->run();
+                    function f(): void {
+                        echo strlen([]);
+                    }
+                    final class A {
+                        public function m(): void { echo strlen([]); }
+                    }',
+                ['UndefinedClass 2', 'UnanalyzedCode 3', 'InvalidArgument 5', 'InvalidArgument 8'],
+            ],
+            'conditionalFunctionsDeclaredAfterAStopAreAnalysed' => [
+                '<?php
+                    $app = new Missing();
+                    $app->run();
+                    if (!function_exists("f")) {
+                        function f(): void {
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 2', 'UnanalyzedCode 3', 'InvalidArgument 6'],
+            ],
+            'functionSuppressionIsNotUnusedAfterAStop' => [
+                '<?php
+                    /** @psalm-suppress InvalidArgument */
+                    function f(): void {
+                        $m = new Missing();
+                        echo strlen([]);
+                    }',
+                ['UndefinedClass 4', 'UnanalyzedCode 5'],
+            ],
+            'lastStatementThatStopsLeavesNothingToReport' => [
+                '<?php
+                    function f(): void {
+                        echo 1;
+                        new Missing();
+                    }',
+                ['UndefinedClass 4'],
             ],
         ];
     }
@@ -438,6 +643,38 @@ final class AnalysisStopTest extends TestCase
         );
     }
 
+    public function testWhatTheCodeNotAnalysedUsesIsNotUnused(): void
+    {
+        $this->project_analyzer->getCodebase()->reportUnusedCode();
+
+        $issues = $this->getIssues(
+            '<?php
+                final class OnlyNew {}
+                final class Service {
+                    private int $p = 1;
+                    private static int $s = 1;
+                    private function m(): void {}
+                    private static function s(): void {}
+                    private function neverCalled(): void {}
+                    public function run(): void {
+                        $m = new Missing();
+                        $m->go();
+                        $this->m();
+                        self::s();
+                        echo $this->p, self::$s;
+                        new OnlyNew();
+                    }
+                }
+                (new Service())->run();',
+        );
+
+        self::assertSame(['UndefinedClass 10', 'UnanalyzedCode 11'], $issues);
+
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        self::assertSame(['UndefinedClass 10', 'UnanalyzedCode 11', 'UnusedMethod 8'], $this->getReportedIssues());
+    }
+
     /**
      * @return list<string> the type and the line of each issue
      */
@@ -450,9 +687,17 @@ final class AnalysisStopTest extends TestCase
         $this->project_analyzer->getCodebase()->reportUnusedVariables();
         $this->analyzeFile($file_path, new Context());
 
+        return $this->getReportedIssues();
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function getReportedIssues(): array
+    {
         return array_map(
             static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
-            IssueBuffer::getIssuesDataForFile($file_path),
+            IssueBuffer::getIssuesDataForFile(self::$src_dir_path . 'somefile.php'),
         );
     }
 }
