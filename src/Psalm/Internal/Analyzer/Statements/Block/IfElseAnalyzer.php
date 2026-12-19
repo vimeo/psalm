@@ -513,7 +513,7 @@ final class IfElseAnalyzer
                 $type = IfAnalyzer::typeOfCheckedMixedItem(
                     $var_id,
                     $type,
-                    isset($if_scope->new_vars_assigned_as_a_whole[$var_id])
+                    isset($if_scope->new_vars_with_assignments[$var_id])
                         || isset($assigned_in_conditional_var_ids[$var_id])
                         || self::isUnderAssignedVar($var_id, $assigned_in_conditional_var_ids),
                     $pre_if_vars,
