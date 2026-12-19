@@ -365,6 +365,55 @@ final class ErrorAfterUpdateTest extends TestCase
                 ],
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'invalidateMethodCallingAFunctionDeclaredIfItDoesNotExistAfterItsSignatureChange' => [
+                'file_stages' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'functions.php' => '<?php
+                            namespace Foo;
+
+                            if (!function_exists("Foo\helper")) {
+                                function helper() : int {
+                                    return 1;
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace Foo;
+
+                            require_once __DIR__ . "/functions.php";
+
+                            final class B {
+                                public function foo() : int {
+                                    return helper();
+                                }
+                            }
+
+                            echo (new B)->foo();',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'functions.php' => '<?php
+                            namespace Foo;
+
+                            if (!function_exists("Foo\helper")) {
+                                function helper() : string {
+                                    return "a";
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace Foo;
+
+                            require_once __DIR__ . "/functions.php";
+
+                            final class B {
+                                public function foo() : int {
+                                    return helper();
+                                }
+                            }
+
+                            echo (new B)->foo();',
+                    ],
+                ],
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'invalidateFunctionCallingAFunctionAfterItsSignatureChange' => [
                 'file_stages' => [
                     [

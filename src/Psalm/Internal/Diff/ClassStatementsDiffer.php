@@ -9,7 +9,6 @@ use UnexpectedValueException;
 
 use function count;
 use function is_string;
-use function str_contains;
 use function strtolower;
 use function substr;
 use function trim;
@@ -251,20 +250,12 @@ final class ClassStatementsDiffer extends AstDiffer
                 || substr($a_code, $a_stmts_start, $a_end - $a_stmts_start)
                     !== substr($b_code, $b_stmts_start, $b_end - $b_stmts_start);
 
-            if (!$signature_change) {
-                $a_signature = substr($a_code, $a_start, $a_stmts_start - $a_start);
-                $b_signature = substr($b_code, $b_start, $b_stmts_start - $b_start);
-
-                if ($a_signature !== $b_signature) {
-                    $a_signature = trim($a_signature);
-                    $b_signature = trim($b_signature);
-
-                    if (!str_contains($a_signature, $b_signature)
-                        && !str_contains($b_signature, $a_signature)
-                    ) {
-                        $signature_change = true;
-                    }
-                }
+            // trimmed: the signature ends with the whitespace before the first statement of the body
+            if (!$signature_change
+                && trim(substr($a_code, $a_start, $a_stmts_start - $a_start))
+                    !== trim(substr($b_code, $b_start, $b_stmts_start - $b_start))
+            ) {
+                $signature_change = true;
             }
         } elseif ($a instanceof PhpParser\Node\Stmt\Property && $b instanceof PhpParser\Node\Stmt\Property) {
             if (count($a->props) !== 1 || count($b->props) !== 1) {
