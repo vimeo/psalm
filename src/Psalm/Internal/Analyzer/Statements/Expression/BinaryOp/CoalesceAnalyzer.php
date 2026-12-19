@@ -67,15 +67,15 @@ final class CoalesceAnalyzer
 
     /**
      * The name of a variable as issue messages show it: the temporary variable of a left operand that is not a
-     * variable is shown as the code of the operand
+     * variable is shown as the code of the operand, and that of the receiver of a nullsafe operator as the code of the
+     * receiver
      *
      * @return ($var_id is null ? null : string)
-     * @psalm-capabilities read-globals
      */
     public static function getDisplayName(?string $var_id, CodeLocation $code_location): ?string
     {
         if ($var_id === null || !str_starts_with($var_id, self::TEMPORARY_VAR_PREFIX)) {
-            return $var_id;
+            return NullsafeAnalyzer::getDisplayName($var_id, $code_location->file_path);
         }
 
         $offset = (int) substr($var_id, strlen(self::TEMPORARY_VAR_PREFIX));

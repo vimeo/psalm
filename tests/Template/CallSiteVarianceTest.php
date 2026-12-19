@@ -68,6 +68,48 @@ final class CallSiteVarianceTest extends TestCase
         final class SubBox extends Box {}
         ';
 
+    private const EVENT_SOURCE = '<?php
+        class Event {}
+        class OrderEvent extends Event {}
+        final class OrderPlaced extends OrderEvent {}
+
+        /** @template TEvent of Event */
+        interface Listener {}
+
+        /** @template-covariant TEvent of Event */
+        interface ScheduledEvent {}
+
+        /** @template TEvent of Event */
+        interface EventSource {
+            /** @param Listener<contravariant TEvent> $listener */
+            public function subscribe(Listener $listener): void;
+
+            /**
+             * @template TListener of Listener<contravariant TEvent>
+             * @param TListener $listener
+             */
+            public function unsubscribe(Listener $listener): void;
+
+            /** @param callable(Listener<contravariant TEvent>): void $visit */
+            public function forEachListener(callable $visit): void;
+
+            /** @param callable(EventSource<TEvent>): void $hook */
+            public function onClose(callable $hook): void;
+
+            /**
+             * @template TEvents of list<TEvent>
+             * @param TEvents $events
+             */
+            public function dispatchAll(array $events): void;
+
+            /**
+             * @template TScheduledEvent of ScheduledEvent<TEvent>
+             * @param TScheduledEvent $event
+             */
+            public function schedule(ScheduledEvent $event): void;
+        }
+        ';
+
     public function testAStarArgumentOfABoundedTemplateStandsForItsBound(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -705,7 +747,6 @@ final class CallSiteVarianceTest extends TestCase
 
                         /**
                          * @param properties-of<T> $p
-                         * @psalm-suppress MismatchingDocblockParamType
                          */
                         public function props(array $p): void {}
                     }
@@ -823,6 +864,58 @@ final class CallSiteVarianceTest extends TestCase
                     '$widened===' => 'Cell<*>',
                     '$wider===' => 'Cell<*>|null',
                 ],
+            ],
+            'contravariantArgumentOfAParameterTakesWhatIsReadFromACovariantReceiver' => [
+                'code' => self::EVENT_SOURCE . '
+                    /**
+                     * @param EventSource<covariant OrderEvent> $orders
+                     * @param Listener<OrderEvent> $audit
+                     */
+                    function wire(EventSource $orders, Listener $audit): void
+                    {
+                        $orders->subscribe($audit);
+                    }',
+            ],
+            'templateBoundedByAContravariantArgumentTakesWhatIsReadFromACovariantReceiver' => [
+                'code' => self::EVENT_SOURCE . '
+                    /**
+                     * @param EventSource<covariant OrderEvent> $orders
+                     * @param Listener<OrderEvent> $audit
+                     */
+                    function wire(EventSource $orders, Listener $audit): void
+                    {
+                        $orders->unsubscribe($audit);
+                    }',
+            ],
+            'closureGivenACallableOfACovariantReceiverTakesWhatIsReadFromIt' => [
+                'code' => self::EVENT_SOURCE . '
+                    /** @param EventSource<covariant OrderEvent> $orders */
+                    function wire(EventSource $orders): void {
+                        $orders->forEachListener(function (Listener $listener): void {
+                            /** @psalm-check-type-exact $listener = Listener<*> */
+                        });
+                    }',
+            ],
+            'closureGivenACallableOfStaticTakesWhatIsReadFromIt' => [
+                'code' => '<?php
+                    class Event {}
+                    final class OrderEvent extends Event {}
+
+                    /**
+                     * @template T of Event
+                     * @template-contravariant U of Event
+                     */
+                    final class Source {
+                        /** @param callable(static<T, T>): void $f */
+                        public function each(callable $f): void {}
+                    }
+
+                    /** @param Source<covariant OrderEvent, Event> $source */
+                    function f(Source $source): void {
+                        $source->each(function ($inner): void {
+                            /** @psalm-check-type-exact $inner = Source<covariant OrderEvent, *> */
+                        });
+                    }',
             ],
             'covariantArgumentsOfOneTemplateBindItsUnion' => [
                 'code' => self::BOX . '
@@ -1438,6 +1531,47 @@ final class CallSiteVarianceTest extends TestCase
                         $box->set(new Node());
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:49:35 - Argument 1 of SubBox::set expects never, but Node provided',
+            ],
+            'contravariantArgumentOfAParameterTakesNoNarrowerArgument' => [
+                'code' => self::EVENT_SOURCE . '
+                    /**
+                     * @param EventSource<covariant OrderEvent> $orders
+                     * @param Listener<OrderPlaced> $placed
+                     */
+                    function wire(EventSource $orders, Listener $placed): void {
+                        $orders->subscribe($placed);
+                    }',
+                'error_message' => 'Argument 1 of EventSource::subscribe expects Listener<contravariant OrderEvent>, but parent type Listener<OrderPlaced> provided',
+            ],
+            'closureGivenACallableOfACovariantReceiverTakesNoInvariantArgumentOfTheReadType' => [
+                'code' => self::EVENT_SOURCE . '
+                    /** @param EventSource<covariant OrderEvent> $orders */
+                    function wire(EventSource $orders): void {
+                        $orders->onClose(
+                            /** @param EventSource<OrderEvent> $source */
+                            function (EventSource $source): void {},
+                        );
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:46:29 - Argument 1 of EventSource::onClose expects callable[impure](EventSource<covariant OrderEvent>):void, but parent type Closure[pure](EventSource<OrderEvent>):void provided',
+            ],
+            'templateBoundedByAListTakesNoListOfTheReadType' => [
+                'code' => self::EVENT_SOURCE . '
+                    /** @param EventSource<covariant OrderEvent> $orders */
+                    function wire(EventSource $orders): void {
+                        $orders->dispatchAll([new OrderEvent()]);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:44:46 - Argument 1 of EventSource::dispatchAll expects array<never, never>, but list{OrderEvent} provided',
+            ],
+            'templateBoundedByACovariantArgumentTakesNoArgumentOfTheReadType' => [
+                'code' => self::EVENT_SOURCE . '
+                    /**
+                     * @param EventSource<covariant OrderEvent> $orders
+                     * @param ScheduledEvent<OrderEvent> $event
+                     */
+                    function wire(EventSource $orders, ScheduledEvent $event): void {
+                        $orders->schedule($event);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:47:43 - Argument 1 of EventSource::schedule expects ScheduledEvent<never>, but ScheduledEvent<OrderEvent> provided',
             ],
             'contravariantArgumentTakesNoWiderValue' => [
                 'code' => self::BOX . '
