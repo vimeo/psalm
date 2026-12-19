@@ -19,6 +19,8 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
+use function array_all;
+use function array_keys;
 use function array_map;
 use function array_values;
 use function count;
@@ -71,6 +73,18 @@ trait GenericTrait
         ?TGenericObject $generic_object = null,
     ): string {
         $s = '';
+
+        // purity arguments left out of a class without type templates (`Fiber`, `Stringable`) aren't printed
+        if (!$type_params
+            && $generic_object !== null
+            && array_all(
+                array_keys($purity_args),
+                static fn(int $offset): bool
+                    => $generic_object->getProjection($offset) === TypeArgumentProjection::Omitted,
+            )
+        ) {
+            return '';
+        }
 
         if ($purity_args) {
             $args = [];

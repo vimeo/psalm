@@ -970,6 +970,8 @@ final class TypeExpander
                 $type_params[0] = ArrayAnalyzer::castArrayKeyType($type_params[0]);
             }
 
+            $class_storage = null;
+
             // `Foo<A>` leaving out trailing templates with a default, `Foo[pure]` for a class with type templates,
             // `Foo<*>` knowing the template's bound
             if ($return_type instanceof TGenericObject
@@ -1014,6 +1016,10 @@ final class TypeExpander
             $return_type = $return_type instanceof TGenericObject
                 ? $return_type->setHeldTypes($type_params)
                 : $return_type->setTypeParams($type_params);
+
+            if ($return_type instanceof TGenericObject && $class_storage !== null) {
+                $return_type = PurityArguments::markOmittedPurityArguments($return_type, $class_storage);
+            }
 
             // the purity of an iterable may name a type alias (`iterable[Storage]`)
             if ($return_type instanceof TIterable) {
@@ -1362,14 +1368,17 @@ final class TypeExpander
                     );
                 }
 
-                $return_type = (new TGenericObject(
-                    $return_type->value,
-                    $type_params,
-                ))->setProjections(array_fill(
-                    0,
-                    PurityArguments::countTypeTemplates($container_class_storage),
-                    TypeArgumentProjection::Omitted,
-                ))->setIsStatic($return_type->is_static, $return_type->is_static_resolved);
+                $return_type = PurityArguments::markOmittedPurityArguments(
+                    (new TGenericObject(
+                        $return_type->value,
+                        $type_params,
+                    ))->setProjections(array_fill(
+                        0,
+                        PurityArguments::countTypeTemplates($container_class_storage),
+                        TypeArgumentProjection::Omitted,
+                    )),
+                    $container_class_storage,
+                )->setIsStatic($return_type->is_static, $return_type->is_static_resolved);
 
                 // we don't want to expand generic types recursively
                 $expand_generic = false;

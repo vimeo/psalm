@@ -1552,7 +1552,40 @@ final class PurityTemplateTest extends TestCase
 
                     $fiber = currentFiber();',
                 'assertions' => [
-                    '$fiber===' => 'Fiber[impure]|null',
+                    '$fiber===' => 'Fiber|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'purityArgumentOtherThanTheDefaultIsPrinted' => [
+                'code' => '<?php
+                    /** @psalm-purity-template P(pure) */
+                    interface Action {
+                        /** @psalm-purity-from-template P */
+                        public function run(): void;
+                    }
+
+                    /** @return Action[impure] */
+                    function explicitAction(): Action {
+                        throw new RuntimeException();
+                    }
+
+                    function bareAction(): Action {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return Fiber[impure] */
+                    function explicitFiber(): Fiber {
+                        throw new RuntimeException();
+                    }
+
+                    $explicit = explicitAction();
+                    $bare = bareAction();
+                    $fiber = explicitFiber();',
+                'assertions' => [
+                    '$explicit===' => 'Action[impure]',
+                    '$bare===' => 'Action[impure]',
+                    '$fiber===' => 'Fiber',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',

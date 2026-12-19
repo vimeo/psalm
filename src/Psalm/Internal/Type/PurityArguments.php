@@ -6,6 +6,8 @@ namespace Psalm\Internal\Type;
 
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Type\Atomic\TCapabilities;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Union;
 
 use function array_slice;
@@ -153,6 +155,40 @@ final class PurityArguments
         }
 
         return [...$type_args, ...$purity_args];
+    }
+
+    /**
+     * Marks as left out the purity arguments that a use without them stands for too: those equal to the bound of
+     * their template, when that is its default as well. They aren't printed (`Fiber`, `Stringable`), while the bound
+     * of a template defaulting to something else is (`Action[impure]` for `@psalm-purity-template P(pure)`).
+     *
+     * @psalm-mutation-free
+     */
+    public static function markOmittedPurityArguments(TGenericObject $type, ClassLikeStorage $storage): TGenericObject
+    {
+        $projections = $type->getProjections();
+        $offset = 0;
+
+        foreach ($storage->template_types ?? [] as $template_name => $type_map) {
+            $bound = reset($type_map);
+            $argument = $type->type_params[$offset] ?? null;
+            $default = $storage->template_defaults[$template_name] ?? $bound;
+
+            if ($argument !== null
+                && !isset($projections[$offset])
+                && Capabilities::isPurityType($bound)
+                && $argument->isSingleAtomic()
+                && $argument->getSingleAtomic() instanceof TCapabilities
+                && Capabilities::fromType($argument) === Capabilities::fromType($bound)
+                && Capabilities::fromType($default) === Capabilities::fromType($bound)
+            ) {
+                $projections[$offset] = TypeArgumentProjection::Omitted;
+            }
+
+            $offset++;
+        }
+
+        return $type->setProjections($projections);
     }
 
     /**
