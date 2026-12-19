@@ -1015,131 +1015,234 @@ final class ArrayFunctionArgumentsAnalyzer
             $context->removeVarFromConflictingClauses($var_id, null, $statements_analyzer);
 
             if (isset($context->vars_in_scope[$var_id])) {
-                $array_atomic_types = [];
-                $var_atomic_types = array_values($context->vars_in_scope[$var_id]->getAtomicTypes());
+                // the array of each shape the item is of loses an element of its own
+                $parent_of_items = $arg->value instanceof PhpParser\Node\Expr\ArrayDimFetch
+                    ? self::removeAnElementOfTheItemOfEachShape(
+                        $statements_analyzer,
+                        $arg->value,
+                        $context,
+                        $is_array_shift,
+                    )
+                    : null;
 
-                while ($array_atomic_type = array_shift($var_atomic_types)) {
-                    // once an element is removed, the array is no longer of the template type, only of its bound
-                    if ($array_atomic_type instanceof TTemplateParam
-                        && !$array_atomic_type->as->isMixed()
-                        && !$array_atomic_type->as->isEmptyArray()
-                    ) {
-                        $var_atomic_types = [
-                            ...$var_atomic_types,
-                            ...array_values($array_atomic_type->as->getAtomicTypes()),
-                        ];
-                        continue;
-                    }
-
-                    if ($array_atomic_type instanceof TKeyedArray) {
-                        if ($is_array_shift && $array_atomic_type->is_list
-                            && !$context->inside_loop
-                        ) {
-                            $array_properties = $array_atomic_type->properties;
-
-                            array_shift($array_properties);
-
-                            if (!$array_properties) {
-                                $array_atomic_types []= $array_atomic_type->fallback_params
-                                    ? Type::getListAtomic($array_atomic_type->fallback_params[1])
-                                    : Type::getEmptyArrayAtomic();
-                            } else {
-                                $array_atomic_types []= $array_atomic_type->setProperties($array_properties);
-                            }
-                            continue;
-                        } elseif (!$is_array_shift && $array_atomic_type->is_list
-                            && !$array_atomic_type->fallback_params
-                            && !$context->inside_loop
-                        ) {
-                            $array_properties = $array_atomic_type->properties;
-
-                            array_pop($array_properties);
-
-                            if (!$array_properties) {
-                                $array_atomic_types []= Type::getEmptyArrayAtomic();
-                            } else {
-                                // if the popped element was optional, an earlier one may have been removed instead
-                                $min_count = $array_atomic_type->getMinCount() - 1;
-                                foreach ($array_properties as $offset => $property) {
-                                    if ($offset >= $min_count) {
-                                        $array_properties[$offset] = $property->setPossiblyUndefined(true);
-                                    }
-                                }
-
-                                $array_atomic_types []= $array_atomic_type->setProperties($array_properties);
-                            }
-                            continue;
-                        }
-
-                        $array_atomic_type = $array_atomic_type->is_list
-                            ? Type::getListAtomic($array_atomic_type->getGenericValueType())
-                            : $array_atomic_type->getGenericArrayType();
-                    }
-
-                    if ($array_atomic_type instanceof TNonEmptyArray) {
-                        if (!$context->inside_loop && $array_atomic_type->count !== null) {
-                            if ($array_atomic_type->count === 1) {
-                                $array_atomic_type = new TArray(
-                                    [
-                                        Type::getNever(),
-                                        Type::getNever(),
-                                    ],
-                                );
-                            } else {
-                                $array_atomic_type = $array_atomic_type->setCount($array_atomic_type->count-1);
-                            }
-                        } else {
-                            $array_atomic_type = new TArray($array_atomic_type->type_params);
-                        }
-
-                        $array_atomic_types[] = $array_atomic_type;
-                    } elseif ($array_atomic_type instanceof TKeyedArray && $array_atomic_type->is_list) {
-                        if (!$context->inside_loop
-                            && ($prop_count = $array_atomic_type->getMaxCount())
-                            && $prop_count === $array_atomic_type->getMinCount()
-                        ) {
-                            if ($prop_count === 1) {
-                                $array_atomic_type = new TArray(
-                                    [
-                                        Type::getNever(),
-                                        Type::getNever(),
-                                    ],
-                                );
-                            } else {
-                                $properties = $array_atomic_type->properties;
-                                unset($properties[$prop_count-1]);
-                                assert($properties !== []);
-                                $array_atomic_type = $array_atomic_type->setProperties($properties);
-                            }
-                        } else {
-                            $array_atomic_type = Type::getListAtomic($array_atomic_type->getGenericValueType());
-                        }
-
-                        $array_atomic_types[] = $array_atomic_type;
-                    } else {
-                        $array_atomic_types[] = $array_atomic_type;
-                    }
-                }
-
-                if (!$array_atomic_types) {
-                    throw new AssertionError("We must have some types here!");
-                }
-                // several atomics may be arrays, which a Union would index by the same key
-                $array_type = TypeCombiner::combine($array_atomic_types, $statements_analyzer->getCodebase());
+                $array_type = $parent_of_items[2] ?? self::removeAnElement(
+                    $context->vars_in_scope[$var_id],
+                    $context,
+                    $is_array_shift,
+                    $statements_analyzer->getCodebase(),
+                );
                 $context->removeDescendents($var_id, $array_type);
                 $context->vars_in_scope[$var_id] = $array_type;
                 $context->possibly_assigned_var_ids[$var_id] = true;
 
+                $parent_type = $parent_of_items !== null && isset($context->vars_in_scope[$parent_of_items[0]])
+                    ? $parent_of_items[1]->setParentNodes($context->vars_in_scope[$parent_of_items[0]]->parent_nodes)
+                    : null;
+
                 if ($arg->value instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-                    AssignmentAnalyzer::assignArrayItemByRef(
-                        $statements_analyzer,
-                        $arg->value,
-                        $array_type,
-                        $context,
-                    );
+                    $parent = $arg->value->var;
+
+                    // an array of disjoint shapes is written whole: writing the item would mix up the shapes
+                    if ($parent_type !== null && $parent instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                        AssignmentAnalyzer::assignArrayItemByRef($statements_analyzer, $parent, $parent_type, $context);
+                    } elseif ($parent_type !== null
+                        && ($parent instanceof PhpParser\Node\Expr\PropertyFetch
+                            || $parent instanceof PhpParser\Node\Expr\StaticPropertyFetch)
+                    ) {
+                        AssignmentAnalyzer::assignByRefParam(
+                            $statements_analyzer,
+                            $parent,
+                            $parent_type,
+                            $parent_type,
+                            $context,
+                        );
+                    } else {
+                        AssignmentAnalyzer::assignArrayItemByRef(
+                            $statements_analyzer,
+                            $arg->value,
+                            $array_type,
+                            $context,
+                        );
+
+                        if ($parent_type !== null && $parent_of_items !== null) {
+                            $context->vars_in_scope[$parent_of_items[0]] = $parent_type;
+                        }
+                    }
                 }
             }
         }
+    }
+
+    /**
+     * The array without the element array_pop() or array_shift() removes
+     */
+    private static function removeAnElement(
+        Union $array_type,
+        Context $context,
+        bool $is_array_shift,
+        Codebase $codebase,
+    ): Union {
+        $array_atomic_types = [];
+        $var_atomic_types = array_values($array_type->getAtomicTypes());
+
+        while ($array_atomic_type = array_shift($var_atomic_types)) {
+            // once an element is removed, the array is no longer of the template type, only of its bound
+            if ($array_atomic_type instanceof TTemplateParam
+                && !$array_atomic_type->as->isMixed()
+                && !$array_atomic_type->as->isEmptyArray()
+            ) {
+                $var_atomic_types = [
+                    ...$var_atomic_types,
+                    ...array_values($array_atomic_type->as->getAtomicTypes()),
+                ];
+                continue;
+            }
+
+            if ($array_atomic_type instanceof TKeyedArray) {
+                if ($is_array_shift && $array_atomic_type->is_list
+                    && !$context->inside_loop
+                ) {
+                    $array_properties = $array_atomic_type->properties;
+
+                    array_shift($array_properties);
+
+                    if (!$array_properties) {
+                        $array_atomic_types []= $array_atomic_type->fallback_params
+                            ? Type::getListAtomic($array_atomic_type->fallback_params[1])
+                            : Type::getEmptyArrayAtomic();
+                    } else {
+                        $array_atomic_types []= $array_atomic_type->setProperties($array_properties);
+                    }
+                    continue;
+                } elseif (!$is_array_shift && $array_atomic_type->is_list
+                    && !$array_atomic_type->fallback_params
+                    && !$context->inside_loop
+                ) {
+                    $array_properties = $array_atomic_type->properties;
+
+                    array_pop($array_properties);
+
+                    if (!$array_properties) {
+                        $array_atomic_types []= Type::getEmptyArrayAtomic();
+                    } else {
+                        // if the popped element was optional, an earlier one may have been removed instead
+                        $min_count = $array_atomic_type->getMinCount() - 1;
+                        foreach ($array_properties as $offset => $property) {
+                            if ($offset >= $min_count) {
+                                $array_properties[$offset] = $property->setPossiblyUndefined(true);
+                            }
+                        }
+
+                        $array_atomic_types []= $array_atomic_type->setProperties($array_properties);
+                    }
+                    continue;
+                }
+
+                $array_atomic_type = $array_atomic_type->is_list
+                    ? Type::getListAtomic($array_atomic_type->getGenericValueType())
+                    : $array_atomic_type->getGenericArrayType();
+            }
+
+            if ($array_atomic_type instanceof TNonEmptyArray) {
+                if (!$context->inside_loop && $array_atomic_type->count !== null) {
+                    if ($array_atomic_type->count === 1) {
+                        $array_atomic_type = new TArray(
+                            [
+                                Type::getNever(),
+                                Type::getNever(),
+                            ],
+                        );
+                    } else {
+                        $array_atomic_type = $array_atomic_type->setCount($array_atomic_type->count-1);
+                    }
+                } else {
+                    $array_atomic_type = new TArray($array_atomic_type->type_params);
+                }
+
+                $array_atomic_types[] = $array_atomic_type;
+            } elseif ($array_atomic_type instanceof TKeyedArray && $array_atomic_type->is_list) {
+                if (!$context->inside_loop
+                    && ($prop_count = $array_atomic_type->getMaxCount())
+                    && $prop_count === $array_atomic_type->getMinCount()
+                ) {
+                    if ($prop_count === 1) {
+                        $array_atomic_type = new TArray(
+                            [
+                                Type::getNever(),
+                                Type::getNever(),
+                            ],
+                        );
+                    } else {
+                        $properties = $array_atomic_type->properties;
+                        unset($properties[$prop_count-1]);
+                        assert($properties !== []);
+                        $array_atomic_type = $array_atomic_type->setProperties($properties);
+                    }
+                } else {
+                    $array_atomic_type = Type::getListAtomic($array_atomic_type->getGenericValueType());
+                }
+
+                $array_atomic_types[] = $array_atomic_type;
+            } else {
+                $array_atomic_types[] = $array_atomic_type;
+            }
+        }
+
+        if (!$array_atomic_types) {
+            throw new AssertionError("We must have some types here!");
+        }
+        // several atomics may be arrays, which a Union would index by the same key
+        return TypeCombiner::combine($array_atomic_types, $codebase);
+    }
+
+    /**
+     * The variable, its new type and that of the item, when the item is that of a key of several disjoint shapes of
+     * the variable
+     *
+     * @return array{string, Union, Union}|null
+     */
+    private static function removeAnElementOfTheItemOfEachShape(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $item,
+        Context $context,
+        bool $is_array_shift,
+    ): ?array {
+        if (!($item->dim instanceof PhpParser\Node\Scalar\String_
+                || $item->dim instanceof PhpParser\Node\Scalar\Int_)
+            || ($parent_id = ExpressionIdentifier::getExtendedVarId(
+                $item->var,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            )) === null
+            || !($parent_type = $context->vars_in_scope[$parent_id] ?? null)
+            || !$parent_type->isSingleAtomic()
+            || !($parent_shape = $parent_type->getSingleAtomic()) instanceof TKeyedArray
+            || $parent_shape->disjoint_shapes === null
+        ) {
+            return null;
+        }
+
+        $key = $item->dim->value;
+        $codebase = $statements_analyzer->getCodebase();
+        $shapes = [];
+        $item_types = [];
+
+        foreach ($parent_shape->disjoint_shapes as $shape) {
+            $item_type = $shape->properties[$key] ?? null;
+
+            if ($item_type === null || $item_type->possibly_undefined) {
+                return null;
+            }
+
+            $item_types[] = $item_type = self::removeAnElement($item_type, $context, $is_array_shift, $codebase);
+            $shapes[] = $shape->setProperties([...$shape->properties, $key => $item_type]);
+        }
+
+        return [
+            $parent_id,
+            TypeCombiner::combine($shapes, $codebase),
+            Type::combineUnionTypeArray($item_types, $codebase),
+        ];
     }
 
     /**

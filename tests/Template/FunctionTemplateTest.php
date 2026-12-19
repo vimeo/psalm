@@ -3542,6 +3542,93 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'boolGivenToATemplateOrFalseBindsTrue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T|false $value
+                     * @return T
+                     */
+                    function notFalse(mixed $value): mixed {
+                        if ($value === false) {
+                            throw new InvalidArgumentException('false');
+                        }
+
+                        return $value;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|true $value
+                     * @return T
+                     */
+                    function notTrue(mixed $value): mixed {
+                        /** @var T */
+                        return $value;
+                    }
+
+                    function bool(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function nullableBool(): ?bool {
+                        return rand(0, 1) ? null : bool();
+                    }
+
+                    function boolOrString(): bool|string {
+                        return rand(0, 1) ? 'a' : bool();
+                    }
+
+                    $notFalse = notFalse(bool());
+                    $nullableNotFalse = notFalse(nullableBool());
+                    $eitherNotFalse = notFalse(boolOrString());
+                    $notTrue = notTrue(bool());
+                    PHP,
+                'assertions' => [
+                    '$notFalse===' => 'true',
+                    '$nullableNotFalse===' => 'null|true',
+                    '$eitherNotFalse===' => 'string|true',
+                    '$notTrue===' => 'false',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'boolGivenToATemplateOrBoolStaysBool' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T|bool $value
+                     * @return T|null
+                     */
+                    function orBool(mixed $value): mixed {
+                        return is_bool($value) ? null : $value;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|bool $value
+                     * @return T|true
+                     */
+                    function other(mixed $value): mixed {
+                        return $value === false ? true : $value;
+                    }
+
+                    function mk(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    $a = orBool(mk());
+                    $b = other(mk());
+                    PHP,
+                'assertions' => [
+                    '$a===' => 'bool|null',
+                    '$b===' => 'bool',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nullDoesNotBindATemplateIntersectedWithAnInterface' => [
                 'code' => '<?php
                     /**
