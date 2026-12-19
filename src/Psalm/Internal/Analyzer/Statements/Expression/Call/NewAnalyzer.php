@@ -2502,6 +2502,60 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
+     * The type of a template the constructor arguments bound: a type variable, which later code may still widen within
+     * the constraint, as PHP has no constructor type arguments (as Hack's `new Foo<_>()`), or else the given type.
+     *
+     * A `mixed` argument binds the template to `mixed`, which no later bound can narrow, while a type variable would
+     * hide the template from reads (`class-string<T>` returns, `self<T&X>` assertions, the constraint clamp on later
+     * calls): the plain parameter is kept, as for an explicit `Foo<mixed>`. A template only the constructor names is
+     * pinned eagerly, unless the argument bound it to an int range, which is what the keys of an array are inferred as:
+     * it stays open, as `int` is accepted where the keys of `['a', 'b']` are asked for.
+     *
+     * @param non-empty-array<string, Union> $base_type the constraint of the template, by its class
+     * @param array<string, true> $unconstrainable_templates
+     * @param non-empty-list<TemplateBound> $lower_bounds what the arguments bound the template, or the parent templates
+     *     it is given to, by
+     */
+    private static function getTypeVariableOfBoundTemplate(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $stmt,
+        ClassLikeStorage $storage,
+        TemplateResult $template_result,
+        string $fq_class_name,
+        ?MethodStorage $method_storage,
+        string $template_name,
+        array $base_type,
+        Union $generic_param_type,
+        array $unconstrainable_templates,
+        array $lower_bounds,
+        ?TemplateBound $upper_bound,
+    ): Union {
+        if ($generic_param_type->hasMixed()
+            || (isset($unconstrainable_templates[$template_name]) && !self::isIntRange($generic_param_type))
+        ) {
+            return $generic_param_type;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        // later bounds widen the type variable, so an argument binds it to its deepest bounds, even never ones: `[]`
+        // for `array<K, V>|V` leaves V open, as for `array<K, V>`. The constraint has the other templates it names
+        // (`TIterator as Traversable<TKey, TValue>`) resolved
+        return self::mintTypeVariable(
+            $statements_analyzer,
+            $stmt,
+            TemplateStandinTypeReplacer::getMostSpecificBounds($lower_bounds, $codebase, true),
+            $upper_bound,
+            TemplateInferredTypeReplacer::replace(array_values($base_type)[0], $template_result, $codebase),
+            $method_storage !== null
+                && self::isTemplateBoundThroughClassString(
+                    $method_storage->params,
+                    self::getTemplatesGivenTo($fq_class_name, $template_name, $storage->template_extended_params),
+                ),
+        );
+    }
+
+    /**
      * The type arguments of the new object: what the constructor arguments bound each template to, directly or
      * through a parent template, or else what the unbound template stands for.
      *
@@ -2590,48 +2644,20 @@ final class NewAnalyzer extends CallAnalyzer
                     $codebase,
                 );
 
-                // a `mixed` argument binds the template to `mixed`, which no later bound can narrow, while a type
-                // variable would hide the template from reads (`class-string<T>` returns, `self<T&X>` assertions, the
-                // constraint clamp on later calls): keep the plain parameter, as for an explicit `Foo<mixed>`
-                // a template only the constructor names is pinned eagerly, unless the argument bound it to an int
-                // range, which is what the keys of an array are inferred as: it stays open, as `int` is accepted
-                // where the keys of `['a', 'b']` are asked for
-                if (!$generic_param_type->hasMixed()
-                    && (!isset($unconstrainable_templates[$template_name])
-                        || self::isIntRange($generic_param_type))
-                ) {
-                    // PHP has no constructor type arguments, so later code may still widen this template within its
-                    // constraint (as Hack's `new Foo<_>()`): mint a type variable with the argument bounds and the
-                    // constraint, the other templates it names (`TIterator as Traversable<TKey, TValue>`) resolved
-                    $constraint = TemplateInferredTypeReplacer::replace(
-                        array_values($base_type)[0],
-                        $template_result,
-                        $codebase,
-                    );
-
-                    // later bounds widen the type variable, so an argument binds it to its deepest bounds, even
-                    // never ones: `[]` for `array<K, V>|V` leaves V open, as for `array<K, V>`
-                    $generic_param_type = self::mintTypeVariable(
-                        $statements_analyzer,
-                        $stmt,
-                        TemplateStandinTypeReplacer::getMostSpecificBounds(
-                            $lower_bounds[$template_name][$fq_class_name],
-                            $codebase,
-                            true,
-                        ),
-                        $template_result->upper_bounds[$template_name][$fq_class_name] ?? null,
-                        $constraint,
-                        $method_storage
-                            && self::isTemplateBoundThroughClassString(
-                                $method_storage->params,
-                                self::getTemplatesGivenTo(
-                                    $fq_class_name,
-                                    $template_name,
-                                    $storage->template_extended_params,
-                                ),
-                            ),
-                    );
-                }
+                $generic_param_type = self::getTypeVariableOfBoundTemplate(
+                    $statements_analyzer,
+                    $stmt,
+                    $storage,
+                    $template_result,
+                    $fq_class_name,
+                    $method_storage,
+                    $template_name,
+                    $base_type,
+                    $generic_param_type,
+                    $unconstrainable_templates,
+                    $lower_bounds[$template_name][$fq_class_name],
+                    $template_result->upper_bounds[$template_name][$fq_class_name] ?? null,
+                );
             } elseif (self::isGivenToBoundParentTemplate(
                 $fq_class_name,
                 $template_name,
@@ -2657,44 +2683,30 @@ final class NewAnalyzer extends CallAnalyzer
 
                 // the template is bound through an inherited constructor: open to the same widening as when the
                 // class declares the constructor
-                $parent_lower_bounds = array_merge(...self::getTemplateBounds(
+                $generic_param_type = self::getTypeVariableOfBoundTemplate(
+                    $statements_analyzer,
+                    $stmt,
+                    $storage,
+                    $template_result,
                     $fq_class_name,
+                    $method_storage,
                     $template_name,
-                    $storage->template_extended_params,
-                    $lower_bounds,
-                ));
-
-                if ($parent_lower_bounds !== []
-                    && !$generic_param_type->hasMixed()
-                    && (!isset($unconstrainable_templates[$template_name])
-                        || self::isIntRange($generic_param_type))
-                ) {
-                    $generic_param_type = self::mintTypeVariable(
-                        $statements_analyzer,
-                        $stmt,
-                        TemplateStandinTypeReplacer::getMostSpecificBounds($parent_lower_bounds, $codebase, true),
-                        self::getTemplateBounds(
-                            $fq_class_name,
-                            $template_name,
-                            $storage->template_extended_params,
-                            $template_result->upper_bounds,
-                        )[0] ?? null,
-                        TemplateInferredTypeReplacer::replace(
-                            array_values($base_type)[0],
-                            $template_result,
-                            $codebase,
-                        ),
-                        $method_storage !== null
-                            && self::isTemplateBoundThroughClassString(
-                                $method_storage->params,
-                                self::getTemplatesGivenTo(
-                                    $fq_class_name,
-                                    $template_name,
-                                    $storage->template_extended_params,
-                                ),
-                            ),
-                    );
-                }
+                    $base_type,
+                    $generic_param_type,
+                    $unconstrainable_templates,
+                    array_merge(...self::getTemplateBounds(
+                        $fq_class_name,
+                        $template_name,
+                        $storage->template_extended_params,
+                        $lower_bounds,
+                    )),
+                    self::getTemplateBounds(
+                        $fq_class_name,
+                        $template_name,
+                        $storage->template_extended_params,
+                        $template_result->upper_bounds,
+                    )[0] ?? null,
+                );
             } else {
                 $generic_param_type = self::getUninferredTemplateParam(
                     $statements_analyzer,
