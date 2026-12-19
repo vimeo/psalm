@@ -1992,6 +1992,23 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedReturnStatement'],
             ],
+            'mixedArrayItemCheckedInSwitchDoesNotNarrowAfterSwitch' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        switch (true) {
+                            case is_string($c["i"]):
+                                echo 1;
+                                break;
+                            default:
+                                echo 2;
+                        }
+
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
             'mixedArrayItemAssignedInIfKeepsTheAssignedType' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $c */
@@ -11067,6 +11084,23 @@ final class ConditionalTest extends TestCase
                     }',
                 'error_message' => 'PossiblyInvalidArgument',
                 'error_levels' => ['MixedArgument'],
+            ],
+            'mixedArrayItemAssignedInSwitchCaseStaysUnioned' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        switch (true) {
+                            case is_string($c["i"]):
+                                $c["i"] = 5;
+                                break;
+                            default:
+                                echo 2;
+                        }
+
+                        /** @psalm-suppress MixedReturnStatement */
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'mixedNestedArrayItemAssignedInIfConditionStaysUnioned' => [
                 'code' => '<?php
