@@ -1604,7 +1604,7 @@ final class MethodComparator
 
             if ($codebase->analysis_php_version_id >= 8_00_00
                 || $guide_classlike_storage->is_trait === $implementer_classlike_storage->is_trait
-                || !in_array($guide_classlike_storage->name, $implementer_classlike_storage->used_traits)
+                || !in_array($guide_classlike_storage->name, $implementer_classlike_storage->used_traits, true)
                 || $implementer_method_storage->defining_fqcln !== $implementer_classlike_storage->name
                 || (!$implementer_method_storage->abstract
                     && !$guide_method_storage->abstract)
@@ -1770,7 +1770,7 @@ final class MethodComparator
                         ),
                         $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
                     );
-                } elseif ($guide_class_name == $implementer_called_class_name) {
+                } elseif ($guide_class_name === $implementer_called_class_name) {
                     IssueBuffer::maybeAdd(
                         new MismatchingDocblockParamType(
                             'Argument ' . ($i + 1) . ' of ' . $cased_implementer_method_id
@@ -1929,7 +1929,7 @@ final class MethodComparator
 
             if ($codebase->analysis_php_version_id >= 8_00_00
                       || $guide_classlike_storage->is_trait === $implementer_classlike_storage->is_trait
-                      || !in_array($guide_classlike_storage->name, $implementer_classlike_storage->used_traits)
+                      || !in_array($guide_classlike_storage->name, $implementer_classlike_storage->used_traits, true)
                       || $implementer_method_storage->defining_fqcln !== $implementer_classlike_storage->name
                       || (!$implementer_method_storage->abstract
                           && !$guide_method_storage->abstract)
@@ -2005,7 +2005,12 @@ final class MethodComparator
                     continue;
                 }
 
-                if (!UnionTypeComparator::canBeContainedBy($codebase, $guide_values, $condition)) {
+                if (!UnionTypeComparator::canBeContainedBy(
+                    $codebase,
+                    $guide_values,
+                    $condition,
+                    coerced_parts_match: true,
+                )) {
                     $atomic_types = [...$atomic_types, ...array_values($atomic_type->else_type->getAtomicTypes())];
                     $changed = true;
 
@@ -2199,7 +2204,7 @@ final class MethodComparator
                     ),
                     $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
                 );
-            } elseif ($guide_class_name == $implementer_called_class_name) {
+            } elseif ($guide_class_name === $implementer_called_class_name) {
                 IssueBuffer::maybeAdd(
                     new MismatchingDocblockReturnType(
                         'The inherited return type \'' . $guide_method_storage_return_type->getId()

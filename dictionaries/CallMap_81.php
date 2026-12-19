@@ -74743,7 +74743,7 @@ return array (
     -1 => 'float',
     'num' => 'float|int',
     'precision=' => 'int',
-    'mode=' => 'int<0, max>',
+    'mode=' => 'int<1, 4>',
   ),
   'rpm_close' => 
   array (
@@ -75405,7 +75405,7 @@ return array (
   'sapi_windows_set_ctrl_handler' => 
   array (
     0 => 'bool',
-    'handler' => 'callable|null',
+    'handler' => 'callable[impure]|null',
     'add=' => 'bool',
   ),
   'sapi_windows_vt100_support' => 

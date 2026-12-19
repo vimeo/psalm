@@ -678,7 +678,7 @@ final class InArrayTest extends TestCase
                     /** @var array<string|null> $stringsAndNulls */
                     $stringsAndNulls = ["foo", "bar", null];
 
-                    if (\in_array(null, $stringsAndNulls)) {
+                    if (\in_array(null, $stringsAndNulls, false)) {
                         throw new \Exception("theres a null in the array");
                     }
 
@@ -740,7 +740,7 @@ final class InArrayTest extends TestCase
                             echo count($strictFalse);
                         }
 
-                        if (!in_array(false, $looseFalse)) {
+                        if (!in_array(false, $looseFalse, false)) {
                             /** @psalm-check-type-exact $looseFalse = array<array-key, non-falsy-string> */
                             echo count($looseFalse);
                         }
@@ -750,7 +750,7 @@ final class InArrayTest extends TestCase
                             echo count($strictTrue);
                         }
 
-                        if (!in_array(true, $looseTrue)) {
+                        if (!in_array(true, $looseTrue, false)) {
                             /** @psalm-check-type-exact $looseTrue = list<false> */
                             echo count($looseTrue);
                         }
@@ -770,22 +770,22 @@ final class InArrayTest extends TestCase
                      * @param list<iterable> $iterables
                      */
                     function test(array $items, array $callbacks, array $nonEmptyCallbacks, array $iterables): void {
-                        if (!in_array(true, $items)) {
+                        if (!in_array(true, $items, false)) {
                             /** @psalm-check-type-exact $items = list<false> */
                             echo count($items);
                         }
 
-                        if (!in_array(true, $callbacks)) {
+                        if (!in_array(true, $callbacks, false)) {
                             /** @psalm-check-type-exact $callbacks = array<never, never> */
                             echo count($callbacks);
                         }
 
-                        if (!in_array(true, $nonEmptyCallbacks)) {
+                        if (!in_array(true, $nonEmptyCallbacks, false)) {
                             /** @psalm-check-type-exact $nonEmptyCallbacks = non-empty-list<false> */
                             echo count($nonEmptyCallbacks);
                         }
 
-                        if (!in_array(true, $iterables)) {
+                        if (!in_array(true, $iterables, false)) {
                             /** @psalm-check-type-exact $iterables = list<iterable<mixed, mixed>> */
                             echo count($iterables);
                         }
@@ -812,37 +812,37 @@ final class InArrayTest extends TestCase
                         array $objects,
                         array $shape
                     ): void {
-                        if (in_array("00", $zeros)) {
+                        if (in_array("00", $zeros, false)) {
                             /** @psalm-check-type-exact $zeros = non-empty-list<0> */
                             echo count($zeros);
                         }
 
-                        if (in_array("foo", $zeros)) {
+                        if (in_array("foo", $zeros, false)) {
                             /** @psalm-check-type-exact $zeros = non-empty-list<0> */
                             echo count($zeros);
                         }
 
-                        if (in_array("1.0", $ones)) {
+                        if (in_array("1.0", $ones, false)) {
                             /** @psalm-check-type-exact $ones = non-empty-list<1> */
                             echo count($ones);
                         }
 
-                        if (in_array("0.0", $zeroFloats)) {
+                        if (in_array("0.0", $zeroFloats, false)) {
                             /** @psalm-check-type-exact $zeroFloats = non-empty-list<0.0> */
                             echo count($zeroFloats);
                         }
 
-                        if (in_array(0, $xmls)) {
+                        if (in_array(0, $xmls, false)) {
                             /** @psalm-check-type-exact $xmls = non-empty-list<SimpleXMLElement> */
                             echo count($xmls);
                         }
 
-                        if (in_array(0, $objects)) {
+                        if (in_array(0, $objects, false)) {
                             /** @psalm-check-type-exact $objects = non-empty-list<object> */
                             echo count($objects);
                         }
 
-                        if (in_array("00", $shape)) {
+                        if (in_array("00", $shape, false)) {
                             /** @psalm-check-type-exact $shape = array{a: 0, b?: string} */
                             echo $shape["a"];
                         }
@@ -925,7 +925,7 @@ final class InArrayTest extends TestCase
                             echo count($onlyNullList);
                         }
 
-                        if (!in_array(null, $zeroOrNull)) {
+                        if (!in_array(null, $zeroOrNull, false)) {
                             /** @psalm-check-type-exact $zeroOrNull = list<"0"> */
                             echo count($zeroOrNull);
                         }
@@ -986,7 +986,7 @@ final class InArrayTest extends TestCase
                     function loose(array $groups): array {
                         $unique = [];
                         foreach ($groups as $group) {
-                            if (!in_array($group, $unique)) {
+                            if (!in_array($group, $unique, false)) {
                                 $unique[] = $group;
                             }
                         }
@@ -1051,7 +1051,7 @@ final class InArrayTest extends TestCase
                             echo count($strict);
                         }
 
-                        if (in_array(strrev($needle), $loose)) {
+                        if (in_array(strrev($needle), $loose, false)) {
                             /** @psalm-check-type-exact $loose = non-empty-list<string> */
                             echo count($loose);
                         }
@@ -1087,7 +1087,7 @@ final class InArrayTest extends TestCase
                             echo count($strict);
                         }
 
-                        if (in_array($needle, $loose) || $i === null) {
+                        if (in_array($needle, $loose, false) || $i === null) {
                             /** @psalm-check-type-exact $loose = list<string> */
                             echo count($loose);
                         } else {
@@ -1115,7 +1115,7 @@ final class InArrayTest extends TestCase
                             echo count($popped);
                         }
 
-                        while (in_array($needle, $shifted)) {
+                        while (in_array($needle, $shifted, false)) {
                             array_shift($shifted);
                         }
                         /** @psalm-check-type-exact $shifted = list<string> */
@@ -1207,15 +1207,15 @@ final class InArrayTest extends TestCase
                             echo 1;
                         }
 
-                        if (in_array($a, $list)) {
-                            if (in_array($b, $list)) {
+                        if (in_array($a, $list, false)) {
+                            if (in_array($b, $list, false)) {
                                 echo 2;
                             }
-                        } elseif (in_array($b, $list)) {
+                        } elseif (in_array($b, $list, false)) {
                             echo 3;
                         }
 
-                        if ($list !== [] && in_array($a, $list)) {
+                        if ($list !== [] && in_array($a, $list, false)) {
                             echo 4;
                         }
                     }',

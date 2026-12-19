@@ -257,6 +257,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
     /**
      * Collects the mutations of a method defined by a trait used in the class, or by a trait that trait uses
+     *
+     * @param array<lowercase-string, true> $using_traits the traits whose `use` statements led to this one
      */
     private function getTraitUseMethodMutations(
         PhpParser\Node\Stmt\TraitUse $stmt,
@@ -264,6 +266,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         string $method_name,
         ?MethodIdentifier $called_method_id,
         Context $context,
+        array $using_traits = [],
     ): void {
         $project_analyzer = $this->getFileAnalyzer()->project_analyzer;
         $codebase = $project_analyzer->getCodebase();
@@ -273,7 +276,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 self::getFQCLNFromNameObject($trait, $aliases),
             );
 
-            if (!$codebase->classlikes->hasFullyQualifiedTraitName($fq_trait_name)) {
+            $fq_trait_name_lc = strtolower($fq_trait_name);
+
+            // a trait that uses itself, which the Populator reports as a CircularReference
+            if (isset($using_traits[$fq_trait_name_lc])
+                || !$codebase->classlikes->hasFullyQualifiedTraitName($fq_trait_name)
+            ) {
                 continue;
             }
 
@@ -303,6 +311,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                         $method_name,
                         $called_method_id,
                         $context,
+                        $using_traits + [$fq_trait_name_lc => true],
                     );
                 } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\ClassMethod &&
                     strtolower($trait_stmt->name->name) === strtolower($method_name)
@@ -316,6 +325,13 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                     ) {
                         continue;
                     }
+
+                    ClosureAnalyzer::resetInferredParamTypesInRange(
+                        $codebase,
+                        $trait_analyzer->getFilePath(),
+                        $trait_stmt->getStartFilePos(),
+                        $trait_stmt->getEndFilePos(),
+                    );
 
                     $method_analyzer->analyze(
                         $context,
@@ -1283,10 +1299,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         int $given_param_count,
     ): void {
         $written_type_args = $storage->template_extended_offsets[strtolower($parent_storage->name)] ?? null;
+        [$type_args, $purity_args] = PurityArguments::split($written_type_args ?? []);
 
         $expected_param_count = $parent_storage->template_types === null
             ? 0
             : count($parent_storage->template_types);
+        $type_template_count = PurityArguments::countTypeTemplates($parent_storage);
 
         if ($parent_storage->getRequiredTemplateParamCount() > $given_param_count) {
             IssueBuffer::maybeAdd(
@@ -1297,13 +1315,20 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 ),
                 $storage->suppressed_issues + $this->getSuppressedIssues(),
             );
-        } elseif ($expected_param_count < $given_param_count
-            || ($written_type_args !== null && !PurityArguments::fit($written_type_args, $parent_storage))
-        ) {
+        } elseif (count($type_args) > $type_template_count) {
             IssueBuffer::maybeAdd(
                 new TooManyTemplateParams(
                     $storage->name . ' has too many template params when extending ' . $parent_storage->name
-                        . ', expecting ' . $expected_param_count,
+                        . ', expecting ' . $type_template_count,
+                    $code_location,
+                ),
+                $storage->suppressed_issues + $this->getSuppressedIssues(),
+            );
+        } elseif (count($purity_args) > $expected_param_count - $type_template_count) {
+            IssueBuffer::maybeAdd(
+                new TooManyTemplateParams(
+                    $storage->name . ' has too many purity params when extending ' . $parent_storage->name
+                        . ', expecting ' . ($expected_param_count - $type_template_count),
                     $code_location,
                 ),
                 $storage->suppressed_issues + $this->getSuppressedIssues(),
@@ -1340,8 +1365,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $i = 0;
 
             // the written arguments, but for the purity arguments, which come last
-            $written_type_arg_count = $given_param_count
-                - count(PurityArguments::split($written_type_args ?? [])[1]);
+            $written_type_arg_count = $given_param_count - count($purity_args);
 
             // a bound may name the template itself (`T of Comparable<T>`) or one after it
             $extended_types = [];

@@ -689,6 +689,13 @@ function abs($num) {}
 /**
  * @psalm-pure
  *
+ * @return ($num2 is 0 ? never : int)
+ */
+function intdiv(int $num1, int $num2): int {}
+
+/**
+ * @psalm-pure
+ *
  * @template T as string|int|float
  * @template TStep as int|float
  * @param T $start
@@ -1257,6 +1264,11 @@ function str_repeat(string $string, int $times): string {}
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function str_rot13(string $string): string {}
 
@@ -1352,6 +1364,11 @@ function strrchr(string $haystack, string $needle, bool $before_needle = false) 
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function strrev(string $string): string {}
 
@@ -1704,6 +1721,11 @@ function addcslashes(string $string, string $characters) : string
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function addslashes(string $string): string
 {
@@ -1713,6 +1735,11 @@ function addslashes(string $string): string
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function ucfirst(string $string): string
 {
@@ -1722,6 +1749,11 @@ function ucfirst(string $string): string
  * @psalm-pure
  *
  * @psalm-flow ($string, $separators) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function ucwords (string $string, string $separators = " \t\r\n\f\v"): string
 {
@@ -1731,6 +1763,11 @@ function ucwords (string $string, string $separators = " \t\r\n\f\v"): string
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function lcfirst(string $string): string
 {
@@ -1740,6 +1777,11 @@ function lcfirst(string $string): string
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function nl2br(string $string, bool $use_xhtml = false): string
 {
