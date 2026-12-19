@@ -51,7 +51,7 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
             static function (PhpParser\Node $node) use ($var_name): bool {
                 foreach (self::getTestedExpressions($node) as $expr) {
                     // `is_string($x)`, `count($x)`
-                    $args = $expr instanceof Expr\FuncCall && !$expr->isFirstClassCallable() ? $expr->getArgs() : [];
+                    $args = $expr instanceof Expr\CallLike && !$expr->isFirstClassCallable() ? $expr->getArgs() : [];
 
                     foreach ($args === [] ? [$expr] : $args as $tested) {
                         $tested = $tested instanceof PhpParser\Node\Arg ? $tested->value : $tested;
@@ -98,6 +98,28 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
             || $node instanceof Expr\Match_
         ) {
             return [$node->cond];
+        }
+
+        if ($node instanceof Stmt\For_) {
+            return $node->cond;
+        }
+
+        if ($node instanceof PhpParser\Node\MatchArm) {
+            return $node->conds ?? [];
+        }
+
+        if ($node instanceof Stmt\Case_) {
+            return $node->cond !== null ? [$node->cond] : [];
+        }
+
+        // `assert(is_string($x))`
+        if ($node instanceof Expr\FuncCall
+            && $node->name instanceof PhpParser\Node\Name
+            && $node->name->toLowerString() === 'assert'
+            && !$node->isFirstClassCallable()
+            && isset($node->getArgs()[0])
+        ) {
+            return [$node->getArgs()[0]->value];
         }
 
         if ($node instanceof Expr\BooleanNot || $node instanceof Expr\Instanceof_ || $node instanceof Expr\Empty_) {

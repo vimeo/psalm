@@ -2468,6 +2468,151 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullCapturedByRefThatTheClosureFillsItselfDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    function load(): string {
+                        return "a";
+                    }
+
+                    function f(): string {
+                        $cached = null;
+                        $get = function () use (&$cached): string {
+                            if ($cached === null) {
+                                $cached = load();
+                            }
+
+                            return $cached;
+                        };
+                        $cached = load();
+
+                        return $get();
+                    }',
+            ],
+            'nullCapturedByRefThatTheClosureOnlyResetsToNull' => [
+                'code' => '<?php
+                    function load(): string {
+                        return "a";
+                    }
+
+                    function f(): void {
+                        $timer = null;
+                        $stop = function () use (&$timer): void {
+                            if ($timer !== null) {
+                                echo "stopped";
+                                $timer = null;
+                            }
+                        };
+                        $timer = load();
+                        $stop();
+                    }',
+            ],
+            'nullCapturedByRefThenAssignedAndPassedByValueKeepsTheAssignedType' => [
+                'code' => '<?php
+                    function show(DateTimeImmutable $date): void {
+                        echo $date->format("Y");
+                    }
+
+                    function f(): void {
+                        $date = null;
+                        $get = function () use (&$date): string {
+                            return $date !== null ? $date->format("m") : "";
+                        };
+                        $date = new DateTimeImmutable();
+                        show($date);
+                        echo $get();
+                    }',
+            ],
+            'nullCapturedByRefTestedByAMatch' => [
+                'code' => '<?php
+                    function f(): int {
+                        $value = null;
+                        $get = function () use (&$value): int {
+                            return match (true) {
+                                is_string($value) => 1,
+                                default => 2,
+                            };
+                        };
+                        $value = "a";
+
+                        return $get();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullCapturedByRefTestedByASwitchCase' => [
+                'code' => '<?php
+                    function f(): int {
+                        $value = null;
+                        $get = function () use (&$value): int {
+                            switch (true) {
+                                case is_string($value):
+                                    return 1;
+                                default:
+                                    return 2;
+                            }
+                        };
+                        $value = "a";
+
+                        return $get();
+                    }',
+            ],
+            'nullCapturedByRefTestedByAnAssertion' => [
+                'code' => '<?php
+                    function f(): int {
+                        $value = null;
+                        $get = function () use (&$value): int {
+                            assert(is_string($value));
+
+                            return strlen($value);
+                        };
+                        $value = "a";
+
+                        return $get();
+                    }',
+            ],
+            'nullCapturedByRefTestedByAForCondition' => [
+                'code' => '<?php
+                    function f(): int {
+                        $value = null;
+                        $get = function () use (&$value): int {
+                            for (; is_string($value);) {
+                                return 1;
+                            }
+
+                            return 2;
+                        };
+                        $value = "a";
+
+                        return $get();
+                    }',
+            ],
+            'nullCapturedByRefTestedByAMethod' => [
+                'code' => '<?php
+                    final class Check {
+                        /** @psalm-assert-if-true string $value */
+                        public static function isString(mixed $value): bool {
+                            return is_string($value);
+                        }
+                    }
+
+                    function f(): int {
+                        $value = null;
+                        $get = function () use (&$value): int {
+                            if (Check::isString($value)) {
+                                return 1;
+                            }
+
+                            return 2;
+                        };
+                        $value = "a";
+
+                        return $get();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nullCapturedByRefThenPassedByReference' => [
                 'code' => '<?php
                     /** @param-out int $out */
