@@ -418,6 +418,8 @@ final class CastAnalyzer
             foreach ($atomic_type->extra_types as $extra_type) {
                 if ($extra_type instanceof TNamedObject) {
                     $objects[] = $extra_type;
+                } elseif ($extra_type instanceof TTemplateParam) {
+                    $objects = [...$objects, ...self::getStringConvertedObjects([$extra_type])];
                 }
             }
         }
@@ -742,6 +744,13 @@ final class CastAnalyzer
     {
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam) {
+                // a template intersected with an object type (`T&Countable`) is an object, whatever its bound
+                foreach ($atomic_type->extra_types as $extra_type) {
+                    if ($extra_type->isObjectType()) {
+                        continue 2;
+                    }
+                }
+
                 if (self::mayBeString($atomic_type->as)) {
                     return true;
                 }

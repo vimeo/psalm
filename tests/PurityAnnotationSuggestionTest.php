@@ -150,6 +150,13 @@ final class PurityAnnotationSuggestionTest extends TestCase
                     }
                 }
 
+                final class LoudName {
+                    public function __toString(): string {
+                        echo "x";
+                        return "x";
+                    }
+                }
+
                 function viaConcatenation(Name $n): string {
                     return $n . "!";
                 }
@@ -160,6 +167,14 @@ final class PurityAnnotationSuggestionTest extends TestCase
 
                 function viaCall(Name $n): string {
                     return $n->__toString();
+                }
+
+                function loudConcatenation(LoudName $n): string {
+                    return $n . "!";
+                }
+
+                function loudComparison(LoudName $n): bool {
+                    return $n == "x";
                 }',
         );
 

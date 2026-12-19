@@ -2307,6 +2307,25 @@ final class CapabilitiesTest extends TestCase
                         return $n == $i || $n < $i || ($n <=> $i) === 0;
                     }',
             ],
+            'comparisonWithAnObjectOfAnUnboundedTemplateCallsNoToString' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T&Countable $c
+                     * @psalm-pure
+                     */
+                    function compare(Name $n, $c): bool {
+                        return $n == $c;
+                    }',
+            ],
             'noToStringInComparisonsWithoutAString' => [
                 'code' => '<?php
                     final class Name {
@@ -9576,6 +9595,20 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'intersectionWithATemplateToStringInComparison' => [
+                'code' => '<?php
+                    /**
+                     * @template T as Stringable
+                     * @param Countable&T $n
+                     * @psalm-pure
+                     */
+                    function compare($n): bool {
+                        return $n == "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'templateStringComparisonChargesToString' => [
                 'code' => '<?php
                     final class Name {
@@ -9698,6 +9731,36 @@ final class CapabilitiesTest extends TestCase
                         return false;
                     }',
                 'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34',
+            ],
+            'switchOnACallReturningThisCostsWriteThisProps' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $n = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->n++;
+                            return "x";
+                        }
+
+                        /** @psalm-capabilities read-props */
+                        public function pick(int $i): static {
+                            return $this;
+                        }
+
+                        /** @psalm-capabilities read-props */
+                        public function check(): bool {
+                            switch ($this->pick(1)) {
+                                case "x":
+                                    return true;
+                            }
+
+                            return false;
+                        }
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:38 - The context is read-props but possibly-mutating method Counter::__toString requires write-this-props',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'templateIntersectionToStringInCast' => [
                 'code' => '<?php
