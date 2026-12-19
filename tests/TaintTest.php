@@ -5460,6 +5460,21 @@ final class TaintTest extends TestCase
                 $holder = new Holder();
                 $holder->value = (string) $_GET["a"];
                 if ($value === (rand(0, 1) ? $header : $holder->value)) {} // TaintedTimingComparison',
+            // nor is one compared in a generator another one delegates to, when nothing is sent to them
+            'hashesComparedWithETagsInADelegatedGenerator' => '
+                /** @return Generator<int, int, string|null, void> */
+                function inner(string $value): Generator {
+                    $sent = yield 1;
+                    $etag = $sent ?? (string) ($_SERVER["HTTP_IF_NONE_MATCH"] ?? "");
+                    if (md5("a") === $etag) {}
+                }
+                /** @return Generator<int, int, string|null, void> */
+                function outer(): Generator {
+                    yield from inner("x");
+                }
+                foreach (outer() as $value) {
+                    echo $value;
+                }',
             'incrementalMacs' => '
                 $hmac = hash_init("sha256", HASH_HMAC, "key");
                 hash_update($hmac, "a");

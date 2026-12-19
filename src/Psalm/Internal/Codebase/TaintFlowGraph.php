@@ -3627,8 +3627,9 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * Whether something is sent to a generator. A `yield from` only passes on what its own generator is sent: without
-     * a call of Generator::send(), the links of linkGeneratorSends() carry nothing. HardcodedSecretSearch follows them
-     * from the strings written in the code that are sent.
+     * a call of Generator::send(), the links of linkGeneratorSends() carry no taint, and their specializations would
+     * only make isETag() see unspecialized calls. HardcodedSecretSearch follows the links from the strings written in
+     * the code that are sent.
      *
      * @psalm-mutation-free
      */
