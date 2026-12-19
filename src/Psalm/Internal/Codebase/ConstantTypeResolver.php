@@ -10,6 +10,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArrayOffsetFetch;
@@ -638,15 +639,13 @@ final class ConstantTypeResolver
         // the branch taken is unknown: resolve both to report cycles in either
         $if = $c->if
             ? self::resolveUnion($classlikes, $c->if, $statements_analyzer, $visited_constant_ids)
-            : null;
+            // a short ternary holds the condition where it is truthy
+            : SimpleTypeInferer::getTruthyPart(
+                self::resolveUnion($classlikes, $c->cond, $statements_analyzer, $visited_constant_ids),
+            );
         $else = self::resolveUnion($classlikes, $c->else, $statements_analyzer, $visited_constant_ids);
 
-        // a short ternary may hold what is falsy in the condition: that is not a branch the resolver can type
-        if ($if === null) {
-            return Type::getMixed();
-        }
-
-        return Type::combineUnionTypes($if, $else);
+        return $if === null ? $else : Type::combineUnionTypes($if, $else);
     }
 
     /**
