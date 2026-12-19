@@ -50,10 +50,9 @@ final class ScopeAnalyzer
      * The actions of the cases of a switch as the statements around the switch see them: one that leaves the switch
      * around it leaves that switch's case
      *
-     * @psalm-pure
-     *
      * @param array<string> $actions
      * @return list<string>
+     * @psalm-pure
      */
     private static function outOfTheSwitch(array $actions): array
     {
