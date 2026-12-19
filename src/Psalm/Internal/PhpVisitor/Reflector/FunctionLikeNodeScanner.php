@@ -140,6 +140,7 @@ final class FunctionLikeNodeScanner
                     $offset,
                     [],
                     $template_map,
+                    array_fill_keys(array_keys($this->type_aliases), true),
                 );
             } catch (DocblockParseException $e) {
                 $storage->docblock_issues[] = new InvalidDocblock(
@@ -1664,6 +1665,10 @@ final class FunctionLikeNodeScanner
             $storage = $this->storage = $this->file_storage->functions[$function_id] = new FunctionStorage();
 
             $storage->is_static = $stmt->static;
+
+            if (!$stmt->static) {
+                $storage->captured_vars['this'] = true;
+            }
 
             if ($stmt instanceof PhpParser\Node\Expr\Closure) {
                 foreach ($stmt->uses as $closure_use) {
