@@ -484,12 +484,15 @@ final class NewAnalyzer extends CallAnalyzer
                 $result_atomic_type = new TNamedObject($fq_class_name, $from_static, $definite_class);
             }
 
+            $is_std_class = strtolower($fq_class_name) === 'stdclass';
+
+            // stdClass has no constructor that could keep a reference to the new object: nothing else holds it
             $statements_analyzer->node_data->setType(
                 $stmt,
-                new Union([$result_atomic_type]),
+                new Union([$result_atomic_type], ['reference_free' => $is_std_class]),
             );
 
-            if (strtolower($fq_class_name) !== 'stdclass' &&
+            if (!$is_std_class &&
                 $codebase->classlikes->classExists($fq_class_name, null, $context)
             ) {
                 self::analyzeNamedConstructor(
@@ -513,7 +516,7 @@ final class NewAnalyzer extends CallAnalyzer
                     $context,
                 );
 
-                if (strtolower($fq_class_name) === 'stdclass'
+                if ($is_std_class
                     && ArgumentsAnalyzer::getLeastArgCount($stmt->getArgs(), $statements_analyzer->node_data) > 0
                 ) {
                     IssueBuffer::maybeAdd(
