@@ -294,7 +294,7 @@ final class NamedFunctionCallHandler
             return;
         }
 
-        if (in_array($function_id, ['is_file', 'file_exists']) && $first_arg) {
+        if (in_array($function_id, ['is_file', 'file_exists'], true) && $first_arg) {
             $var_id = ExpressionIdentifier::getExtendedVarId($first_arg->value, null)
                 ?? IncludeAnalyzer::getConstantPhantomFileId($first_arg->value);
 
@@ -919,7 +919,7 @@ final class NamedFunctionCallHandler
                 || strpos($var_id, '[')
                 || strpos($var_id, '>')
                 || ExpressionIdentifier::isFunctionCallId($var_id)
-                || $var_id[0] === '#'
+                || str_starts_with($var_id, '#')
             ) {
                 continue;
             }

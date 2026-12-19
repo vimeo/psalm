@@ -68,6 +68,7 @@ use function serialize;
 use function str_starts_with;
 use function strpos;
 use function strtolower;
+use function substr;
 
 /**
  * @internal
@@ -105,6 +106,11 @@ final class Populator
     private array $populated_storages = [];
 
     /**
+     * Whether a taint analysis may read the property_taint_sources of the classes populated
+     */
+    private bool $tracks_taint_sources = true;
+
+    /**
      * @psalm-mutation-free
      */
     public function __construct(
@@ -126,6 +132,8 @@ final class Populator
         $this->progress->debug('ClassLikeStorage is populating' . "\n");
         Perf\Collector::step('populate.classlikes');
 
+        $this->tracks_taint_sources = ProjectAnalyzer::getInstance()->getCodebase()->mayRunTaintAnalysis();
+
         // which unions combining leaves as they are depends on the classes
         TypeExpander::clearCache();
 
@@ -146,6 +154,7 @@ final class Populator
         Perf\Collector::step('populate.methods');
 
         $this->addPropertyMutationsOfCalledMethods();
+        $this->addStaticPropertyMutationsOfCalledMethods();
 
         // every method's capabilities are known now: bind what consuming the generators they
         // return, and iterating the iterators their classes are, may do
@@ -672,6 +681,95 @@ final class Populator
     }
 
     /**
+     * The static properties a method writes include those the methods it calls write, as the name each of them has in
+     * the callee's class (`self` there is the class of the callee), so a call of the method forgets what is known of
+     * them like a call of the callee does
+     */
+    private function addStaticPropertyMutationsOfCalledMethods(): void
+    {
+        $calls = [];
+
+        foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
+            foreach ($class_storage->methods as $method_storage) {
+                foreach ($method_storage->called_function_like_ids as $function_like_id => $_) {
+                    $parts = explode('::', $function_like_id, 2);
+
+                    if (!isset($parts[1]) || !$this->classlike_storage_provider->has($parts[0])) {
+                        continue;
+                    }
+
+                    $callee_class_storage = $this->classlike_storage_provider->get($parts[0]);
+                    $callee_storage = $this->getDeclaringMethodStorage($callee_class_storage, $parts[1]);
+
+                    if ($callee_storage !== null && $callee_storage !== $method_storage) {
+                        $calls[] = [$method_storage, $callee_storage, $callee_class_storage, $class_storage, $parts[1]];
+                    }
+                }
+            }
+        }
+
+        do {
+            $changed = false;
+
+            foreach ($calls as [
+                $method_storage,
+                $callee_storage,
+                $callee_class_storage,
+                $caller_class_storage,
+                $callee_method_name,
+            ]) {
+                // `self` and `parent` of the callee are those of the class its method appears in
+                $appearing_class_name = $callee_class_storage->appearing_method_ids[$callee_method_name]->fq_class_name
+                    ?? $callee_class_storage->name;
+                $appearing_class_storage = $this->classlike_storage_provider->has($appearing_class_name)
+                    ? $this->classlike_storage_provider->get($appearing_class_name)
+                    : $callee_class_storage;
+
+                foreach ($callee_storage->static_property_mutations ?? [] as $mutation => $writes_property) {
+                    $separator = strpos($mutation, '::$');
+
+                    if ($separator === false) {
+                        continue;
+                    }
+
+                    $mutation_class = substr($mutation, 0, $separator);
+                    $property_part = substr($mutation, $separator);
+                    $callee_class = strtolower($callee_class_storage->name);
+
+                    // `self` of a trait is the class using it, which the callee does not tell
+                    if ($callee_class_storage->is_trait && in_array($mutation_class, ['self', 'static'], true)) {
+                        continue;
+                    }
+
+                    $mutation_classes = match ($mutation_class) {
+                        'self' => [strtolower($appearing_class_storage->name)],
+                        'parent' => $appearing_class_storage->parent_class !== null
+                            ? [strtolower($appearing_class_storage->parent_class)]
+                            : [],
+                        // the class the method is called on: the callee's, or the caller's own when it forwards it
+                        'static' => $callee_class === strtolower($caller_class_storage->name)
+                            || isset($caller_class_storage->parent_classes[$callee_class])
+                                ? [$callee_class, 'static']
+                                : [$callee_class],
+                        default => [$mutation_class],
+                    };
+
+                    foreach ($mutation_classes as $name) {
+                        $translated = $name . $property_part;
+                        $existing = $method_storage->static_property_mutations[$translated] ?? null;
+                        $merged = $writes_property || $existing === true;
+
+                        if ($existing !== $merged) {
+                            $method_storage->static_property_mutations[$translated] = $merged;
+                            $changed = true;
+                        }
+                    }
+                }
+            }
+        } while ($changed);
+    }
+
+    /**
      * The method of `$this` a call of FunctionLikeStorage::$called_function_like_ids of a method of the class runs:
      * one of the class (`$this->m()`, `self::m()`, `static::m()`) or of a parent class (`parent::m()`)
      *
@@ -853,6 +951,17 @@ final class Populator
         MethodSignatureInheritor::reset($storage);
         $this->resolveAliasesOfTemplatedParents($storage);
         $this->populated_storages[$fq_classlike_name_lc] = $storage;
+
+        // the sources the class declares first, which the inherited ones don't replace (inheritPropertiesFromParent())
+        $storage->property_taint_sources = [];
+
+        if ($this->tracks_taint_sources) {
+            foreach ($storage->properties as $property_name => $property_storage) {
+                if ($property_storage->taint_source_types !== null) {
+                    $storage->property_taint_sources[$property_name] = $property_storage->taint_source_types;
+                }
+            }
+        }
 
         $trait_storages = [];
 
@@ -1302,6 +1411,8 @@ final class Populator
                                 $method_storage->throws += $interface_method_storage->throws;
                                 $method_storage->throw_intersections += $interface_method_storage->throw_intersections;
                                 $method_storage->throws_alone += $interface_method_storage->throws_alone;
+                                $method_storage->inherited_throw_templates += $interface_method_storage->throw_templates
+                                    + $interface_method_storage->inherited_throw_templates;
                             }
                         }
                     }
@@ -1391,6 +1502,7 @@ final class Populator
                             if (in_array(
                                 $storage->documenting_method_ids[$method_name]->fq_class_name,
                                 $declaring_class_storage->parent_interfaces,
+                                true,
                             )) {
                                 $storage->documenting_method_ids[$method_name] = $declaring_method_id;
                                 $inherited_return_type = true;
@@ -1401,6 +1513,7 @@ final class Populator
                                 if (!in_array(
                                     $declaring_class,
                                     $documenting_class_storage->parent_interfaces,
+                                    true,
                                 ) && $documenting_class_storage->is_interface
                                     && !self::documentSameSignature(
                                         $declaring_method_storage,
@@ -1438,6 +1551,8 @@ final class Populator
                         $method_storage->throws += $declaring_method_storage->throws;
                         $method_storage->throw_intersections += $declaring_method_storage->throw_intersections;
                         $method_storage->throws_alone += $declaring_method_storage->throws_alone;
+                        $method_storage->inherited_throw_templates += $declaring_method_storage->throw_templates
+                            + $declaring_method_storage->inherited_throw_templates;
                     }
 
                     // a method without its own tag keeps the tag of the method it overrides, while a method that
@@ -1891,6 +2006,16 @@ final class Populator
 
         $this->extendTemplateParams($storage, $interface_storage, false);
 
+        // the sources of the properties of the interfaces add up, whatever their order, unless the class chain declares
+        // the property with `none` (an entry of 0), or the class or the trait declaring it declare its sources
+        foreach ($interface_storage->property_taint_sources as $property_name => $taints) {
+            $sources = $storage->property_taint_sources[$property_name] ?? null;
+
+            if ($taints !== 0 && $sources !== 0 && !$this->declaresTaintSource($storage, $property_name)) {
+                $storage->property_taint_sources[$property_name] = ($sources ?? 0) | $taints;
+            }
+        }
+
         $new_parents = array_keys($interface_storage->parent_interfaces);
         $new_parents[] = $interface_storage->name;
         foreach ($new_parents as $new_parent) {
@@ -2024,15 +2149,12 @@ final class Populator
                     $parent_storage,
                 );
 
-                foreach ($storage->template_extended_offsets[$parent_name_lc] as $i => $type) {
-                    $parent_template_type_names = array_keys($parent_storage->template_types);
-
-                    $mapped_name = $parent_template_type_names[$i] ?? null;
-
-                    if ($mapped_name) {
-                        $storage->template_extended_params[$parent_storage->name][$mapped_name]
-                            = $type;
-                    }
+                foreach (PurityArguments::getTemplateNames(
+                    $storage->template_extended_offsets[$parent_name_lc],
+                    $parent_storage,
+                ) as $i => $mapped_name) {
+                    $storage->template_extended_params[$parent_storage->name][$mapped_name]
+                        = $storage->template_extended_offsets[$parent_name_lc][$i];
                 }
 
                 // trailing templates left out are bound to their default
@@ -2675,6 +2797,53 @@ final class Populator
 
             $storage->inheritable_property_ids[$property_name] = $inheritable_property_id;
         }
+
+        // the class populates its traits before its parent: a source of the class wins over the one of the trait
+        // declaring the property, which wins over the one of the parent (see populateInterfaceData() for interfaces)
+        if (!$parent_storage->is_interface) {
+            foreach ($parent_storage->property_taint_sources as $property_name => $taints) {
+                if ($parent_storage->is_trait
+                    ? $this->getTraitDeclaringProperty($storage, $property_name)?->name === $parent_storage->name
+                    : !$this->isPrivateProperty($parent_storage, $property_name)
+                ) {
+                    $storage->property_taint_sources[$property_name] ??= $taints;
+                }
+            }
+        }
+    }
+
+    /**
+     * Whether the class or the trait declaring the property declares what a read of it is a source of
+     *
+     * @psalm-capabilities read-props
+     */
+    private function declaresTaintSource(ClassLikeStorage $storage, string $property_name): bool
+    {
+        if (($storage->properties[$property_name]->taint_source_types ?? null) !== null) {
+            return true;
+        }
+
+        $trait_storage = $this->getTraitDeclaringProperty($storage, $property_name);
+
+        return isset($trait_storage->property_taint_sources[$property_name]);
+    }
+
+    /**
+     * The first of the traits of the class declaring the property, whose property PHP and Psalm take
+     *
+     * @psalm-capabilities read-props
+     */
+    private function getTraitDeclaringProperty(ClassLikeStorage $storage, string $property_name): ?ClassLikeStorage
+    {
+        foreach ($storage->used_traits as $trait_lc => $_) {
+            $trait_storage = $this->classlikes->getStorageFor($trait_lc);
+
+            if (isset($trait_storage->declaring_property_ids[$property_name])) {
+                return $trait_storage;
+            }
+        }
+
+        return null;
     }
 
     /**

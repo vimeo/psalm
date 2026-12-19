@@ -74,6 +74,8 @@
 
 - [BC] The maximum number of usable taint *types* (including both native taints and custom taints) is now equal to 32 on 32-bit systems and 64 on 64-bit systems: this should be enough for the vast majority of usecases, if more taint types are needed, consider merging some taint types or using some native taint types.  
 
+- [BC] `pii` is a built-in taint kind (`Psalm\Type\TaintKind::PII`), reported as `TaintedPii` where personal data reaches a log, debug output or a parameter stack traces print, and `log` is an alias of it. It takes one of the bits of the custom taints, so a project can declare one custom taint less. A custom taint named `pii` or `log` in annotations now means the built-in kind: rename it if it meant something else. A `<taint name="pii"/>` or `<taint name="log"/>` declaration in `<taintAnalysis><taints>` gives a warning (remove it), and one with an `<alias>` is an error. A complement (`~header`) leaves out `pii`, except in `@psalm-taint-escape`, and so does what `Psalm\Codebase::getOrRegisterTaint('~header')` returns: a plugin adding it gives no personal data, and one removing it keeps it (add `TaintKind::PII` to the mask).
+
 - [BC] `Psalm\Plugin\EventHandler\AddTaintsInterface::addTaints` and `Psalm\Plugin\EventHandler\RemoveTaintsInterface::removeTaints` now must return an integer taint instead of an array of strings (see the new [taint documentation](https://psalm.dev/docs/security_analysis/custom_taint_sources/) for more info).  
 
 - [BC] The type of the `$taints` parameter of `Psalm\Codebase::addTaintSource` and  `Psalm\Codebase::addTaintSink` was changed to an integer
