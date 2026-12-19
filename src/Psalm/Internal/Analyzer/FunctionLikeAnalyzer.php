@@ -749,10 +749,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         : $enclosing_type;
                 }
 
-                IssueBuffer::startRecording();
+                $edits_before = IssueBuffer::startDiscardedRecording();
                 $statements_analyzer->analyze([$virtual_while], $ref_context);
-                IssueBuffer::clearRecordingLevel();
-                IssueBuffer::stopRecording();
+                IssueBuffer::stopDiscardedRecording($edits_before);
             }
 
             // the analysis of the body below records the bounds of these passes again, with the types they found
@@ -1187,7 +1186,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $function_stmts,
                 $statements_analyzer,
                 $closure_declared_return_type,
-                $this->source->getFQCLN(),
+                $context->self ?? $this->source->getFQCLN(),
                 $storage->return_type_location,
                 $context->has_returned,
                 $global_context && ($global_context->inside_call || $global_context->inside_return),
@@ -1323,6 +1322,32 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     }
                 }
 
+                // what the body returns comes from the variables captured by reference as they are here, which a
+                // call may find changed: every other consumer of the type gets the declared type
+                $body_return_type = null;
+
+                if ($this instanceof ClosureAnalyzer
+                    && $byref_vars
+                    && $storage->return_type
+                    && !$storage->has_yield
+                    && $closure_atomic->return_type
+                    && $new_closure_return_type !== $closure_atomic->return_type
+                ) {
+                    $body_return_type = $new_closure_return_type;
+                    $new_closure_return_type = CallableTemplates::atOwnBounds(
+                        $codebase,
+                        $closure_atomic->return_type,
+                        $storage,
+                    );
+
+                    // the flow of the returned value stays with the type consumers see
+                    if ($body_return_type !== null && $body_return_type->parent_nodes !== []) {
+                        $new_closure_return_type = $new_closure_return_type->setParentNodes(
+                            $body_return_type->parent_nodes,
+                        );
+                    }
+                }
+
                 // a closure is a fresh object: its enclosing scope may call it freely
                 $statements_analyzer->node_data->setType(
                     $this->function,
@@ -1338,6 +1363,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             $closure_atomic->byref_use_scopes,
                             $byref_use_types,
                             $byref_use_creation_types,
+                            body_return_type: $body_return_type,
                         ), $storage),
                     ], ['reference_free' => true]),
                 );
@@ -3401,13 +3427,23 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         Union $inferred_return_type,
         bool $docblock_only = false,
     ): void {
+        $codebase = $project_analyzer->getCodebase();
+        $inferred_return_type = TemplateInferredTypeReplacer::replaceGeneratedTemplates(
+            $inferred_return_type,
+            $codebase,
+        );
+
+        // a template generated for a mixed parameter is no mixed type before it is replaced
+        if ($inferred_return_type->hasMixed()) {
+            return;
+        }
+
         $manipulator = FunctionDocblockManipulator::getForFunction(
             $project_analyzer,
             $this->source->getFilePath(),
             $this->function,
         );
 
-        $codebase = $project_analyzer->getCodebase();
         $is_final = true;
         $fqcln = $this->source->getFQCLN();
 
@@ -4098,17 +4134,19 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         self::$no_effects_hashes = [];
     }
 
-    public function getLocalReturnType(Union $storage_return_type, bool $final = false): Union
+    public function getLocalReturnType(Union $storage_return_type, bool $final = false, ?string $self = null): Union
     {
         if ($this->local_return_type) {
             return $this->local_return_type;
         }
 
+        $self ??= $this->getFQCLN();
+
         $this->local_return_type = TypeExpander::expandUnion(
             $this->codebase,
             $storage_return_type,
-            $this->getFQCLN(),
-            $this->getFQCLN(),
+            $self,
+            $self,
             $this->getParentFQCLN(),
             true,
             true,
