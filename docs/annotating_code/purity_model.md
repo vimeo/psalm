@@ -1377,13 +1377,27 @@ final class LoggedUnit implements Shape {
 reported as info at the default level 2.
 
 An override without a purity annotation and without by-reference parameters may override a method
-that needs every capability but `write-refs`, such as the methods of `Psr\Log\LoggerInterface`:
+that needs every capability but `write-refs`, such as the methods of `Psr\Log\LoggerInterface`.
+
+Converting a `Stringable` to a string is a special case. The conversion runs the `__toString()` of
+whatever class the object has, and nothing in the type `Stringable` says what that method does: it
+may write properties, read global state or perform I/O. Psalm therefore treats the conversion of a
+`Stringable` it knows nothing more about as impure. A logger receives its message as
+`string|\Stringable`, so a logger annotated with the capabilities of `LoggerInterface::log()`
+can't convert the message. Leave such a logger unannotated:
 
 ```php
 <?php
 final class StderrLogger extends Psr\Log\AbstractLogger {
     public function log($level, string|\Stringable $message, array $context = []): void { // fine
         file_put_contents('php://stderr', "$message\n", FILE_APPEND);
+    }
+}
+
+final class EchoLogger extends Psr\Log\AbstractLogger {
+    /** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time */
+    public function log($level, string|\Stringable $message, array $context = []): void {
+        echo (string) $message; // ImpureMethodCall
     }
 }
 ```
