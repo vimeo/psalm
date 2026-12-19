@@ -1348,25 +1348,25 @@ final class AtomicStaticCallAnalyzer
             try {
                 $method_storage = $codebase->methods->getStorage($method_id);
 
-                ArgumentsAnalyzer::analyze(
+                if (ArgumentsAnalyzer::analyze(
                     $statements_analyzer,
                     $args,
                     $method_storage->params,
                     (string) $method_id,
                     $context,
-                );
-
-                ArgumentsAnalyzer::checkArgumentsMatch(
-                    $statements_analyzer,
-                    $args,
-                    $method_id,
-                    $method_storage->params,
-                    $method_storage,
-                    null,
-                    new TemplateResult([], []),
-                    new CodeLocation($statements_analyzer, $stmt),
-                    $context,
-                );
+                ) !== false) {
+                    ArgumentsAnalyzer::checkArgumentsMatch(
+                        $statements_analyzer,
+                        $args,
+                        $method_id,
+                        $method_storage->params,
+                        $method_storage,
+                        null,
+                        new TemplateResult([], []),
+                        new CodeLocation($statements_analyzer, $stmt),
+                        $context,
+                    );
+                }
             } catch (Exception) {
                 // do nothing
             }

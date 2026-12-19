@@ -3883,6 +3883,7 @@ final class LoopAnalyzer
     /**
      * @param array<CodeIssue> $issues
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getMixedIssues(array $issues): array
     {
@@ -3897,6 +3898,9 @@ final class LoopAnalyzer
         return $mixed_issues;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function getIssueKey(CodeIssue $issue): string
     {
         return $issue::class . ':' . $issue->code_location->raw_file_start . '-' . $issue->code_location->raw_file_end;

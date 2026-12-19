@@ -110,7 +110,6 @@ use UnexpectedValueException;
 
 use function array_any;
 use function array_diff_key;
-use function array_fill_keys;
 use function array_filter;
 use function array_key_exists;
 use function array_keys;
@@ -125,6 +124,7 @@ use function explode;
 use function hash;
 use function implode;
 use function in_array;
+use function is_int;
 use function is_string;
 use function krsort;
 use function ltrim;
@@ -154,6 +154,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 {
     /** Whether the analysis stopped before the end of the body */
     public bool $analysis_stopped = false;
+
+    private bool $has_unanalyzed_code = false;
 
     use HasSuppressedIssues;
 
@@ -945,19 +947,27 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         $statements_analyzer->analyze($function_stmts, $context, $global_context);
         $this->analysis_stopped = $statements_analyzer->analysis_stopped;
+        $this->has_unanalyzed_code = $statements_analyzer->has_unanalyzed_code;
+
+        if ($this->has_unanalyzed_code) {
+            // the code that wasn't analysed may need them, those of its class included
+            $used_suppressions = [];
+
+            foreach ($docblock_suppressed_issues + $this->getSuppressedIssues() as $offset => $_) {
+                if (is_int($offset)) {
+                    $used_suppressions[$offset] = true;
+                }
+            }
+
+            IssueBuffer::addUsedSuppressions([
+                $storage->location->file_path ?? $this->getFilePath() => $used_suppressions,
+            ]);
+        }
 
         if ($this->analysis_stopped) {
             if ($context->constructor_exits !== null) {
                 $context->constructor_exits->analysis_stopped = true;
             }
-
-            // the code that wasn't analysed may need them, those of its class included
-            IssueBuffer::addUsedSuppressions([
-                $storage->location->file_path ?? $this->getFilePath() => array_fill_keys(
-                    array_keys($docblock_suppressed_issues + $this->getSuppressedIssues()),
-                    true,
-                ),
-            ]);
 
             // nor is what it writes known
             foreach ($byref_vars as $var_id => $_) {
@@ -1770,7 +1780,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     ): void {
         // after `eval`, `extract` or an include the uses of the params are unknown, as they are when the analysis
         // stopped (at a missing class) before it saw them all
-        $unused_params = $context->check_variables && !$this->analysis_stopped
+        $unused_params = $context->check_variables && !$this->has_unanalyzed_code
             ? $this->detectUnusedParameters($statements_analyzer, $storage, $context)
             : [];
 

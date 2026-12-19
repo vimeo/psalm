@@ -33,7 +33,7 @@ final class UnanalyzedCodeReferences
     {
         $codebase = $statements_analyzer->getCodebase();
         $aliases = $statements_analyzer->getAliases();
-        $caller = $context->calling_method_id ?: $statements_analyzer->getFileName();
+        $caller = $context->calling_method_id ?? $statements_analyzer->getFileName();
 
         foreach ((new PhpParser\NodeFinder())->find($stmts, self::isReference(...)) as $node) {
             $member = null;

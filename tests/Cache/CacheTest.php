@@ -1919,8 +1919,7 @@ final class CacheTest extends TestCase
                     'issues' => [
                         'src/A.php' => [
                             'UndefinedClass: Class, interface or enum named B does not exist',
-                            'UnanalyzedCode: The code from here to the end of the scope is not analyzed, as it may'
-                                . ' depend on a value that the issue reported before it leaves unknown',
+                            'UnanalyzedCode: The code from here to the end of the scope is not analyzed, as it may depend on a value that the issue reported before it leaves unknown',
                         ],
                     ],
                 ],
