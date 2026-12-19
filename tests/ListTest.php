@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
@@ -404,6 +406,16 @@ final class ListTest extends TestCase
                 ],
                 'ignored_issues' => ['PossiblyUndefinedArrayOffset'],
             ],
+            'destructuringARequiredKeyOfAShapeStaysWithoutNull' => [
+                'code' => '<?php
+                    /** @var array{a: 1, 0: 2} $shape */
+                    $shape = ["a" => 1, 0 => 2];
+                    ["a" => $fromKey, 0 => $fromIndex] = $shape;',
+                'assertions' => [
+                    '$fromKey===' => '1',
+                    '$fromIndex===' => '2',
+                ],
+            ],
             'nestedDestructuringOfANullableListGivesNullToTheInnerItems' => [
                 'code' => '<?php
                     /** @var list<list<int>>|null $s */
@@ -623,6 +635,123 @@ final class ListTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'arrayOfOtherValuesGivenToAListIsInvalid' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function loadByIds(array $ids): void {}
+
+                    /** @param array<int, string> $names */
+                    function test(array $names): void {
+                        loadByIds($names);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayWithStringKeysGivenToAListIsInvalid' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function loadByIds(array $ids): void {}
+
+                    /** @param non-empty-array<string, int> $ids */
+                    function test(array $ids): void {
+                        loadByIds($ids);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'shapeWithStringKeysGivenToAListIsInvalid' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function loadByIds(array $ids): void {}
+
+                    function test(): void {
+                        loadByIds(["first" => 1, "second" => 2]);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'shapeWithAStringKeyAmongIntKeysGivenToAListIsInvalid' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function loadByIds(array $ids): void {}
+
+                    /** @param array{0: int, a: int} $ids */
+                    function test(array $ids): void {
+                        loadByIds($ids);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayOfTheValuesOfAListGivenToItIsACoercion' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function loadByIds(array $ids): void {}
+
+                    /** @param array<int, int> $ids */
+                    function test(array $ids): void {
+                        loadByIds($ids);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'arrayWithAnyKeysAndTheValuesOfAListGivenToItIsACoercion' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function loadByIds(array $ids): void {}
+
+                    /** @param array<array-key, int> $ids */
+                    function test(array $ids): void {
+                        loadByIds($ids);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'shapeWithIntKeysOutOfOrderGivenToAListIsACoercion' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function loadByIds(array $ids): void {}
+
+                    /** @param array{1: int, 0: int} $ids */
+                    function test(array $ids): void {
+                        loadByIds($ids);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'arrayWithKeysThatMayBeIntsGivenToAListIsACoercion' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function loadByIds(array $ids): void {}
+
+                    /** @param array<""|int, int> $ids */
+                    function test(array $ids): void {
+                        loadByIds($ids);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'listGivenToAListShapeIsACoercion' => [
+                'code' => '<?php
+                    /** @param list{int, int} $pair */
+                    function takesPair(array $pair): void {}
+
+                    /** @param non-empty-list<int> $ids */
+                    function test(array $ids): void {
+                        takesPair($ids);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'arrayOfOtherValuesGivenToANonEmptyListIsInvalid' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int> $ids */
+                    function loadByIds(array $ids): void {}
+
+                    /** @param array<int, string> $names */
+                    function test(array $names): void {
+                        loadByIds($names);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'shapeWithStringKeysReturnedAsAListIsInvalid' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function ids(): array {
+                        return ["first" => 1, "second" => 2];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'destructuredNullableListIntoATypedProperty' => [
                 'code' => '<?php
                     final class P {
@@ -692,6 +821,19 @@ final class ListTest extends TestCase
                     }',
                 'error_levels' => ['MixedAssignment'],
                 'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Cannot access array value on mixed variable $m',
+            ],
+            'destructuredMixedOrIntIsPossiblyInvalid' => [
+                'code' => '<?php
+                    function f(mixed $m, bool $b): void {
+                        if ($b) {
+                            $m = 5;
+                        }
+
+                        [$_a] = $m;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess',
+                'error_levels' => ['MixedArrayAccess', 'MixedAssignment'],
+                'php_version' => '8.0',
             ],
             'destructuringAPossiblyNonArrayVariableNamesTheSource' => [
                 'code' => '<?php
@@ -847,5 +989,113 @@ final class ListTest extends TestCase
                 'error_message' => 'ArgumentTypeCoercion',
             ],
         ];
+    }
+
+    public function testDestructuringAnOptionalKeyGivesNullLikeADirectRead(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array{a?: 1} $shape */
+                function byKey(array $shape): void {
+                    ["a" => $fromKey] = $shape;
+                    /** @psalm-trace $fromKey */;
+                    $read = $shape["a"];
+                    /** @psalm-trace $read */;
+                    if ($fromKey === null) {
+                        echo "missing";
+                    }
+                }
+                /** @param array{0?: 1} $list */
+                function index(array $list): void {
+                    [$fromIndex] = $list;
+                    /** @psalm-trace $fromIndex */;
+                }
+                /** @param list<array{a?: 1}> $rows */
+                function rows(array $rows): void {
+                    foreach ($rows as ["a" => $z]) {
+                        /** @psalm-trace $z */;
+                    }
+                }
+                /** @param array{a?: 1} $shape */
+                function suppressed(array $shape): void {
+                    /** @psalm-suppress PossiblyUndefinedArrayOffset */
+                    ["a" => $fromKey] = $shape;
+                    /** @psalm-trace $fromKey */;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->line_from . ' ' . $issue->type . ' ' . $issue->message;
+        }
+
+        self::assertSame(
+            [
+                '4 PossiblyUndefinedArrayOffset Possibly undefined array key',
+                '5 Trace $fromKey: 1|null',
+                '6 PossiblyUndefinedArrayOffset Possibly undefined array key $shape[\'a\'] on array{a?: 1}',
+                '7 Trace $read: 1|null',
+                '14 PossiblyUndefinedArrayOffset Possibly undefined array key',
+                '15 Trace $fromIndex: 1|null',
+                '19 PossiblyUndefinedArrayOffset Possibly undefined array key',
+                '20 Trace $z: 1|null',
+                '27 Trace $fromKey: 1',
+            ],
+            $issues,
+        );
+    }
+
+    public function testDestructuringTheFirstItemOfAGenericListGivesItsValueType(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param list<int> $list */
+                function unkeyed(array $list): void {
+                    [$fromIndex] = $list;
+                    /** @psalm-trace $fromIndex */;
+                    $read = $list[0];
+                    /** @psalm-trace $read */;
+                }
+                /** @param list<int> $list */
+                function keyed(array $list): void {
+                    [0 => $fromKey] = $list;
+                    /** @psalm-trace $fromKey */;
+                }
+                /** @param array<string, int> $data */
+                function keys(array $data): void {
+                    [$first] = array_keys($data);
+                    /** @psalm-trace $first */;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->line_from . ' ' . $issue->type . ' ' . $issue->message;
+        }
+
+        self::assertSame(
+            [
+                '4 PossiblyUndefinedArrayOffset Possibly undefined array key',
+                '5 Trace $fromIndex: int',
+                '7 Trace $read: int',
+                '11 PossiblyUndefinedArrayOffset Possibly undefined array key',
+                '12 Trace $fromKey: int',
+                '16 PossiblyUndefinedArrayOffset Possibly undefined array key',
+                '17 Trace $first: string',
+            ],
+            $issues,
+        );
     }
 }

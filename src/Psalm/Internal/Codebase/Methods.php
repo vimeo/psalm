@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollect
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\MethodCapabilitiesProvider;
@@ -27,6 +28,7 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
@@ -38,6 +40,9 @@ use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
@@ -47,6 +52,7 @@ use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_map;
 use function array_pop;
 use function assert;
 use function count;
@@ -308,6 +314,62 @@ final class Methods
         );
 
         return false;
+    }
+
+    /**
+     * A call takes the param types of the `@method` whose return type it takes (see getMethodReturnType()); the
+     * method itself still runs, so the rest of each param stays its own
+     *
+     * @param list<FunctionLikeParameter> $params
+     * @return list<FunctionLikeParameter>
+     * @psalm-capabilities read-props
+     */
+    public function withPseudoMethodParamTypes(MethodIdentifier $method_id, array $params): array
+    {
+        $class_storage = $this->classlike_storage_provider->get(
+            $this->classlikes->getUnAliasedName($method_id->fq_class_name),
+        );
+
+        $pseudo_method = $class_storage->pseudo_methods[$method_id->method_name] ?? null;
+
+        if (!$pseudo_method || !$this->pseudoMethodWinsOverMethod($method_id, false)) {
+            return $params;
+        }
+
+        $declaring_class = $this->getDeclaringMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name;
+        $declaring_storage = $this->classlike_storage_provider->get($declaring_class);
+        $pseudo_class = self::getPseudoMethodDeclaringClass($class_storage, $method_id->method_name, false);
+
+        // the tag refines a method its class inherits or takes from a trait, not one declared next to it or, as an
+        // interface gets the tags of its parents, below it
+        if ($pseudo_class !== null
+            && ($pseudo_class === strtolower($declaring_class)
+                || isset($declaring_storage->parent_interfaces[$pseudo_class]))
+        ) {
+            return $params;
+        }
+
+        foreach ($params as $offset => $param) {
+            $pseudo_type = $pseudo_method->params[$offset]->type ?? null;
+
+            if ($pseudo_type === null) {
+                continue;
+            }
+
+            // the call binds the templates of the method that runs, not those of the class declaring the tag
+            $template_collector = new TemplateTypeCollector();
+            $template_collector->traverseArray($pseudo_type->getAtomicTypes());
+
+            foreach ($template_collector->getTemplateTypes() as $template) {
+                if (strtolower($template->defining_class) !== strtolower($declaring_class)) {
+                    continue 2;
+                }
+            }
+
+            $params[$offset] = $param->setType($pseudo_type);
+        }
+
+        return $params;
     }
 
     /**
@@ -585,6 +647,14 @@ final class Methods
                 if ($original_class_storage->enum_cases === []) {
                     return Type::getEmptyArray();
                 }
+
+                // like an array literal, a list instead of a shape past maxShapedArraySize
+                if (count($original_class_storage->enum_cases) > $codebase->config->max_shaped_array_size) {
+                    Perf\Collector::cap('shaped_array.size');
+
+                    return Type::getNonEmptyList(new Union([new TNamedObject($original_class_storage->name)]));
+                }
+
                 $types = [];
 
                 foreach ($original_class_storage->enum_cases as $case_name => $_) {
@@ -622,15 +692,47 @@ final class Methods
                     null,
                 );
                 $types = [];
-                foreach ($original_class_storage->enum_cases as $case_name => $case_storage) {
-                    $case_value = $case_storage->getValue($this->classlikes);
 
-                    if (UnionTypeComparator::isContainedBy(
-                        $codebase,
-                        // XXX: why TString? Perhaps it should be string|int?
-                        new Union([$case_value ?? new TString()]),
-                        $first_arg_type,
-                    )) {
+                // two cases never have the same value: a case whose value isn't known is not the one of a literal
+                // that another case has
+                $literal_case_values = [];
+                foreach ($original_class_storage->enum_cases as $case_storage) {
+                    $case_value = $case_storage->getValueType($this->classlikes);
+
+                    if ($case_value instanceof TLiteralInt || $case_value instanceof TLiteralString) {
+                        $literal_case_values[$case_value->value] = true;
+                    }
+                }
+
+                $is_arg_a_literal_case_value = true;
+                foreach ($first_arg_type->getAtomicTypes() as $arg_atomic_type) {
+                    if (!($arg_atomic_type instanceof TLiteralInt || $arg_atomic_type instanceof TLiteralString)
+                        || !isset($literal_case_values[$arg_atomic_type->value])
+                    ) {
+                        $is_arg_a_literal_case_value = false;
+                        break;
+                    }
+                }
+
+                foreach ($original_class_storage->enum_cases as $case_name => $case_storage) {
+                    $case_value = $case_storage->getValueType($this->classlikes);
+
+                    $case_value_type = new Union([$case_value instanceof TMixed ? new TString() : $case_value]);
+
+                    $is_case_value_literal = $case_value instanceof TLiteralInt
+                        || $case_value instanceof TLiteralString
+                        || $case_value instanceof TMixed;
+
+                    // a value whose content isn't known is kept when the argument can be it
+                    if ($is_case_value_literal
+                        ? UnionTypeComparator::isContainedBy($codebase, $case_value_type, $first_arg_type)
+                        : !$is_arg_a_literal_case_value
+                            && UnionTypeComparator::canExpressionTypesBeIdentical(
+                                $codebase,
+                                $first_arg_type,
+                                $case_value_type,
+                            )
+                    ) {
                         $types[] = new TEnumCase($original_fq_class_name, $case_name);
                     }
                 }
@@ -838,7 +940,13 @@ final class Methods
                     if ($attempted_intersection) {
                         $self_class = $overridden_method_id->fq_class_name;
 
-                        return $attempted_intersection;
+                        // `static` in it is left for the call to bind, to its receiver
+                        return $attempted_intersection->setTypes(array_map(
+                            static fn(Atomic $atomic): Atomic => $atomic instanceof TNamedObject && $atomic->is_static
+                                ? $atomic->setIsStatic(true, false)
+                                : $atomic,
+                            $attempted_intersection->getAtomicTypes(),
+                        ));
                     }
 
                     $self_class = $appearing_fq_class_storage->name;
@@ -854,7 +962,16 @@ final class Methods
 
                 $self_class = $overridden_method_id->fq_class_name;
 
-                return $overridden_storage_return_type;
+                // `static` in it is left for the call to bind, to its receiver
+                return TypeExpander::expandUnion(
+                    $codebase,
+                    $overridden_return_type,
+                    $overridden_method_id->fq_class_name,
+                    null,
+                    $overridden_class_storage->parent_class,
+                    true,
+                    false,
+                );
             }
         }
 
@@ -1134,6 +1251,29 @@ final class Methods
         $method_name = $method_id->method_name;
 
         return $class_storage->appearing_method_ids[$method_name] ?? null;
+    }
+
+    /**
+     * The class `parent` names in the signature of a method: in a trait, the parent of the class using it
+     *
+     * @psalm-mutation-free
+     */
+    public function getParentClassInSignature(MethodIdentifier $method_id): ?string
+    {
+        $declaring_method_id = $this->getDeclaringMethodId($method_id) ?? $method_id;
+        $class_storage = $this->classlike_storage_provider->get(
+            $this->classlikes->getUnAliasedName($declaring_method_id->fq_class_name),
+        );
+
+        if ($class_storage->is_trait) {
+            $appearing_method_id = $this->getAppearingMethodId($method_id);
+
+            if ($appearing_method_id !== null) {
+                $class_storage = $this->classlike_storage_provider->get($appearing_method_id->fq_class_name);
+            }
+        }
+
+        return $class_storage->parent_class;
     }
 
     /**

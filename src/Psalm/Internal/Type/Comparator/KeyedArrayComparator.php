@@ -6,8 +6,10 @@ namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
 use Psalm\Config;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -119,7 +121,14 @@ final class KeyedArrayComparator
             && !$input_type_part->is_list
             && !($container_sealed && $input_type_part->fallback_params !== null)
         ) {
-            if ($atomic_comparison_result) {
+            if ($atomic_comparison_result
+                && ArrayTypeComparator::canBeList(
+                    $codebase,
+                    $input_type_part,
+                    $container_type_part,
+                    $allow_interface_equality,
+                )
+            ) {
                 $atomic_comparison_result->type_coerced = true;
             }
             return false;
@@ -158,6 +167,32 @@ final class KeyedArrayComparator
                             );
                         }
                     }
+
+                    continue;
+                }
+
+                // an unsealed input may hold the key, with a value of the type of its other items (a sealed
+                // container compares them as a whole below)
+                if (!$container_sealed
+                    && $input_type_part instanceof TKeyedArray
+                    && $input_type_part->fallback_params !== null
+                    && UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        is_string($key) ? Type::getString($key) : Type::getInt(false, $key),
+                        $input_type_part->fallback_params[0],
+                    )
+                    && !self::isPartContainedBy(
+                        $codebase,
+                        $input_type_part->fallback_params[1],
+                        $container_property_type,
+                        $allow_interface_equality,
+                        $atomic_comparison_result,
+                        false,
+                        $named_shape,
+                        $key,
+                    )
+                ) {
+                    $all_types_contain = false;
                 }
 
                 continue;
@@ -845,7 +880,7 @@ final class KeyedArrayComparator
                     $key,
                     $named_shape,
                     $container_part,
-                    $input_part,
+                    TypeVariableResolver::resolveForMessage($input_part, $codebase),
                     $part_comparison->mismatch_reasons === [] ? null : $part_comparison->mismatch_reasons,
                 );
             }
@@ -1024,11 +1059,19 @@ final class KeyedArrayComparator
                 continue;
             }
 
-            $property_type = $codebase->properties->hasStorage($property_id)
-                ? $codebase->properties->getStorage($property_id)->type
+            $property_storage = $codebase->properties->hasStorage($property_id)
+                ? $codebase->properties->getStorage($property_id)
                 : null;
 
-            $properties[$property_name] = $property_type ?? Type::getMixed();
+            // an object shape is read from outside the class: `$o->foo`
+            if ($property_storage !== null
+                && ($property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
+                    || $property_storage->is_static)
+            ) {
+                continue;
+            }
+
+            $properties[$property_name] = $property_storage->type ?? Type::getMixed();
         }
 
         // a `@property` is readable as the fetch of the property finds it: through `__get()`, or where the

@@ -38,7 +38,7 @@ final class FileReferenceTest extends TestCase
         parent::setUp();
 
         $this->project_analyzer->getCodebase()->collectLocations();
-        $this->project_analyzer->setPhpVersion('7.3', 'tests');
+        $this->project_analyzer->setPhpVersion('7.4', 'tests');
     }
 
     /**
@@ -231,7 +231,7 @@ final class FileReferenceTest extends TestCase
          * @psalm-suppress MixedAssignment
          * @psalm-capabilities write-refs
          */
-        $ksort_recursive = function (array &$arr) use (&$ksort_recursive): void {
+        $ksort_recursive = static function (array &$arr) use (&$ksort_recursive): void {
             ksort($arr);
             foreach ($arr as &$value) {
                 if (is_array($value)) {
@@ -564,7 +564,7 @@ final class FileReferenceTest extends TestCase
             new TestConfig(),
             new Providers($this->file_provider, new FakeParserCacheProvider(), null, null, $cache),
         );
-        $this->project_analyzer->setPhpVersion('7.3', 'tests');
+        $this->project_analyzer->setPhpVersion('7.4', 'tests');
 
         $file_path = self::$src_dir_path . 'somefile.php';
         $codebase = $this->project_analyzer->getCodebase();

@@ -61,7 +61,8 @@ use function count;
 use function debug_print_backtrace;
 use function dirname;
 use function explode;
-use function file_put_contents;
+use function fclose;
+use function fopen;
 use function fwrite;
 use function hash;
 use function implode;
@@ -123,6 +124,9 @@ final class IssueBuffer
 
     /** @var array<int, bool> whether each recording level is the one of a trial analysis */
     private static array $trial_recording_levels = [];
+
+    /** How many of the recording levels were started by startUnrepeatedRecording() */
+    private static int $unrepeated_recording_count = 0;
 
     /**
      * The recorded issues that are fixable: bubbleUp() adds them as such
@@ -200,6 +204,9 @@ final class IssueBuffer
             $raised_issue_keys[self::getIssueLocationKey($e::getIssueType(), $e)] = true;
             self::$raised_issue_keys[] = $raised_issue_keys;
         }
+
+        // only an issue psalter has a fix for can be fixable, whatever the caller says
+        $is_fixable = $is_fixable && ProjectAnalyzer::canFixIssue($e);
 
         $config = Config::getInstance();
         $project_analyzer = ProjectAnalyzer::getInstance();
@@ -444,7 +451,7 @@ final class IssueBuffer
         }
 
         // Make issue type for trace variable specific ("Trace" => "Trace~$var").
-        $trace_var = $issue_type === 'Trace' && preg_match('/^(\$.+?):/', $e->message, $m) === 1 && isset($m[1])
+        $trace_var = $issue_type === 'Trace' && preg_match('/^(\$.+?):/', $e->message, $m) === 1
             ? '~' . $m[1]
             : '';
 
@@ -897,7 +904,7 @@ final class IssueBuffer
 
         foreach ($config->getIssueHandlers() as $type => $handler) {
             foreach ($handler->getFilters() as $filter) {
-                if ($filter->suppressions > 0 || $filter->getErrorLevel() != Config::REPORT_SUPPRESS) {
+                if ($filter->suppressions > 0 || $filter->getErrorLevel() !== Config::REPORT_SUPPRESS) {
                     continue;
                 }
 
@@ -1020,6 +1027,7 @@ final class IssueBuffer
             if (in_array(
                 $project_analyzer->stdout_report_options->format,
                 [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM],
+                true,
             )) {
                 echo "\n";
             }
@@ -1153,14 +1161,22 @@ final class IssueBuffer
             if (!is_dir($folder) && !mkdir($folder, 0777, true) && !is_dir($folder)) {
                 throw new RuntimeException(sprintf('Directory "%s" was not created', $folder));
             }
-            file_put_contents(
-                $report_options->output_path,
-                self::getOutput(
-                    $issues_data,
-                    $report_options,
-                    $codebase->analyzer->getTotalTypeCoverage($codebase),
-                ),
+            $report_file = fopen($report_options->output_path, 'wb');
+            if ($report_file === false) {
+                // fopen() warned about it, as file_put_contents() did
+                continue;
+            }
+            $report = self::getReport(
+                $issues_data,
+                $report_options,
+                $codebase->analyzer->getTotalTypeCoverage($codebase),
             );
+            foreach ($report->createParts() as $part) {
+                fwrite($report_file, $part);
+            }
+            fclose($report_file);
+            // a report in one part would stay in memory while the next one is built
+            unset($part);
         }
 
         Perf\Collector::step('summary');
@@ -1168,6 +1184,7 @@ final class IssueBuffer
         $prints_to_console = in_array(
             $project_analyzer->stdout_report_options->format,
             [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM, Report::TYPE_GITHUB_ACTIONS],
+            true,
         );
         $prints_performance_summary = false;
         $performance_summary_to_stderr = false;
@@ -1727,6 +1744,37 @@ final class IssueBuffer
         }
 
         --self::$recording_level;
+    }
+
+    /**
+     * Like startRecording(), for code that is not analysed again with what this analysis makes of the types: ended by
+     * stopUnrepeatedRecording()
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     */
+    public static function startUnrepeatedRecording(): void
+    {
+        self::startRecording();
+        ++self::$unrepeated_recording_count;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     */
+    public static function stopUnrepeatedRecording(): void
+    {
+        self::stopRecording();
+        --self::$unrepeated_recording_count;
+    }
+
+    /**
+     * Whether the code being analysed is analysed again, as in a loop, with what this analysis makes of the types
+     *
+     * @psalm-capabilities read-globals
+     */
+    public static function isRecordingRepeatedAnalysis(): bool
+    {
+        return self::$recording_level > self::$unrepeated_recording_count;
     }
 
     /**

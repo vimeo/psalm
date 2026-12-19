@@ -39,6 +39,7 @@ use Psalm\Progress\VoidProgress;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use ReflectionClass;
+use RuntimeException;
 use Symfony\Component\Filesystem\Path;
 use Throwable;
 
@@ -81,6 +82,7 @@ use function opcache_get_status;
 use function parse_url;
 use function preg_match;
 use function preg_replace;
+use function realpath;
 use function setlocale;
 use function sort;
 use function str_starts_with;
@@ -319,7 +321,7 @@ final class Psalm
 
         $force_jit = $config->force_jit || isset($options['force-jit']);
         Perf\Collector::step('restart.check');
-        self::restart($options, $force_jit, $threads, $scanThreads, $progress);
+        self::restart($options, $force_jit, $threads, $scanThreads, $progress, $config);
 
         // after the restart: the process that restarts would print them too
         foreach ($config->config_warnings as $warning) {
@@ -394,7 +396,7 @@ final class Psalm
             ? $options['find-references-to']
             : null;
 
-        self::configureShepherd($config, $options, $plugins);
+        self::configureShepherd($config, $options);
 
         if (isset($options['clear-cache'])) {
             self::clearCache($config);
@@ -626,6 +628,30 @@ final class Psalm
     }
 
     /**
+     * The absolute path of the directory that keeps Psalm's compiled code, inside the cache directory
+     */
+    public static function getFileCacheDirectory(Config $config): ?string
+    {
+        try {
+            $cache_directory = $config->getCacheDirectory();
+        } catch (RuntimeException) {
+            return null;
+        }
+
+        if ($cache_directory === null) {
+            return null;
+        }
+
+        // getCacheDirectory() creates a relative directory from the base directory
+        $cache_directory = realpath(
+            $config->resolve_from_config_file
+                ? Path::makeAbsolute($cache_directory, $config->base_dir)
+                : $cache_directory,
+        );
+
+        return $cache_directory === false ? null : $cache_directory . DIRECTORY_SEPARATOR . 'opcache';
+    }
+    /**
      * @return Report::TYPE_*
      * @psalm-capabilities read-globals|io
      */
@@ -724,7 +750,7 @@ final class Psalm
                 exit(1);
             }
 
-            if (file_put_contents($current_dir . DIRECTORY_SEPARATOR . 'psalm.xml', $template_contents) === false) {
+            if (@file_put_contents($current_dir . DIRECTORY_SEPARATOR . 'psalm.xml', $template_contents) === false) {
                 fwrite(STDERR, 'Could not write to psalm.xml' . PHP_EOL);
                 exit(1);
             }
@@ -749,12 +775,12 @@ final class Psalm
 
         $contents = CiCreator::getContents($current_dir);
 
-        if (!is_dir($workflow_dir) && !mkdir($workflow_dir, 0777, true)) {
+        if (!is_dir($workflow_dir) && !@mkdir($workflow_dir, 0777, true)) {
             fwrite(STDERR, 'Could not create directory ' . $workflow_dir . PHP_EOL);
             exit(1);
         }
 
-        if (file_put_contents($workflow_file, $contents) === false) {
+        if (@file_put_contents($workflow_file, $contents) === false) {
             fwrite(STDERR, 'Could not write to ' . $workflow_file . PHP_EOL);
             exit(1);
         }
@@ -834,7 +860,7 @@ final class Psalm
     }
 
     /**
-     * The issues a baseline can hold: not those the configuration makes unsuppressible
+     * The issues a baseline can hold: not those the configuration keeps out of it (see Config::isBaselinable())
      *
      * @return array<string, list<IssueData>>
      * @psalm-capabilities read-props|write-this-props|write-refs
@@ -846,7 +872,7 @@ final class Psalm
         foreach (IssueBuffer::getIssuesData() as $file_path => $file_issues) {
             $issues[$file_path] = array_values(array_filter(
                 $file_issues,
-                static fn(IssueData $issue): bool => $config->isSuppressible($issue->type),
+                static fn(IssueData $issue): bool => $config->isBaselinable($issue->type),
             ));
         }
 
@@ -892,7 +918,7 @@ final class Psalm
                 : 'Baseline unchanged: no fixed issues to remove') . PHP_EOL . PHP_EOL);
         } catch (ConfigException $exception) {
             fwrite(STDERR, 'Could not update the baseline: ' . $exception->getMessage()
-                . '. Create it with --set-baseline=' . $baselineFile . PHP_EOL);
+                . '. ' . ProjectBootstrap::getBaselineHint($baselineFile) . PHP_EOL);
             exit(1);
         }
 
@@ -964,7 +990,7 @@ final class Psalm
             exit(1);
         }
 
-        if (file_put_contents($current_dir . DIRECTORY_SEPARATOR . 'psalm.xml', $template_contents) === false) {
+        if (@file_put_contents($current_dir . DIRECTORY_SEPARATOR . 'psalm.xml', $template_contents) === false) {
             fwrite(STDERR, 'Could not write to psalm.xml' . PHP_EOL);
             exit(1);
         }
@@ -1049,7 +1075,7 @@ final class Psalm
 
         if ($cache_directory !== null) {
             $lock = Composer::getLockFile($current_dir);
-            (new ParserCacheProvider($config, $lock))->consolidate();
+            (new ParserCacheProvider($config))->consolidate();
             (new FileStorageCacheProvider($config, $lock))->consolidate();
             (new ClassLikeStorageCacheProvider($config, $lock))->consolidate();
             (new FileReferenceCacheProvider($config, $lock))->consolidate();
@@ -1064,10 +1090,13 @@ final class Psalm
         int $threads,
         int $scanThreads,
         Progress $progress,
+        Config $config,
     ): void {
         // grpc is only disabled below when it would break forked workers
         $ini_handler = CliUtils::createRestarter('PSALM', false);
         $ini_handler->enableJit = $force_jit;
+
+        $ini_handler->file_cache_directory = self::getFileCacheDirectory($config);
 
         if (isset($options['disable-extension'])) {
             if (is_array($options['disable-extension'])) {
@@ -1330,14 +1359,17 @@ final class Psalm
         }
     }
 
-    private static function configureShepherd(Config $config, array $options, array &$plugins): void
+    /**
+     * Turns on the Shepherd report and sets its endpoint from --shepherd or PSALM_SHEPHERD
+     */
+    public static function configureShepherd(Config $config, array $options): void
     {
         $is_shepherd_enabled = isset($options['shepherd']) || getenv('PSALM_SHEPHERD');
         if (! $is_shepherd_enabled) {
             return;
         }
 
-        $plugins[] = Path::canonicalize(__DIR__ . '/../../Plugin/Shepherd.php');
+        $config->report_to_shepherd = true;
 
         /** @psalm-suppress MixedAssignment */
         $custom_shepherd_endpoint = ($options['shepherd'] ?? CliUtils::chosenByOperator(getenv('PSALM_SHEPHERD')));
@@ -1419,8 +1451,8 @@ final class Psalm
                 If greater than one, Psalm will run the scan on multiple threads, speeding things up (if specified, takes priority over the --threads flag).
                 `auto` (the default) uses the scanThreads setting of the config, or else one thread per CPU core.
 
-            --no-diff
-                Turns off Psalm’s diff mode, checks all files regardless of whether they’ve changed.
+            --diff, --no-diff
+                Accepted for compatibility and ignored: diff mode is disabled, every run checks all files.
 
             --php-version=PHP_VERSION
                 Explicitly set PHP version to analyse code against.
