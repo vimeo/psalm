@@ -1830,6 +1830,36 @@ final class TaintTest extends TestCase
         );
     }
 
+    /** The name of a constant is case-sensitive, its namespace is not */
+    public function testConstantFlagsWhoseNamesDifferOnlyInCase(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            namespace App;
+
+            const FLAGS = JSON_HEX_TAG | JSON_HEX_AMP;
+            const flags = 0;
+
+            function f(): void {
+                echo json_encode($_GET["a"], \App\FLAGS);
+                echo json_encode($_GET["b"], \APP\FLAGS);
+                echo json_encode($_GET["c"], \App\flags);
+            }
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => $issue->type === 'TaintedHtml',
+        ));
+
+        self::assertSame([10], array_map(static fn(IssueData $issue): int => $issue->line_from, $issues));
+    }
+
     /**
      * A variable of a function-like holds constant flags when every write to it assigns a constant expression; any
      * other write (a reference, a by-reference argument, a loop, `$$name`...) makes its bits unknown.
