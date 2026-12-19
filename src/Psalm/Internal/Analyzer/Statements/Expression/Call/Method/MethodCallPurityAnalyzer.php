@@ -113,8 +113,6 @@ final class MethodCallPurityAnalyzer
             return false;
         }
 
-        // Already checked in isPureCompatible below
-        // $stmt->var->getAttribute('pure', false)
         return $statements_analyzer->node_data->isPureCompatible($var)
             || $var->getAttribute('external_mutation_free', false);
     }
@@ -1615,7 +1613,7 @@ final class MethodCallPurityAnalyzer
      * What a property may hold after a call writing only items or properties of what it holds: what it is declared
      * to hold, of the kinds it was known to hold, as writing items of null or false makes it an array
      */
-    private static function getTypeAfterItemWrites(
+    public static function getTypeAfterItemWrites(
         Codebase $codebase,
         Union $type_before,
         Union $declared_type,

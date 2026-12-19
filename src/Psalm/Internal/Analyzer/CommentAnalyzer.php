@@ -56,6 +56,11 @@ final class CommentAnalyzer
     public const TYPE_REGEX = '(\??\\\?[\(\)A-Za-z0-9_&\<\.=,\>\[\]\-\+\{\}:|?\\\\]*|\$[a-zA-Z_0-9_]+)';
 
     /**
+     * A regex part that skips a quoted literal (`\'` and `\\` are escaped in it), for the alternative that follows it
+     */
+    private const QUOTED_LITERAL = '(?:\'(?:[^\'\\\\]|\\\\.)*+\'?|"(?:[^"\\\\]|\\\\.)*+"?)(*SKIP)(*FAIL)';
+
+    /**
      * @param  array<string, array<string, Union>>|null   $template_type_map
      * @param  array<string, TypeAlias> $type_aliases
      * @throws DocblockParseException if there was a problem parsing the docblock
@@ -199,10 +204,7 @@ final class CommentAnalyzer
 
                     $line_parts[0] = self::sanitizeDocblockType($line_parts[0]);
 
-                    if ($line_parts[0] === ''
-                        || ($line_parts[0][0] === '$'
-                            && !preg_match('/^\$this *(\||$)/', $line_parts[0]))
-                    ) {
+                    if ($line_parts[0] === '' || self::startsWithMisplacedVariable($line_parts[0])) {
                         throw new IncorrectDocblockException('Misplaced variable');
                     }
 
@@ -363,11 +365,28 @@ final class CommentAnalyzer
      */
     public static function sanitizeDocblockType(string $docblock_type): string
     {
-        $docblock_type = (string) preg_replace('@^[ \t]*\*@m', '', $docblock_type);
-        $docblock_type = (string) preg_replace('/,[\n\s]+}/', '}', $docblock_type);
-        $docblock_type = (string) preg_replace('/[ \t]+/', ' ', $docblock_type);
+        // the `*` margin follows a line break, so a type may start with `*`: `*_SUFFIX`
+        $docblock_type = (string) preg_replace('/\n[ \t]*\*/', "\n", $docblock_type);
+
+        // a quoted literal keeps the trailing comma of a shape and the runs of spaces that are dropped elsewhere
+        $docblock_type = (string) preg_replace(
+            ['/' . self::QUOTED_LITERAL . '|,\s+}/s', '/' . self::QUOTED_LITERAL . '|[ \t]+/s'],
+            ['}', ' '],
+            $docblock_type,
+        );
 
         return trim(str_replace("\n", '', $docblock_type));
+    }
+
+    /**
+     * Whether a docblock type starts with a variable, as in `@return $x`, rather than with `$this`, which is a
+     * type of its own: `$this`, `$this[]`, `$this|null` (and `$this::FOO`, which the type parser rejects)
+     *
+     * @psalm-pure
+     */
+    public static function startsWithMisplacedVariable(string $type): bool
+    {
+        return str_starts_with($type, '$') && preg_match('/^\$this *(?:\[ *\] *)*(?:\||::|$)/', $type) !== 1;
     }
 
     /**
@@ -403,9 +422,7 @@ final class CommentAnalyzer
 
         $type = self::sanitizeDocblockType($line_parts[0]);
 
-        if ($type === ''
-            || ($type[0] === '$' && !preg_match('/^\$this *(\||$)/', $type))
-        ) {
+        if ($type === '' || self::startsWithMisplacedVariable($type)) {
             throw new IncorrectDocblockException('Misplaced variable');
         }
 
@@ -532,11 +549,12 @@ final class CommentAnalyzer
                 }
 
                 // a description may start with `<` or `[` too, so the space stays a break unless the brackets
-                // hold only type syntax and are followed by the end of the type or by the name of the parameter.
+                // hold only type syntax and are followed, after any more `[]` (`int [] []`), by the end of the type or
+                // by the name of the parameter.
                 // `<p>` at the end of a line is the tag of an HTML description if a later `</p>` closes it
                 if (($next_char === '<' || $next_char === '[')
                     && preg_match(
-                        '/(?:(<(?:[\w\\\\,|&?:*\- \[\]]++|(?1))*+>)|\[ ?\])'
+                        '/(?:(<(?:[\w\\\\,|&?:*\- \[\]]++|(?1))*+>)|\[ ?\])(?: ?\[ ?\])*+'
                         . '(?: *(?:[|&]|\n|$)| +(?:&|\.\.\.)*\$\w+(?: |\n|$))/A',
                         $return_block,
                         $matches,

@@ -517,6 +517,7 @@ final class UnsetAnalyzer
      * computed from its own type. Null when $array_type holds no array
      *
      * @param non-empty-list<Union> $path
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function replaceElement(
         Codebase $codebase,
@@ -616,6 +617,8 @@ final class UnsetAnalyzer
     /**
      * The element $old_type of an array, replaced by $element_type, the type of that element in the context: reading
      * it where it's missing gives null, but unsetting from it doesn't create it
+     *
+     * @psalm-pure
      */
     private static function replaceWithElement(Union $old_type, Union $element_type): Union
     {
@@ -637,6 +640,7 @@ final class UnsetAnalyzer
      * $type once the element under the keys $path is unset in it
      *
      * @param non-empty-list<Union> $path
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function removePath(Codebase $codebase, Union $type, array $path): Union
     {

@@ -1268,7 +1268,7 @@ final class SwitchCaseAnalyzer
         Context $original_context,
         string $case_exit_type,
         SwitchScope $switch_scope,
-    ): ?bool {
+    ): ?false {
         $context->mergeConstraintsOfReferencesReboundIn(
             $case_context,
             $case_stmts,
@@ -1393,6 +1393,11 @@ final class SwitchCaseAnalyzer
                     $context->vars_possibly_in_scope,
                 ), ...$switch_scope->new_vars_possibly_in_scope];
             }
+        }
+
+        // a case that jumps out of the loop doesn't go on after the switch: the loop scope keeps what its jumps did
+        if ($case_exit_type !== 'continue' && $case_exit_type !== 'leave') {
+            $context->mergeVariableChecks($case_context);
         }
 
         if ($context->collect_exceptions) {

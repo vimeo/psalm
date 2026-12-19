@@ -1682,6 +1682,13 @@ final class CapabilitiesTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedMethod'],
             ],
+            'pdoStatementSubclassAcceptsImpureGetIterator' => [
+                'code' => '<?php
+                    /** @extends PDOStatement<array<string, mixed>> */
+                    final class Statement extends PDOStatement {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'fillingAFreshSplObjectStorageWithoutATypeIsPure' => [
                 'code' => '<?php
                     /** @psalm-capabilities pure */
@@ -5620,6 +5627,19 @@ final class CapabilitiesTest extends TestCase
                         return $s;
                     }',
                 'error_message' => 'The context is pure but iterating over It requires write-props',
+            ],
+            'pureForeachOverPdoStatementRequiresImpure' => [
+                'code' => '<?php
+                    /** @psalm-pure
+                     * @param PDOStatement<int> $s */
+                    function fetchAll(PDOStatement $s): int {
+                        $n = 0;
+                        foreach ($s as $row) {
+                            $n++;
+                        }
+                        return $n;
+                    }',
+                'error_message' => 'The context is pure but iterating over PDOStatement<int> requires impure',
             ],
             'returnFreshCannotReturnAHeldObject' => [
                 'code' => '<?php
@@ -11978,7 +11998,7 @@ final class CapabilitiesTest extends TestCase
                 'code' => '<?php
                     /** @param Traversable[pure, io]<int, int> $t */
                     function f(Traversable $t): void {}',
-                'error_message' => 'TooManyTemplateParams',
+                'error_message' => 'Traversable[pure, io]<int, int> has too many purity params, expecting 1',
             ],
             'aTypeArgumentInThePurityPosition' => [
                 'code' => '<?php
@@ -11988,7 +12008,26 @@ final class CapabilitiesTest extends TestCase
                             return new ArrayIterator([]);
                         }
                     }',
-                'error_message' => 'TooManyTemplateParams',
+                'error_message' => 'Bag has too many template params when extending IteratorAggregate, expecting 2',
+            ],
+            'aTypeArgumentTooManyIsNotCountedAgainstThePurityTemplate' => [
+                'code' => '<?php
+                    /** @param Traversable<int, string, bool> $t */
+                    function f(Traversable $t): void {}',
+                'error_message' => 'Traversable<int, string, bool> has too many template params, expecting 2',
+            ],
+            'aMissingTypeArgumentIsNotCountedAgainstThePurityTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     * @psalm-purity-template P
+                     */
+                    interface Pairs {}
+
+                    /** @param Pairs<int> $p */
+                    function f(Pairs $p): void {}',
+                'error_message' => 'Pairs has missing template params, expecting 2',
             ],
             'appendingToAPropertyOfACallResultWritesProps' => [
                 'code' => '<?php
@@ -13174,6 +13213,79 @@ final class CapabilitiesTest extends TestCase
         );
     }
 
+    public function testATypeArgumentTooManyIsNotAPurityArgument(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /**
+             * @template T
+             * @psalm-purity-template P
+             */
+            interface Doer {}
+
+            /** @param Traversable<int, string, bool> $a */
+            function traversable(Traversable $a): void {}
+            /** @param Iterator<int, string, bool> $a */
+            function iterator(Iterator $a): void {}
+            /** @param Generator<int, string, bool, void, int> $a */
+            function generator(Generator $a): void {}
+            /** @param Doer<int, string> $a */
+            function doer(Doer $a): void {}
+            /** @param Doer[pure, io]<int> $a */
+            function doerPurity(Doer $a): void {}
+
+            /** @implements Doer<int, string> */
+            final class StringDoer implements Doer {}
+
+            /** @implements Doer[pure, io]<int> */
+            final class IntDoer implements Doer {}
+
+            /**
+             * @template T of Closure[P](): void
+             * @psalm-purity-template P
+             */
+            interface Runs {}
+
+            /** @param Runs<Closure(): void, int> $r */
+            function runs(Runs $r): void {}
+
+            /** @template-covariant T */
+            interface Source {
+                /** @return Doer<int, T> */
+                public function doer(): Doer;
+            }
+        ');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): array => [$issue->line_from, $issue->type . ': ' . $issue->message],
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
+        sort($issues);
+
+        self::assertSame(
+            [
+                [8, 'TooManyTemplateParams: Traversable<int, string, bool> has too many template params, expecting 2'],
+                [10, 'TooManyTemplateParams: Iterator<int, string, bool> has too many template params, expecting 2'],
+                [12, 'TooManyTemplateParams: Generator<int, string, bool, void, int> has too many template params,'
+                    . ' expecting 4'],
+                [14, 'TooManyTemplateParams: Doer<int, string> has too many template params, expecting 1'],
+                [16, 'TooManyTemplateParams: Doer[pure, io]<int> has too many purity params, expecting 1'],
+                [20, 'TooManyTemplateParams: StringDoer has too many template params when extending Doer,'
+                    . ' expecting 1'],
+                [23, 'TooManyTemplateParams: IntDoer has too many purity params when extending Doer, expecting 1'],
+                [31, 'TooManyTemplateParams: Runs<Closure[impure]():void, int> has too many template params,'
+                    . ' expecting 1'],
+                // an argument past the templates is invariant, as for a class without purity templates
+                [36, 'InvalidTemplateParam: Template param T of Source is marked covariant and cannot be used here'],
+                [36, 'TooManyTemplateParams: Doer<int, T:Source as mixed> has too many template params, expecting 1'],
+            ],
+            $issues,
+        );
+    }
+
     public function testBuiltinsOfTheImpureFunctionsListAreImpureCalledOrPassedByName(): void
     {
         $this->testConfig->throw_exception = false;
@@ -13370,6 +13482,202 @@ final class CapabilitiesTest extends TestCase
                         return new Child();
                     }
                     $clearer->clear($owner);
+                    return $owner->getChild();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testFunctionCallingAShallowScannedMethodOfItsParameterForgetsItsGetters(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+
+        $this->addFile(
+            'dependency.php',
+            '<?php
+                final class Child {}
+                final class Owner {
+                    public ?Child $child = null;
+                    /** @psalm-mutation-free */
+                    public function getChild(): ?Child { return $this->child; }
+                    public function clear(): void { $this->child = null; }
+                }
+                final class Clearer {
+                    public static function clear(Owner $owner): void { $owner->child = null; }
+                    /** @psalm-pure */
+                    public static function count(Owner $owner): int { return 1; }
+                }',
+        );
+        $this->project_analyzer->getCodebase()->scanner->addFilesToShallowScan(['dependency.php' => 'dependency.php']);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function clearIt(Owner $owner): void {
+                    $owner->clear();
+                }
+
+                function afterClear(Owner $owner): Child {
+                    if ($owner->getChild() === null) {
+                        return new Child();
+                    }
+                    clearIt($owner);
+                    return $owner->getChild();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testFunctionPassingItsParameterToAShallowScannedMethodForgetsItsGetters(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+
+        $this->addFile(
+            'dependency.php',
+            '<?php
+                final class Child {}
+                final class Owner {
+                    public ?Child $child = null;
+                    /** @psalm-mutation-free */
+                    public function getChild(): ?Child { return $this->child; }
+                    public function clear(): void { $this->child = null; }
+                }
+                final class Clearer {
+                    public static function clear(Owner $owner): void { $owner->child = null; }
+                    /** @psalm-pure */
+                    public static function count(Owner $owner): int { return 1; }
+                }',
+        );
+        $this->project_analyzer->getCodebase()->scanner->addFilesToShallowScan(['dependency.php' => 'dependency.php']);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function clearIt(Owner $owner): void {
+                    Clearer::clear($owner);
+                }
+
+                function afterClear(Owner $owner): Child {
+                    if ($owner->getChild() === null) {
+                        return new Child();
+                    }
+                    clearIt($owner);
+                    return $owner->getChild();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testObjectPassedToAShallowScannedStaticMethodForgetsItsGetters(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+
+        $this->addFile(
+            'dependency.php',
+            '<?php
+                final class Child {}
+                final class Owner {
+                    public ?Child $child = null;
+                    /** @psalm-mutation-free */
+                    public function getChild(): ?Child { return $this->child; }
+                    public function clear(): void { $this->child = null; }
+                }
+                final class Clearer {
+                    public static function clear(Owner $owner): void { $owner->child = null; }
+                    /** @psalm-pure */
+                    public static function count(Owner $owner): int { return 1; }
+                }',
+        );
+        $this->project_analyzer->getCodebase()->scanner->addFilesToShallowScan(['dependency.php' => 'dependency.php']);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function afterClear(Owner $owner): Child {
+                    if ($owner->getChild() === null) {
+                        return new Child();
+                    }
+                    Clearer::clear($owner);
+                    return $owner->getChild();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testObjectPassedToAPureShallowScannedMethodKeepsItsGetters(): void
+    {
+        $this->addFile(
+            'dependency.php',
+            '<?php
+                final class Child {}
+                final class Owner {
+                    public ?Child $child = null;
+                    /** @psalm-mutation-free */
+                    public function getChild(): ?Child { return $this->child; }
+                    public function clear(): void { $this->child = null; }
+                }
+                final class Clearer {
+                    public static function clear(Owner $owner): void { $owner->child = null; }
+                    /** @psalm-pure */
+                    public static function count(Owner $owner): int { return 1; }
+                }',
+        );
+        $this->project_analyzer->getCodebase()->scanner->addFilesToShallowScan(['dependency.php' => 'dependency.php']);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function countIt(Owner $owner): void {
+                    Clearer::count($owner);
+                }
+
+                function afterCount(Owner $owner): Child {
+                    if ($owner->getChild() === null) {
+                        return new Child();
+                    }
+                    Clearer::count($owner);
+                    countIt($owner);
+                    return $owner->getChild();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testFunctionPassingItsParameterToAnInterfaceMethodForgetsItsGetters(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner {
+                    public ?Child $child = null;
+                    /** @psalm-mutation-free */
+                    public function getChild(): ?Child { return $this->child; }
+                }
+                interface Clearer {
+                    public function clear(Owner $owner): void;
+                }
+
+                function clearIt(Clearer $clearer, Owner $owner): void {
+                    $clearer->clear($owner);
+                }
+
+                function afterClear(Owner $owner, Clearer $clearer): Child {
+                    if ($owner->getChild() === null) {
+                        return new Child();
+                    }
+                    clearIt($clearer, $owner);
                     return $owner->getChild();
                 }',
         );
