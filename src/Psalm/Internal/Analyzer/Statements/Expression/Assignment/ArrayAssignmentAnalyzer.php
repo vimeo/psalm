@@ -3046,7 +3046,7 @@ final class ArrayAssignmentAnalyzer
                     );
 
                 $new_child_type = $child_shape
-                    ? $array_type->setTypes([$child_shape])
+                    ? $array_type->setTypes([...$array_type->getAtomicTypes(), 'array' => $child_shape])
                     : self::withoutDisjointShapesOfAWrite(
                         Type::combineArrayWithWrite(
                             $array_type,
