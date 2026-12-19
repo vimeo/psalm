@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Provider\Providers;
+use Psalm\IssueBuffer;
 use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
@@ -90,9 +91,17 @@ abstract class FileManipulationTestCase extends DeferredAnalyzerTestCase
             $this->project_analyzer->getCodebase()->reportUnusedCode();
         }
 
+        if (isset($keyed_issues_to_fix['UnusedPsalmSuppress'])) {
+            $this->project_analyzer->trackUnusedSuppressions();
+        }
+
         $this->analyzeFile($file_path, $context);
 
         $this->project_analyzer->consolidateAnalyzedData();
+
+        if ($this->project_analyzer->getCodebase()->track_unused_suppressions) {
+            IssueBuffer::processUnusedSuppressions($this->file_provider);
+        }
 
         $this->project_analyzer->getCodebase()->analyzer->updateFile($file_path, false);
         $this->assertSame($output, $this->project_analyzer->getCodebase()->getFileContents($file_path));
