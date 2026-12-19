@@ -8898,6 +8898,69 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - Argument 1 of run expects callable',
             ],
+            'numericStringGivenForACallableIsInvalid' => [
+                'code' => '<?php
+                    function run(callable $callback): void {
+                        $callback();
+                    }
+
+                    /** @param numeric-string $n */
+                    function f(string $n): void {
+                        run($n);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - Argument 1 of run expects callable',
+            ],
+            'numericStringGivenForACallableStringIsInvalid' => [
+                'code' => '<?php
+                    /** @param callable-string $callback */
+                    function run(string $callback): void {
+                        $callback();
+                    }
+
+                    /** @param numeric-string $n */
+                    function f(string $n): void {
+                        run($n);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Argument 1 of run expects callable-string',
+            ],
+            'decimalIntStringGivenForACallableStringIsInvalid' => [
+                'code' => '<?php
+                    /** @param callable-string $callback */
+                    function run(string $callback): void {
+                        $callback();
+                    }
+
+                    /** @param decimal-int-string $n */
+                    function f(string $n): void {
+                        run($n);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Argument 1 of run expects callable-string',
+            ],
+            'nonFalsyNumericStringGivenForACallableStringIsInvalid' => [
+                'code' => '<?php
+                    /** @param callable-string $callback */
+                    function run(string $callback): void {
+                        $callback();
+                    }
+
+                    /** @param non-falsy-string&numeric-string $n */
+                    function f(string $n): void {
+                        run($n);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Argument 1 of run expects callable-string',
+            ],
+            'intCastToStringGivenForACallableStringIsInvalid' => [
+                'code' => '<?php
+                    /** @param callable-string $callback */
+                    function run(string $callback): void {
+                        $callback();
+                    }
+
+                    function f(int $i): void {
+                        run((string) $i);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - Argument 1 of run expects callable-string',
+            ],
             'numericGivenForANumericStringIsACoercion' => [
                 'code' => '<?php
                     /** @param numeric-string $number */

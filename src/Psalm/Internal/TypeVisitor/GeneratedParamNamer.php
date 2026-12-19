@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\TypeVisitor;
 
 use Override;
+use Psalm\Internal\Type\PurityWildcard;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -18,7 +19,8 @@ use function substr;
 
 /**
  * Writes the types of parameters as they are in a docblock, instead of the template generated for a parameter: a
- * conditional type on it is named after the parameter, and the parameter's own type is the template's bound
+ * conditional type on it is named after the parameter, the parameter's own type is the template's bound, and the purity
+ * template of the parameter is `_`
  *
  * @internal
  */
@@ -57,6 +59,12 @@ final class GeneratedParamNamer extends MutableTypeVisitor
             );
 
             return null;
+        }
+
+        if ($type instanceof TTemplateParam && PurityWildcard::isTemplateName($type->param_name)) {
+            $type = new TTemplateParam(PurityWildcard::NAME, $type->as, $type->defining_class);
+
+            return self::DONT_TRAVERSE_CHILDREN;
         }
 
         if (!$type instanceof Union) {
