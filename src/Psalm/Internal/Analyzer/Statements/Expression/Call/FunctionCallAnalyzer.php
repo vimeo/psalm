@@ -835,9 +835,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context->vars_in_scope[$const_name] = $const_type;
         }
 
-        // a called closure may write properties of what it captured
+        // a called closure may write properties of what it captured, a called method those of its object
         if ($function_name instanceof PhpParser\Node\Expr && !$stmt->isFirstClassCallable()) {
-            CallAnalyzer::forgetCapturedPropertiesWrittenByClosure($statements_analyzer, $context, $function_name);
+            CallAnalyzer::forgetPropertiesWrittenByCallable($statements_analyzer, $context, $function_name);
         }
 
         // a called closure may write what it captured by reference
