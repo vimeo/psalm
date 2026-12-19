@@ -99,6 +99,24 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
             ],
+            'unannotatedOverrideOfAContractWithoutWriteRefs' => [
+                'code' => '<?php
+                    interface Sink {
+                        /** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time */
+                        public function write(string $line): void;
+                    }
+
+                    final class FileSink implements Sink {
+                        /** @var list<string> */
+                        public static array $lines = [];
+
+                        #[Override]
+                        public function write(string $line): void {
+                            self::$lines[] = $line;
+                            echo $line;
+                        }
+                    }',
+            ],
             'conditionalCapabilitiesOfAParameterWithADocblockType' => [
                 'code' => '<?php
                     final class Shower {
@@ -9442,6 +9460,21 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImmutableDependency',
             ],
+            'unannotatedOverrideTakingAReferenceStillNeedsWriteRefs' => [
+                'code' => '<?php
+                    interface Sink {
+                        /** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time */
+                        public function write(string &$line): void;
+                    }
+
+                    final class ClearingSink implements Sink {
+                        #[Override]
+                        public function write(string &$line): void {
+                            $line = "";
+                        }
+                    }',
+                'error_message' => 'ImmutableDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Sink::write is read-props|write-this-props|write-props|read-globals|write-globals|io|time, but ClearingSink::write additionally requires write-refs',
+            ],
             'annotatedOverrideMayNotAddWriteRefs' => [
                 'code' => '<?php
                     interface Outlet {
@@ -9480,6 +9513,21 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImmutableDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:33 - Receiver::bump is read-props|write-props, but Counter::bump additionally requires write-this-props',
+            ],
+            'unannotatedOverrideOfAContractLackingMoreThanWriteRefsIsReported' => [
+                'code' => '<?php
+                    interface Sink {
+                        /** @psalm-capabilities read-props|io */
+                        public function write(string $line): void;
+                    }
+
+                    final class FileSink implements Sink {
+                        #[Override]
+                        public function write(string $line): void {
+                            echo $line;
+                        }
+                    }',
+                'error_message' => 'ImmutableDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Sink::write is read-props|io, but FileSink::write additionally requires write-this-props|write-props|read-globals|write-globals|write-refs|time',
             ],
             'cloneWhoseCloneMethodStoresTheCopyIsNotFresh' => [
                 'code' => '<?php

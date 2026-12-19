@@ -324,8 +324,6 @@ final class MonologLibraryStubsTest extends LibraryStubsTestCase
                         $null_logger->log("info", "message");
                     }',
                 [
-                    'ImmutableDependency on line 24',
-                    'ImmutableDependency on line 25',
                     'ImpureMethodCall on line 34',
                     'ImpureMethodCall on line 35',
                     'ImpureMethodCall on line 36',
@@ -372,10 +370,7 @@ final class MonologLibraryStubsTest extends LibraryStubsTestCase
                             return parent::setFormatter($formatter);
                         }
                     }',
-                [
-                    'ImmutableDependency on line 20',
-                    'ImmutableDependency on line 21',
-                ],
+                [],
             ],
         ];
     }
