@@ -470,7 +470,7 @@ final class AtomicTypeComparator
         if ($container_type_part instanceof TCallable
             && $input_type_part instanceof TString
             && !$input_type_part instanceof TLiteralString
-            && (StringRefinement::getImplied($input_type_part) & StringRefinement::NUMERIC) === 0
+            && !StringRefinement::isNumeric($input_type_part)
         ) {
             if ($atomic_comparison_result) {
                 $atomic_comparison_result->type_coerced = true;
