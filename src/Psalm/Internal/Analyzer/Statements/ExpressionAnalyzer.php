@@ -156,6 +156,8 @@ final class ExpressionAnalyzer
             $context->inside_isset = false;
         }
 
+        $analysis_was_stopped = $statements_analyzer->analysis_stopped;
+
         $handled = self::handleExpression(
             $statements_analyzer,
             $stmt,
@@ -177,8 +179,8 @@ final class ExpressionAnalyzer
 
         $context->if_body_context = $if_body_context;
 
-        if ($handled === false) {
-            // whatever the expression is part of, and whether or not what analyses that one looks at the result
+        // a part of the expression may have stopped it, whether or not what analyses the expression looks at that
+        if ($handled === false || ($statements_analyzer->analysis_stopped && !$analysis_was_stopped)) {
             $statements_analyzer->analysis_stopped = true;
 
             return false;

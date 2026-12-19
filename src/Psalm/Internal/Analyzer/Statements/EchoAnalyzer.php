@@ -36,8 +36,12 @@ final class EchoAnalyzer
 
         foreach ($stmt->exprs as $i => $expr) {
             $context->inside_call = true;
-            ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context);
+            $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context);
             $context->inside_call = false;
+
+            if ($analyzed === false) {
+                break;
+            }
 
             $expr_type = $statements_analyzer->node_data->getType($expr);
 

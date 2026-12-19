@@ -125,6 +125,30 @@ final class StaticPropertyFetchAnalyzer
         );
     }
 
+    /**
+     * Keeps the name of the class right where the method it is in is moved
+     */
+    private static function moveReferenceToClass(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Name $class,
+        string $fq_class_name,
+        Context $context,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        if (!$context->calling_method_id || !isset($codebase->methods_to_move[$context->calling_method_id])) {
+            return;
+        }
+
+        $codebase->classlikes->airliftClassLikeReference(
+            $fq_class_name,
+            explode('::', $codebase->methods_to_move[$context->calling_method_id])[0],
+            $statements_analyzer->getFilePath(),
+            (int) $class->getAttribute('startFilePos'),
+            (int) $class->getAttribute('endFilePos') + 1,
+        );
+    }
+
     private static function analyzeFetch(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\StaticPropertyFetch $stmt,
@@ -189,23 +213,9 @@ final class StaticPropertyFetchAnalyzer
             );
         }
 
-        if ($fq_class_name
-            && $codebase->methods_to_move
-            && $context->calling_method_id
-            && isset($codebase->methods_to_move[$context->calling_method_id])
-        ) {
-            $destination_method_id = $codebase->methods_to_move[$context->calling_method_id];
-
-            $codebase->classlikes->airliftClassLikeReference(
-                $fq_class_name,
-                explode('::', $destination_method_id)[0],
-                $statements_analyzer->getFilePath(),
-                (int) $stmt->class->getAttribute('startFilePos'),
-                (int) $stmt->class->getAttribute('endFilePos') + 1,
-            );
-        }
-
         if ($fq_class_name) {
+            self::moveReferenceToClass($statements_analyzer, $stmt->class, $fq_class_name, $context);
+
             $statements_analyzer->node_data->setType(
                 $stmt->class,
                 new Union([new TNamedObject($fq_class_name)]),

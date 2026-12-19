@@ -37,7 +37,11 @@ final class ThrowAnalyzer
         $context->inside_throw = true;
         // nothing runs after it in its scope, so what is thrown doesn't have to be known
         $analysis_was_stopped = $statements_analyzer->analysis_stopped;
-        ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context);
+
+        if (!ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context)) {
+            $statements_analyzer->has_unanalyzed_code = true;
+        }
+
         $statements_analyzer->analysis_stopped = $analysis_was_stopped;
         $context->inside_throw = false;
         $context->has_returned = true;

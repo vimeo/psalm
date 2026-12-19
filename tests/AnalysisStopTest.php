@@ -137,6 +137,51 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 3', 'InvalidArgument 6'],
             ],
+            'methodTheMissingClassOfAnIntersectionMayHaveStops' => [
+                '<?php
+                    interface I {}
+                    function f(I $i): void {
+                        if ($i instanceof Missing) {
+                            $i->unknown();
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 4', 'UndefinedClass 5', 'UnanalyzedCode 6'],
+            ],
+            'methodOfAnotherClassOfTheIntersectionDoesNotStop' => [
+                '<?php
+                    interface I { public function known(): void; }
+                    function f(I $i): void {
+                        if ($i instanceof Missing) {
+                            $i->known();
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 4', 'UndefinedClass 5', 'InvalidArgument 6'],
+            ],
+            'propertyTheMissingClassOfAnIntersectionMayHaveStops' => [
+                '<?php
+                    interface I {}
+                    function f(I $i): void {
+                        if ($i instanceof Missing) {
+                            echo $i->unknown;
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 4', 'UndefinedClass 5', 'UnanalyzedCode 6'],
+            ],
+            'propertyTheMissingClassOfAnIntersectionWithAClassMayHaveStops' => [
+                '<?php
+                    class A { public int $known = 1; }
+                    function f(A $a): void {
+                        if ($a instanceof Missing) {
+                            echo $a->known;
+                            echo $a->unknown;
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 4', 'UndefinedClass 6', 'UnanalyzedCode 7'],
+            ],
             'branchThatGoesOnStopsTheCodeAfterIt' => [
                 '<?php
                     function f(bool $b): void {
@@ -174,7 +219,6 @@ final class AnalysisStopTest extends TestCase
                     'DocblockTypeContradiction 6',
                     'RedundantConditionGivenDocblockType 6',
                     'UndefinedDocblockClass 6',
-                    'MixedAssignment 6',
                     'UnanalyzedCode 7',
                 ],
             ],
@@ -215,6 +259,43 @@ final class AnalysisStopTest extends TestCase
                         echo strlen([]);
                     }',
                 ['UndefinedClass 3', 'ForbiddenCode 3', 'UnanalyzedCode 4'],
+            ],
+            'callWithAnArgumentOfAMissingClassIsNotChecked' => [
+                '<?php
+                    function f(): int {
+                        return strlen(new Missing(), []);
+                    }',
+                ['UndefinedClass 3'],
+            ],
+            'callOfACallableWithAnArgumentOfAMissingClassIsNotChecked' => [
+                '<?php
+                    /** @param callable(string): int $c */
+                    function f(callable $c): int {
+                        return $c(new Missing(), []);
+                    }',
+                ['UndefinedClass 4'],
+            ],
+            'magicCallWithAnArgumentOfAMissingClassIsNotChecked' => [
+                '<?php
+                    /**
+                     * @method int m(string $s)
+                     * @method static int s(string $s)
+                     */
+                    final class A {
+                        public function __call(string $name, array $args): int { return count($args); }
+                        public static function __callStatic(string $name, array $args): int { return count($args); }
+                    }
+                    function f(): int { return (new A())->m(new Missing(), []); }
+                    function g(): int { return A::s(new Missing(), []); }',
+                ['UndefinedClass 10', 'UndefinedClass 11'],
+            ],
+            'returnOfAnArrayWithAnItemOfAMissingClassIsNotChecked' => [
+                '<?php
+                    /** @return array<string, int> */
+                    function f(): array {
+                        return ["a" => new Missing(), "b" => ""];
+                    }',
+                ['UndefinedClass 4'],
             ],
             'returnOfAMissingClassDoesNotStopTheCodeAfterItsBranch' => [
                 '<?php
@@ -363,6 +444,25 @@ final class AnalysisStopTest extends TestCase
                         return 1;
                     }',
                 ['UndefinedClass 6', 'UnanalyzedCode 7'],
+            ],
+            'whatAReturnOfAMissingClassReadsIsNotUnused' => [
+                '<?php
+                    function f(int $p, bool $b): int {
+                        $a = 2;
+                        if ($b) {
+                            return (new Missing())->run($a, $p);
+                        }
+                        return 1;
+                    }',
+                ['UndefinedClass 5'],
+            ],
+            'whatAThrowOfAMissingClassReadsIsNotUnused' => [
+                '<?php
+                    function f(int $p): void {
+                        $a = 2;
+                        throw (new Missing())->run($a, $p);
+                    }',
+                ['UndefinedClass 4'],
             ],
             'propertySetAfterTheAnalysisStoppedIsNotUninitialized' => [
                 '<?php
@@ -827,15 +927,27 @@ final class AnalysisStopTest extends TestCase
                         usleep(...[$this, \'callback\']);
                         usleep(\'Service::staticCallback\');
                     }
+                    public function inReturn(): int { return (new Missing())->go($this->calledInReturn()); }
+                    private function calledInReturn(): int { return 1; }
                 }
-                (new Service())->run();',
+                (new Service())->run();
+                echo (new Service())->inReturn();',
         );
 
-        self::assertSame(['UndefinedClass 22', 'UnanalyzedCode 23'], $issues);
+        self::assertSame(['UndefinedClass 22', 'UnanalyzedCode 23', 'UndefinedClass 35'], $issues);
 
         $this->project_analyzer->consolidateAnalyzedData();
 
-        self::assertSame(['UndefinedClass 22', 'UnanalyzedCode 23', 'PossiblyUnusedMethod 7', 'UnusedMethod 20'], $this->getReportedIssues());
+        self::assertSame(
+            [
+                'UndefinedClass 22',
+                'UnanalyzedCode 23',
+                'UndefinedClass 35',
+                'PossiblyUnusedMethod 7',
+                'UnusedMethod 20',
+            ],
+            $this->getReportedIssues(),
+        );
     }
 
     /**

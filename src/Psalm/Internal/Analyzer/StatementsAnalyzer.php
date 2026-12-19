@@ -90,6 +90,7 @@ use function array_keys;
 use function array_map;
 use function array_search;
 use function array_slice;
+use function array_values;
 use function assert;
 use function count;
 use function explode;
@@ -216,7 +217,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /** Whether the analysis stopped at a statement: the ones after it, in the blocks around it too, aren't analysed */
     public bool $analysis_stopped = false;
 
-    /** @var array<PhpParser\Node\Stmt> the statement the analysis stopped at and the ones after it */
+    /** Whether some code isn't analysed: the code after a statement the analysis stopped at, or a part of that one */
+    public bool $has_unanalyzed_code = false;
+
+    /** @var list<PhpParser\Node\Stmt> the statement the analysis stopped at and the ones after it */
     public array $unanalyzed_statements = [];
 
     private bool $unanalyzed_code_is_reported = false;
@@ -409,6 +413,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         if ($this->depth === 0) {
             $this->outermost_statements = $stmts;
+            $this->has_unanalyzed_code = false;
             $this->resumeAnalysis();
         } elseif ($this->analysis_stopped) {
             return false;
@@ -435,6 +440,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 self::hoistConstants($this, $stmts, $context);
             }
 
+            $stmts = array_values($stmts);
+
             foreach ($stmts as $offset => $stmt) {
                 if ($context->isUnreachableForThis()) {
                     break;
@@ -453,6 +460,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
                     if ($analysis_result === false || $this->analysis_stopped) {
                         $this->analysis_stopped = true;
+                        $this->has_unanalyzed_code = true;
                         $this->unanalyzed_statements = array_slice($stmts, $offset);
                         $this->skipStatements(array_slice($stmts, $offset + 1), $context, $global_context);
 
@@ -477,7 +485,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && !$context->collect_initializations
                 && $codebase->find_unused_variables
                 && $context->check_variables
-                && !$this->analysis_stopped
+                && !$this->has_unanalyzed_code
             ) {
                 $this->checkUnreferencedVars($stmts, $context);
             }
@@ -490,7 +498,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             if ($this->depth === 0) {
                 $this->outer_mixed_assignments = [];
 
-                if ($this->analysis_stopped
+                if ($this->has_unanalyzed_code
                     && $this->codebase->find_unused_code
                     && !$context->collect_initializations
                 ) {
@@ -583,7 +591,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     /**
      * @return list<PhpParser\Node\Stmt\Function_> the functions an `if (!function_exists('f'))` declares
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function getConditionalFunctions(PhpParser\Node\Stmt $stmt): array
     {
