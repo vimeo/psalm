@@ -51,6 +51,7 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
+use Psalm\Type\Atomic\TEmptyScalar;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
@@ -1278,10 +1279,19 @@ final class SimpleAssertionReconciler extends Reconciler
                     [],
                     [strtolower($method_name) =>  'object::' . $method_name],
                 );
+
+                $redundant = false;
+            } elseif (($type instanceof TArrayKey || $type instanceof TScalar) && !$type instanceof TEmptyScalar) {
+                $object_types[] = new TClassString();
                 $redundant = false;
             } elseif ($type instanceof TString) {
-                // we don’t know
-                $object_types[] = $type;
+                // only the name of a class has a method, a literal may be one we don't know; a numeric string
+                // can't be one but stays as it was
+                $object_types[] = $type instanceof TClassString
+                    || $type instanceof TLiteralString
+                    || $type instanceof TNumericString
+                    ? $type
+                    : new TClassString();
                 $redundant = false;
             } elseif ($type instanceof TTemplateParam) {
                 $object_types[] = $type;
