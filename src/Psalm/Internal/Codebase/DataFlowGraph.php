@@ -111,6 +111,30 @@ abstract class DataFlowGraph
      */
     public const INTEGER_KEY = '#';
 
+    private const INT_KEY_FROM_PREFIX = '#>=';
+
+    private const NON_INT_OR_INT_KEY_FROM_PREFIX = '*>=';
+
+    /**
+     * The key of an array value assigned under any integer key >= $min (see keysMayBeEqual())
+     *
+     * @psalm-pure
+     */
+    public static function getIntKeyFrom(int $min): string
+    {
+        return self::INT_KEY_FROM_PREFIX . $min;
+    }
+
+    /**
+     * The key of an array value assigned under any string key or any integer key >= $min (see keysMayBeEqual())
+     *
+     * @psalm-pure
+     */
+    public static function getNonIntOrIntKeyFrom(int $min): string
+    {
+        return self::NON_INT_OR_INT_KEY_FROM_PREFIX . $min;
+    }
+
     /** @var array<string, array<string, Path>> */
     protected array $forward_edges = [];
 
@@ -318,6 +342,26 @@ abstract class DataFlowGraph
             );
         }
 
+        $assigned_int_from = self::getIntKeyFromBound($assigned_key);
+        $fetched_int_from = self::getIntKeyFromBound($fetched_key);
+
+        if ($assigned_int_from !== null || $fetched_int_from !== null) {
+            return self::intKeyFromMayBeEqual(
+                $assigned_int_from ?? $fetched_int_from,
+                $assigned_int_from !== null ? $fetched_key : $assigned_key,
+            );
+        }
+
+        $assigned_non_int_or_from = self::getNonIntOrIntKeyFromBound($assigned_key);
+        $fetched_non_int_or_from = self::getNonIntOrIntKeyFromBound($fetched_key);
+
+        if ($assigned_non_int_or_from !== null || $fetched_non_int_or_from !== null) {
+            return self::nonIntOrIntKeyFromMayBeEqual(
+                $assigned_non_int_or_from ?? $fetched_non_int_or_from,
+                $assigned_non_int_or_from !== null ? $fetched_key : $assigned_key,
+            );
+        }
+
         if ($assigned_key === self::INTEGER_KEY || $fetched_key === self::INTEGER_KEY) {
             $other = $assigned_key === self::INTEGER_KEY ? $fetched_key : $assigned_key;
             $prefix = self::getKeyPrefix($other);
@@ -351,7 +395,97 @@ abstract class DataFlowGraph
      */
     public static function isKnownExactly(string $key): bool
     {
-        return $key !== self::INTEGER_KEY && self::getKeyPrefix($key) === null && self::getCaselessKey($key) === null;
+        return $key !== self::INTEGER_KEY
+            && !str_starts_with($key, self::INT_KEY_FROM_PREFIX)
+            && !str_starts_with($key, self::NON_INT_OR_INT_KEY_FROM_PREFIX)
+            && self::getKeyPrefix($key) === null
+            && self::getCaselessKey($key) === null;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getIntKeyFromBound(string $key): ?int
+    {
+        return str_starts_with($key, self::INT_KEY_FROM_PREFIX)
+            ? (int) substr($key, strlen(self::INT_KEY_FROM_PREFIX))
+            : null;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getNonIntOrIntKeyFromBound(string $key): ?int
+    {
+        return str_starts_with($key, self::NON_INT_OR_INT_KEY_FROM_PREFIX)
+            ? (int) substr($key, strlen(self::NON_INT_OR_INT_KEY_FROM_PREFIX))
+            : null;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function intKeyFromMayBeEqual(int $min, string $other): bool
+    {
+        if ($other === '') {
+            return false;
+        }
+
+        if ($other === self::INTEGER_KEY
+            || str_starts_with($other, self::INT_KEY_FROM_PREFIX)
+            || str_starts_with($other, self::NON_INT_OR_INT_KEY_FROM_PREFIX)
+        ) {
+            return true;
+        }
+
+        $prefix = self::getKeyPrefix($other);
+        if ($prefix !== null) {
+            if ($prefix === '') {
+                return true;
+            }
+
+            if ($prefix === '-') {
+                return $min < 0;
+            }
+
+            if (str_starts_with($prefix, '-')) {
+                $digits = substr($prefix, 1);
+
+                return $min < 0 && ctype_digit($digits) && !str_starts_with($digits, '0');
+            }
+
+            if ($prefix === '0') {
+                return $min <= 0;
+            }
+
+            return ctype_digit($prefix) && !str_starts_with($prefix, '0');
+        }
+
+        $value = self::getKeyValue($other);
+
+        return (string) (int) $value === $value && (int) $value >= $min;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function nonIntOrIntKeyFromMayBeEqual(int $min, string $other): bool
+    {
+        if ($other === '') {
+            return false;
+        }
+
+        if ($other === self::INTEGER_KEY
+            || str_starts_with($other, self::INT_KEY_FROM_PREFIX)
+            || str_starts_with($other, self::NON_INT_OR_INT_KEY_FROM_PREFIX)
+            || self::getKeyPrefix($other) !== null
+        ) {
+            return true;
+        }
+
+        $value = self::getKeyValue($other);
+
+        return (string) (int) $value !== $value || (int) $value >= $min;
     }
 
     /**
