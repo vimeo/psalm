@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Node\Expr\VirtualIsset;
 use Psalm\Node\Expr\VirtualTernary;
 use Psalm\Node\Stmt\VirtualExpression;
 use Psalm\Storage\Assertion\Truthy;
@@ -173,7 +174,18 @@ final class TernaryAnalyzer
         }
 
         if ($stmt->if) {
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->if, $if_context) === false) {
+            $was_if_inside_isset = $if_context->inside_isset;
+
+            // `??` lowers to `isset($a) ? $a : $b`: the left operand is still evaluated with isset semantics even when
+            // its isset clause was dropped (e.g. for an offset of a mixed var in scope)
+            if ($stmt instanceof VirtualTernary && $stmt->cond instanceof VirtualIsset) {
+                $if_context->inside_isset = true;
+            }
+
+            $analyzed_if = ExpressionAnalyzer::analyze($statements_analyzer, $stmt->if, $if_context);
+            $if_context->inside_isset = $was_if_inside_isset;
+
+            if ($analyzed_if === false) {
                 return false;
             }
 
