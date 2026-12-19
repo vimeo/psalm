@@ -1695,6 +1695,7 @@ final class MethodCallPurityAnalyzer
                     $class_storage,
                     $name,
                     $class_template_params,
+                    $context->self,
                 );
 
                 foreach ($item_mutations as $sub_path => $writes_last) {
@@ -1731,8 +1732,13 @@ final class MethodCallPurityAnalyzer
                 // writing items or properties of an object leaves the property holding the same object
                 self::setPropertyTypeAfterCall($context, $result, $mutation_var_id, $existing_type);
             } else {
-                $new_type = self::getDeclaredPropertyType($codebase, $class_storage, $name, $class_template_params)
-                    ?? Type::getMixed();
+                $new_type = self::getDeclaredPropertyType(
+                    $codebase,
+                    $class_storage,
+                    $name,
+                    $class_template_params,
+                    $context->self,
+                ) ?? Type::getMixed();
 
                 if (!$writes_property && $existing_type !== null) {
                     $new_type = self::getTypeAfterItemWrites($codebase, $existing_type, $new_type);
@@ -1792,7 +1798,13 @@ final class MethodCallPurityAnalyzer
             $name = substr($property_id, (int) strrpos($property_id, '->') + 2);
 
             foreach ($result->analysed_receiver_classes as [$class_storage, $template_params]) {
-                $declared_type = self::getDeclaredPropertyType($codebase, $class_storage, $name, $template_params);
+                $declared_type = self::getDeclaredPropertyType(
+                    $codebase,
+                    $class_storage,
+                    $name,
+                    $template_params,
+                    $context->self,
+                );
 
                 if ($declared_type === null) {
                     unset($context->vars_in_scope[$property_id]);
@@ -1809,7 +1821,7 @@ final class MethodCallPurityAnalyzer
 
     /**
      * The type a property of the receiver is declared to hold, with the template types of the receiver (`T` of a
-     * `Box<int>` is `int`)
+     * `Box<int>` is `int`), as the code of $calling_class reads it
      *
      * @param array<string, array<string, Union>> $class_template_params
      */
@@ -1818,6 +1830,7 @@ final class MethodCallPurityAnalyzer
         ClassLikeStorage $class_storage,
         string $name,
         array $class_template_params,
+        ?string $calling_class,
     ): ?Union {
         $declared_type = AssignmentAnalyzer::getExpandedPropertyType(
             $codebase,
@@ -1833,6 +1846,11 @@ final class MethodCallPurityAnalyzer
                 $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
 
                 if (isset($parent_storage->declaring_property_ids[$name])) {
+                    // only the code of that class reads it: elsewhere the name is a magic or a dynamic property
+                    if ($calling_class === null || strtolower($calling_class) !== strtolower($parent_storage->name)) {
+                        break;
+                    }
+
                     $declared_type = AssignmentAnalyzer::getExpandedPropertyType(
                         $codebase,
                         $parent_storage->name,
