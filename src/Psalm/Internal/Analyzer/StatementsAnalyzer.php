@@ -343,7 +343,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public function getDataFlowGraphWithSuppressed(): TaintFlowGraph|CombinedFlowGraph|VariableUseGraph|null
     {
         if ($this->taint_flow_graph
-            && $this->getCodebase()->config->suppressesIssueType($this->getSuppressedIssues(), 'TaintedInput')
+            && ($suppressed_issues = $this->getSuppressedIssues())
+            && $this->getCodebase()->config->suppressesIssueType($suppressed_issues, 'TaintedInput')
         ) {
             return $this->variable_use_graph ?? $this->discarded_flow_graph;
         }
@@ -355,7 +356,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public function getTaintFlowGraphWithSuppressed(): ?TaintFlowGraph
     {
         if ($this->taint_flow_graph
-            && $this->getCodebase()->config->suppressesIssueType($this->getSuppressedIssues(), 'TaintedInput')
+            && ($suppressed_issues = $this->getSuppressedIssues())
+            && $this->getCodebase()->config->suppressesIssueType($suppressed_issues, 'TaintedInput')
         ) {
             return null;
         }
