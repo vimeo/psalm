@@ -3110,8 +3110,9 @@ final class AssertionReconciler extends Reconciler
 
         $overlap = Type::intersectUnionTypes($type_1_atomic->as, $type_2_atomic->as, $codebase, false, false);
 
+        // bounds without a shared type may still share a value, as `array<int, int>` and `array<int, string>` share []
         return $overlap === null || $overlap->isNever()
-            ? null
+            ? $type_1_atomic
             : $type_2_atomic->replaceAs(new Union([$type_1_atomic->replaceAs($overlap)]));
     }
 
