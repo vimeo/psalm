@@ -1883,6 +1883,37 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'boxesGivenEachOtherTerminate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T $v */
+                        public function add(mixed $v): void {
+                            $this->items[] = $v;
+                        }
+
+                        /** @return list<T> */
+                        public function all(): array {
+                            return $this->items;
+                        }
+                    }
+
+                    $a = new Box();
+                    $b = new Box();
+                    $a->add($b);
+                    $b->add($a);
+                    $a->add(1);
+                    $x = $a->all();',
+                'assertions' => [
+                    '$a===' => 'Box<`_0:1|Box<`_1:Box<`_0>>>',
+                    '$x===' => 'list<`_0:1|Box<`_1:Box<`_0>>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'boxStoredInAPairThatIsPassedToAPairParameterAfterTheAdd' => [
                 'code' => '<?php
                     /** @template T */
