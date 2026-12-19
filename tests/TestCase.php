@@ -117,6 +117,7 @@ class TestCase extends BaseTestCase
             $this->testConfig,
             $providers,
         );
+        $this->project_analyzer->getCodebase()->populator->may_share_equal_values = false;
 
         $php_version = static::ANALYSIS_PHP_VERSION;
         if ($php_version !== null) {

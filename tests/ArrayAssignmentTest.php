@@ -10193,6 +10193,16 @@ final class ArrayAssignmentTest extends TestCase
                 ',
                 'error_message' => 'InvalidOperand',
             ],
+            'unpackOfAUnionWithANonIterablePart' => [
+                'code' => '<?php
+                    /** @param array<int, int>|int $value */
+                    function foo($value): array
+                    {
+                        return [...$value];
+                    }
+                ',
+                'error_message' => 'PossiblyInvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
+            ],
             'unpackTemplateBoundToANonIterable' => [
                 'code' => '<?php
                     /**
