@@ -3806,14 +3806,10 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
-            'propertyPassedByReferenceToAMethodOfAnotherObjectIsForgottenAfterTheCall' => [
+            'propertyPassedByReferenceToAMethodOfAnotherOrANewObjectIsForgottenAfterTheCall' => [
                 'code' => '<?php
-                    interface Clearer {
+                    final class Helper {
                         /** @param list<string> $items */
-                        public function clear(array &$items): void;
-                    }
-
-                    final class Helper implements Clearer {
                         public function clear(array &$items): void {
                             $items = [];
                         }
@@ -3829,9 +3825,21 @@ final class PropertyTypeTest extends TestCase
                             $this->h->clear($this->q);
                         }
 
+                        private function viaNew(): void {
+                            (new Helper())->clear($this->q);
+                        }
+
                         public function run(): void {
                             if ($this->q !== []) {
                                 $this->viaProperty();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+
+                            if ($this->q !== []) {
+                                $this->viaNew();
 
                                 if (!$this->q) {
                                     echo "empty";
@@ -3843,30 +3851,64 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'propertyPassedByReferenceToAMethodOfANewObjectIsForgottenAfterTheCall' => [
+            'propertyPassedByReferenceToAMethodOfANewObjectOfTheClassIsForgottenAfterTheCall' => [
                 'code' => '<?php
-                    interface Clearer {
+                    abstract class Base {
                         /** @param list<string> $items */
-                        public function clear(array &$items): void;
-                    }
-
-                    final class Helper implements Clearer {
                         public function clear(array &$items): void {
                             $items = [];
                         }
                     }
 
-                    final class Queue {
+                    final class Queue extends Base {
                         /** @var list<string> */
                         public array $q = [];
 
-                        private function viaNew(): void {
-                            (new Helper())->clear($this->q);
+                        private function viaSelf(): void {
+                            (new self())->clear($this->q);
+                        }
+
+                        private function viaStatic(): void {
+                            (new static())->clear($this->q);
                         }
 
                         public function run(): void {
                             if ($this->q !== []) {
-                                $this->viaNew();
+                                $this->viaSelf();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+
+                            if ($this->q !== []) {
+                                $this->viaStatic();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }
+
+                    class Box {
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    final class Crate extends Box {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        private function viaParent(): void {
+                            (new parent())->clear($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaParent();
 
                                 if (!$this->q) {
                                     echo "empty";
@@ -3903,9 +3945,21 @@ final class PropertyTypeTest extends TestCase
                             $this->h?->clear($this->q);
                         }
 
+                        private function outer(): void {
+                            $this->viaProperty();
+                        }
+
                         public function run(): void {
                             if ($this->q !== []) {
                                 $this->viaProperty();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+
+                            if ($this->q !== []) {
+                                $this->outer();
 
                                 if (!$this->q) {
                                     echo "empty";

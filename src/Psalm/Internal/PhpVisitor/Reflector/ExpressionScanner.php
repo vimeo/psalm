@@ -261,12 +261,7 @@ final class ExpressionScanner
                 return [];
             }
 
-            $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject($node->class, $aliases);
-            $fq_class_name = match (strtolower($fq_class_name)) {
-                'self', 'static' => $storage instanceof MethodStorage ? $storage->defining_fqcln : null,
-                'parent' => $storage instanceof MethodStorage ? self::getParentClass($codebase, $storage) : null,
-                default => $fq_class_name,
-            };
+            $fq_class_name = self::getClassName($codebase, $node->class, $aliases, $storage);
 
             return $fq_class_name === null || $fq_class_name === ''
                 ? []
@@ -345,7 +340,7 @@ final class ExpressionScanner
 
             $callee_ids = [strtolower('$' . $node->class->name . '::' . $node->name->name)];
         } else {
-            $callee_ids = self::getReceiverCalleeIds($node, $aliases, $storage)
+            $callee_ids = self::getReceiverCalleeIds($codebase, $node, $aliases, $storage)
                 ?? self::getCalleeIds($codebase, $node, $aliases, $storage);
 
             if ($callee_ids === []) {
@@ -416,12 +411,31 @@ final class ExpressionScanner
     }
 
     /**
+     * The class a name in a `new` or a static call stands for, `self`, `static` and `parent` resolved in the method
+     */
+    private static function getClassName(
+        Codebase $codebase,
+        PhpParser\Node\Name $name,
+        Aliases $aliases,
+        FunctionLikeStorage $storage,
+    ): ?string {
+        $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject($name, $aliases);
+
+        return match (strtolower($fq_class_name)) {
+            'self', 'static' => $storage instanceof MethodStorage ? $storage->defining_fqcln : null,
+            'parent' => $storage instanceof MethodStorage ? self::getParentClass($codebase, $storage) : null,
+            default => $fq_class_name,
+        };
+    }
+
+    /**
      * The ids of the methods a call on a property of `$this` (`$this->property::method`, the property resolved where
      * the call is analysed) or on a new object names, null for any other call
      *
      * @return ?list<lowercase-string>
      */
     private static function getReceiverCalleeIds(
+        Codebase $codebase,
         PhpParser\Node\Expr $node,
         Aliases $aliases,
         FunctionLikeStorage $storage,
@@ -444,13 +458,12 @@ final class ExpressionScanner
             return [strtolower('$this->' . $receiver->name->name . '::' . $node->name->name)];
         }
 
-        if ($receiver instanceof PhpParser\Node\Expr\New_
-            && $receiver->class instanceof PhpParser\Node\Name
-            && !in_array(strtolower($receiver->class->getFirst()), ['self', 'static', 'parent'], true)
-        ) {
-            return [strtolower(
-                ClassLikeAnalyzer::getFQCLNFromNameObject($receiver->class, $aliases) . '::' . $node->name->name,
-            )];
+        if ($receiver instanceof PhpParser\Node\Expr\New_ && $receiver->class instanceof PhpParser\Node\Name) {
+            $fq_class_name = self::getClassName($codebase, $receiver->class, $aliases, $storage);
+
+            return $fq_class_name === null || $fq_class_name === ''
+                ? []
+                : [strtolower($fq_class_name . '::' . $node->name->name)];
         }
 
         return null;
