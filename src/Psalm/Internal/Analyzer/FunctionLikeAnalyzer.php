@@ -4446,8 +4446,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
 
             // `self` in the signature is the class the closure is written in (the using class, in a trait), wherever
-            // the closure is called from
+            // the closure is called from, and `static` (that a call in a trait leaves in the types it gives the
+            // parameters) the class of its `$this`
             $closure_params = [];
+            $self_is_final = $context->self !== null
+                && $codebase->classlike_storage_provider->has($context->self)
+                && $codebase->classlike_storage_provider->get($context->self)->final;
 
             foreach ($storage->params as $param) {
                 $closure_params[] = $param->type
@@ -4455,8 +4459,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $codebase,
                         $param->type,
                         $context->self,
-                        null,
+                        $context->self,
                         $this->getParentFQCLN(),
+                        final: $self_is_final,
                     ))
                     : $param;
             }
