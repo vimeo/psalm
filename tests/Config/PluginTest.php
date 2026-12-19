@@ -55,8 +55,10 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Union;
 
 use function array_fill_keys;
+use function array_filter;
 use function array_keys;
 use function array_map;
+use function array_values;
 use function basename;
 use function dirname;
 use function get_class;
@@ -1671,6 +1673,132 @@ final class PluginTest extends DeferredAnalyzerTestCase
         );
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testMethodCapabilitiesProviderGivesTheLevelOfAnImplicitToStringCall(): void
+    {
+        require_once __DIR__ . '/Plugin/MethodCapabilitiesPlugin.php';
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodCapabilitiesPlugin" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Ns;
+
+                class Model {
+                    /** @psalm-impure */
+                    public function __toString(): string {
+                        echo "x";
+                        return "x";
+                    }
+                }
+
+                final class User extends Model {}
+
+                /** @psalm-capabilities read-props */
+                function name(User $user): string {
+                    return (string) $user . $user . "$user";
+                }
+
+                /** @psalm-capabilities read-props */
+                function isNamed(User $user, string $name): bool {
+                    return $user == $name;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testMethodCapabilitiesProviderKeepsAnImplicitToStringCallOutOfInference(): void
+    {
+        require_once __DIR__ . '/Plugin/MethodCapabilitiesPlugin.php';
+
+        $config = TestConfig::loadFromXML(
+            dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+            '<?xml version="1.0"?>
+            <psalm
+                errorLevel="1"
+                suggestPurityAnnotations="true"
+            >
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+                <plugins>
+                    <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodCapabilitiesPlugin" />
+                </plugins>
+            </psalm>',
+        );
+        $config->throw_exception = false;
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig($config);
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        // the plugin says what the call does, so the callers aren't inferred from the body of __toString()
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Ns;
+
+                class Model {
+                    public function __toString(): string {
+                        echo "x";
+                        return "x";
+                    }
+                }
+
+                final class User extends Model {}
+
+                function viaCast(User $user): string {
+                    return (string) $user;
+                }
+
+                function viaCall(User $user): string {
+                    return $user->__toString();
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $suggestions = array_map(
+            static fn($issue): string => $issue->message,
+            array_values(array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn($issue): bool => $issue->type === 'MissingPureAnnotation',
+            )),
+        );
+        sort($suggestions);
+
+        $this->assertSame(
+            [
+                'Ns\viaCall could be marked @psalm-pure to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+                'Ns\viaCast could be marked @psalm-pure to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+            ],
+            $suggestions,
+        );
     }
 
     public function testFunctionProviderHooksInvalidArg(): void
