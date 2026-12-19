@@ -368,25 +368,37 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
-     * `bool` is `true|false`: a `false` or `true` atom of the union takes its half, the template the other
+     * The input as the atoms of the union match it
      *
-     * @param array<string, Atomic> $original_atomic_types
-     * @psalm-pure
+     * @psalm-external-mutation-free
      */
-    private static function removeBoolHalfOfUnion(Union $input_type, array $original_atomic_types): Union
+    private static function getInputToMatch(?Union $input_type, Union $union_type, Codebase $codebase): ?Union
     {
-        if (!$input_type->hasType('bool')
-            || isset($original_atomic_types['bool'])
-            || isset($original_atomic_types['false']) === isset($original_atomic_types['true'])
-        ) {
-            return $input_type;
+        if (!$input_type) {
+            return null;
         }
 
-        $builder = $input_type->getBuilder();
-        $builder->removeType('bool');
-        $builder->addType(isset($original_atomic_types['false']) ? new TTrue() : new TFalse());
+        // a bare `T` takes the variable of a `Coll<`_0>` a call returned; `Coll<T>`, `class-string<T>` and `T|null`
+        // match what that variable holds
+        if (!($union_type->isSingleAtomic() && $union_type->hasTemplate())) {
+            $input_type = TypeVariableResolver::resolveTopLevel($input_type, $codebase, from_call: true);
+        }
 
-        return $builder->freeze();
+        $atomic_types = $union_type->getAtomicTypes();
+
+        // `bool` is `true|false`: a `false` or `true` atom of the union takes its half, the template the other
+        if ($input_type->hasType('bool')
+            && !isset($atomic_types['bool'])
+            && isset($atomic_types['false']) !== isset($atomic_types['true'])
+        ) {
+            $builder = $input_type->getBuilder();
+            $builder->removeType('bool');
+            $builder->addType(isset($atomic_types['false']) ? new TTrue() : new TFalse());
+
+            return $builder->freeze();
+        }
+
+        return $input_type;
     }
 
     /**
@@ -419,15 +431,7 @@ final class TemplateStandinTypeReplacer
 
         $original_atomic_types = $union_type->getAtomicTypes();
 
-        // a bare `T` takes the variable of a `Coll<`_0>` a call returned; `Coll<T>`, `class-string<T>` and `T|null`
-        // match what that variable holds
-        if ($input_type && !($union_type->isSingleAtomic() && $union_type->hasTemplate())) {
-            $input_type = TypeVariableResolver::resolveTopLevel($input_type, $codebase, from_call: true);
-        }
-
-        if ($input_type) {
-            $input_type = self::removeBoolHalfOfUnion($input_type, $original_atomic_types);
-        }
+        $input_type = self::getInputToMatch($input_type, $union_type, $codebase);
 
         // input atoms that share a key with a union atom are matched by that atom, so they
         // never become part of the type inferred for the other atoms, e.g. `null` for `T|null`
