@@ -4715,7 +4715,6 @@ final class Config
      * The stub files whose classes are loaded before the project is scanned (`preloadClasses="true"`)
      *
      * @return array<string, string>
-     * @internal
      */
     public function getPreloadedStubFiles(): array
     {
