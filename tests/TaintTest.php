@@ -48,6 +48,7 @@ use Psalm\Type;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_count_values;
 use function array_diff;
 use function array_fill;
@@ -4821,6 +4822,52 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * A `yield from` only passes on what its own generator is sent: the graph is searched for the generators it
+     * delegates to only if the code sends something to a generator.
+     */
+    #[DataProvider('providerDelegatedGeneratorsAreLinkedOnlyWithASend')]
+    public function testDelegatedGeneratorsAreLinkedOnlyWithASend(string $send, bool $linked): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function inner(): Generator { $sent = yield 1; echo $sent; }
+                function outer(): Generator { yield from inner(); }
+                $values = outer();
+                ' . $send,
+        );
+        $this->project_analyzer->trackTaintedInputs();
+
+        $graph = $this->project_analyzer->getCodebase()->taint_flow_graph;
+        $this->assertNotNull($graph);
+        $graph->keep_edges = true;
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $links = array_filter(
+            $graph->summarizeEdges(),
+            static fn(array $edge): bool => str_starts_with($edge[0], 'outer sent')
+                && array_any($edge, static fn(string $id): bool => str_starts_with($id, 'inner sent')),
+        );
+        $this->assertSame($linked, $links !== []);
+    }
+
+    /**
+     * @return array<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function providerDelegatedGeneratorsAreLinkedOnlyWithASend(): array
+    {
+        return [
+            'noSend' => ['foreach ($values as $value) { echo $value; }', false],
+            'send' => ['$values->send((string) $_GET["value"]);', true],
+            'sendOfALiteral' => ['$values->send("literal");', true],
+        ];
+    }
+
+    /**
      * A helper that is never specialized, called in the body of a specialized call, with many callers each echoing its
      * result, keeps the memory of the analysis bounded and still reports every sink.
      */
@@ -5443,6 +5490,21 @@ final class TaintTest extends TestCase
                 $holder = new Holder();
                 $holder->value = (string) $_GET["a"];
                 if ($value === (rand(0, 1) ? $header : $holder->value)) {} // TaintedTimingComparison',
+            // nor is one compared in a generator another one delegates to, when nothing is sent to them
+            'hashesComparedWithETagsInADelegatedGenerator' => '
+                /** @return Generator<int, int, string|null, void> */
+                function inner(string $value): Generator {
+                    $sent = yield 1;
+                    $etag = $sent ?? (string) ($_SERVER["HTTP_IF_NONE_MATCH"] ?? "");
+                    if (md5("a") === $etag) {}
+                }
+                /** @return Generator<int, int, string|null, void> */
+                function outer(): Generator {
+                    yield from inner("x");
+                }
+                foreach (outer() as $value) {
+                    echo $value;
+                }',
             'incrementalMacs' => '
                 $hmac = hash_init("sha256", HASH_HMAC, "key");
                 hash_update($hmac, "a");
@@ -6618,6 +6680,19 @@ final class TaintTest extends TestCase
                     echo openssl_encrypt("data", "aes-256-cbc", $key, 0, random_bytes(16)); // TaintedHardcodedSecret
                 }
                 $encrypter = encrypter();
+                $encrypter->current();
+                $encrypter->send("0123456789abcdef0123456789abcdef");',
+            'sendsToAGeneratorDelegatingToAnother' => '
+                /** @return Generator<int, int, string, void> */
+                function encrypter(): Generator {
+                    $key = yield 1;
+                    echo openssl_encrypt("data", "aes-256-cbc", $key, 0, random_bytes(16)); // TaintedHardcodedSecret
+                }
+                /** @return Generator<int, int, string, void> */
+                function delegating(): Generator {
+                    yield from encrypter();
+                }
+                $encrypter = delegating();
                 $encrypter->current();
                 $encrypter->send("0123456789abcdef0123456789abcdef");',
             // what a call returns only takes paths no other taint does
