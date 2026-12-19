@@ -1108,6 +1108,63 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * isETag() needs the paths into each node of the whole graph: they are only built if the header of an ETag flows
+     * into what a hash is compared with, not for one read elsewhere.
+     */
+    #[DataProvider('providerPathsIntoEachNodeAreOnlyNeededForComparedETags')]
+    public function testPathsIntoEachNodeAreOnlyNeededForComparedETags(bool $compares_etag): void
+    {
+        $file_contents = '<?php hash_and_header();';
+        $at = static fn(string $label, int $start): DataFlowNode => DataFlowNode::getForTaint(
+            $label,
+            new Raw($file_contents, self::$src_dir_path . 'somefile.php', 'somefile.php', $start, $start + 1),
+            TaintKind::INPUT_HTML,
+        );
+
+        $graph = new TaintFlowGraph();
+        $header = $at('$_SERVER[\'HTTP_IF_NONE_MATCH\']', 6);
+        $other_input = $at('$_GET', 7);
+        $variable = $at('$etag', 8);
+        $compared = $at('trim', 9);
+        $hash = $at('md5', 10);
+        $graph->addSource($header);
+        $graph->addSource($other_input);
+
+        foreach ([$variable, $compared, $hash] as $node) {
+            $graph->addNode($node);
+        }
+
+        $graph->addPath($header, $variable, '=');
+        $graph->addPath($compares_etag ? $variable : $other_input, $compared, 'arg');
+
+        $hash_operand = $at('hash operand', 11);
+        $graph->addTimingComparison(
+            [$hash_operand, [$hash->id => ['comparison']]],
+            [$at('compared operand', 12), [$compared->id => ['comparison']]],
+        );
+
+        $this->assertSame(
+            $compares_etag,
+            (new ReflectionMethod(TaintFlowGraph::class, 'mayCompareETags'))->invoke(
+                $graph,
+                [[$hash_operand->id, ['function' => 'md5'], $hash->id, true]],
+            ),
+        );
+    }
+
+    /**
+     * @return array<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function providerPathsIntoEachNodeAreOnlyNeededForComparedETags(): array
+    {
+        return [
+            'comparedETag' => [true],
+            'etagReadElsewhere' => [false],
+        ];
+    }
+
+    /**
      * A forked worker's graph reaches the main process serialized, with hundreds of thousands of paths on a large
      * codebase. Unserializing an object without __unserialize() also builds a table of its properties
      * (https://github.com/php/php-src/issues/10126), which takes more memory than the path itself.

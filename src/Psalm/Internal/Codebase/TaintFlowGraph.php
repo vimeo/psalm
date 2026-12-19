@@ -2983,7 +2983,7 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->secret_search = null;
 
         Perf\Collector::step('taint.prepare.incoming_paths');
-        $incoming = $compared_hashes !== [] && $this->hasETags() ? $this->getIncomingPaths() : null;
+        $incoming = $this->mayCompareETags($compared_hashes) ? $this->getIncomingPaths() : null;
 
         // the paths only secrets take were followed above, and the graph hasn't changed since they were found
         Perf\Collector::step('taint.prepare.secret_paths');
@@ -3481,13 +3481,44 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Whether the header of an ETag flows into an operand compared with one of the hashes: only then may isETag() find
+     * one, with the paths into each node of the graph
+     *
+     * @param list<array{string, array{function: string, ...}, string, bool}> $compared_hashes see followSecrets()
      * @psalm-mutation-free
      */
-    private function hasETags(): bool
+    private function mayCompareETags(array $compared_hashes): bool
     {
-        foreach ($this->sources as $row) {
+        $compared_ids = [];
+
+        foreach ($compared_hashes as [$operand]) {
+            $compared_ids += $this->comparison_paths[$this->compared_operands[$operand]];
+        }
+
+        if ($compared_ids === []) {
+            return false;
+        }
+
+        $reached = [];
+
+        foreach ($this->sources as $id => $row) {
             if (in_array(strtolower($this->table->getLabel($row)), self::ETAG_SOURCES, true)) {
+                $reached[$id] = true;
+            }
+        }
+
+        $queue = array_keys($reached);
+
+        while (($id = array_pop($queue)) !== null) {
+            if (isset($compared_ids[$id])) {
                 return true;
+            }
+
+            foreach ($this->forward_edges[$id] ?? [] as $to_id => $_) {
+                if (!isset($reached[$to_id])) {
+                    $reached[$to_id] = true;
+                    $queue[] = $to_id;
+                }
             }
         }
 
