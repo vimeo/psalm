@@ -1007,6 +1007,59 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => false,
             ],
+            'fixLessSpecificReturnTypeWithTheBoundsOfAParamNarrowedInBetween' => [
+                'input' => '<?php
+                    /**
+                     * @param int|string $x
+                     * @return ($x is int ? array<scalar> : array<scalar>)
+                     */
+                    function foo(int|string $x): array {
+                        $original = $x;
+                        if (is_int($x)) {
+                            return [$original, $x];
+                        }
+                        exit;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param int|string $x
+                     *
+                     * @return (int|string)[]
+                     *
+                     * @psalm-return list{int|string, int|string}
+                     */
+                    function foo(int|string $x): array {
+                        $original = $x;
+                        if (is_int($x)) {
+                            return [$original, $x];
+                        }
+                        exit;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'dontAddMixedClosureReturnTypeOfAnOuterParameter' => [
+                'input' => '<?php
+                    /**
+                     * @return ($x is int ? int : mixed)
+                     */
+                    function foo(mixed $x): mixed {
+                        $f = fn() => $x;
+                        return $f();
+                    }',
+                'output' => '<?php
+                    /**
+                     * @return ($x is int ? int : mixed)
+                     */
+                    function foo(mixed $x): mixed {
+                        $f = fn() => $x;
+                        return $f();
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingClosureReturnType'],
+                'safe_types' => false,
+            ],
             'fixInvalidIntReturnTypeJustInPhpDoc' => [
                 'input' => '<?php
                     class A {

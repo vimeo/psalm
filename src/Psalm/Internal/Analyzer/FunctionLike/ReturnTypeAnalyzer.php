@@ -1382,13 +1382,23 @@ final class ReturnTypeAnalyzer
         bool $docblock_only = false,
         ?FunctionLikeStorage $function_like_storage = null,
     ): void {
+        $codebase = $project_analyzer->getCodebase();
+        $inferred_return_type = TemplateInferredTypeReplacer::replaceGeneratedTemplates(
+            $inferred_return_type,
+            $codebase,
+        );
+
+        // a template generated for a mixed parameter is no mixed type before it is replaced
+        if ($inferred_return_type->hasMixed()) {
+            return;
+        }
+
         $manipulator = FunctionDocblockManipulator::getForFunction(
             $project_analyzer,
             $source->getFilePath(),
             $function,
         );
 
-        $codebase = $project_analyzer->getCodebase();
         $is_final = true;
         $fqcln = $source->getFQCLN();
 
@@ -1405,11 +1415,6 @@ final class ReturnTypeAnalyzer
                 || !$function instanceof PhpParser\Node\Stmt\ClassMethod
             );
 
-        $inferred_return_type = TemplateInferredTypeReplacer::replaceGeneratedTemplates(
-            $inferred_return_type,
-            $codebase,
-        );
-
         $php_type = null;
 
         if ($allow_native_type) {
@@ -1420,30 +1425,16 @@ final class ReturnTypeAnalyzer
                 $codebase->analysis_php_version_id,
             );
 
-            $signature_return_type = $function_like_storage?->signature_return_type;
-
-            if ($php_type === null) {
-                $comparison_result = new TypeComparisonResult();
-
-                // an empty string removes the native type, which is only needed if it doesn't accept the inferred
-                // type as it is, without a coercion
-                $keeps_native_type = $signature_return_type !== null
-                    && UnionTypeComparator::isContainedBy(
-                        $codebase,
-                        $inferred_return_type,
-                        TypeExpander::expandUnion(
-                            $codebase,
-                            $signature_return_type,
-                            $fqcln,
-                            $fqcln,
-                            $source->getParentFQCLN(),
-                        ),
-                        union_comparison_result: $comparison_result,
-                        allow_float_int_equality: false,
-                    )
-                    && !$comparison_result->to_string_cast;
-
-                $php_type = $keeps_native_type ? null : '';
+            // an empty string removes the native type
+            if ($php_type === null
+                && !self::isAcceptedAsIs(
+                    $codebase,
+                    $inferred_return_type,
+                    $function_like_storage?->signature_return_type,
+                    $source,
+                )
+            ) {
+                $php_type = '';
             }
         }
 
@@ -1464,6 +1455,31 @@ final class ReturnTypeAnalyzer
             $inferred_return_type->canBeFullyExpressedInPhp($codebase->analysis_php_version_id),
             $function_like_storage->return_type_description ?? null,
         );
+    }
+
+    /**
+     * Whether a function with the native return type $signature_type returns a value of $type without converting it
+     */
+    private static function isAcceptedAsIs(
+        Codebase $codebase,
+        Union $type,
+        ?Union $signature_type,
+        StatementsSource $source,
+    ): bool {
+        if ($signature_type === null) {
+            return false;
+        }
+
+        $fqcln = $source->getFQCLN();
+        $comparison_result = new TypeComparisonResult();
+
+        return UnionTypeComparator::isContainedBy(
+            $codebase,
+            $type,
+            TypeExpander::expandUnion($codebase, $signature_type, $fqcln, $fqcln, $source->getParentFQCLN()),
+            union_comparison_result: $comparison_result,
+            allow_float_int_equality: false,
+        ) && !$comparison_result->to_string_cast;
     }
 
     /**
