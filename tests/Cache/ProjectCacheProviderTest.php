@@ -133,6 +133,7 @@ final class ProjectCacheProviderTest extends TestCase
 
         $read = null;
         $this->readOnlyProvider()->updateCustomTaints(
+            /** @return array{count: int, custom: array<int, string>, map: array<string, int>} */
             static function (?array $data) use (&$read): array {
                 $read = $data;
 

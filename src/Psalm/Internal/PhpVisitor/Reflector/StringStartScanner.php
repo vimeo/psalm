@@ -36,6 +36,7 @@ use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\SimpleNameResolver;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionStorage;
@@ -710,8 +711,9 @@ final class StringStartScanner
                     $constant instanceof MagicConst\Namespace_ => $aliases->namespace ?? '',
                     !$is_named => null,
                     $constant instanceof MagicConst\Class_ => $self,
-                    $constant instanceof MagicConst\Function_ => $method->name->toString(),
-                    $constant instanceof MagicConst\Method => $self . '::' . $method->name->toString(),
+                    $constant instanceof MagicConst\Function_ => SimpleNameResolver::getWrittenMethodName($method),
+                    $constant instanceof MagicConst\Method
+                        => $self . '::' . SimpleNameResolver::getWrittenMethodName($method),
                     default => null,
                 };
                 if ($value !== null) {

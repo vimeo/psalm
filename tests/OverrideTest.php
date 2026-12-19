@@ -79,6 +79,18 @@ final class OverrideTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.5',
             ],
+            'invalidOverrideOfAPropertySuppressedOnItsClass' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidOverride */
+                    final class Child {
+                        #[Override]
+                        public int $b = 2;
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
             'constructor' => [
                 'code' => '<?php
                     /**
@@ -174,6 +186,17 @@ final class OverrideTest extends TestCase
                         }
                     }
                 ',
+            ],
+            'ignoreImplicitStringableWrittenInAnotherCase' => [
+                'code' => '<?php
+                    class A {
+                        public function __tostring(): string {
+                            return "";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
             ],
             'traitPublicMethodDemotedToPrivateIsNotAnOverride' => [
                 'code' => '<?php
