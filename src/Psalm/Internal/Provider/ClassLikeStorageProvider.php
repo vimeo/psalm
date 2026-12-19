@@ -46,7 +46,7 @@ final class ClassLikeStorageProvider
     {
         /** @psalm-suppress ImpureStaticProperty Used only for caching */
         return self::$storage[strtolower($fq_classlike_name)]
-            ?? throw new InvalidArgumentException('Could not get class storage for ' . strtolower($fq_classlike_name));
+            ?? throw new InvalidArgumentException('Could not get class storage for ' . $fq_classlike_name);
     }
 
     /**
