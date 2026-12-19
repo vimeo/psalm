@@ -72,7 +72,8 @@ use const T_VARIABLE;
  * most of its time.
  *
  * What a scan produces is kept serialized, so the test cases share no object but the locations, which always compute
- * the same values. The key holds all that the scan reads:
+ * the same values: at worst, a location that a test case made compute them has a later one scan a stub again. The key
+ * holds all that the scan reads:
  *  - the contents and the path of the stub, the settings of the config and of the codebase;
  *  - the storages, as they are before the scan, of the classes the stub declares and of the parents and interfaces of
  *    those that reflection registers first. The scanned snippet, the classes it made reflected and the earlier stubs
@@ -102,7 +103,7 @@ use const T_VARIABLE;
  */
 final class MemoizedStubScanner extends FileScanner
 {
-    /** In bytes of serialized storages: the least recently used scans go first */
+    /** In bytes of serialized storages, without the shared locations: the least recently used scans go first */
     private const MAX_SIZE = 150_000_000;
 
     /** The tags that hold a type, then a description */
