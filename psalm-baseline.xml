@@ -414,7 +414,6 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$switch_var_id]]></code>
       <code><![CDATA[$switch_scope->new_assigned_var_ids]]></code>
-      <code><![CDATA[$switch_scope->new_vars_in_scope]]></code>
       <code><![CDATA[$switch_scope->possibly_redefined_vars]]></code>
       <code><![CDATA[$switch_scope->possibly_redefined_vars]]></code>
       <code><![CDATA[$switch_scope->redefined_vars]]></code>

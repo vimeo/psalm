@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
@@ -38,6 +39,7 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TMixed;
@@ -335,6 +337,9 @@ final class CloneAnalyzer
                 }
             } elseif ($clone_type_part instanceof TTemplateParam) {
                 $atomic_types = array_merge($atomic_types, $clone_type_part->as->getAtomicTypes());
+            } elseif ($clone_type_part instanceof TCallable) {
+                // only the object a callable may be is cloned, not the string or the array
+                $atomic_types = array_merge($atomic_types, AtomicParts::splitCallable($clone_type_part));
             } else {
                 if ($clone_type_part instanceof TFalse
                     && $clone_type->ignore_falsable_issues
