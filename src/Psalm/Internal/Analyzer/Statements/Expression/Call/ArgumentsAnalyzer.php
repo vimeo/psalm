@@ -802,9 +802,10 @@ final class ArgumentsAnalyzer
 
     /**
      * What a sealed unpacked shape can pass: the parameters named by its string keys, or as many parameters as a list
-     * has elements. Null for what is not known.
+     * has elements. Null for what is not known. The last part tells whether the list has no element that may be
+     * missing, so that what follows it starts at the parameter after its last element.
      *
-     * @return array{list<int|string>|null, int|null}
+     * @return array{list<int|string>|null, int|null, bool}
      * @psalm-capabilities read-props|write-this-props
      */
     private static function getUnpackedShape(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Arg $arg): array
@@ -815,18 +816,22 @@ final class ArgumentsAnalyzer
         );
 
         if (!$unpacked_atomic) {
-            return [null, null];
+            return [null, null, false];
         }
 
         $values = self::getPassedValues($unpacked_atomic);
 
         if ($values !== null) {
-            return [null, count($values)];
+            return [
+                null,
+                count($values),
+                array_all($values, static fn(Union $value): bool => !$value->possibly_undefined),
+            ];
         }
 
         $keys = array_keys($unpacked_atomic->properties);
 
-        return [array_all($keys, static fn(int|string $key): bool => is_string($key)) ? $keys : null, null];
+        return [array_all($keys, static fn(int|string $key): bool => is_string($key)) ? $keys : null, null, false];
     }
 
     /**
@@ -2867,15 +2872,21 @@ final class ArgumentsAnalyzer
 
         // the parameter each argument starts at: an unpacked list of known length consumes several parameters
         $param_offsets = [];
+        // whether no unpacked argument of unknown length comes before the argument
+        $param_offsets_known = [];
         $next_param_offset = 0;
+        $offsets_known = true;
         $args_in_order = $args;
         ksort($args_in_order);
 
         foreach ($args_in_order as $argument_offset => $arg) {
             $param_offsets[$argument_offset] = $next_param_offset;
+            $param_offsets_known[$argument_offset] = $offsets_known;
 
             if ($arg->unpack) {
-                $next_param_offset += self::getUnpackedShape($statements_analyzer, $arg)[1] ?? 0;
+                [, $unpacked_count, $count_is_exact] = self::getUnpackedShape($statements_analyzer, $arg);
+                $offsets_known = $offsets_known && $unpacked_count !== null && $count_is_exact;
+                $next_param_offset += $unpacked_count ?? 0;
             } elseif (!$arg->name) {
                 $next_param_offset++;
             }
@@ -3124,6 +3135,7 @@ final class ArgumentsAnalyzer
                     $specialize_taint,
                     $in_call_map,
                     $static_is_called_class,
+                    $param_offsets_known[$argument_offset],
                 );
             }
 
