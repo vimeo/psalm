@@ -113,8 +113,10 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
+use ReflectionClass;
 use UnexpectedValueException;
 
+use function array_diff_key;
 use function array_filter;
 use function array_key_first;
 use function array_keys;
@@ -124,6 +126,7 @@ use function array_shift;
 use function array_unique;
 use function array_values;
 use function assert;
+use function class_exists;
 use function count;
 use function explode;
 use function implode;
@@ -1665,6 +1668,18 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         return $this->properties_only_read_under_isset = IssetGuardedProperties::find($stmts);
     }
 
+    public static function hasStubbedUserlandConstructor(ClassLikeStorage $storage, Config $config): bool
+    {
+        $constructor = $storage->methods['__construct'] ?? null;
+        if (!$storage->stubbed || !$constructor?->stubbed || $constructor->location === null) {
+            return false;
+        }
+
+        // Extension stubs may describe classes that are not loaded in the running PHP.
+        return $config->getExtensionOfStub($constructor->location->file_path) === null
+            && (!class_exists($storage->name, false) || !(new ReflectionClass($storage->name))->isInternal());
+    }
+
     private function checkPropertyInitialization(
         Codebase $codebase,
         Config $config,
@@ -1839,9 +1854,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $constructor_class_storage = $classlike_storage_provider->get($constructor_declaring_fqcln);
 
             // ignore oldstyle constructors and classes without any declared properties
-            if ($constructor_class_storage->user_defined
-                && !$constructor_class_storage->stubbed
-                && isset($constructor_class_storage->methods['__construct'])
+            if (isset($constructor_class_storage->methods['__construct'])
+                && (($constructor_class_storage->user_defined && !$constructor_class_storage->stubbed)
+                    || (self::hasStubbedUserlandConstructor($constructor_class_storage, $config)
+                        // Initializer plugins (e.g. PHPUnit setUp) opt classes out of the missing
+                        // constructor check. Preserve that behavior only for plugin-added entries.
+                        && !in_array(
+                            'MissingConstructor',
+                            array_diff_key($storage->suppressed_issues, $storage->docblock_suppressed_issues),
+                            true,
+                        )))
             ) {
                 if (!$reports_property_not_set) {
                     return;
