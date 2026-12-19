@@ -282,6 +282,7 @@ final class LoopAnalyzer
             // the types the variables the loop defines start an iteration with
             $loop_var_types_at_start = [];
             $unset_in_loop_vars = [];
+            $forgotten_in_loop_vars = [];
             $possibly_defined_in_loop_vars = [];
 
             $outermost_loop_scope = $loop_scope;
@@ -574,6 +575,18 @@ final class LoopAnalyzer
                         && self::isLoopVar($var_id)
                     ) {
                         $unset_in_loop_vars[$var_id] = true;
+                        $has_changes = true;
+                    }
+                }
+
+                // what the body forgot of a property, an offset or a call result (a function wrote the property through
+                // its parameter) is not known where the next iteration starts either
+                foreach ($original_parent_context->vars_in_scope as $var_id => $_) {
+                    if (!isset($continue_context->vars_in_scope[$var_id])
+                        && !isset($forgotten_in_loop_vars[$var_id])
+                        && !self::isLoopVar($var_id)
+                    ) {
+                        $forgotten_in_loop_vars[$var_id] = true;
                         $has_changes = true;
                     }
                 }
