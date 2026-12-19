@@ -6234,6 +6234,35 @@ final class IssetTest extends TestCase
                     }',
                 'error_message' => 'MixedArrayAccess',
             ],
+            'coalescedOffsetOfAMixedVariableIsAMixedAccess' => [
+                'code' => '<?php
+                    function f(mixed $m): mixed {
+                        return $m["a"] ?? null;
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'coalesceAssignmentToAnOffsetOfAMixedItemIsAMixedAssignment' => [
+                'code' => '<?php
+                    function f(array $v): array {
+                        $v["x"]["y"] ??= 1;
+                        return $v;
+                    }',
+                'error_message' => 'MixedArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'coalesceAssignmentToAnOffsetOfAMixedVariableIsAMixedAccess' => [
+                'code' => '<?php
+                    function g(mixed $m): mixed {
+                        $m["a"]["b"] ??= 1;
+                        return $m;
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'coalesceOnAConcatenationKeepsNullOffsetIssuesOfACall' => [
                 'code' => '<?php
                     function h(): string {

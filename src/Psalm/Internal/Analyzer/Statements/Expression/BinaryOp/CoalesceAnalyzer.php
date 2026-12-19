@@ -44,7 +44,7 @@ final class CoalesceAnalyzer
     private static array $operand_names = [];
 
     /**
-     * Set on the offsets of the left side of a `??`
+     * Set on the offsets of the left side of a `??` that are taken of an offset
      */
     public const COALESCED_OFFSET_ATTRIBUTE = 'coalescedOffset';
 
@@ -90,10 +90,16 @@ final class CoalesceAnalyzer
     ): bool {
         $left_expr = $stmt->left;
 
-        // the offsets of the left side have isset() semantics wherever the left side is read: where an earlier
-        // assertion made one of them a tracked mixed value, the read is not a mixed access
-        for ($chain = $left_expr; $chain instanceof PhpParser\Node\Expr\ArrayDimFetch; $chain = $chain->var) {
+        // an offset of a mixed item of an array is not a mixed access on the left side, whether an earlier assertion
+        // tracks the item (`$v['ca']` after `isset($v['ca']['tls'])`) or not. An offset of a mixed variable still is,
+        // as are the offsets `??=` writes
+        $chain = $left_expr->getAttribute('coalesceAssignmentTarget') === true ? null : $left_expr;
+
+        while ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && $chain->var instanceof PhpParser\Node\Expr\ArrayDimFetch
+        ) {
             $chain->setAttribute(self::COALESCED_OFFSET_ATTRIBUTE, true);
+            $chain = $chain->var;
         }
 
         $root_expr = $left_expr;
