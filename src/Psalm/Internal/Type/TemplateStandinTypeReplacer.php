@@ -368,6 +368,28 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * `bool` is `true|false`: a `false` or `true` atom of the union takes its half, the template the other
+     *
+     * @param array<string, Atomic> $original_atomic_types
+     * @psalm-pure
+     */
+    private static function removeBoolHalfOfUnion(Union $input_type, array $original_atomic_types): Union
+    {
+        if (!$input_type->hasType('bool')
+            || isset($original_atomic_types['bool'])
+            || isset($original_atomic_types['false']) === isset($original_atomic_types['true'])
+        ) {
+            return $input_type;
+        }
+
+        $builder = $input_type->getBuilder();
+        $builder->removeType('bool');
+        $builder->addType(isset($original_atomic_types['false']) ? new TTrue() : new TFalse());
+
+        return $builder->freeze();
+    }
+
+    /**
      * This replaces template types in unions with standins (normally the template as type)
      *
      * $input_type here is normally the argument passed to a templated function or method.
@@ -403,23 +425,14 @@ final class TemplateStandinTypeReplacer
             $input_type = TypeVariableResolver::resolveTopLevel($input_type, $codebase, from_call: true);
         }
 
+        if ($input_type) {
+            $input_type = self::removeBoolHalfOfUnion($input_type, $original_atomic_types);
+        }
+
         // input atoms that share a key with a union atom are matched by that atom, so they
         // never become part of the type inferred for the other atoms, e.g. `null` for `T|null`
         $other_input_type = $input_type;
         $matched_input_type = null;
-
-        // `bool` is `true|false`: a `false` or `true` atom of the union takes its half, the template the other
-        if ($input_type
-            && $input_type->hasType('bool')
-            && !isset($original_atomic_types['bool'])
-            && isset($original_atomic_types['false']) !== isset($original_atomic_types['true'])
-        ) {
-            $bool_split_input = $input_type->getBuilder();
-            $bool_split_input->removeType('bool');
-            $bool_split_input->addType(isset($original_atomic_types['false']) ? new TTrue() : new TFalse());
-            $input_type = $bool_split_input->freeze();
-            $other_input_type = $input_type;
-        }
 
         if ($input_type && !$input_type->isSingleAtomic()) {
             $new_input_type = $input_type->getBuilder();
