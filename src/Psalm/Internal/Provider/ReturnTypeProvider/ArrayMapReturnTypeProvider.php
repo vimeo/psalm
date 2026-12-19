@@ -566,7 +566,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             }
 
             // the issues of the call are those of the closure and of its type
-            IssueBuffer::startRecording();
+            $edits_before = IssueBuffer::startDiscardedRecording();
             $return_nodes += self::getReturnTypeFromMappingIds(
                 $statements_analyzer,
                 [$builtin_id],
@@ -574,8 +574,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $call_args[0],
                 array_slice($call_args, 1),
             )->parent_nodes;
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopDiscardedRecording($edits_before);
         }
 
         if ($callables === []) {
