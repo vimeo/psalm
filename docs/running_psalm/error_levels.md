@@ -95,6 +95,7 @@ These issues have very low false-positive rates and indicate definite problems. 
  - [ParentNotFound](issues/ParentNotFound.md)
  - [ParseError](issues/ParseError.md)
  - [TooFewArguments](issues/TooFewArguments.md)
+ - [UnanalyzedCode](issues/UnanalyzedCode.md)
  - [UndefinedAttributeClass](issues/UndefinedAttributeClass.md)
  - [UndefinedClass](issues/UndefinedClass.md)
  - [UndefinedConstant](issues/UndefinedConstant.md)
@@ -150,7 +151,6 @@ At the default level (2), these are reported as info. Set `errorLevel="1"` to tr
  - [RedundantIdentityWithTrue](issues/RedundantIdentityWithTrue.md)
  - [RedundantNullsafeOperator](issues/RedundantNullsafeOperator.md)
  - [Trace](issues/Trace.md)
- - [UnanalyzedCode](issues/UnanalyzedCode.md)
 
 ## Errors at level 2 and below
 
