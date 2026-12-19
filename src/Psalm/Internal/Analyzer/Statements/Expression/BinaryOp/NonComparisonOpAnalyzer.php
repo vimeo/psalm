@@ -28,6 +28,21 @@ final class NonComparisonOpAnalyzer
         $stmt_left_type = $statements_analyzer->node_data->getType($stmt->left);
         $stmt_right_type = $statements_analyzer->node_data->getType($stmt->right);
 
+        // a bool whatever the operands are
+        if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalXor) {
+            $statements_analyzer->node_data->setType($stmt, Type::getBool());
+
+            BinaryOpAnalyzer::addDataFlow(
+                $statements_analyzer,
+                $stmt,
+                $stmt->left,
+                $stmt->right,
+                'xor',
+            );
+
+            return;
+        }
+
         if (!$stmt_left_type || !$stmt_right_type) {
             return;
         }
@@ -36,8 +51,8 @@ final class NonComparisonOpAnalyzer
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
             )
-            && $stmt_left_type->hasString()
-            && $stmt_right_type->hasString()
+            && $stmt_left_type->isString(true)
+            && $stmt_right_type->isString(true)
         ) {
             $stmt_type = Type::getString();
 
@@ -98,7 +113,8 @@ final class NonComparisonOpAnalyzer
             }
 
             if (!$result_type) {
-                // a bitwise operation gives an int, or a string for two strings, whatever the operands are
+                // a bitwise, shift or modulo operation gives an int (a string for a bitwise one of two strings)
+                // whatever the operands are
                 $result_type = $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
                     || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
                     || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
@@ -110,6 +126,7 @@ final class NonComparisonOpAnalyzer
                         : (
                             $stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftLeft
                             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftRight
+                            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Mod
                                 ? new Union([new TInt()])
                                 : new Union([new TInt(), new TFloat()])
                         );
@@ -128,22 +145,6 @@ final class NonComparisonOpAnalyzer
                 $stmt->left,
                 $stmt->right,
                 'nondivop',
-            );
-
-            return;
-        }
-
-        if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalXor) {
-            if ($stmt_left_type->hasBool() || $stmt_right_type->hasBool()) {
-                $statements_analyzer->node_data->setType($stmt, Type::getBool());
-            }
-
-            BinaryOpAnalyzer::addDataFlow(
-                $statements_analyzer,
-                $stmt,
-                $stmt->left,
-                $stmt->right,
-                'xor',
             );
 
             return;

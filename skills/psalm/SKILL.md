@@ -64,6 +64,8 @@ vendor/bin/psalm --no-progress --output-format=compact src/Foo.php src/Bar.php
   `count` prints nothing on success, `compact` prints nothing too unless Psalm detects an AI agent (then it
   prints `0 issues`), both print nothing when PHP crashes, and a pipe such as `| tail` reports its own exit
   code instead.
+- A mismatch on an array shape names the keys that fail after the message (`key 'period' is missing`,
+  `offset 'id' expects int, string provided`): fix those keys instead of comparing the two shapes.
 - Run by an agent, `compact` (and `console`) end with a result line (`3 issues`), then, when there are
   fixable issues, `[*] 2 fixable with --alter --issues=<types> (add --dry-run to preview)`. A `[*]` after an
   issue type marks an issue `--alter` can fix.

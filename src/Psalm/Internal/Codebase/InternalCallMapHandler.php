@@ -7,6 +7,8 @@ namespace Psalm\Internal\Codebase;
 use PhpParser;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -19,16 +21,14 @@ use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
-use ReflectionClass;
-use ReflectionException;
 use ReflectionFunction;
 use UnexpectedValueException;
 
+use function array_filter;
 use function array_key_first;
 use function array_search;
 use function arsort;
 use function assert;
-use function class_exists;
 use function count;
 use function dirname;
 use function explode;
@@ -37,7 +37,6 @@ use function fgets;
 use function fopen;
 use function function_exists;
 use function intdiv;
-use function interface_exists;
 use function is_int;
 use function is_string;
 use function ltrim;
@@ -53,8 +52,6 @@ use function strpos;
 use function strtolower;
 use function substr;
 
-use const PHP_VERSION;
-
 /**
  * @internal
  *
@@ -68,11 +65,30 @@ final class InternalCallMapHandler
     /** The versions of the callmap, from MIN_CALLMAP_VERSION to MAX_CALLMAP_VERSION */
     private const CALLMAP_VERSIONS = [70, 71, 72, 73, 74, 80, 81, 82, 83, 84, 85, 86];
 
+    /**
+     * The extensions of the callmaps that are part of php-src, so their symbols appear in the callmap of the PHP
+     * version that introduced them
+     */
+    private const PHP_SRC_EXTENSIONS = [
+        'bcmath' => true, 'core' => true, 'ctype' => true, 'curl' => true, 'date' => true, 'dom' => true,
+        'ffi' => true, 'fileinfo' => true, 'filter' => true, 'ftp' => true, 'gd' => true, 'gmp' => true,
+        'hash' => true, 'iconv' => true, 'intl' => true, 'json' => true, 'libxml' => true, 'mbstring' => true,
+        'mysqli' => true, 'openssl' => true, 'pcntl' => true, 'pcre' => true, 'pdo' => true, 'pdo_mysql' => true,
+        'pdo_pgsql' => true, 'pdo_sqlite' => true, 'pgsql' => true, 'phar' => true, 'posix' => true,
+        'random' => true, 'readline' => true, 'reflection' => true, 'session' => true, 'simplexml' => true,
+        'snmp' => true, 'soap' => true, 'sodium' => true, 'spl' => true, 'sqlite3' => true, 'standard' => true,
+        'tidy' => true, 'tokenizer' => true, 'uri' => true, 'xml' => true, 'xmlreader' => true,
+        'xmlwriter' => true, 'xsl' => true, 'zend opcache' => true, 'zlib' => true,
+    ];
+
+    /** The first callmap of the extensions PHP had before the callmaps did: opcache is in PHP since 5.5 */
+    private const LATE_CALLMAP_EXTENSIONS = ['zend opcache' => 72];
+
     /** see keepsStateBetweenCalls() */
     private const STATEFUL_FUNCTIONS = ['strtok' => true, 'inflate_add' => true];
 
-    private static ?int $loaded_php_major_version = null;
-    private static ?int $loaded_php_minor_version = null;
+    /** The PHP version of $call_map, without its patch number: 804 for PHP 8.4 */
+    private static ?int $loaded_php_version = null;
 
     /**
      * @var non-empty-array<lowercase-string, array<int|string,string>>|null
@@ -153,6 +169,37 @@ final class InternalCallMapHandler
     }
 
     /**
+     * Whether a value is accepted by a parameter, a coercion included
+     *
+     * @param-out bool $type_coerced
+     */
+    private static function isArgumentTypeMatching(
+        Codebase $codebase,
+        Union $arg_type,
+        Union $param_type,
+        bool &$type_coerced,
+    ): bool {
+        $arg_result = new TypeComparisonResult();
+
+        if (UnionTypeComparator::isContainedBy(
+            $codebase,
+            $arg_type,
+            $param_type,
+            true,
+            true,
+            $arg_result,
+        ) || $arg_result->type_coerced) {
+            if ($arg_result->type_coerced) {
+                $type_coerced = true;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
      * @param  non-empty-list<TCallable>  $callables
      * @param  list<PhpParser\Node\Arg>                 $args
      */
@@ -169,6 +216,34 @@ final class InternalCallMapHandler
 
         $matching_param_count_callable = null;
         $matching_coerced_param_count_callable = null;
+
+        // a sealed list unpacked as an argument stands for the values it holds: the parameter each argument starts at
+        // and the arguments passed are worked out as the validation of the arguments does
+        $arg_param_offsets = [];
+        $unpacked_values = [];
+        $arg_count = 0;
+        $definite_arg_count = 0;
+
+        foreach ($args as $argument_offset => $arg) {
+            $arg_param_offsets[$argument_offset] = $arg_count;
+
+            $values = $arg->unpack && $arg->name === null && $nodes
+                ? ArgumentsAnalyzer::getUnpackedValues($codebase, $nodes->getType($arg->value))
+                : null;
+
+            if ($values === null) {
+                $arg_count++;
+                $definite_arg_count++;
+                continue;
+            }
+
+            $unpacked_values[$argument_offset] = $values;
+            $arg_count += count($values);
+            $definite_arg_count += count(array_filter(
+                $values,
+                static fn(Union $value): bool => !$value->possibly_undefined,
+            ));
+        }
 
         foreach ($callables as $possible_callable) {
             $possible_function_params = $possible_callable->params;
@@ -191,11 +266,47 @@ final class InternalCallMapHandler
                 }
             }
 
-            if ($mandatory_param_count > count($args) && !($last_param && $last_param->is_variadic)) {
+            if ($mandatory_param_count > $definite_arg_count && !($last_param && $last_param->is_variadic)) {
                 continue;
             }
 
             foreach ($args as $argument_offset => $arg) {
+                $param_offset = $arg_param_offsets[$argument_offset];
+
+                if (isset($unpacked_values[$argument_offset])) {
+                    // each value is compared with the parameter it is bound to
+                    foreach ($unpacked_values[$argument_offset] as $value_index => $value_type) {
+                        $value_param = $possible_function_params[$param_offset + $value_index]
+                            ?? ($last_param?->is_variadic ? $last_param : null);
+
+                        if ($value_param === null) {
+                            $all_args_match = false;
+                            break 2;
+                        }
+
+                        if (!$value_param->type) {
+                            continue;
+                        }
+
+                        // an optional parameter takes a value that may be undefined
+                        $value_param_type = $value_param->is_optional
+                            ? $value_param->type->setPossiblyUndefined(true)
+                            : $value_param->type;
+
+                        if (!self::isArgumentTypeMatching(
+                            $codebase,
+                            $value_type,
+                            $value_param_type,
+                            $type_coerced,
+                        )) {
+                            $all_args_match = false;
+                            break 2;
+                        }
+                    }
+
+                    continue;
+                }
+
                 if ($arg->name !== null) {
                     // a named argument is matched with the parameter of that name
                     $function_param = null;
@@ -212,7 +323,7 @@ final class InternalCallMapHandler
                         $all_args_match = false;
                         break;
                     }
-                } elseif ($argument_offset >= count($possible_function_params)) {
+                } elseif ($param_offset >= count($possible_function_params)) {
                     if (!$last_param || !$last_param->is_variadic) {
                         $all_args_match = false;
                         break;
@@ -220,7 +331,7 @@ final class InternalCallMapHandler
 
                     $function_param = $last_param;
                 } else {
-                    $function_param = $possible_function_params[$argument_offset];
+                    $function_param = $possible_function_params[$param_offset];
                 }
 
                 $param_type = $function_param->type;
@@ -235,47 +346,33 @@ final class InternalCallMapHandler
                     continue;
                 }
 
+                if ($arg->unpack) {
+                    $arg_type = ArrayAnalyzer::getUnpackedType($codebase, $arg_type);
+                }
+
                 if ($arg_type->hasMixed()) {
                     continue;
                 }
 
-                if ($arg->unpack && !$function_param->is_variadic) {
-                    if ($arg_type->hasArray()) {
-                        /**
-                         * @var TArray|TKeyedArray
-                         */
-                        $array_atomic_type = $arg_type->getArray();
+                if ($arg->unpack && !$function_param->is_variadic && $arg_type->hasArray()) {
+                    // what is not a sealed list gives a value of the type its items have
+                    /**
+                     * @var TArray|TKeyedArray
+                     */
+                    $array_atomic_type = $arg_type->getArray();
 
-                        if ($array_atomic_type instanceof TKeyedArray) {
-                            $arg_type = $array_atomic_type->getGenericValueType();
-                        } else {
-                            $arg_type = $array_atomic_type->type_params[1];
-                        }
-                    }
+                    $arg_type = $array_atomic_type instanceof TKeyedArray
+                        ? $array_atomic_type->getGenericValueType()
+                        : $array_atomic_type->type_params[1];
                 }
 
-                $arg_result = new TypeComparisonResult();
-
-                if (UnionTypeComparator::isContainedBy(
-                    $codebase,
-                    $arg_type,
-                    $param_type,
-                    true,
-                    true,
-                    $arg_result,
-                ) || $arg_result->type_coerced) {
-                    if ($arg_result->type_coerced) {
-                        $type_coerced = true;
-                    }
-
-                    continue;
+                if (!self::isArgumentTypeMatching($codebase, $arg_type, $param_type, $type_coerced)) {
+                    $all_args_match = false;
+                    break;
                 }
-
-                $all_args_match = false;
-                break;
             }
 
-            if (count($args) === count($possible_function_params)) {
+            if ($arg_count === count($possible_function_params)) {
                 $matching_param_count_callable = $possible_callable;
             }
 
@@ -345,7 +442,7 @@ final class InternalCallMapHandler
                 $optional = false;
                 $variadic = false;
 
-                if ($arg_name[0] === '&') {
+                if (str_starts_with($arg_name, '&')) {
                     $arg_name = substr($arg_name, 1);
                     $by_reference = true;
                 }
@@ -428,17 +525,16 @@ final class InternalCallMapHandler
     public static function getCallMap(): array
     {
         $codebase = ProjectAnalyzer::getInstance()->getCodebase();
-        $analyzer_major_version = $codebase->getMajorAnalysisPhpVersion();
-        $analyzer_minor_version = $codebase->getMinorAnalysisPhpVersion();
+        $analyzer_version = intdiv($codebase->analysis_php_version_id, 100);
 
-        if (self::$call_map !== null
-            && $analyzer_major_version === self::$loaded_php_major_version
-            && $analyzer_minor_version === self::$loaded_php_minor_version
-        ) {
+        if (self::$call_map !== null && $analyzer_version === self::$loaded_php_version) {
             return self::$call_map;
         }
 
-        $analyzer_version_int = self::getCallMapVersion($analyzer_major_version, $analyzer_minor_version);
+        $analyzer_version_int = self::getCallMapVersion(
+            $codebase->getMajorAnalysisPhpVersion(),
+            $codebase->getMinorAnalysisPhpVersion(),
+        );
 
         /** @var non-empty-array<lowercase-string, array<int|string, string>> */
         $call_map = require(dirname(__DIR__, 4) . "/dictionaries/CallMap_$analyzer_version_int.php");
@@ -447,10 +543,7 @@ final class InternalCallMapHandler
         // the callables of the CallMap of another version
         self::$call_map_callables = [];
 
-        assert(!empty(self::$call_map));
-
-        self::$loaded_php_major_version = $analyzer_major_version;
-        self::$loaded_php_minor_version = $analyzer_minor_version;
+        self::$loaded_php_version = $analyzer_version;
 
         /**
          * @var non-empty-array<string, non-empty-list<int>>
@@ -901,16 +994,14 @@ final class InternalCallMapHandler
      * or its introduction cannot be dated.
      *
      * The version is the first callmap the key appears in (dictionaries/CallMapIntroductions.php). Only
-     * symbols of extensions bundled with PHP are dated: the callmaps are generated with PECL
-     * extensions (swoole, redis, mongodb, ...) whose versions are unrelated to the PHP version.
-     * Such symbols are only reachable through the runtime's reflection, which tells a bundled
-     * extension apart by its version matching PHP's own.
+     * symbols of the extensions of PHP_SRC_EXTENSIONS are dated: the callmaps are also generated with
+     * PECL extensions (swoole, redis, mongodb, ...) whose versions are unrelated to the PHP version.
      */
     public static function getIntroducingPhpVersionId(string $key): ?int
     {
         $key = strtolower($key);
 
-        if (isset(self::getCallMap()[$key]) || !self::isBundledWithPhp($key)) {
+        if (isset(self::getCallMap()[$key])) {
             return null;
         }
 
@@ -926,9 +1017,26 @@ final class InternalCallMapHandler
             return null;
         }
 
+        $extension = self::getVersionExtensions($version)[0][$key] ?? '';
+        if (!isset(self::PHP_SRC_EXTENSIONS[$extension])
+            || $version <= (self::LATE_CALLMAP_EXTENSIONS[$extension] ?? 0)
+        ) {
+            return null;
+        }
+
+        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+
+        // without a stub or the runtime having it natively, Psalm only knows the function by its polyfills
+        if (!str_contains($key, '::')
+            && !(function_exists($key) && (new ReflectionFunction($key))->isInternal())
+            && !$codebase->functions->hasStubbedFunction($key)
+        ) {
+            return null;
+        }
+
         $php_version_id = intdiv($version, 10) * 10_000 + ($version % 10) * 100;
 
-        return ProjectAnalyzer::getInstance()->getCodebase()->analysis_php_version_id < $php_version_id
+        return $codebase->analysis_php_version_id < $php_version_id
             ? $php_version_id
             : null;
     }
@@ -941,26 +1049,11 @@ final class InternalCallMapHandler
         return self::inCallMap($function_id) || self::getIntroducingPhpVersionId($function_id) !== null;
     }
 
-    private static function isBundledWithPhp(string $key): bool
+    /**
+     * @psalm-capabilities write-globals
+     */
+    public static function clearCache(): void
     {
-        try {
-            if (str_contains($key, '::')) {
-                $class = explode('::', $key)[0];
-                // don't autoload (and so run) project code
-                if (!class_exists($class, false) && !interface_exists($class, false)) {
-                    return false;
-                }
-                $extension = (new ReflectionClass($class))->getExtension();
-            } else {
-                if (!function_exists($key)) {
-                    return false;
-                }
-                $extension = (new ReflectionFunction($key))->getExtension();
-            }
-        } catch (ReflectionException) {
-            return false;
-        }
-
-        return $extension !== null && $extension->getVersion() === PHP_VERSION;
+        self::$call_map_callables = [];
     }
 }

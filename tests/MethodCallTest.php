@@ -12,8 +12,10 @@ use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\InvalidCodeAnalysisWithIssuesTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+use ReflectionClass;
 
 use function array_map;
+use function method_exists;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -70,6 +72,57 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testMissingArgumentIsReportedOnceOnAnInstanceMethod(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                class A {
+                    public function m(int $a, int $b): void {}
+                    public static function s(int $a, int $b): void {}
+                    public function __invoke(int $a, int $b): void {}
+                    public function byRef(int &$a, int $b): void {}
+                }
+                class B {
+                    public function m(int $x, int $y): void {}
+                }
+
+                function f(A $a, A|B $union): void {
+                    $a->m(1);
+                    A::s(1);
+                    $a->m();
+                    $a->m(b: 1);
+                    $a(1);
+                    $union->m(1);
+                    $a->byRef(1);
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                '13: TooFewArguments - Too few arguments for A::m - expecting b to be passed',
+                '14: TooFewArguments - Too few arguments for A::s - expecting b to be passed',
+                '15: TooFewArguments - Too few arguments for A::m - expecting a to be passed',
+                '15: TooFewArguments - Too few arguments for A::m - expecting b to be passed',
+                '16: TooFewArguments - Too few arguments for A::m - expecting a to be passed',
+                '17: TooFewArguments - Too few arguments for A::__invoke - expecting b to be passed',
+                '18: TooFewArguments - Too few arguments for B::m - expecting y to be passed',
+                '18: TooFewArguments - Too few arguments for A::m - expecting b to be passed',
+                '19: InvalidPassByReference - Parameter 1 of A::byRef expects a variable',
+                '19: TooFewArguments - Too few arguments for A::byRef - expecting b to be passed',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type . ' - ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testConstructorOverloadReportsBothIssuesOfTheLastDeclaredSignature(): void
     {
         $this->testConfig->throw_exception = false;
@@ -100,6 +153,60 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testTheIssuesOfACallWithSeveralTargetsAreReportedOncePerTarget(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public function m(string $_s): void {}
+
+                    public static function f(int $_i): void {}
+
+                    /** @param-out int $out */
+                    public function fill(mixed &$out): void {
+                        $out = 1;
+                    }
+                }
+
+                final class B {
+                    public function m(string $_s): void {}
+
+                    public static function f(?int $_i): void {}
+
+                    public function fill(mixed $_out = null): void {}
+                }
+
+                function f(A|B $o, mixed $x): ?int {
+                    (random_int(0, 1) ? A::class : B::class)::f(null);
+                    $o->m($x);
+                    $o->fill($out);
+                    return $out;
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // an issue of one target only is reported once, one of each target names the target; a variable only some
+        // targets set is undefined after the call when another one runs
+        self::assertSame(
+            [
+                'NullArgument 22 Argument 1 of A::f cannot be null, null value provided to parameter with type int',
+                'MixedArgument 23 Argument 1 of B::m cannot be mixed, expecting string',
+                'MixedArgument 23 Argument 1 of A::m cannot be mixed, expecting string',
+                'UndefinedVariable 24 Cannot find referenced variable $out',
+                'PossiblyUndefinedVariable 25 Possibly undefined variable $out, first seen on line 24',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * Without the soap stub (the project doesn't require ext-soap), the callmap gives the signature
      */
@@ -111,6 +218,37 @@ final class MethodCallTest extends TestCase
 
         self::assertNotNull($callables);
         self::assertSame('null|string', $callables[0]->return_type?->getId());
+    }
+
+    /**
+     * Only the native type of the running PHP is known: `stubs/Php84.phpstub` returns the template, but is not loaded
+     * before 8.4
+     */
+    public function testNativeMethodOfALaterPhpVersionTakesTheReflectedNativeTypeNotTheStubOneInAGuardedBranch(): void
+    {
+        if (!method_exists(ReflectionClass::class, 'newLazyGhost')) {
+            // Psalm reflects ReflectionClass from the running PHP, which has no such method before 8.4
+            $this->markTestSkipped('ReflectionClass::newLazyGhost() exists from PHP 8.4');
+        }
+
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(ReflectionClass $r): object {
+                    if (PHP_VERSION_ID >= 80400) {
+                        $ghost = $r->newLazyGhost(function (object $o): void {});
+                        /** @psalm-check-type-exact $ghost = object */;
+
+                        return $ghost;
+                    }
+
+                    return $r->newInstance();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
     }
 
     public function testNewOfAnObjectOrAClassStringOfTheSameClassIsReportedOnce(): void
@@ -225,6 +363,38 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testArgumentsThatFailAnalysisOfAMethodCallThatFindsNoMethodStillEndTheAnalysis(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param mixed $m */
+                function onMixed($m): void {
+                    $m->foo($this->bar());
+                    echo $undefined;
+                }
+
+                final class A {}
+
+                function namedByAVariable(A $a, string $name): void {
+                    $a->$name($this->bar());
+                    echo $undefined;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['4: MixedMethodCall', '4: InvalidScope', '11: InvalidScope'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testMethodCallsInALoopOnAClassWithAnUndefinedInterfaceReportMissingDependency(): void
     {
         $this->testConfig->throw_exception = false;
@@ -270,12 +440,125 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testSelfOrParentWithoutAClassOrAParentStopsAlsoInALoop(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function fSelf(): void {
+                    $x = self::x();
+                }
+
+                function gSelf(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = self::x();
+                    }
+                }
+
+                function fStatic(): void {
+                    $x = static::x(...);
+                }
+
+                function gStatic(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = static::x(...);
+                    }
+                }
+
+                function fConst(): void {
+                    $x = self::C;
+                }
+
+                function gConst(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = self::C;
+                    }
+                }
+
+                function fSuppressed(): void {
+                    /** @psalm-suppress NonStaticSelfCall */
+                    $x = self::C;
+                }
+
+                function gSuppressed(array $arr): void {
+                    foreach ($arr as $_) {
+                        /** @psalm-suppress NonStaticSelfCall */
+                        $x = self::C;
+                    }
+                }
+
+                final class A {
+                    public function f(): void {
+                        $x = parent::x();
+                    }
+
+                    public function g(array $arr): void {
+                        foreach ($arr as $_) {
+                            $x = parent::x();
+                        }
+                    }
+
+                    public function fConst(): void {
+                        $x = parent::C;
+                    }
+
+                    public function gConst(array $arr): void {
+                        foreach ($arr as $_) {
+                            $x = parent::C;
+                        }
+                    }
+
+                    public function fProperty(): void {
+                        $x = parent::$p;
+                    }
+
+                    public function gProperty(array $arr): void {
+                        foreach ($arr as $_) {
+                            $x = parent::$p;
+                        }
+                    }
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // as outside a loop, a reported issue stops the analysis of the expression: no MixedAssignment follows it
+        self::assertSame(
+            [
+                'NonStaticSelfCall:3',
+                'NonStaticSelfCall:8',
+                'NonStaticSelfCall:13',
+                'NonStaticSelfCall:18',
+                'NonStaticSelfCall:23',
+                'NonStaticSelfCall:28',
+                'MixedAssignment:34',
+                'MixedAssignment:40',
+                'ParentNotFound:46',
+                'ParentNotFound:51',
+                'ParentNotFound:56',
+                'ParentNotFound:61',
+                'ParentNotFound:66',
+                'ParentNotFound:71',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testMethodCallMemoize(): void
     {
         $this->project_analyzer->getConfig()->memoize_method_calls = true;
 
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
         $this->addFile(
-            'somefile.php',
+            $file_path,
             '<?php
                 class A {
                     function getFoo() : ?Foo {
@@ -294,13 +577,22 @@ final class MethodCallTest extends TestCase
                 $a = new A();
 
                 if ($a->getFoo()) {
+                    // each impure call (rand()) may write $a, so the results before it are forgotten
                     if ($a->getFoo()->getBar()) {
                         $a->getFoo()->getBar()->bat();
                     }
                 }',
         );
 
-        $this->analyzeFile('somefile.php', new Context());
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['PossiblyNullReference 21:39', 'PossiblyNullReference 21:49'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
     }
 
     public function testPropertyMethodCallMemoize(): void
@@ -579,6 +871,446 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testMemoizedResultOfMutableMethodForgottenAfterCallWritingTheReceiverMemoize(): void
+    {
+        $this->project_analyzer->getConfig()->memoize_method_calls = true;
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class User {
+                    private ?string $email = null;
+                    private string $name = "";
+                    public function getEmail(): ?string { return $this->email; }
+                    public function getName(): string { return $this->name; }
+                    public function setEmail(?string $email): void { $this->email = $email; }
+                }
+
+                class Queue {
+                    /** @var list<string> */
+                    private array $items = [];
+                    public function pop(): ?string { return array_pop($this->items); }
+                }
+
+                function takesString(string $s): void {}
+
+                function clearEmail(User $user): void {
+                    $user->setEmail(null);
+                }
+
+                function setterBetween(User $user): void {
+                    if ($user->getEmail() !== null) {
+                        $user->setEmail(null);
+                        takesString($user->getEmail());
+                    }
+                }
+
+                function functionBetween(User $user): void {
+                    if ($user->getEmail() !== null) {
+                        clearEmail($user);
+                        takesString($user->getEmail());
+                    }
+                }
+
+                function getterBetween(User $user): void {
+                    if ($user->getEmail() !== null) {
+                        echo $user->getName();
+                        takesString($user->getEmail());
+                    }
+                }
+
+                function popTwice(Queue $queue): void {
+                    if ($queue->pop() !== null) {
+                        takesString($queue->pop());
+                    }
+                }
+
+                class Account {
+                    private ?User $owner = null;
+                    public function getOwner(): ?User { return $this->owner; }
+                }
+
+                function chain(Account $account): void {
+                    if ($account->getOwner() !== null && $account->getOwner()->getEmail() !== null) {
+                        takesString($account->getOwner()->getEmail());
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                'PossiblyNullArgument 25:37',
+                'PossiblyNullArgument 32:37',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testNullsafeOnReceiverCallingAMethodThatWritesTheObjectEvaluatesItOnceMemoize(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->getConfig()->memoize_method_calls = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class C { public function m(int $x): int { return $x; } }
+
+                final class B {
+                    public C $c;
+                    public int $n = 0;
+                    public function __construct() { $this->c = new C(); }
+                    public function is(): bool { return true; }
+                }
+
+                final class A {
+                    public ?B $b = null;
+                    public int $k = 0;
+                    /** @var array<int, ?B> */
+                    public array $items = [];
+
+                    public function reload(): static {
+                        $this->b = rand(0, 1) ? new B() : null;
+                        $this->k = rand(0, 1);
+                        return $this;
+                    }
+
+                    /** @return 0 */
+                    public function reloadKey(): int {
+                        $this->items = [rand(0, 1) ? new B() : null];
+                        return 0;
+                    }
+                }
+
+                final class Shared {
+                    public static Shared $instance;
+                    public static ?Shared $other = null;
+                    public ?B $b = null;
+
+                    /** @psalm-capabilities read-props|read-globals|write-globals */
+                    public function swap(): static {
+                        self::$instance = self::$other ?? $this;
+                        return $this;
+                    }
+                }
+
+                final class Invokable {
+                    public ?B $b = null;
+                    public function __invoke(): static { return $this; }
+                }
+
+                final class Holder {
+                    private ?A $a = null;
+                    public function getA(): ?A { return $this->a; }
+                }
+
+                function viaMethodCall(A $a): ?bool {
+                    return $a->reload()->b?->is();
+                }
+
+                function viaPropertyFetch(A $a): ?int {
+                    return $a->reload()->b?->n;
+                }
+
+                function viaShortCircuitedCall(A $a, int $x): ?int {
+                    return $a->reload()->b?->c->m($x);
+                }
+
+                /** @param array<int, ?B> $items */
+                function viaItem(A $a, array $items): ?bool {
+                    return $items[$a->reload()->k]?->is();
+                }
+
+                function viaOffsetCall(A $a): ?bool {
+                    return $a->items[$a->reloadKey()]?->is();
+                }
+
+                function afterTheSameChainWasChecked(A $a): ?bool {
+                    if ($a->reload()->b !== null) {
+                        return $a->reload()->b?->is();
+                    }
+
+                    return null;
+                }
+
+                function viaStaticPropertyTheCallWrites(): ?bool {
+                    return Shared::$instance->swap()->b?->is();
+                }
+
+                /** @param Invokable|Closure():Invokable $x */
+                function viaUnionWithAClosure(Invokable|Closure $x): ?bool {
+                    return $x->__invoke()->b?->is();
+                }
+
+                function afterANarrowedGetter(Holder $h, int $x): ?int {
+                    if ($h->getA() !== null) {
+                        return $h->getA()->reload()->b?->c->m($x);
+                    }
+
+                    return null;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testNullsafeOnReceiverCallingAMethodThatWritesTheObjectStillReportsMemoize(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->getConfig()->memoize_method_calls = true;
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class C { public function m(int $x): int { return $x; } }
+
+                final class B {
+                    public C $c;
+                    public ?C $next = null;
+                    public function __construct() { $this->c = new C(); }
+                }
+
+                final class A {
+                    public ?B $b = null;
+
+                    public function reload(): static {
+                        $this->b = rand(0, 1) ? new B() : null;
+                        return $this;
+                    }
+                }
+
+                function callOnANullableLinkAfterTheReceiver(A $a): ?int {
+                    return $a->reload()->b?->next->m(1);
+                }
+
+                function assignedInTheArgumentOfALaterCall(A $a): void {
+                    $a->reload()->b?->c->m($x = 1);
+                    echo $x;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                'PossiblyNullReference 20:52',
+                'PossiblyUndefinedVariable 25:26',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testNullsafeOnReceiverCallingAGetterKeepsWhatIsKnownOfItMemoize(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->getConfig()->memoize_method_calls = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class C { public function m(int $x): int { return $x; } }
+
+                final class B {
+                    public C $c;
+                    public ?C $mc = null;
+                    public int $n = 0;
+                    public function __construct() { $this->c = new C(); }
+
+                    /** @psalm-assert-if-true !null $this->mc */
+                    public function hasMc(): bool { return $this->mc !== null; }
+                }
+
+                final class A {
+                    public ?B $b = null;
+                    public function holder(): static { return $this; }
+                }
+
+                function readsTheReceiverAgain(A $a): ?int {
+                    return $a->holder()->b?->c->m($a->holder()->b->n);
+                }
+
+                function assertsOnTheReceiver(A $a): int {
+                    if ($a->holder()->b?->hasMc()) {
+                        return $a->holder()->b->mc->m(1);
+                    }
+
+                    return 0;
+                }
+
+                function readsTheReceiverBefore(A $a): ?int {
+                    echo (int) $a->holder()->b?->n;
+
+                    return $a->holder()->b?->c->m($a->holder()->b->n);
+                }
+
+                final class Initialized {
+                    public ?B $b = null;
+                    public ?int $n;
+                    public int $m;
+
+                    public function holder(): static { return $this; }
+
+                    public function __construct() {
+                        $this->n = $this->holder()->b?->c->m($this->holder()->b->n);
+                        $this->init();
+                    }
+
+                    private function init(): void {
+                        if ($this->holder()->b?->hasMc()) {
+                            $this->m = $this->holder()->b->mc->m(1);
+                        } else {
+                            $this->m = 0;
+                        }
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testNullsafeOnReceiverCallingAMemoizableMethodKeepsWhatIsKnownOfIt(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class C { public function m(int $x): int { return $x; } }
+
+                /** @psalm-immutable */
+                final class B {
+                    public function __construct(public ?C $mc) {}
+
+                    /** @psalm-assert-if-true !null $this->mc */
+                    public function hasMc(): bool { return $this->mc !== null; }
+                }
+
+                final class Holder {
+                    public ?B $b = null;
+
+                    /** @psalm-capabilities read-props */
+                    public function holder(): self { return $this; }
+                }
+
+                /** @psalm-immutable */
+                final class Box {
+                    public function __construct(public ?B $b) {}
+                }
+
+                /** @psalm-pure */
+                function make(int $x): Box { return new Box($x > 0 ? new B(null) : null); }
+
+                function viaAGetterThatReadsProperties(Holder $h): int {
+                    if ($h->holder()->b?->hasMc()) {
+                        return $h->holder()->b->mc->m(1);
+                    }
+
+                    return 0;
+                }
+
+                function viaAPureFunction(): int {
+                    if (make(1)->b?->hasMc()) {
+                        return make(1)->b->mc->m(1);
+                    }
+
+                    return 0;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testMessagesOfANullsafeOnACallNameTheCodeOfTheReceiver(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                enum E: string { case A = "a"; }
+
+                final class A {
+                    public ?A $next = null;
+
+                    /** @psalm-assert int $this->next */
+                    public function assertInt(): void {}
+                }
+
+                function getA(int ...$args): A { return new A; }
+
+                function getNullableA(): ?A { return null; }
+
+                /** @return mixed */
+                function getMixed() { return 1; }
+
+                function getString(): ?string { return null; }
+
+                /** @return A|int|null */
+                function getAOrInt() { return null; }
+
+                function f(): void {
+                    E::tryFrom("zzz")?->name;
+                    getA(
+                        1,
+                        2,
+                    )?->next;
+                    getMixed()?->next();
+                    getString()?->next;
+                    getString()?->next();
+                    getAOrInt()?->next;
+                    getAOrInt()?->assertInt();
+                    getA()?->next?->next->next;
+                    getNullableA()?->assertInt();
+                    ($a = getNullableA())?->assertInt();
+                    getMixed()?->next?->next;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                'TypeDoesNotContainType: Type null for E::tryFrom("zzz") is always null, so its negation can never be'
+                    . ' true',
+                'MixedPropertyFetch: Cannot fetch property on empty var E::tryFrom("zzz")',
+                'TypeDoesNotContainNull: A does not contain null',
+                'RedundantCondition: Type A for getA(1, 2) is never null',
+                'MixedMethodCall: Cannot determine the type of getMixed() when calling method next',
+                'InvalidPropertyFetch: Cannot fetch property on non-object getString() of type string',
+                'InvalidMethodCall: Cannot call method on string variable getString()',
+                'PossiblyInvalidPropertyFetch: Cannot fetch property on possible non-object getAOrInt() of type int',
+                'PossiblyInvalidMethodCall: Cannot call method on possible int variable getAOrInt()',
+                'TypeDoesNotContainNull: A does not contain null',
+                'RedundantCondition: Type A for getA() is never null',
+                'PossiblyNullPropertyFetch: Cannot get property on possibly null variable getA()?->next?->next of type'
+                    . ' A|null',
+                'TypeDoesNotContainType: Type A|null for getNullableA()->next is never int',
+                'TypeDoesNotContainType: Type A|null for ($a = getNullableA())->next is never int',
+                'MixedPropertyFetch: Cannot fetch property on mixed var getMixed()',
+                'MixedPropertyFetch: Cannot fetch property on mixed var getMixed()?->next',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -586,6 +1318,604 @@ final class MethodCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'overloadReturningAGlobalClassAnImportShadows' => [
+                'code' => '<?php
+                    namespace Vendor\I18n {
+                        final class DateTime {}
+                    }
+
+                    namespace App {
+                        use Vendor\I18n\DateTime;
+
+                        final class Clock {
+                            /**
+                             * @psalm-overload (int $value): \DateTime
+                             * @psalm-overload (string $value): DateTime
+                             */
+                            public function at(int|string $value): \DateTime|DateTime {
+                                if (is_int($value)) {
+                                    return (new \DateTime())->setTimestamp($value);
+                                }
+
+                                return new DateTime();
+                            }
+                        }
+
+                        $clock = new Clock();
+                        $native = $clock->at(1700000000);
+                        $imported = $clock->at("now");
+                    }',
+                'assertions' => [
+                    '$native===' => 'DateTime',
+                    '$imported===' => 'Vendor\I18n\DateTime',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentsOfACallWithSeveralTargetsAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class A {
+                        public static function f(int $i): void {}
+                        public function g(int $i): void {}
+                    }
+
+                    final class B {
+                        public static function f(int $i): void {}
+                        public function g(int $i): void {}
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+                        public function m(int $_x): void {}
+                    }
+
+                    $items = [1];
+                    (random_int(0, 1) ? A::class : B::class)::f(array_pop($items));
+
+                    $other_items = [1];
+                    (random_int(0, 1) ? new A() : new B())->g(array_pop($other_items));
+
+                    $box = random_int(0, 1) ? new Box(1) : new Box("a");
+                    $i = 0;
+                    $box->m(++$i);',
+                'assertions' => [
+                    '$i===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+
+            'nullsafeResultIsNotNullWhereItsReceiverIsNot' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo): void {
+                        $id = $foo?->start();
+                        $foo?->cancel($id);
+
+                        $name = $foo?->name;
+                        $foo?->cancel($name);
+
+                        if ($foo !== null) {
+                            echo strlen($id);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'aVariableAssignedByAnArgumentOfACallWithAMissingMethodIsKnownAfterIt' => [
+                'code' => '<?php
+                    interface Entity {}
+
+                    function nullable(?Entity $o): void {
+                        $o->getTranslation($v = 1);
+                        /** @psalm-check-type-exact $v = 1 */
+                    }
+
+                    function falsable(Entity|false $o): void {
+                        $o->getTranslation($v = 1);
+                        /** @psalm-check-type-exact $v = 1 */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedInterfaceMethod', 'PossiblyNullReference', 'PossiblyFalseReference'],
+                'php_version' => '8.0',
+            ],
+            'aPropertyReadByAnArgumentOfACallWithAMissingMethodIsRememberedAfterIt' => [
+                'code' => '<?php
+                    interface Entity {}
+
+                    final class Item {
+                        public ?string $langcode = null;
+                    }
+
+                    function f(?Entity $entity, Item $item): void {
+                        $entity->getTranslation($item->langcode);
+                        /** @psalm-check-type-exact $item->langcode = null|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedInterfaceMethod', 'PossiblyNullReference'],
+                'php_version' => '8.0',
+            ],
+            'aVariableAssignedByAnArgumentOfACallOnATemplateOrAnObjectIsKnownAfterIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|object $r
+                     */
+                    function f(mixed $r): void {
+                        $r->foo($x = 1);
+                        /** @psalm-check-type-exact $x = 1 */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall'],
+                'php_version' => '8.0',
+            ],
+            'aPropertyOnlyOneTargetOfACallAssignsIsNotRememberedForTheOthers' => [
+                'code' => '<?php
+                    final class Handler {}
+
+                    final class View {
+                        public ?Handler $handler = null;
+
+                        public function setDisplay(): void {
+                            $this->handler = new Handler();
+                        }
+                    }
+
+                    /** @var View|mixed $view */
+                    $view = null;
+                    $view->setDisplay();
+                    $handler = $view->handler;',
+                'assertions' => [
+                    '$handler===' => 'Handler|mixed|null',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'MixedMethodCall', 'MixedPropertyFetch'],
+                'php_version' => '8.0',
+            ],
+            'aVariableOfAUnionWithMixedStaysSoAfterACallWithSeveralTargets' => [
+                'code' => '<?php
+                    /** @var ArrayAccess|array<array-key, mixed>|mixed $data */
+                    $data = null;
+                    /** @var mixed $raw */
+                    $raw = null;
+                    $key = random_int(0, 1) ? "a" : $raw;
+                    $is_set = isset($data[$key]);',
+                'assertions' => [
+                    '$key===' => '\'a\'|mixed',
+                ],
+                'ignored_issues' => ['MixedArrayOffset', 'MixedArrayTypeCoercion', 'MixedAssignment'],
+            ],
+            'aReferenceStaysBoundAfterACallWithSeveralTargets' => [
+                'code' => '<?php
+                    final class A {
+                        public function m(): void {}
+                        public static function s(): void {}
+                    }
+
+                    final class B {
+                        public function m(): void {}
+                        public static function s(): void {}
+                    }
+
+                    interface I {
+                        public function n(mixed $x): void;
+                    }
+
+                    interface J {
+                        public function n(mixed $x): void;
+                    }
+
+                    final class IJ implements I, J {
+                        public function n(mixed $x): void {}
+                    }
+
+                    $info = [];
+                    $a = &$info["a"];
+                    (random_int(0, 1) ? new A() : new B())->m();
+                    $a = 5;
+
+                    $static_info = [];
+                    $s = &$static_info["a"];
+                    (random_int(0, 1) ? A::class : B::class)::s();
+                    $s = 5;
+
+                    /** @var I&J */
+                    $ij = new IJ();
+                    $member_info = [];
+                    $m = &$member_info["a"];
+                    $ij->n($b = 1);
+                    $m = 5;',
+                'assertions' => [
+                    '$info===' => 'array{a: 5}',
+                    '$static_info===' => 'array{a: 5}',
+                    '$member_info===' => 'array{a: 5}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'aByReferenceArgumentTypedDifferentlyByTwoTargetsHoldsTheTypeOfEither' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param-out int $out */
+                        public function m(mixed &$out): void {
+                            $out = 1;
+                        }
+
+                        /** @param-out int $out */
+                        public static function f(mixed &$out): void {
+                            $out = 1;
+                        }
+                    }
+
+                    final class B {
+                        /** @param-out string $out */
+                        public function m(mixed &$out): void {
+                            $out = "s";
+                        }
+
+                        /** @param-out string $out */
+                        public static function f(mixed &$out): void {
+                            $out = "s";
+                        }
+                    }
+
+                    (random_int(0, 1) ? new A() : new B())->m($out);
+                    (random_int(0, 1) ? A::class : B::class)::f($static_out);',
+                'assertions' => [
+                    '$out===' => 'int|string',
+                    '$static_out===' => 'int|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'aVariablePassedByReferenceToTwoTargetsIsLimitedToWhatEitherAllows' => [
+                'code' => '<?php
+                    final class A {
+                        public int $kept = 0;
+
+                        public function m(int &$x): void {
+                            $this->kept = &$x;
+                        }
+                    }
+
+                    final class B {
+                        public int|string $kept = 0;
+
+                        public function m(int|string &$x): void {
+                            $this->kept = &$x;
+                        }
+                    }
+
+                    function aFirst(A|B $o): string {
+                        $x = 1;
+                        $o->m($x);
+                        $x = "b";
+                        return $x;
+                    }
+
+                    function bFirst(B|A $o): string {
+                        $x = 1;
+                        $o->m($x);
+                        $x = "b";
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOnAnIntersectionInAConstructorInitializesWhatTheCalleeDoes' => [
+                'code' => '<?php
+                    interface Resets {
+                        public function init(): void;
+                    }
+
+                    class A {
+                        private int $x;
+
+                        public function __construct() {
+                            assert($this instanceof Resets);
+                            $this->init();
+                        }
+
+                        final public function init(): void {
+                            $this->x = 1;
+                        }
+
+                        public function x(): int {
+                            return $this->x;
+                        }
+                    }',
+            ],
+            'aVariableOnlySomeTargetsOfACallAssertKeepsItsType' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert !null $x */
+                        public function check(mixed $x): void {}
+                    }
+
+                    final class B {
+                        public function check(mixed $x): void {}
+                    }
+
+                    /** @var mixed $raw */
+                    $raw = null;
+                    $x = random_int(0, 1) ? "a" : (random_int(0, 1) ? null : $raw);
+                    (random_int(0, 1) ? new A() : new B())->check($x);',
+                'assertions' => [
+                    '$x===' => '\'a\'|mixed|null',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'assertIfTrueOfACallWithSeveralTargetsNarrowsOnlyWhenEveryTargetAssertsIt' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert-if-true int $x */
+                        public function check(mixed $x): bool {
+                            return is_int($x);
+                        }
+                    }
+
+                    final class B {
+                        /** @psalm-assert-if-true int $x */
+                        public function check(mixed $x): bool {
+                            return is_int($x);
+                        }
+                    }
+
+                    final class C {
+                        public function check(mixed $x): bool {
+                            return is_int($x);
+                        }
+                    }
+
+                    function every(A|B $t, int|string $x): void {
+                        if ($t->check($x)) {
+                            /** @psalm-check-type-exact $x = int */;
+                        }
+                    }
+
+                    function some(A|C $t, int|string $x): void {
+                        if ($t->check($x)) {
+                            /** @psalm-check-type-exact $x = int|string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentsOfACallOnAnIntersectionAreEvaluatedOnce' => [ // #13024
+                'code' => '<?php
+                    final class D {}
+
+                    class A {
+                        public function foo(?D $d, int $i = 0): void {}
+                    }
+
+                    interface B {
+                        public function bar(?D $d): void;
+                    }
+
+                    interface C {
+                        public function foo(?D $d, int $i = 0): void;
+                    }
+
+                    /** @psalm-no-seal-methods */
+                    class M {
+                        public function __call(string $name, array $args): mixed {
+                            return 1;
+                        }
+                    }
+
+                    /** @param A&B $o */
+                    function onlyTheFirstMemberHasIt(object $o, ?D $d): void {
+                        $o->foo($d ?? throw new LogicException());
+                    }
+
+                    /** @param A&B $o */
+                    function onlyTheSecondMemberHasIt(object $o, ?D $d): void {
+                        $o->bar($d ?? throw new LogicException());
+                    }
+
+                    /** @param A&C $o */
+                    function bothHaveIt(object $o, ?D $d): void {
+                        $o->foo($d ?? throw new LogicException());
+                    }
+
+                    /** @param M&B $o */
+                    function magicAndDeclared(object $o, ?D $d): void {
+                        $o->bar($d ?? throw new LogicException());
+                    }
+
+                    function narrowedByIsCallable(M $o, ?D $d): void {
+                        if (is_callable([$o, "x"])) {
+                            $o->x($d ?? throw new LogicException());
+                        }
+                    }
+
+                    /** @var A&C $o */
+                    $o = new A();
+                    $i = 0;
+                    $o->foo(null, ++$i);
+                    $o->foo($assigned = null);',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$assigned===' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefArgumentOfATargetThatNeverReturnsDoesNotWidenTheOthers' => [
+                'code' => '<?php
+                    final class Writes {
+                        /** @param-out int $x */
+                        public function f(mixed &$x): void {
+                            $x = 1;
+                        }
+
+                        /** @param-out int $x */
+                        public static function s(mixed &$x): void {
+                            $x = 1;
+                        }
+                    }
+
+                    final class Fails {
+                        /** @param-out string $x */
+                        public function f(mixed &$x): never {
+                            throw new LogicException();
+                        }
+
+                        /** @param-out string $x */
+                        public static function s(mixed &$x): never {
+                            throw new LogicException();
+                        }
+                    }
+
+                    $o = random_int(0, 1) ? new Writes() : new Fails();
+                    $o->f($v);
+
+                    $class = random_int(0, 1) ? Writes::class : Fails::class;
+                    $class::s($w);',
+                'assertions' => [
+                    '$v===' => 'int',
+                    '$w===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'methodCallOnAnObjectShapeIntersectedWithAClassResolvesOnTheClass' => [
+                'code' => '<?php
+                    class Card
+                    {
+                        public function brand(): string { return "visa"; }
+                    }
+
+                    /** @param object{last4: string}&Card $shapeFirst */
+                    function shapeFirst(object $shapeFirst): string {
+                        return $shapeFirst->brand();
+                    }
+
+                    /** @param Card&object{last4: string} $classFirst */
+                    function classFirst(object $classFirst): string {
+                        return $classFirst->brand();
+                    }',
+            ],
+            'resultOfSeveralNullsafeLinksIsNotNullWhereNoneOfTheirReceiversIs' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo): void {
+                        $id = $foo?->next?->start();
+                        $foo?->next?->cancel($id);
+
+                        $deep = $foo?->next?->next?->start();
+                        if ($foo !== null && $foo->next !== null && $foo->next->next !== null) {
+                            echo strlen($deep);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodCallOnAnObjectShapeIntersectedWithTwoInterfacesFindsTheSecondOne' => [
+                'code' => '<?php
+                    interface I1 { public function one(): int; }
+                    interface I2 { public function two(): string; }
+
+                    /** @param object{a: int}&I1&I2 $o */
+                    function f(object $o): string {
+                        return $o->two();
+                    }',
+            ],
+            'methodCallOnAnObjectShapeIntersectedWithAClassKeepsTheShapeOfTheReceiver' => [
+                'code' => '<?php
+                    interface A {
+                        /** @psalm-this-out static */
+                        public function touch(): void;
+                        /** @psalm-if-this-is A&object{p: int} */
+                        public function checked(): void;
+                    }
+
+                    /** @param object{p: int}&A $o */
+                    function guarded(object $o): void {
+                        if (method_exists($o, "extra")) {
+                            $o->extra();
+                        }
+                        if (method_exists($o, "checked")) {
+                            $o->checked();
+                        }
+                    }
+
+                    /** @param object{p: int}&A $o */
+                    function bindsStatic(object $o): int {
+                        $o->touch();
+                        return $o->p;
+                    }',
+            ],
+            'classKeywordsWhateverTheirCase' => [
+                'code' => '<?php
+                    class A {
+                        public static function m(): string {
+                            return (string) rand(0, 1);
+                        }
+                    }
+
+                    final class B extends A {
+                        /** @return "b" */
+                        public static function m(): string {
+                            return "b";
+                        }
+
+                        public static function viaParent(): string {
+                            return PARENT::m();
+                        }
+
+                        public static function make(): Self {
+                            return new Self();
+                        }
+
+                        public static function makeStatic(): B {
+                            return new STATIC();
+                        }
+                    }
+
+                    $a = B::viaParent();
+                    $b = B::make();
+                    $c = B::makeStatic();',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$b===' => 'B',
+                    '$c===' => 'B',
+                ],
+            ],
             'staticOfTheCallerGivenToATemplateIsNotTheCalledClass' => [
                 'code' => '<?php
                     /** @template T */
@@ -1118,6 +2448,82 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'firstClassCallableOfAStaticMethodVisibleFromTheScope' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class A {
+                        private static function priv(): int { return 1; }
+                        protected static function prot(): int { return 1; }
+
+                        /** @return list<Closure> */
+                        public static function own(): array {
+                            return [self::priv(...), static::priv(...), A::priv(...), self::prot(...)];
+                        }
+                    }
+
+                    final class B extends A {
+                        /** @return list<Closure> */
+                        public static function inherited(): array {
+                            return [parent::prot(...), self::prot(...), static::prot(...), A::prot(...)];
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAnInaccessibleStaticMethodGoesToCallStatic' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @param array<mixed> $args */
+                        public static function __callStatic(string $name, array $args): string {
+                            return $name;
+                        }
+
+                        private static function priv(): int { return 1; }
+                    }
+
+                    $_f = A::priv(...);
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAnInaccessibleStaticMethodGoesToItsMethodTag' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @method static string priv() */
+                    final class A {
+                        private static function priv(): int { return 1; }
+                    }
+
+                    $f = A::priv(...);
+                    $r = $f();
+                    PHP,
+                'assertions' => [
+                    '$r===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAnInaccessibleStaticMethodKeepsItsSignature' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private static function priv(int $i): string { return (string) $i; }
+                    }
+
+                    /** @psalm-suppress InaccessibleMethod */
+                    $f = A::priv(...);
+                    $r = $f(1);
+                    PHP,
+                'assertions' => [
+                    '$r===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'methodOverridingOneWithOverloadsUsesItsOwnSignature' => [
                 'code' => '<?php
                     class Base {
@@ -1143,6 +2549,60 @@ final class MethodCallTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.3',
+            ],
+            'overloadWithStaticParamOnDeclaredMethod' => [
+                'code' => '<?php
+                    class RealOv {
+                        /**
+                         * @psalm-overload (static $o): int
+                         * @psalm-overload (int $o): string
+                         * @param static|int $o
+                         * @return int|string
+                         */
+                        public function pick($o) {
+                            return $o instanceof self ? 1 : "a";
+                        }
+
+                        public function inside(): int {
+                            return $this->pick($this);
+                        }
+                    }
+
+                    final class FinalOv extends RealOv {}
+
+                    function realov(RealOv $r, FinalOv $f): array {
+                        $a = $r->pick($r);
+                        $b = $f->pick($f);
+                        $c = $r->pick(1);
+                        return [$a, $b, $c];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ArgumentTypeCoercion'],
+            ],
+            'overloadWithStaticParamOnDeclaredStaticMethod' => [
+                'code' => '<?php
+                    class RealStaticOv {
+                        /**
+                         * @psalm-overload (static $o): int
+                         * @psalm-overload (int $o): string
+                         * @param static|int $o
+                         * @return int|string
+                         */
+                        public static function pick($o) {
+                            return $o instanceof self ? 1 : "a";
+                        }
+
+                        public function inside(): int {
+                            return static::pick($this);
+                        }
+                    }
+
+                    $a = RealStaticOv::pick(new RealStaticOv());
+                    $b = RealStaticOv::pick(1);',
+                'assertions' => [
+                    '$a===' => 'int',
+                    '$b===' => 'string',
+                ],
             ],
             'argumentsOfACallANullsafeOperatorShortCircuits' => [
                 'code' => '<?php
@@ -1622,6 +3082,228 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullsafeCheckInAnArmOfMatchTrueNarrowsReceiver' => [
+                'code' => '<?php
+                    class A {
+                        public int $i = 1;
+                        public ?string $s = null;
+                        public ?A $n = null;
+
+                        public function i(): int {
+                            return 1;
+                        }
+
+                        public function s(): ?string {
+                            return $this->s;
+                        }
+                    }
+
+                    final class B extends A {}
+
+                    function identical(?A $a): int {
+                        return match (true) {
+                            $a?->i() === 3 => $a->i,
+                            default => 0,
+                        };
+                    }
+
+                    function notNull(?A $a): int {
+                        return match (true) {
+                            $a?->s() !== null => $a->i,
+                            default => 0,
+                        };
+                    }
+
+                    function isInstanceof(?A $a): int {
+                        return match (true) {
+                            $a?->n instanceof B => $a->i,
+                            default => 0,
+                        };
+                    }
+
+                    function isString(?A $a): int {
+                        return match (true) {
+                            is_string($a?->s()) => $a->i,
+                            default => 0,
+                        };
+                    }
+
+                    function twoHops(?A $a): int {
+                        return match (true) {
+                            $a?->n?->i() === 3 => $a->i + $a->n->i,
+                            default => 0,
+                        };
+                    }
+
+                    function severalConditions(?A $a): int {
+                        return match (true) {
+                            $a?->i() === 3, $a?->i() === 4 => $a->i,
+                            default => 0,
+                        };
+                    }
+
+                    function matchFalse(?A $a): int {
+                        return match (false) {
+                            $a?->i() !== 3 => $a->i,
+                            default => 0,
+                        };
+                    }
+
+                    function isNull(?A $a): int {
+                        return match (true) {
+                            $a?->s === null => 0,
+                            default => strlen($a->s),
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCheckComparedToABoolLiteralNarrowsReceiver' => [
+                'code' => '<?php
+                    class A {
+                        public int $i = 1;
+                        public ?string $s = null;
+                        public ?A $n = null;
+
+                        public function i(): int {
+                            return 1;
+                        }
+
+                        public function s(): ?string {
+                            return $this->s;
+                        }
+
+                        public function b(): bool {
+                            return true;
+                        }
+
+                        public function n(): ?A {
+                            return $this->n;
+                        }
+                    }
+
+                    final class B extends A {}
+
+                    function identical(?A $a): int {
+                        if (($a?->i() === 3) === true) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function reversed(?A $a): int {
+                        if (false !== (3 === $a?->i())) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function notIdentical(?A $a): int {
+                        if (($a?->i() !== 3) === false) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function notEqual(?A $a): int {
+                        if (($a?->s() != null) === true) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function equal(?A $a): int {
+                        if (($a?->s() == null) === false) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function isInstanceof(?A $a): int {
+                        if (($a?->n instanceof B) === true) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function isString(?A $a): int {
+                        if (is_string($a?->s()) === true) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function coalesce(?A $a): int {
+                        if (($a?->b() ?? false) === true) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function notEmpty(?A $a): int {
+                        if (empty($a?->n()) === false) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function boolCast(?A $a): int {
+                        if ((bool) $a?->b() === true) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function earlyReturn(?A $a): int {
+                        if (($a?->i() === 3) !== true) {
+                            return 0;
+                        }
+
+                        return $a->i;
+                    }
+
+                    function twice(?A $a): int {
+                        if ((($a?->i() === 3) === true) === true) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function twoHops(?A $a): int {
+                        if (($a?->n?->i() === 3) === true) {
+                            return $a->i + $a->n->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function property(?A $a): int {
+                        if (($a?->s === null) === false) {
+                            return strlen($a->s);
+                        }
+
+                        return 0;
+                    }
+
+                    function ternary(?A $a): int {
+                        return ($a?->i() === 3) === true ? $a->i : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nullsafeMethodCallIdenticalToNullNarrowsReceiverAfterAnEarlyReturn' => [
                 'code' => '<?php
                     final class B {
@@ -1642,6 +3324,48 @@ final class MethodCallTest extends TestCase
 
                     function b(?B $b): void {
                         if (null === $b?->test()) {
+                            return;
+                        }
+
+                        $b->exec();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeMethodCallLooselyEqualToNullNarrowsReceiverAfterAnEarlyReturn' => [
+                'code' => '<?php
+                    final class B {
+                        public function test(): int {
+                            return 0;
+                        }
+
+                        public function exec(): void {}
+                    }
+
+                    function a(?B $b): void {
+                        if ($b?->test() == null) {
+                            return;
+                        }
+
+                        $b->exec();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeMixedMethodCallIdenticalToNullNarrowsReceiverAfterAnEarlyReturn' => [
+                'code' => '<?php
+                    final class B {
+                        public function m(): mixed {
+                            return null;
+                        }
+
+                        public function exec(): void {}
+                    }
+
+                    function a(?B $b): void {
+                        if ($b?->m() === null) {
                             return;
                         }
 
@@ -2740,6 +4464,46 @@ final class MethodCallTest extends TestCase
                         }
                     }',
             ],
+            'staticReturnInheritedOrFromTheCallMapIsBoundToAPlainReceiver' => [
+                'code' => '<?php
+                    interface WithX {
+                        /** @return static */
+                        public function withX(int $x): static;
+                    }
+
+                    class Bag implements WithX {
+                        public function withX(int $x): static {
+                            return clone $this;
+                        }
+                    }
+
+                    interface WithY {
+                        /** @return static */
+                        public function withY(int $y);
+                    }
+
+                    class Message implements WithY {
+                        public function withY(int $y): self {
+                            return clone $this;
+                        }
+                    }
+
+                    class MyDate extends DateTime {}
+
+                    function test(Bag $bag, Message $message, DateTime $date, MyDate $my_date): void {
+                        $x = $bag->withX(1);
+                        /** @psalm-check-type-exact $x = Bag */;
+                        $y = $message->withY(1);
+                        /** @psalm-check-type-exact $y = Message */;
+                        $time = $date->setTime(1, 2);
+                        /** @psalm-check-type-exact $time = DateTime */;
+                        $zone = $my_date->setTimezone(new DateTimeZone("UTC"));
+                        /** @psalm-check-type-exact $zone = MyDate */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType'],
+                'php_version' => '8.0',
+            ],
             'parentCallOfAStaticReturnTypeInAChildOfAGenericClass' => [
                 'code' => '<?php
                     /** @template T */
@@ -2775,6 +4539,9 @@ final class MethodCallTest extends TestCase
                      * @template TValue
                      */
                     class Collection {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(array $items = []) {}
+
                         /**
                          * @template TMakeKey of array-key
                          * @template TMakeValue
@@ -2783,7 +4550,7 @@ final class MethodCallTest extends TestCase
                          */
                         public static function make(array $items = []): static {
                             /** @psalm-suppress UnsafeInstantiation */
-                            return new static();
+                            return new static($items);
                         }
 
                         public function check(): void {
@@ -3156,6 +4923,57 @@ final class MethodCallTest extends TestCase
                     'ignored_issues' => [],
                     'php_version' =>  '8.0',
             ],
+            'nativeMethodOfALaterPhpVersionTakesItsReflectedReturnTypeInAGuardedBranch' => [
+                'code' => '<?php
+                    function f(ReflectionClass $r): bool {
+                        if (PHP_VERSION_ID >= 80100) {
+                            $is_enum = $r->isEnum();
+                            /** @psalm-check-type-exact $is_enum = bool */;
+
+                            return $is_enum;
+                        }
+
+                        return false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedNativeMethodOfALaterPhpVersionTakesItsReflectedReturnTypeInAGuardedBranch' => [
+                'code' => '<?php
+                    /** @extends ReflectionClass<object> */
+                    final class Ref extends ReflectionClass {}
+
+                    function f(Ref $r): bool {
+                        if (PHP_VERSION_ID >= 80100) {
+                            $is_enum = $r->isEnum();
+                            /** @psalm-check-type-exact $is_enum = bool */;
+
+                            return $is_enum;
+                        }
+
+                        return false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nativeMethodOfALaterPhpVersionTakesItsReflectedArrayReturnTypeInAGuardedBranch' => [
+                'code' => '<?php
+                    function f(ReflectionFunction $r): array {
+                        if (PHP_VERSION_ID >= 80100) {
+                            $used = $r->getClosureUsedVariables();
+                            /** @psalm-check-type-exact $used = array<array-key, mixed> */;
+
+                            return $used;
+                        }
+
+                        return [];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'PDOMethod' => [
                 'code' => '<?php
                     function md5_and_reverse(string $string) : string {
@@ -3212,6 +5030,175 @@ final class MethodCallTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedMethodCall', 'MissingParamType'],
+            ],
+            'argumentsOfAMethodCallOnAMixedReceiverAreEvaluatedOnce' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $m
+                     * @return 1
+                     */
+                    function increment($m): int {
+                        $i = 0;
+                        $m->foo($i++);
+                        return $i;
+                    }
+
+                    /**
+                     * @param mixed $m
+                     * @return 0|1
+                     */
+                    function nullsafe($m): int {
+                        $i = 0;
+                        $m?->foo($i++);
+                        return $i;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall'],
+                'php_version' => '8.0',
+            ],
+            'argumentsOfAMethodNamedByAVariableAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @return 1 */
+                    function f(A|B $a, string $name): int {
+                        $i = 0;
+                        $a->$name($i++);
+                        return $i;
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $a
+                     * @return 1
+                     */
+                    function onTemplate($a, string $name): int {
+                        $i = 0;
+                        $a->$name($i++);
+                        return $i;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentsOfAMissingMethodOfSeveralReceiverTypesAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @return 1 */
+                    function f(A|B $a): int {
+                        $i = 0;
+                        $a->missing($i++);
+                        return $i;
+                    }
+
+                    /**
+                     * @param mixed $m
+                     * @return 1
+                     */
+                    function mixedOrA($m, A $a): int {
+                        $i = 0;
+                        $receiver = rand(0, 1) ? $m : $a;
+                        $receiver->missing($i++);
+                        return $i;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMethod', 'PossiblyUndefinedMethod', 'MixedMethodCall', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'argumentsOfAMethodCallOnAClassThatMayExistAreEvaluatedOnce' => [
+                'code' => '<?php
+                    /** @return 0|1 */
+                    function f(object $o): int {
+                        $i = 0;
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            $o->foo($i++);
+                        }
+                        return $i;
+                    }',
+            ],
+            'argumentsOfAMissingMagicMethodOrAMethodOfAMixedReceiverAreEvaluatedOnce' => [
+                'code' => '<?php
+                    /** @method void known() */
+                    final class Magic {
+                        public function __call(string $name, array $arguments): void {}
+                    }
+
+                    /**
+                     * @param mixed $m
+                     * @return 1
+                     */
+                    function f(Magic $magic, $m): int {
+                        $i = 0;
+                        $receiver = rand(0, 1) ? $magic : $m;
+                        $receiver->unknown($i++);
+                        return $i;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall', 'MixedAssignment', 'UndefinedMagicMethod'],
+            ],
+            'parentInTheSignatureOfAnInheritedStaticMethodIsTheParentOfTheClassDeclaringIt' => [
+                'code' => '<?php
+                    class P {}
+
+                    class Q extends P {
+                        public static function make(): parent {
+                            return new parent();
+                        }
+
+                        public static function eat(parent $p): void {
+                            echo $p::class;
+                        }
+                    }
+
+                    class R extends Q {}
+
+                    /** @param callable(P): void $c */
+                    function feed(callable $c): void {
+                        $c(new P());
+                    }
+
+                    $made = R::make();
+                    feed(R::eat(...));',
+                'assertions' => [
+                    '$made===' => 'P',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticForwardingCallOfAnOverriddenInstanceMethodFromAnInheritedConstructor' => [
+                'code' => <<<'PHP'
+                    <?php
+                    abstract class Base {
+                        public function __construct() {
+                            static::init();
+                        }
+
+                        protected function init(): void {}
+                    }
+
+                    final class Child extends Base {
+                        private int $p;
+
+                        public function __construct() {
+                            parent::__construct();
+                        }
+
+                        #[\Override]
+                        protected function init(): void {
+                            $this->p = 1;
+                        }
+
+                        public function get(): int {
+                            return $this->p;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
             ],
             'staticCallAfterMethodExists' => [
                 'code' => '<?php
@@ -3302,6 +5289,68 @@ final class MethodCallTest extends TestCase
                             $d2
                         );
                     }',
+            ],
+            'isCallableOfANonPublicMethodIsNotKnown' => [
+                'code' => '<?php
+                    final class Job {
+                        protected function handle(): void {}
+                        private function secret(): void {}
+                        public function run(): void {
+                            $this->handle();
+                            $this->secret();
+                        }
+                    }
+
+                    final class Task {
+                        public function handle(): void {}
+                    }
+
+                    trait Handles {
+                        public function handle(): void {}
+                    }
+
+                    final class Hidden {
+                        use Handles { handle as private; }
+                        public function run(): void {
+                            $this->handle();
+                        }
+                    }
+
+                    class Base {
+                        protected function handle(): void {}
+                    }
+
+                    final class Child extends Base {
+                        public function run(): void {
+                            $this->handle();
+                        }
+                    }
+
+                    function dispatch(Job $job, Hidden $hidden, Child $child): void {
+                        if (!is_callable([$job, "handle"])) {
+                            $job->run();
+                        }
+                        if (is_callable([$job, "secret"])) {
+                            echo "callable";
+                        }
+                        if (!is_callable([$hidden, "handle"])) {
+                            $hidden->run();
+                        }
+                        if (!is_callable([$child, "handle"])) {
+                            $child->run();
+                        }
+                    }
+
+                    function dispatchAny(Job|Task $worker): void {
+                        if (is_callable([$worker, "handle"])) {
+                            /** @psalm-check-type-exact $worker = Job|Task */;
+                        } else {
+                            /** @psalm-check-type-exact $worker = Job */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'methodExistsDoesntExhaustMemory' => [
                 'code' => '<?php
@@ -3437,6 +5486,34 @@ final class MethodCallTest extends TestCase
                 'assertions' => [
                     '$namespaces===' => 'array<string, string>|false',
                 ],
+            ],
+            'callMapMethodsThatFailCanReturnFalse' => [
+                'code' => '<?php
+                    function path(DirectoryIterator $file): string {
+                        $path = $file->getRealPath();
+                        return $path === false ? "dangling link" : $path;
+                    }
+
+                    function signature(Phar $phar): string {
+                        $signature = $phar->getSignature();
+                        return $signature === false ? "not signed" : $signature["hash"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'uncheckedFalseOfACallMapMethodIsNotReported' => [
+                'code' => '<?php
+                    function path(DirectoryIterator $file): string {
+                        return $file->getRealPath();
+                    }
+
+                    function signature(Phar $phar): string {
+                        return $phar->getSignature()["hash"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
             ],
             'pdoStatementFetchAllColumn' => [
                 'code' => '<?php
@@ -4028,6 +6105,76 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'lateStaticReceiversKeepStatic' => [
+                'code' => '<?php
+                    class Bag {
+                        public function fluent(): static {
+                            return $this;
+                        }
+
+                        public function viaThis(): static {
+                            return $this->fluent()->fluent();
+                        }
+
+                        public function viaClone(): static {
+                            $copy = clone $this;
+                            return $copy->fluent();
+                        }
+
+                        public function viaNewStatic(): static {
+                            return (new static())->fluent();
+                        }
+
+                        /** @param static $other */
+                        public function viaStaticParam($other): static {
+                            return $other->fluent();
+                        }
+
+                        public function viaInstanceofStatic(object $other): static {
+                            if ($other instanceof static) {
+                                return $other->fluent();
+                            }
+
+                            return $this;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsafeInstantiation'],
+                'php_version' => '8.0',
+            ],
+            'staticCallOnALateStaticReceiverKeepsStatic' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class Bag {
+                        public static function create(): static {
+                            return new static();
+                        }
+
+                        public function viaThis(): static {
+                            return $this::create();
+                        }
+
+                        /** @param static $other */
+                        public function viaStaticParam($other): static {
+                            return $other::create();
+                        }
+
+                        public function viaStaticKeyword(): static {
+                            return static::create();
+                        }
+
+                        public function viaInstanceofStatic(object $other): static {
+                            if ($other instanceof static) {
+                                return $other::create();
+                            }
+
+                            return $this;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticOfCallOnIntersectionIsTheReceiver' => [
                 'code' => '<?php
                     interface Revisionable {}
@@ -4062,6 +6209,51 @@ final class MethodCallTest extends TestCase
                 'assertions' => [
                     '$t===' => 'Translatable',
                 ],
+            ],
+            'staticOfPureMethodIsTheReceiverThatExtendsTheDeclaringInterface' => [
+                'code' => '<?php
+                    interface Factory {
+                        /** @psalm-pure */
+                        public static function make(): static;
+                    }
+                    interface Widget extends Factory {}
+                    abstract class Base implements Factory {}
+                    abstract class Child extends Base {}
+
+                    /** @var Widget $widget */
+                    $from_object = $widget::make();
+                    $from_instance_call = $widget->make();
+                    /** @var class-string<Widget> $class */
+                    $from_class_string = $class::make();
+                    /** @var Child $child */
+                    $from_subclass = $child::make();',
+                'assertions' => [
+                    '$from_object===' => 'Widget',
+                    '$from_instance_call===' => 'Widget',
+                    '$from_class_string===' => 'Widget',
+                    '$from_subclass===' => 'Child',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfCallThroughAnEnumCaseIsTheEnum' => [
+                'code' => '<?php
+                    enum State {
+                        case Off;
+                        case On;
+
+                        public static function turnOn(): static {
+                            return self::On;
+                        }
+                    }
+
+                    $state = State::Off;
+                    $made = $state::turnOn();',
+                'assertions' => [
+                    '$made===' => 'State',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'staticOfCallOnObjectIsTheReceiverClassInCovariantPositions' => [
                 'code' => '<?php
@@ -4840,6 +7032,20 @@ final class MethodCallTest extends TestCase
                 PHP,
                 'assertions' => ['$r===' => 'int|string'],
             ],
+            'staticCallOfMethodsNamedByLiteralsOneOfThemEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public static function a(): int { return 0; }
+                        public static function __callStatic(string $name, array $args): string { return ""; }
+                    }
+
+                    $m = random_int(0, 1) ? 'a' : '';
+                    $r = Foo::$m();
+                PHP,
+                'assertions' => ['$r' => 'int|mixed'],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'instanceCallOfAMethodNamedByALiteral' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4864,6 +7070,29 @@ final class MethodCallTest extends TestCase
                     $r = (new Foo())->$m();
                 PHP,
                 'assertions' => ['$r===' => 'int|string'],
+            ],
+            'instanceCallOfAMethodNamedByAnEmptyString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public function a(): int { return 0; }
+                        public static function b(): int { return 0; }
+                        public function __call(string $name, array $args): int { return 0; }
+                    }
+
+                    function f(?Foo $foo, bool $known): void {
+                        $m = '';
+                        (new Foo())->$m();
+                        $foo?->$m();
+                        (new Foo())->$m(...);
+
+                        $m = $known ? 'a' : '';
+                        (new Foo())->$m();
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'callableOfStaticMethodsNamedByLiterals' => [
                 'code' => <<<'PHP'
@@ -4892,6 +7121,25 @@ final class MethodCallTest extends TestCase
                     $f = (new Foo())->$m(...);
                 PHP,
                 'assertions' => ['$f===' => 'Closure[impure]():int|Closure[impure]():string'],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callableOfInstanceMethodsNamedByLiteralsOneOfThemEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public function a(): int { return 0; }
+                        public function __call(string $name, array $args): string { return ""; }
+                    }
+
+                    $m = random_int(0, 1) ? 'a' : '';
+                    $f = (new Foo())->$m(...);
+
+                    function callableOf(Foo $foo, string $name): Closure {
+                        return $foo->$name(...);
+                    }
+                PHP,
+                'assertions' => ['$f===' => 'Closure[impure]|Closure[impure]():int'],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
@@ -5135,6 +7383,338 @@ final class MethodCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'aByReferenceArgumentOnlySomeTargetsFillIsPossiblyUndefinedAfterTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param-out int $out */
+                        public function m(mixed &$out = null): void {
+                            $out = 1;
+                        }
+                    }
+
+                    final class B {
+                        public function m(mixed $_out = null): void {}
+                    }
+
+                    /** @psalm-suppress UndefinedGlobalVariable */
+                    (random_int(0, 1) ? new A() : new B())->m($out);
+                    echo $out;',
+                'error_message' => 'PossiblyUndefinedGlobalVariable',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'anIssueOfOnlyOneTargetOfACallIsReported' => [
+                'code' => '<?php
+                    final class A {
+                        public static function f(int $_i): void {}
+                    }
+
+                    final class B {
+                        public static function f(?int $_i): void {}
+                    }
+
+                    (random_int(0, 1) ? A::class : B::class)::f(null);',
+                'error_message' => 'NullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'aVariablePassedByReferenceToTwoTargetsIsLimitedToTheTypesOfBoth' => [
+                'code' => '<?php
+                    final class A {
+                        public int $kept = 0;
+
+                        public function m(int &$x): void {
+                            $this->kept = &$x;
+                        }
+                    }
+
+                    final class B {
+                        public int|string $kept = 0;
+
+                        public function m(int|string &$x): void {
+                            $this->kept = &$x;
+                        }
+                    }
+
+                    function aFirst(A|B $o): float {
+                        $x = 1;
+                        $o->m($x);
+                        $x = 2.5;
+                        return $x;
+                    }',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:25 - Variable $x is limited to values of type int|string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'aVariablePassedByReferenceToATargetThatNeverReturnsIsNotLimitedByIt' => [
+                'code' => '<?php
+                    final class A {
+                        public int $kept = 0;
+
+                        public function m(int &$x): void {
+                            $this->kept = &$x;
+                        }
+                    }
+
+                    final class B {
+                        public int|string $kept = 0;
+
+                        public function m(int|string &$x): never {
+                            $this->kept = &$x;
+                            exit;
+                        }
+                    }
+
+                    function f(A|B $o): string {
+                        $x = 1;
+                        $o->m($x);
+                        $x = "b";
+                        return $x;
+                    }',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:25 - Variable $x is limited to values of type int',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'aVariablePassedByReferenceToAStaticTargetThatNeverReturnsIsNotLimitedByIt' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $kept = 0;
+
+                        public static function m(int &$x): void {
+                            self::$kept = &$x;
+                        }
+                    }
+
+                    final class B {
+                        public static int|string $kept = 0;
+
+                        public static function m(int|string &$x): never {
+                            self::$kept = &$x;
+                            exit;
+                        }
+                    }
+
+                    /** @param class-string<A>|class-string<B> $c */
+                    function f(string $c): string {
+                        $x = 1;
+                        $c::m($x);
+                        $x = "b";
+                        return $x;
+                    }',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:23:25 - Variable $x is limited to values of type int',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullCheckOfANullsafeResultAfterTheCheckOfItsReceiverIsRedundant' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function start(): string {
+                            return "test";
+                        }
+                    }
+
+                    function f(?Foo $foo): void {
+                        $id = $foo?->start();
+
+                        if ($foo !== null && $id !== null) {
+                            echo $id;
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeResultThatIsNullableItselfMayBeNullWhereItsReceiverIsNot' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo, ?Foo $other): void {
+                        $id = $foo?->maybe();
+                        $foo?->cancel($id);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeResultMayBeNullWhereAReassignedReceiverIsNot' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo, ?Foo $other): void {
+                        $id = $foo?->start();
+                        $foo = $other;
+                        $foo?->cancel($id);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'reassignedNullsafeResultIsNotTiedToItsReceiver' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo, ?Foo $other): void {
+                        $id = $foo?->start();
+                        $id = $other?->start();
+                        $foo?->cancel($id);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'resultOfTwoNullsafeLinksMayBeNullWhereTheFirstReceiverIsNot' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo, ?Foo $other): void {
+                        $id = $foo?->next?->start();
+                        $foo?->cancel($id);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'resultOfTwoNullsafeLinksMayBeNullWhereAReassignedReceiverIsNot' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo, Foo $other): void {
+                        $id = $foo?->next?->start();
+                        if ($foo !== null) {
+                            $foo->next = $other;
+                        }
+                        $foo?->next?->cancel($id);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeResultIsNullWhereItsReceiverMayBe' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo, ?Foo $other): void {
+                        $id = $foo?->start();
+                        echo strlen($id);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'isCallableOfAPublicMethodIsRedundant' => [
+                'code' => '<?php
+                    final class Task {
+                        public function handle(): void {}
+                    }
+
+                    function dispatch(Task $task): void {
+                        if (is_callable([$task, "handle"])) {
+                            $task->handle();
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'methodExistsOfAPrivateMethodIsRedundant' => [
+                'code' => '<?php
+                    final class Job {
+                        private function secret(): void {}
+                        public function run(): void {
+                            $this->secret();
+                        }
+                    }
+
+                    function dispatch(Job $job): void {
+                        if (method_exists($job, "secret")) {
+                            $job->run();
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
             'pdoStatementLobStreamContentsCanBeFalse' => [
                 'code' => '<?php
                     function read(\PDOStatement $stmt): string {
@@ -5222,6 +7802,26 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfPureMethodIsTheTemplateBoundByAnInterfaceThatExtendsTheDeclaringOne' => [
+                'code' => '<?php
+                    interface Factory {
+                        /** @psalm-pure */
+                        public static function make(): static;
+                    }
+                    interface Widget extends Factory {}
+
+                    /**
+                     * @template T of Widget
+                     * @param T $widget
+                     */
+                    function build(Widget $widget): void {
+                        $made = $widget::make();
+                        /** @psalm-trace $made */;
+                    }',
+                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:50 - $made: T:fn-build as Widget',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -5332,6 +7932,16 @@ final class MethodCallTest extends TestCase
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'undefinedMethodOnAnObjectShapeIntersectedWithAClassIsReported' => [
+                'code' => '<?php
+                    class Card {}
+
+                    /** @param object{last4: string}&Card $card */
+                    function f(object $card): void {
+                        $card->missing();
+                    }',
+                'error_message' => 'UndefinedMethod',
             ],
             'mixedMethodCallOnAnObjectShapeNamesItsMethods' => [
                 'code' => '<?php
@@ -5655,45 +8265,211 @@ final class MethodCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'nullsafeMethodCallLooselyEqualToNullKeepsPossiblyNullReceiver' => [
+            'nullsafeCheckThatFailsInAnArmOfMatchTrueKeepsPossiblyNullReceiver' => [
                 'code' => '<?php
-                    final class B {
-                        public function test(): int {
-                            return 0;
+                    final class A {
+                        public int $i = 1;
+
+                        public function i(): int {
+                            return 1;
                         }
 
-                        public function exec(): void {}
+                        public function j(int $j): int {
+                            return $j;
+                        }
                     }
 
-                    function a(?B $b): void {
-                        if ($b?->test() == null) {
-                            return;
-                        }
-
-                        $b->exec();
+                    function a(?A $a): int {
+                        return match (true) {
+                            $a?->i() !== 3 => $a->i,
+                            default => 0,
+                        };
                     }',
-                'error_message' => 'PossiblyNullReference',
+                'error_message' => 'PossiblyNullPropertyFetch',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'nullsafeMethodCallAfterAMixedLinkIdenticalToNullDoesNotNarrowTheReceiver' => [
+            'nullsafeCheckInAnArmOfMatchFalseKeepsPossiblyNullReceiver' => [
                 'code' => '<?php
-                    final class B {
-                        public function m(): mixed {
-                            return null;
+                    final class A {
+                        public int $i = 1;
+
+                        public function i(): int {
+                            return 1;
                         }
 
-                        public function exec(): void {}
+                        public function j(int $j): int {
+                            return $j;
+                        }
                     }
 
-                    function a(?B $b): void {
-                        if ($b?->m() === null) {
-                            return;
+                    function a(?A $a): int {
+                        return match (false) {
+                            $a?->i() === 3 => $a->i,
+                            default => 0,
+                        };
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCheckInAnArmOfMatchTrueKeepsPossiblyNullReceiverInTheDefaultArm' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+
+                        public function i(): int {
+                            return 1;
                         }
 
-                        $b->exec();
+                        public function j(int $j): int {
+                            return $j;
+                        }
+                    }
+
+                    function a(?A $a): int {
+                        return match (true) {
+                            $a?->i() === 3 => 1,
+                            default => $a->i,
+                        };
                     }',
-                'error_message' => 'PossiblyNullReference',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCheckInAnArmOfMatchTrueWithAnArgumentReassigningTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+
+                        public function i(): int {
+                            return 1;
+                        }
+
+                        public function j(int $j): int {
+                            return $j;
+                        }
+                    }
+
+                    function clear(?A &$a): int {
+                        $a = null;
+
+                        return 3;
+                    }
+
+                    function a(?A $a): int {
+                        return match (true) {
+                            $a?->j(clear($a)) === 3 => $a->i,
+                            default => 0,
+                        };
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCheckComparedToFalseKeepsPossiblyNullReceiver' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+
+                        public function i(): int {
+                            return 1;
+                        }
+
+                        public function j(int $j): int {
+                            return $j;
+                        }
+                    }
+
+                    function a(?A $a): int {
+                        if (($a?->i() === 3) === false) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCheckThatFailsComparedToTrueKeepsPossiblyNullReceiver' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+
+                        public function i(): int {
+                            return 1;
+                        }
+
+                        public function j(int $j): int {
+                            return $j;
+                        }
+                    }
+
+                    function a(?A $a): int {
+                        if (($a?->i() !== 3) === true) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCheckComparedToTrueKeepsPossiblyNullReceiverAfterTheIf' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+
+                        public function i(): int {
+                            return 1;
+                        }
+
+                        public function j(int $j): int {
+                            return $j;
+                        }
+                    }
+
+                    function a(?A $a): int {
+                        if (($a?->i() === 3) === true) {
+                            return 0;
+                        }
+
+                        return $a->i;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCheckComparedToTrueWithAnArgumentReassigningTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+
+                        public function i(): int {
+                            return 1;
+                        }
+
+                        public function j(int $j): int {
+                            return $j;
+                        }
+                    }
+
+                    function clear(?A &$a): int {
+                        $a = null;
+
+                        return 3;
+                    }
+
+                    function a(?A $a): int {
+                        if (($a?->j(clear($a)) === 3) === true) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -5921,6 +8697,22 @@ final class MethodCallTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType',
             ],
+            'staticCallOnAnotherInstanceIsNotTheCallersStatic' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class Bag {
+                        public static function create(): static {
+                            return new static();
+                        }
+
+                        public function make(self $other): static {
+                            return $other::create();
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'methodMissingFromALaterTypeOfAUnionTemplateBound' => [
                 'code' => '<?php
                     final class Invoice {
@@ -6052,6 +8844,40 @@ final class MethodCallTest extends TestCase
                     ("hello")->someMethod();',
                 'error_message' => 'InvalidMethodCall',
             ],
+            'methodCallOnCallable' => [
+                'code' => '<?php
+                    /** @param callable $handler a closure when $bind is true */
+                    function bind($handler, bool $bind): void {
+                        if ($bind) {
+                            $handler->bindTo(null);
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:39 - Cannot call method on possible callable[impure] variable $handler',
+            ],
+            'invokeCallOnCallable' => [
+                'code' => '<?php
+                    function f(callable $handler): void {
+                        $handler->__invoke();
+                    }',
+                'error_message' => 'PossiblyInvalidMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:35 - Cannot call method on possible callable[impure] variable $handler',
+            ],
+            'invokeCallOnCallableWithAnArgumentItDoesNotAccept' => [
+                'code' => '<?php
+                    /** @param callable(int): string $handler */
+                    function f($handler): void {
+                        $handler->__invoke("a");
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['PossiblyInvalidMethodCall'],
+            ],
+            'argumentsOfAMethodCallOnCallableAreAnalyzed' => [
+                'code' => '<?php
+                    function f(callable $handler): void {
+                        $handler->bindTo($undefined);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['PossiblyInvalidMethodCall'],
+            ],
             'possiblyInvalidMethodCall' => [
                 'code' => '<?php
                     class A1 {
@@ -6066,6 +8892,24 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyInvalidMethodCall',
+            ],
+            'staticNonStaticInvocationFromAStaticMethod' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public function fooFoo(): void {}
+
+                        public static function barBar(): void {
+                            static::fooFoo();
+                        }
+                    }
+
+                    final class Child extends Base {
+                        #[\Override]
+                        public function fooFoo(): void {}
+                    }',
+                'error_message' => 'NonStaticSelfCall',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'selfNonStaticInvocation' => [
                 'code' => '<?php
@@ -6083,6 +8927,26 @@ final class MethodCallTest extends TestCase
                     class Foo {
                         public function barBar(): void {
                             parent::barBar();
+                        }
+                    }',
+                'error_message' => 'ParentNotFound',
+            ],
+            'noParentWhateverTheCaseOfTheKeyword' => [
+                'code' => '<?php
+                    class Foo {
+                        public function barBar(): void {
+                            Parent::barBar();
+                        }
+                    }',
+                'error_message' => 'ParentNotFound',
+            ],
+            'noParentForAStaticPropertyWhateverTheCaseOfTheKeyword' => [
+                'code' => '<?php
+                    class Foo {
+                        public static int $x = 1;
+
+                        public function barBar(): int {
+                            return PARENT::$x;
                         }
                     }',
                 'error_message' => 'ParentNotFound',
@@ -6850,6 +9714,97 @@ final class MethodCallTest extends TestCase
                 PHP,
                 'error_message' => 'UndefinedMethod',
             ],
+            'firstClassCallableOfAPrivateStaticMethodOutsideTheClass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private static function priv(): int { return 1; }
+                    }
+
+                    $_f = A::priv(...);
+                    PHP,
+                'error_message' => 'InaccessibleMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:7 - Cannot access private method A::priv',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAProtectedStaticMethodOutsideTheClass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        protected static function prot(): int { return 1; }
+                    }
+
+                    function f(): void {
+                        A::prot(...);
+                    }
+                    PHP,
+                'error_message' => 'InaccessibleMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:5 - Cannot access protected method A::prot',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAPrivateStaticMethodOfTheParent' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class A {
+                        private static function priv(): int { return 1; }
+                    }
+
+                    final class B extends A {
+                        public static function get(): Closure {
+                            return parent::priv(...);
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InaccessibleMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:16 - Cannot access private method A::priv from context B',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAPrivateStaticMethodOfATraitOutsideTheClass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    trait T {
+                        private static function priv(): int { return 1; }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    $_f = A::priv(...);
+                    PHP,
+                'error_message' => 'InaccessibleMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:7 - Cannot access private method A::priv',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAPrivateStaticMethodOnAClassString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private static function priv(): int { return 1; }
+                    }
+
+                    /** @param class-string<A> $class */
+                    function f(string $class): Closure {
+                        return $class::priv(...);
+                    }
+                    PHP,
+                'error_message' => 'InaccessibleMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:12 - Cannot access private method A::priv',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAPrivateStaticMethodAsAnArgument' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private static function priv(int $i): int { return $i; }
+                    }
+
+                    $_r = array_map(A::priv(...), [1, 2]);
+                    PHP,
+                'error_message' => 'InaccessibleMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:17 - Cannot access private method A::priv',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'staticCallOfAnUndefinedMethodNamedByALiteral' => [
                 'code' => <<<'PHP'
                     <?php
@@ -6892,6 +9847,30 @@ final class MethodCallTest extends TestCase
 
                     $m = random_int(0, 1) ? 'a' : 'b';
                     Foo::$m("x");
+                PHP,
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'staticCallOfMethodsNamedByLiteralsOneOfThemEmptyChecksTheArgumentsOfTheOther' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public static function a(int $i): void {}
+                    }
+
+                    $m = random_int(0, 1) ? 'a' : '';
+                    Foo::$m("x");
+                PHP,
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'instanceCallOfMethodsNamedByLiteralsOneOfThemEmptyChecksTheArgumentsOfTheOther' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public function a(int $i): void {}
+                    }
+
+                    $m = random_int(0, 1) ? 'a' : '';
+                    (new Foo())->$m("x");
                 PHP,
                 'error_message' => 'InvalidScalarArgument',
             ],
@@ -6950,6 +9929,17 @@ final class MethodCallTest extends TestCase
                     }
                 PHP,
                 'error_message' => 'PossiblyNullReference',
+            ],
+            'instanceCallOnAPossiblyNullReceiverOfAMethodNamedByAnEmptyString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {}
+
+                    function f(?Foo $o): void {
+                        $o->{''}();
+                    }
+                PHP,
+                'error_message' => 'Cannot call method \'\' on possibly null value',
             ],
             'overrideOfAStubMethodWithATemplateStillChecksTheArgument' => [
                 'code' => <<<'PHP'

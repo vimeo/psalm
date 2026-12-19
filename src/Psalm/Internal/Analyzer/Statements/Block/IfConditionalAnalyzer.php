@@ -15,6 +15,7 @@ use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -59,6 +60,7 @@ final class IfConditionalAnalyzer
         Codebase $codebase,
         IfScope $if_scope,
         int $branch_point,
+        bool $report_negation_at_operand = false,
     ): IfConditionalScope {
         $entry_clauses = [];
         $condition_context = $outer_context;
@@ -68,9 +70,9 @@ final class IfConditionalAnalyzer
         if ($if_scope->negated_clauses) {
             $entry_clauses = [...$outer_context->clauses, ...$if_scope->negated_clauses];
 
-            $changed_var_ids = [];
-
             if ($if_scope->negated_types) {
+                $changed_var_ids = [];
+
                 [$vars_reconciled, $references_reconciled] = Reconciler::reconcileKeyedTypes(
                     $if_scope->negated_types,
                     [],
@@ -160,6 +162,8 @@ final class IfConditionalAnalyzer
 
         $outer_context->inside_conditional = $was_inside_conditional;
 
+        $if_context_follows_cond = $if_context === null;
+
         if (!$if_context) {
             $if_context = clone $outer_context;
         }
@@ -225,6 +229,7 @@ final class IfConditionalAnalyzer
                 ...$outer_context->parent_remove_vars,
                 ...$if_conditional_context->parent_remove_vars,
             ];
+            $if_context->releaseKeysReleasedIn($if_conditional_context);
             $if_context->parent_remove_vars = [
                 ...$if_context->parent_remove_vars,
                 ...$if_conditional_context->parent_remove_vars,
@@ -328,7 +333,13 @@ final class IfConditionalAnalyzer
             $newish_var_ids[$name] = true;
         }
 
-        self::handleParadoxicalCondition($statements_analyzer, $cond, true);
+        self::handleParadoxicalCondition(
+            $statements_analyzer,
+            $cond,
+            $if_conditional_context,
+            true,
+            $report_negation_at_operand,
+        );
 
         // get all the var ids that were referenced in the conditional, but not assigned in it
         $cond_referenced_var_ids = array_diff_key($cond_referenced_var_ids, $assigned_in_conditional_var_ids);
@@ -341,6 +352,8 @@ final class IfConditionalAnalyzer
             $cond_referenced_var_ids,
             $assigned_in_conditional_var_ids,
             $entry_clauses,
+            $pre_condition_vars_in_scope,
+            $if_context_follows_cond,
         );
     }
 
@@ -351,7 +364,6 @@ final class IfConditionalAnalyzer
      * @param list<Clause> $pre_cond_clauses the clauses of the context before the condition
      * @param list<string|int> $pre_cond_reconciled_clauses
      * @param array<string, int> $pre_cond_remove_vars
-     * @param array<string, int> $assigned_in_conditional_var_ids
      */
     public static function applyConditionClauses(
         StatementsAnalyzer $statements_analyzer,
@@ -363,8 +375,9 @@ final class IfConditionalAnalyzer
         array $pre_cond_clauses,
         array $pre_cond_reconciled_clauses,
         array $pre_cond_remove_vars,
-        array $assigned_in_conditional_var_ids,
+        IfConditionalScope $if_conditional_scope,
     ): void {
+        $assigned_in_conditional_var_ids = $if_conditional_scope->assigned_in_conditional_var_ids;
         $cond_object_id = spl_object_id($cond);
 
         [$if_clauses, $get_negated_clauses] = self::getConditionClauses(
@@ -375,6 +388,7 @@ final class IfConditionalAnalyzer
             $context,
             $codebase,
             true,
+            $if_conditional_scope->pre_condition_vars_in_scope,
         );
 
         $entry_clauses = $context->clauses;
@@ -382,29 +396,33 @@ final class IfConditionalAnalyzer
         // what the earlier conditions said of a variable the condition assigns is not true of the new value: the
         // body does not get those clauses (the paradox check below drops them per operand by itself). The clauses
         // the condition's own assignments added are about the new value.
-        $cond_added_clauses = self::getClausesAddedByCondition(
-            $cond,
-            $pre_cond_clauses,
-            $entry_clauses,
-        );
-        $body_entry_clauses = [];
+        if ($assigned_in_conditional_var_ids === []) {
+            $body_entry_clauses = $entry_clauses;
+        } else {
+            $cond_added_clauses = self::getClausesAddedByCondition(
+                $cond,
+                $pre_cond_clauses,
+                $entry_clauses,
+            );
+            $body_entry_clauses = [];
 
-        foreach ($entry_clauses as $c) {
-            if (in_array($c, $cond_added_clauses, true)) {
-                $body_entry_clauses[] = $c;
-                continue;
-            }
+            foreach ($entry_clauses as $c) {
+                if (in_array($c, $cond_added_clauses, true)) {
+                    $body_entry_clauses[] = $c;
+                    continue;
+                }
 
-            foreach ($c->possibilities as $key => $_value) {
-                foreach ($assigned_in_conditional_var_ids as $conditional_assigned_var_id => $_) {
-                    if (preg_match('/^' . preg_quote($conditional_assigned_var_id, '/') . '(\[|-|$)/', $key)) {
-                        $c = new Clause([], $cond_object_id, $cond_object_id, true);
-                        break 2;
+                foreach ($c->possibilities as $key => $_value) {
+                    foreach ($assigned_in_conditional_var_ids as $conditional_assigned_var_id => $_) {
+                        if (preg_match('/^' . preg_quote($conditional_assigned_var_id, '/') . '(\[|-|$)/', $key)) {
+                            $c = new Clause([], $cond_object_id, $cond_object_id, true);
+                            break 2;
+                        }
                     }
                 }
-            }
 
-            $body_entry_clauses[] = $c;
+                $body_entry_clauses[] = $c;
+            }
         }
 
         // the clauses the condition has already reconciled are not established independently of it
@@ -463,7 +481,9 @@ final class IfConditionalAnalyzer
         $negated_referenced_var_ids = [];
 
         $if_scope->negated_types = Algebra::getTruthsFromFormula(
-            $if_scope->addNegatedClauses($context->clauses),
+            $if_scope->addNegatedClauses(
+                $context->getClausesForNextOperand($pre_cond_clauses, $pre_cond_remove_vars),
+            ),
             $cond_object_id,
             $negated_referenced_var_ids,
             $if_scope->active_negated_types,
@@ -474,6 +494,7 @@ final class IfConditionalAnalyzer
      * The clauses of the condition, where a clause on an offset or a property of a variable that is mixed in the body
      * is unknown, and a function returning those of its negation
      *
+     * @param array<string, Union> $pre_condition_vars_in_scope
      * @return array{list<Clause>, Closure(): list<Clause>}
      */
     public static function getConditionClauses(
@@ -484,6 +505,7 @@ final class IfConditionalAnalyzer
         Context $context,
         Codebase $codebase,
         bool $rebuild_when_too_complicated,
+        array $pre_condition_vars_in_scope,
     ): array {
         // whether each mixed variable may be unset
         $mixed_vars = [];
@@ -509,11 +531,15 @@ final class IfConditionalAnalyzer
             $cond_clauses = [];
         }
 
+        $tracked_var_ids = $mixed_vars === []
+            ? $pre_condition_vars_in_scope
+            : FormulaGenerator::getItemsCheckedWhereSet($cond_clauses) + $pre_condition_vars_in_scope;
+
         $if_clauses = [];
         foreach ($cond_clauses as $clause) {
             $mixed_vars = array_diff_key($mixed_vars, $clause->possibilities);
 
-            $if_clauses[] = $clause->forgetItemsOfMixedVars($mixed_vars, $cond_object_id);
+            $if_clauses[] = $clause->forgetItemsOfMixedVars($mixed_vars, $cond_object_id, $tracked_var_ids);
         }
 
         $get_negated_clauses = static fn(): array => [
@@ -661,60 +687,103 @@ final class IfConditionalAnalyzer
         return $stmt;
     }
 
+    /**
+     * @param bool $report_negation_at_operand whether the types `!$a` asserts are reconciled at the location of `$a`
+     */
     public static function handleParadoxicalCondition(
         StatementsAnalyzer  $statements_analyzer,
         PhpParser\Node\Expr $stmt,
+        ?Context $context = null,
         bool $emit_redundant_with_assignation = false,
+        bool $report_negation_at_operand = false,
     ): void {
+        $compared_stmt = $stmt;
+
+        while ($compared_stmt instanceof PhpParser\Node\Expr\BooleanNot) {
+            $compared_stmt = $compared_stmt->expr;
+        }
+
+        // what a comparison asserts of its operands is checked where they are reconciled
+        if (BinaryOpAnalyzer::isComparison($compared_stmt)) {
+            return;
+        }
+
         $type = $statements_analyzer->node_data->getType($stmt);
 
         if ($type !== null) {
-            if ($type->isAlwaysFalsy()) {
+            $is_always_falsy = $type->isAlwaysFalsy();
+
+            if (!$is_always_falsy && !$type->isAlwaysTruthy()) {
+                if (!$stmt instanceof PhpParser\Node\Expr\BooleanNot) {
+                    ExpressionAnalyzer::checkRiskyTruthyFalsyComparison($type, $statements_analyzer, $stmt, $context);
+                }
+
+                return;
+            }
+
+            $message = 'Operand of type ' . $type->getId() . ' is always ' . ($is_always_falsy ? 'falsy' : 'truthy');
+            $dupe_key = $type->getId() . ' falsy';
+            $reported_stmt = $stmt;
+
+            // the negation of a variable is reported as Reconciler reports it, which makes it the same issue
+            if ($stmt instanceof PhpParser\Node\Expr\BooleanNot
+                && ($operand_type = $statements_analyzer->node_data->getType($compared_stmt)) !== null
+                && ($operand_id = ExpressionIdentifier::getExtendedVarId(
+                    $compared_stmt,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                )) !== null
+            ) {
+                $message = ($type->from_docblock ? 'Docblock-defined type ' : 'Type ') . $operand_type->getId()
+                    . ' for ' . $operand_id
+                    . ' is ' . ($operand_type->isAlwaysFalsy() ? 'always' : 'never') . ' falsy';
+                $dupe_key = $operand_type->getId() . ' falsy';
+
+                if ($report_negation_at_operand) {
+                    $reported_stmt = $stmt->expr;
+                }
+            }
+
+            if ($is_always_falsy) {
                 if ($type->from_docblock) {
                     IssueBuffer::maybeAdd(
                         new DocblockTypeContradiction(
-                            'Operand of type ' . $type->getId() . ' is always falsy',
-                            new CodeLocation($statements_analyzer, $stmt),
-                            $type->getId() . ' falsy',
+                            $message,
+                            new CodeLocation($statements_analyzer, $reported_stmt),
+                            $dupe_key,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 } else {
                     IssueBuffer::maybeAdd(
                         new TypeDoesNotContainType(
-                            'Operand of type ' . $type->getId() . ' is always falsy',
-                            new CodeLocation($statements_analyzer, $stmt),
-                            $type->getId() . ' falsy',
+                            $message,
+                            new CodeLocation($statements_analyzer, $reported_stmt),
+                            $dupe_key,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 }
-            } elseif ($type->isAlwaysTruthy() &&
-                (!$stmt instanceof PhpParser\Node\Expr\Assign || $emit_redundant_with_assignation)
-            ) {
+            } elseif (!$stmt instanceof PhpParser\Node\Expr\Assign || $emit_redundant_with_assignation) {
                 if ($type->from_docblock) {
                     IssueBuffer::maybeAdd(
                         new RedundantConditionGivenDocblockType(
-                            'Operand of type ' . $type->getId() . ' is always truthy',
-                            new CodeLocation($statements_analyzer, $stmt),
-                            $type->getId() . ' falsy',
+                            $message,
+                            new CodeLocation($statements_analyzer, $reported_stmt),
+                            $dupe_key,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 } else {
                     IssueBuffer::maybeAdd(
                         new RedundantCondition(
-                            'Operand of type ' . $type->getId() . ' is always truthy',
-                            new CodeLocation($statements_analyzer, $stmt),
-                            $type->getId() . ' falsy',
+                            $message,
+                            new CodeLocation($statements_analyzer, $reported_stmt),
+                            $dupe_key,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 }
-            } elseif (!($stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical)
-                && !($stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical)
-                && !($stmt instanceof PhpParser\Node\Expr\BooleanNot)) {
-                ExpressionAnalyzer::checkRiskyTruthyFalsyComparison($type, $statements_analyzer, $stmt);
             }
         }
     }
@@ -727,6 +796,7 @@ final class IfConditionalAnalyzer
      * @param array<string, true> $true_states see getAssignmentStates()
      * @param array<int, Union> $assigned_types the type of each assignment, by the id of its node
      * @return ?Union null when the paths can't be told
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getTypeWhereConditionIsTrue(
         StatementsAnalyzer $statements_analyzer,
