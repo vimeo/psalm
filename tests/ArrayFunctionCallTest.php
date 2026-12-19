@@ -1326,6 +1326,22 @@ final class ArrayFunctionCallTest extends TestCase
                     '$u===' => 'list{2}',
                 ],
             ],
+            'arrayPopAndShiftOfAnItemOfDisjointShapesKeepTheShapesApart' => [
+                'code' => '<?php
+                    /** @var array{tag: "i", q: list{int, int}}|array{tag: "s", q: list{string, string}} $p */
+                    $p = ["tag" => "i", "q" => [1, 2]];
+                    array_pop($p["q"]);
+                    $popped = $p;
+
+                    /** @var array{tag: "i", q: list{int, int}}|array{tag: "s", q: list{string, string}} $s */
+                    $s = ["tag" => "i", "q" => [1, 2]];
+                    array_shift($s["q"]);
+                    $shifted = $s;',
+                'assertions' => [
+                    '$popped===' => 'array{q: list{int}, tag: \'i\'}|array{q: list{string}, tag: \'s\'}',
+                    '$shifted===' => 'array{q: list{int}, tag: \'i\'}|array{q: list{string}, tag: \'s\'}',
+                ],
+            ],
             'arrayPopOfAnItemOfAShapeInALoopUpdatesTheArrayHoldingIt' => [
                 'code' => '<?php
                     $n = ["q" => [1, 2]];
