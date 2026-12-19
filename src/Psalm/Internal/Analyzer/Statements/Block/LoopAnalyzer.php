@@ -901,7 +901,14 @@ final class LoopAnalyzer
                 if ($i + 1 === $max_passes
                     && !$data_flow_pass_added
                     && $statements_analyzer->data_flow_graph
-                    && self::hasNewParentNodes($vars_at_pass_start, $continue_context->vars_in_scope)
+                    && self::hasNewParentNodes(
+                        $vars_at_pass_start,
+                        // every pass starts them over
+                        array_diff_key(
+                            $continue_context->vars_in_scope,
+                            array_flip($always_assigned_before_loop_body_vars),
+                        ),
+                    )
                 ) {
                     ++$max_passes;
                     $data_flow_pass_added = true;
