@@ -52,7 +52,7 @@ final class FuncGetArgsTaints
 
         $method_id = $function_id instanceof MethodIdentifier ? $function_id : null;
         $overrides = $method_id !== null && $method_id->method_name !== '__construct'
-            ? self::getVariadicOverrides($statements_analyzer->getCodebase(), $graph, $method_id)
+            ? self::getVariadicOverrides($statements_analyzer->getCodebase(), $graph, $method_id, $args)
             : [];
 
         // almost no function-like calls func_get_args(): what follows isn't computed for the calls of the others
@@ -144,16 +144,6 @@ final class FuncGetArgsTaints
         array $overrides,
         array $args,
     ): void {
-
-        // a call naming its class (parent::, self::, A::) runs that method only
-        if (array_any(
-            $args,
-            static fn(PhpParser\Node\Arg $arg): bool
-                => $arg->value->getAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE) === true,
-        )) {
-            return;
-        }
-
         $codebase = $statements_analyzer->getCodebase();
 
         foreach ($overrides as $cased_body_id => $storage) {
@@ -174,27 +164,37 @@ final class FuncGetArgsTaints
     }
 
     /**
-     * The methods calling func_get_args() or the like that may run instead of $method_id, by the id of their body
+     * The methods calling func_get_args() or the like that a call may run instead of $method_id, by the id of their
+     * body
      *
+     * @param array<int, PhpParser\Node\Arg> $args
      * @return array<string, MethodStorage>
      */
     private static function getVariadicOverrides(
         Codebase $codebase,
         TaintFlowGraph $graph,
         MethodIdentifier $method_id,
+        array $args,
     ): array {
         $overrides = $graph->getVariadicOverrides((string) $method_id);
+
+        // a call naming its class (parent::, self::, A::) runs that method only
+        if ($overrides === []
+            || !$codebase->classlike_storage_provider->has($method_id->fq_class_name)
+            || array_any(
+                $args,
+                static fn(PhpParser\Node\Arg $arg): bool
+                    => $arg->value->getAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE) === true,
+            )
+        ) {
+            return [];
+        }
 
         if ($overrides !== null) {
             return $overrides;
         }
 
         $overrides = [];
-
-        if (!$codebase->classlike_storage_provider->has($method_id->fq_class_name)) {
-            return $overrides;
-        }
-
         $appearing_method_id = (string) $codebase->methods->getAppearingMethodId($method_id);
         $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
 
