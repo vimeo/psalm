@@ -1519,7 +1519,17 @@ final class TaintFlowGraph extends DataFlowGraph
             return;
         }
 
-        $cli_only_methods = CliOutput::getCliOnlyMethods($codebase);
+        $method_ids = [];
+        foreach ($this->cli_output_sinks as $sink_method_ids) {
+            $method_ids += $sink_method_ids;
+        }
+        foreach ($this->cli_output_paths as $paths) {
+            foreach ($paths as $path_method_ids) {
+                $method_ids += $path_method_ids;
+            }
+        }
+
+        $cli_only_methods = CliOutput::getCliOnlyMethods($codebase, $method_ids);
         if ($cli_only_methods === []) {
             return;
         }
