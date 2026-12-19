@@ -1981,6 +1981,15 @@ final class FormulaGenerator
             return null;
         }
 
+        // past an arm that never returns, the condition already holds (or doesn't) in the context
+        if (self::neverReturns($ternary->else)) {
+            return $ternary->if;
+        }
+
+        if (self::neverReturns($ternary->if)) {
+            return $ternary->else;
+        }
+
         // the condition is expanded with and without its negation, so each ternary nested in it doubles the work
         $condition = $ternary->cond;
 
@@ -1990,15 +1999,6 @@ final class FormulaGenerator
             }
 
             $condition = $condition_ternary->cond;
-        }
-
-        // past an arm that never returns, the condition already holds (or doesn't) in the context
-        if (self::neverReturns($ternary->else)) {
-            return $ternary->if;
-        }
-
-        if (self::neverReturns($ternary->if)) {
-            return $ternary->else;
         }
 
         $attributes = $conditional->getAttributes();
