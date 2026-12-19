@@ -474,7 +474,7 @@ final class ParamPropertyMutationResolver
             return $callee_storage === null ? [] : [$callee_storage];
         }
 
-        // a method of a parameter: the method of each class the parameter may hold
+        // a method of a parameter or of a property of `$this`: the method of each class it may hold
         $parts = explode('::', substr($callee_id, 1), 2);
 
         if (!isset($parts[1])) {
@@ -484,7 +484,6 @@ final class ParamPropertyMutationResolver
         [$param_name, $method_name] = $parts;
         $param_type = null;
 
-        // a method of a property of `$this`: the class of its declared type
         if (str_starts_with($param_name, 'this->')) {
             return self::getMethodStorages(
                 $codebase,
