@@ -279,12 +279,27 @@ final class SimpleNameResolver extends NodeVisitorAbstract
     }
 
     /**
+     * The name the code gives the method, which `__FUNCTION__` and `__METHOD__` hold: the one of its node is
+     * `__construct` for `__Construct`
+     */
+    public static function getWrittenMethodName(Stmt\ClassMethod $method): string
+    {
+        /** @var string */
+        return $method->name->getAttribute('writtenName', $method->name->name);
+    }
+
+    /**
      * `__Construct` is the constructor too: method names are case-insensitive
      */
     private static function resolveMagicMethodName(Identifier $name): void
     {
-        if (str_starts_with($name->name, '__')) {
-            $name->name = self::MAGIC_METHODS[$name->toLowerString()] ?? $name->name;
+        $magic_name = str_starts_with($name->name, '__')
+            ? self::MAGIC_METHODS[$name->toLowerString()] ?? $name->name
+            : $name->name;
+
+        if ($magic_name !== $name->name) {
+            $name->setAttribute('writtenName', $name->name);
+            $name->name = $magic_name;
         }
     }
 
