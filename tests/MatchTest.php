@@ -942,6 +942,18 @@ final class MatchTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'paradoxWithARepeatedConditionOfAMatchTrueArm' => [
+                'code' => '<?php
+                    function foo(string $s): int {
+                        return match (true) {
+                            $s === "a", $s === "a" => 1,
+                            default => 2,
+                        };
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:41',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'paradoxWithDuplicateValueAfterManyArms' => [
                 'code' => '<?php
                     function foo(string $s) : void {

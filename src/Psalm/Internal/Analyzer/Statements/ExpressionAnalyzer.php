@@ -186,7 +186,7 @@ final class ExpressionAnalyzer
         if (($stmt instanceof PhpParser\Node\Expr\Array_
                 || $stmt instanceof PhpParser\Node\Scalar\String_
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat)
-            && $codebase->code_use_graph->recordsEdges()
+            && ($codebase->code_use_graph->recordsEdges() || $codebase->infer_types_from_usage)
         ) {
             self::addCallableLiteralUse($statements_analyzer, $stmt, $context);
         }
@@ -276,6 +276,8 @@ final class ExpressionAnalyzer
         ) {
             return;
         }
+
+        $codebase->analyzer->addMethodCallable($codebase, $method_id);
 
         $codebase->code_use_graph->enterEscapingCode();
         try {
@@ -574,11 +576,14 @@ final class ExpressionAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp) {
+            /** @var int $nesting */
+            $nesting = $stmt->getAttribute(BinaryOpAnalyzer::NESTING_ATTRIBUTE, 0);
+
             return BinaryOpAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt,
                 $context,
-                0,
+                $nesting,
                 $from_stmt !== null,
             );
         }
@@ -818,17 +823,21 @@ final class ExpressionAnalyzer
             return [];
         }
 
-        return self::addSuppressions($statements_analyzer, $suppressed);
+        return self::addSuppressions($statements_analyzer, $suppressed, $stmt);
     }
 
     /**
      * Suppresses the issues of `@psalm-suppress` tags, and tracks them to report the ones that end up unused
      *
      * @param array<int, string> $suppressed the tags, by offset
+     * @param PhpParser\Node $node the code they cover
      * @return array<int, string>
      */
-    public static function addSuppressions(StatementsAnalyzer $statements_analyzer, array $suppressed): array
-    {
+    public static function addSuppressions(
+        StatementsAnalyzer $statements_analyzer,
+        array $suppressed,
+        PhpParser\Node $node,
+    ): array {
         $codebase = $statements_analyzer->getCodebase();
         $new_issues = [];
 
@@ -853,6 +862,13 @@ final class ExpressionAnalyzer
                 );
             }
         }
+
+        $codebase->taint_flow_graph?->addSuppressions(
+            $new_issues,
+            $statements_analyzer->getFilePath(),
+            (int) $node->getAttribute('startFilePos'),
+            (int) $node->getAttribute('endFilePos'),
+        );
 
         $statements_analyzer->addSuppressedIssues($new_issues);
 
@@ -903,7 +919,7 @@ final class ExpressionAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-    ): ?bool {
+    ): ?false {
         $event = new BeforeExpressionAnalysisEvent(
             $expr,
             $context,
@@ -930,7 +946,7 @@ final class ExpressionAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-    ): ?bool {
+    ): ?false {
         $event = new AfterExpressionAnalysisEvent(
             $expr,
             $context,

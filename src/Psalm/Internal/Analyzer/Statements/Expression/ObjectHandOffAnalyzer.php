@@ -132,7 +132,10 @@ final class ObjectHandOffAnalyzer
         }
     }
 
-    private static function getCallableStorage(
+    /**
+     * The function-like a TClosure::$callable_id names
+     */
+    public static function getCallableStorage(
         StatementsAnalyzer $statements_analyzer,
         string $callable_id,
     ): ?FunctionLikeStorage {

@@ -68,9 +68,9 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
                     return TKeyedArray::make($properties);
                 }
                 $enum_case_storage = $enum_classlike_storage->enum_cases[$object_type->case_name];
-                $case_value = $enum_case_storage->getValue($statements_source->getCodebase()->classlikes);
+                $case_value = $enum_case_storage->getValueType($statements_source->getCodebase()->classlikes);
 
-                if ($case_value !== null) {
+                if (!$case_value instanceof Atomic\TMixed) {
                     $properties['value'] = new Union([$case_value]);
                 }
 
