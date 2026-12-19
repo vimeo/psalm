@@ -104,6 +104,12 @@ function names(): Collection { … }
 - A parameter that takes a `Collection` of `Parent` or of any subtype, for reading:
   `Collection<covariant Parent>`. Of `Child` or of any supertype, for writing:
   `Collection<contravariant Child>`.
+- A callable whose each call infers its own templates: `Closure<T>(T): T`, `callable<T of int = 0>(T): T`
+  (also `pure-Closure<T>`, `Closure[pure]<T>`). A closure literal declaring `@template`, an untyped
+  `fn($x) => $x` given for one, and a first-class callable of a generic function (`id(...)`) have such a type;
+  `fn(int $x): int => $x` is not accepted for `Closure<T>(T): T`. Its templates hide templates of the same name
+  and can't have the name of a type alias (`InvalidDocblock`). A union of callables calls it with its templates at their bounds. Details:
+  `docs/annotating_code/type_syntax/callable_types.md`.
 - Details: `docs/annotating_code/templated_annotations.md`.
 
 ## Assertions

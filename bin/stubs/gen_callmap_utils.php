@@ -26,6 +26,7 @@ use function is_int;
 use function json_encode;
 use function ksort;
 use function str_contains;
+use function str_ends_with;
 use function strncmp;
 use function strtolower;
 use function substr;
@@ -172,8 +173,12 @@ function normalizeParameters(string $func, array $parameters): array
  * @param array<int|string, string> $customParameters
  * @return array<int|string, string>
  */
-function assertEntryParameters(string $func, array $baseParameters, array $customParameters): array
-{
+function assertEntryParameters(
+    string $func,
+    array $baseParameters,
+    array $customParameters,
+    bool $hasOverload = false,
+): array {
     if ($func === 'max' || $func === 'min') {
         return $customParameters;
     }
@@ -201,6 +206,10 @@ function assertEntryParameters(string $func, array $baseParameters, array $custo
             break;
         }
         $positional = $customByPosition[$idx] ?? null;
+        // the signature for the calls without the variadic arguments, which an overload takes
+        if ($hasOverload && $parameter['variadic'] && $positional === null) {
+            break;
+        }
         // a name reflection lacks renames the parameter at this position, so a later one may share this name
         if ($positional !== null && !isset($base[$positional['name']])) {
             $final[$name] = assertParameter($func, $positional, $parameter);
@@ -321,7 +330,12 @@ function writeCallMapIntroductions(string $file, array $callMaps): void
                 continue;
             }
             foreach ($callMap as $key => $_) {
-                if (!isset($callMaps[$oldest][$key])) {
+                // the oldest callmaps list some constructors under their PHP 4 name (`finfo::finfo`)
+                $class = str_ends_with($key, '::__construct') ? substr($key, 0, -13) : null;
+                $old_style_constructor = $class !== null ? $class . '::' . $class : null;
+                if (!isset($callMaps[$oldest][$key])
+                    && ($old_style_constructor === null || !isset($callMaps[$oldest][$old_style_constructor]))
+                ) {
                     $introductions[$key] ??= $version;
                 }
             }

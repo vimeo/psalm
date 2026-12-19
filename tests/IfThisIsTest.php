@@ -221,6 +221,7 @@ final class IfThisIsTest extends TestCase
                 'assertions' => [
                     '$numbers' => 'ArrayList<int>',
                 ],
+                'ignored_issues' => ['LessSpecificReturnType'],
             ],
             'ifThisIsResolveTemplateParams' => [
                 'code' => '<?php
@@ -291,6 +292,26 @@ final class IfThisIsTest extends TestCase
                 'assertions' => [
                     '$numbers' => 'ArrayList<int>',
                 ],
+                'ignored_issues' => ['LessSpecificReturnType'],
+            ],
+            'ifThisIsKeepsThisLateStatic' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Coll {
+                        public function fluent(): static {
+                            return $this;
+                        }
+
+                        /**
+                         * @psalm-if-this-is Coll<int>
+                         */
+                        public function sumOnly(): static {
+                            return $this->fluent();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
         ];
     }

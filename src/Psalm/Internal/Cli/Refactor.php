@@ -6,10 +6,10 @@ namespace Psalm\Internal\Cli;
 
 use AssertionError;
 use Psalm\Exception\RefactorException;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
-use Psalm\Internal\Preloader;
 use Psalm\IssueBuffer;
 use Psalm\Report;
 
@@ -56,14 +56,6 @@ final class Refactor
     private const IDENTIFIER = '[a-zA-Z_\\x80-\\xff][a-zA-Z0-9_\\x80-\\xff]*';
     private const CLASS_NAME = '(?:' . self::IDENTIFIER . '\\\\)*' . self::IDENTIFIER;
 
-    /**
-     * Names PHP reserves for types, which are not keywords but still cannot name a class.
-     */
-    private const RESERVED_CLASS_NAMES = [
-        'bool', 'false', 'float', 'int', 'iterable', 'mixed', 'never', 'null', 'object', 'parent', 'self', 'string',
-        'true', 'void',
-    ];
-
     public const LONG_OPTIONS = [
         'help', 'debug', 'debug-by-line', 'debug-emitted-issues', 'config:', 'root:', 'monochrome',
         'scan-threads:', 'threads:', 'memory-limit:', 'use-ini-defaults', 'move:', 'into:', 'rename:', 'to:',
@@ -104,10 +96,7 @@ final class Refactor
             'root' => 'r',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo <<<HELP
@@ -198,8 +187,6 @@ final class Refactor
 
         // If Xdebug is enabled, restart without it
         CliUtils::createRestarter('PSALTER')->check();
-
-        Preloader::preload();
 
         $path_to_config = CliUtils::getPathToConfig($options);
 
@@ -415,7 +402,7 @@ final class Refactor
         return count($tokens) !== 2
             || !is_array($tokens[1])
             || $tokens[1][0] !== T_STRING
-            || in_array(strtolower($name), self::RESERVED_CLASS_NAMES, true);
+            || isset(ClassLikeAnalyzer::RESERVED_CLASS_NAMES[strtolower($name)]);
     }
 
     private static function exitOnShapeError(string $source, string $destination): void
