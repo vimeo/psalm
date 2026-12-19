@@ -2802,7 +2802,8 @@ final class ClassLikes
     }
 
     /**
-     * The statements of the properties that code reads or writes, as in `public $a, $b;` for a used `$b`
+     * The statements of the properties that used code reads, or that any code writes,
+     * as in `public $a, $b;` for a used `$b`
      *
      * @return array<string, true>
      * @psalm-capabilities read-props
