@@ -2802,40 +2802,44 @@ final class ClassLikes
     }
 
     /**
-     * The statements of the properties that code references, as in `public $a, $b;` for a used `$b`
+     * The statements of the properties that used code reads, or that any code writes,
+     * as in `public $a, $b;` for a used `$b`
      *
      * @return array<string, true>
      * @psalm-capabilities read-props
      */
-    private static function getUsedPropertyStatements(Codebase $codebase, ClassLikeStorage $classlike_storage): array
+    private static function getPropertyStatementsToKeep(Codebase $codebase, ClassLikeStorage $classlike_storage): array
     {
-        $used_property_statements = [];
+        $property_statements_to_keep = [];
 
         foreach ($classlike_storage->properties as $property_name => $property_storage) {
+            $property_node = CodeUseGraph::propertyNode(strtolower($classlike_storage->name), $property_name);
+
             if ($property_storage->stmt_location !== null
-                && $codebase->code_use_graph->isUsed(
-                    CodeUseGraph::propertyNode(strtolower($classlike_storage->name), $property_name),
-                )
+                && ($codebase->code_use_graph->isUsed($property_node)
+                    || $codebase->code_use_graph->getReferencingNodes($property_node, CodeUseGraph::EDGE_WRITE) !== [])
             ) {
-                $used_property_statements[$property_storage->stmt_location->getHash()] = true;
+                $property_statements_to_keep[$property_storage->stmt_location->getHash()] = true;
             }
         }
 
-        return $used_property_statements;
+        return $property_statements_to_keep;
     }
 
     /**
      * Removing the statement of a property removes the others declared in it, and the statement of a promoted
      * property is a constructor parameter
      *
-     * @param array<string, true> $used_property_statements
+     * @param array<string, true> $property_statements_to_keep
      * @psalm-capabilities read-props
      */
-    private static function canRemoveStatement(PropertyStorage $property_storage, array $used_property_statements): bool
-    {
+    private static function canRemoveStatement(
+        PropertyStorage $property_storage,
+        array $property_statements_to_keep,
+    ): bool {
         return $property_storage->stmt_location !== null
             && !$property_storage->is_promoted
-            && !isset($used_property_statements[$property_storage->stmt_location->getHash()]);
+            && !isset($property_statements_to_keep[$property_storage->stmt_location->getHash()]);
     }
 
     /**
@@ -3016,7 +3020,7 @@ final class ClassLikes
         $project_analyzer = ProjectAnalyzer::getInstance();
         $codebase = $project_analyzer->getCodebase();
 
-        $used_property_statements = null;
+        $property_statements_to_keep = null;
 
         foreach ($classlike_storage->properties as $property_name => $property_storage) {
             if ($this->isPublicApiMember(
@@ -3106,7 +3110,7 @@ final class ClassLikes
                             !$has_variable_calls
                                 && self::canRemoveStatement(
                                     $property_storage,
-                                    $used_property_statements ??= self::getUsedPropertyStatements(
+                                    $property_statements_to_keep ??= self::getPropertyStatementsToKeep(
                                         $codebase,
                                         $classlike_storage,
                                     ),
@@ -3133,7 +3137,7 @@ final class ClassLikes
                             && !$has_variable_calls
                             && self::canRemoveStatement(
                                 $property_storage,
-                                $used_property_statements ??= self::getUsedPropertyStatements(
+                                $property_statements_to_keep ??= self::getPropertyStatementsToKeep(
                                     $codebase,
                                     $classlike_storage,
                                 ),

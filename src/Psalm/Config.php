@@ -2321,7 +2321,8 @@ final class Config
 
     /**
      * What keys the storage caches on the plugins, known before they are loaded:
-     * - each plugin file;
+     * - each plugin file, and the files under its directory when that directory is inside the project, where the
+     *   code it requires usually is;
      * - for each plugin class, the files under the directory of its file, where its hooks usually are, and the
      *   installed.json of the Composer vendor directory that provides it, which changes when Composer installs or
      *   updates a package there.
@@ -2340,8 +2341,9 @@ final class Config
             $base_dir = $this->base_dir;
         }
 
+        $plugin_entries = [];
         foreach ($this->plugin_paths as $path) {
-            $dependencies[] = $path . "\0" . (string) @hash_file('xxh128', $path);
+            $plugin_entries[] = [$path, false];
         }
 
         foreach ($this->plugin_classes as $plugin_entry) {
@@ -2355,11 +2357,18 @@ final class Config
                 $file = $loader->findFile($class);
             }
 
-            $dependencies[] = $class;
-            if ($file === false) {
-                continue;
+            // a class that no Composer autoloader maps may still be loaded, or be autoloadable by another one
+            if ($file === false && class_exists($class)) {
+                $file = (new ReflectionClass($class))->getFileName();
             }
 
+            $dependencies[] = $class;
+            if ($file !== false) {
+                $plugin_entries[] = [$file, true];
+            }
+        }
+
+        foreach ($plugin_entries as [$file, $is_class]) {
             // the paths of Composer's autoloader go through vendor/composer/../.., and a directory can have a short
             // name on Windows
             $real_file = realpath($file);
@@ -2368,13 +2377,18 @@ final class Config
             }
 
             $plugin_files = [$file];
-            // with a plugin class among the files of the project, or at its root, every change to the project, or to
-            // the cache, would be a change to the plugin
-            if (!$this->isInProjectDirs($file) && !Path::isBasePath(dirname($file), $base_dir)) {
+            // with a plugin among the files of the project, or at its root, every change to the project, or to
+            // the cache, would be a change to the plugin. A plugin file can be anywhere, so only one inside the
+            // project brings its directory.
+            $directory = dirname($file);
+            if (!$this->isInProjectDirs($file)
+                && !Path::isBasePath($directory, $base_dir)
+                && ($is_class || Path::isBasePath($base_dir, $directory))
+            ) {
                 $plugin_files = [];
                 /** @var RecursiveDirectoryIterator */
                 $iterator = new RecursiveIteratorIterator(
-                    new RecursiveDirectoryIterator(dirname($file), FilesystemIterator::SKIP_DOTS),
+                    new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS),
                     RecursiveIteratorIterator::LEAVES_ONLY,
                     RecursiveIteratorIterator::CATCH_GET_CHILD,
                 );
@@ -2392,6 +2406,10 @@ final class Config
 
             foreach ($plugin_files as $plugin_file) {
                 $dependencies[] = $plugin_file . "\0" . (string) @hash_file('xxh128', $plugin_file);
+            }
+
+            if (!$is_class) {
+                continue;
             }
 
             for ($dir = dirname($file); dirname($dir) !== $dir; $dir = dirname($dir)) {
