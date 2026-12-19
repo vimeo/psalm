@@ -75,6 +75,7 @@ use function array_unique;
 use function count;
 use function explode;
 use function implode;
+use function in_array;
 use function ksort;
 use function sort;
 use function str_contains;
@@ -488,6 +489,7 @@ trait UnionTrait
         }
 
         $php_types = [];
+        $class_types = [];
 
         foreach ($types as $atomic_type) {
             $php_type = $atomic_type->toPhpString(
@@ -501,10 +503,22 @@ trait UnionTrait
                 return null;
             }
 
+            if ($atomic_type instanceof TNamedObject && $php_type !== 'object') {
+                $class_types[] = $php_type;
+            }
+
             // array-key is declared int|string
             foreach (explode('|', $php_type) as $php_member_type) {
                 $php_types[] = $php_member_type;
             }
+        }
+
+        // PHP rejects a class next to `object`, and `array` next to `iterable`
+        if (in_array('object', $php_types, true)) {
+            $php_types = array_diff($php_types, $class_types);
+        }
+        if (in_array('iterable', $php_types, true)) {
+            $php_types = array_diff($php_types, ['array']);
         }
 
         $php_types = array_unique($php_types);

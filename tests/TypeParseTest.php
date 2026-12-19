@@ -3968,6 +3968,31 @@ final class TypeParseTest extends TestCase
         yield 'object before PHP 7.2' => ['object', 7_01_00, null, false];
         yield 'object shape before PHP 7.2' => ['object{a: int}', 7_01_00, null, false];
         yield 'object shape' => ['object{a: int}', 7_02_00, 'object', false];
+        yield 'object shape and class' => ['object{a: int}|stdClass', 8_00_00, 'object', false];
+        yield 'object shape, class, null and false' => [
+            'object{a: int}|stdClass|null|false',
+            8_00_00,
+            'object|false|null',
+            false,
+        ];
+        yield 'object shape and static' => ['object{a: int}|static', 8_00_00, 'object', false];
+        yield 'object shape and Closure' => ['object{a: int}|Closure', 8_00_00, 'object', false];
+        yield 'object shape and intersection before PHP 8.2' => [
+            'object{a: int}|(Iterator&Countable)',
+            8_01_00,
+            'object',
+            false,
+        ];
+        yield 'object shape and intersection' => ['object{a: int}|(Iterator&Countable)', 8_02_00, 'object', false];
+        yield 'object shape and other types' => [
+            'object{a: int}|stdClass|array<int>|callable|string',
+            8_00_00,
+            'array|object|callable|string',
+            false,
+        ];
+        yield 'callable-object and class' => ['callable-object|stdClass', 8_00_00, 'object', false];
+        yield 'object shape and iterable' => ['object{a: int}|iterable', 8_00_00, 'object|iterable', false];
+        yield 'array shape and iterable' => ['array{a: int}|iterable', 8_00_00, 'iterable', false];
         yield 'array-key before PHP 8' => ['array-key', 7_04_00, null, false];
         yield 'array-key' => ['array-key', 8_00_00, 'int|string', true];
         yield 'nullable array-key' => ['array-key|null', 8_00_00, 'int|string|null', true];
