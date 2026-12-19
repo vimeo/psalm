@@ -3082,18 +3082,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 } elseif ($var_type_part instanceof TNull) {
                     // handled above
                 } elseif ($var_type_part instanceof TNamedObject
-                    && !$context->isPhantomClass($var_type_part->value)
-                    && ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
-                        $statements_analyzer,
-                        $var_type_part->value,
-                        new CodeLocation($statements_analyzer->getSource(), $function_name),
-                        $context,
-                        $statements_analyzer->getSuppressedIssues(),
-                        new ClassLikeNameOptions(
-                            from_docblock: $var_type_part->from_docblock,
-                            context: $context,
-                        ),
-                    ) === false
+                    && self::isOfAMissingClass($statements_analyzer, $context, $function_name, $var_type_part)
                 ) {
                     $has_valid_function_call_type = true;
                     $statements_analyzer->analysis_stopped = true;
@@ -3188,6 +3177,29 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         return $function_call_info;
+    }
+
+    /**
+     * Whether the class of an object called as a function is missing, which is reported
+     */
+    private static function isOfAMissingClass(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $callee,
+        TNamedObject $type,
+    ): bool {
+        return !$context->isPhantomClass($type->value)
+            && ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                $statements_analyzer,
+                $type->value,
+                new CodeLocation($statements_analyzer->getSource(), $callee),
+                $context,
+                $statements_analyzer->getSuppressedIssues(),
+                new ClassLikeNameOptions(
+                    from_docblock: $type->from_docblock,
+                    context: $context,
+                ),
+            ) === false;
     }
 
     private static function analyzeInvokeCall(

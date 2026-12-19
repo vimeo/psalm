@@ -33,7 +33,10 @@ use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\KnownArraySizesCollector;
 use Psalm\Issue\CodeIssue;
+use Psalm\Issue\MissingDependency;
 use Psalm\Issue\MixedIssue;
+use Psalm\Issue\UndefinedClass;
+use Psalm\Issue\UndefinedDocblockClass;
 use Psalm\Issue\UnhandledMatchCondition;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
@@ -97,7 +100,6 @@ final class LoopAnalyzer
      * @param  list<PhpParser\Node\Stmt>    $stmts
      * @param  list<PhpParser\Node\Expr>    $pre_conditions
      * @param  PhpParser\Node\Expr[]        $post_expressions
-     * @return false|null
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -109,7 +111,7 @@ final class LoopAnalyzer
         bool $is_do = false,
         bool $always_enters_loop = false,
         bool $only_last_condition_decides = false,
-    ): ?bool {
+    ): void {
         $traverser = new PhpParser\NodeTraverser;
 
         $loop_context = $loop_scope->loop_context;
@@ -399,7 +401,7 @@ final class LoopAnalyzer
             IssueBuffer::stopRecording();
 
             $first_pass_issues = $recorded_issues;
-            $issues_at_stops = self::getIssuesAtStop($statements_analyzer, $recorded_issues);
+            $missing_classes_at_stops = self::getMissingClassesAtStop($statements_analyzer, $recorded_issues);
 
             // the data flow of the last pass is linked to the reads of the first one by one more pass
             $max_passes = $assignment_depth;
@@ -785,7 +787,7 @@ final class LoopAnalyzer
 
                 IssueBuffer::stopRecording();
 
-                $issues_at_stops += self::getIssuesAtStop($statements_analyzer, $recorded_issues);
+                $missing_classes_at_stops += self::getMissingClassesAtStop($statements_analyzer, $recorded_issues);
 
                 // a range the passes keep shifting (`$i += rand(1, 3)`) would go further on the iterations not
                 // analysed: its bound is moved to the next int the loop compares it with (`if ($i < 10) $i++`) and
@@ -976,17 +978,11 @@ final class LoopAnalyzer
             if ($stopping_node !== null) {
                 // the value the analysis stopped for may be another one in the last pass
                 $recorded_issues = [
-                    ...array_filter(
-                        $recorded_issues,
-                        static fn(CodeIssue $issue): bool => $issue->code_location->raw_file_start
-                            < $stopping_node->getStartFilePos(),
+                    ...array_diff_key(
+                        $missing_classes_at_stops[spl_object_id($stopping_node)] ?? [],
+                        self::getMissingClassIssues($recorded_issues, $stopping_node),
                     ),
-                    ...$issues_at_stops[spl_object_id($stopping_node)] ?? [],
-                    ...array_filter(
-                        $recorded_issues,
-                        static fn(CodeIssue $issue): bool => $issue->code_location->raw_file_start
-                            >= $stopping_node->getStartFilePos() && !self::isIssueIn($issue, $stopping_node),
-                    ),
+                    ...$recorded_issues,
                 ];
             }
 
@@ -1343,8 +1339,6 @@ final class LoopAnalyzer
             [...$pre_conditions, ...$post_expressions],
             $always_enters_loop,
         );
-
-        return null;
     }
 
     /**
@@ -1534,7 +1528,6 @@ final class LoopAnalyzer
      * @param array<string, int> $assigned_var_ids
      * @param list<PhpParser\Node\Expr> $pre_conditions
      * @param PhpParser\Node\Expr[] $post_expressions
-     * @return false|null
      */
     public static function analyzeForOrWhile(
         StatementsAnalyzer $statements_analyzer,
@@ -1545,7 +1538,7 @@ final class LoopAnalyzer
         array $assigned_var_ids,
         array $pre_conditions,
         array $post_expressions,
-    ): ?bool {
+    ): void {
         $pre_context = null;
 
         if ($while_true) {
@@ -1583,7 +1576,7 @@ final class LoopAnalyzer
             $context->protected_var_ids,
         );
 
-        if (self::analyze(
+        self::analyze(
             $statements_analyzer,
             $stmt->stmts,
             $pre_conditions,
@@ -1593,9 +1586,7 @@ final class LoopAnalyzer
             false,
             false,
             $stmt instanceof PhpParser\Node\Stmt\For_,
-        ) === false) {
-            return false;
-        }
+        );
 
         if (!$inner_loop_context) {
             throw new UnexpectedValueException('There should be an inner loop context');
@@ -1720,8 +1711,6 @@ final class LoopAnalyzer
             $context->mergeExceptions($for_context);
             $context->mergeExceptions($inner_loop_context);
         }
-
-        return null;
     }
 
     /**
@@ -3928,34 +3917,40 @@ final class LoopAnalyzer
     }
 
     /**
-     * The issues of what the analysis of a pass stopped at, by the object id of that node
+     * The missing classes a pass stopped for, by the object id of the node it stopped at
      *
      * @param array<CodeIssue> $issues
-     * @return array<int, array<CodeIssue>>
+     * @return array<int, array<string, CodeIssue>>
      */
-    private static function getIssuesAtStop(StatementsAnalyzer $statements_analyzer, array $issues): array
+    private static function getMissingClassesAtStop(StatementsAnalyzer $statements_analyzer, array $issues): array
     {
         $stopping_node = $statements_analyzer->stopping_node;
 
-        if ($stopping_node === null) {
-            return [];
-        }
-
-        return [
-            spl_object_id($stopping_node) => array_filter(
-                $issues,
-                static fn(CodeIssue $issue): bool => self::isIssueIn($issue, $stopping_node),
-            ),
-        ];
+        return $stopping_node === null
+            ? []
+            : [spl_object_id($stopping_node) => self::getMissingClassIssues($issues, $stopping_node)];
     }
 
     /**
-     * @psalm-capabilities read-props
+     * @param array<CodeIssue> $issues
+     * @return array<string, CodeIssue>
      */
-    private static function isIssueIn(CodeIssue $issue, PhpParser\Node $node): bool
+    private static function getMissingClassIssues(array $issues, PhpParser\Node $node): array
     {
-        return $issue->code_location->raw_file_start >= $node->getStartFilePos()
-            && $issue->code_location->raw_file_end <= $node->getEndFilePos() + 1;
+        $missing_class_issues = [];
+
+        foreach ($issues as $issue) {
+            if (($issue instanceof UndefinedClass
+                    || $issue instanceof UndefinedDocblockClass
+                    || $issue instanceof MissingDependency)
+                && $issue->code_location->raw_file_start >= $node->getStartFilePos()
+                && $issue->code_location->raw_file_end <= $node->getEndFilePos() + 1
+            ) {
+                $missing_class_issues[self::getIssueKey($issue)] = $issue;
+            }
+        }
+
+        return $missing_class_issues;
     }
 
     /**

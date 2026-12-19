@@ -1264,13 +1264,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 return false;
             }
         } elseif ($stmt instanceof PhpParser\Node\Stmt\While_) {
-            if (WhileAnalyzer::analyze($statements_analyzer, $stmt, $context) === false) {
-                return false;
-            }
+            WhileAnalyzer::analyze($statements_analyzer, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Do_) {
-            if (DoAnalyzer::analyze($statements_analyzer, $stmt, $context) === false) {
-                return false;
-            }
+            DoAnalyzer::analyze($statements_analyzer, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Const_) {
             ConstFetchAnalyzer::analyzeConstAssignment($statements_analyzer, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Unset_) {

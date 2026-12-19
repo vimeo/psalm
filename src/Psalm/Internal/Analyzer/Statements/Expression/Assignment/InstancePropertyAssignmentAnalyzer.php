@@ -1787,7 +1787,10 @@ final class InstancePropertyAssignmentAnalyzer
             }
 
             if (!$class_exists && !$interface_exists) {
-                PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, true);
+                // nothing is known of a class `class_exists()` found
+                if (!$context->isPhantomClass($lhs_type_part->value)) {
+                    PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, true);
+                }
 
                 return null;
             }
