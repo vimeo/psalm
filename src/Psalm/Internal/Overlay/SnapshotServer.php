@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\Overlay;
 
 use Closure;
-use Psalm\Internal\CliUtils;
 
 use function array_key_first;
 use function array_shift;
@@ -117,7 +116,7 @@ final class SnapshotServer
                     return;
                 }
 
-                $this->input .= CliUtils::sentByOperator($chunk);
+                $this->input .= $chunk;
                 while (($end = strpos($this->input, "\n")) !== false) {
                     $line = substr($this->input, 0, $end);
                     $this->input = substr($this->input, $end + 1);

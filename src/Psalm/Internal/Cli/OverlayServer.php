@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Cli;
 
-use Psalm\Internal\CliUtils;
-
 use function array_slice;
 use function array_values;
 use function defined;
@@ -192,7 +190,7 @@ final class OverlayServer
                     $this->finish();
                 }
 
-                $this->input .= CliUtils::sentByOperator($chunk);
+                $this->input .= $chunk;
                 while (($end = strpos($this->input, "\n")) !== false) {
                     $line = substr($this->input, 0, $end + 1);
                     $this->input = substr($this->input, $end + 1);
@@ -499,7 +497,7 @@ final class OverlayServer
     {
         while (($line = fgets(STDIN)) !== false) {
             /** @var mixed $message */
-            $message = json_decode(CliUtils::sentByOperator($line), true);
+            $message = json_decode($line, true);
             $id = self::getIdOf($message);
 
             if (is_array($message) && ($message['method'] ?? null) === 'shutdown') {

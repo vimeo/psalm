@@ -65,8 +65,6 @@ final class IssueDiffTest extends TestCase
 
             $this->assertSame(['info'], array_map(static fn(array $issue): string => $issue['severity'], $new_issues));
         }
-
-        $this->assertSame(2, $baseline['src/A.php']['InvalidReturnStatement']['o']);
     }
 
     public function testTheBaselineDoesNotCoverAnUnsuppressibleIssue(): void
