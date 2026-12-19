@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Block\IfElse;
 
 use PhpParser;
+use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Algebra;
@@ -114,7 +115,7 @@ final class IfAnalyzer
 
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_if_types,
-                $active_if_types,
+                AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
                 $if_context->vars_in_scope,
                 $if_context->references_in_scope,
                 $changed_var_ids,
@@ -123,7 +124,7 @@ final class IfAnalyzer
                 $statements_analyzer->getTemplateTypeMap() ?: [],
                 $if_context->inside_loop,
                 $outer_context->check_variables
-                    ? AndAnalyzer::getConditionLocation(
+                    ? new CodeLocation(
                         $statements_analyzer->getSource(),
                         $stmt->cond instanceof PhpParser\Node\Expr\BooleanNot
                             ? $stmt->cond->expr
