@@ -2339,6 +2339,204 @@ final class ClosureTest extends TestCase
                         }
                     }',
             ],
+            'nullCapturedByRefThenAssignedInTheEnclosingScope' => [
+                'code' => '<?php
+                    function import(): string {
+                        $failure = null;
+                        $summary = function () use (&$failure): string {
+                            if ($failure !== null) {
+                                return "failed: " . $failure;
+                            }
+
+                            return "done";
+                        };
+
+                        $failure = "disk full";
+
+                        return $summary();
+                    }',
+            ],
+            'nullCapturedByRefThenAssignedInTheGlobalScope' => [
+                'code' => '<?php
+                    $failure = null;
+                    $summary = function () use (&$failure): string {
+                        return $failure !== null ? "failed: " . $failure : "done";
+                    };
+                    $failure = "disk full";
+                    echo $summary();',
+            ],
+            'nullCapturedByRefThenAssignedAnUnknownValue' => [
+                'code' => '<?php
+                    function import(string $path): string {
+                        $content = null;
+                        $get = function () use (&$content): string {
+                            return is_string($content) ? $content : "";
+                        };
+                        $content = file_get_contents($path);
+
+                        return $get();
+                    }',
+            ],
+            'nullCapturedByRefThenAssignedANewObject' => [
+                'code' => '<?php
+                    final class Foo {
+                        public int $v = 1;
+
+                        public static function make(): int {
+                            $foo = null;
+                            $self = null;
+                            $get = function () use (&$foo, &$self): int {
+                                return ($foo !== null ? $foo->v : 0) + ($self !== null ? $self->v : 0);
+                            };
+                            $foo = new Foo();
+                            $self = new self();
+
+                            return $get();
+                        }
+                    }',
+            ],
+            'nullCapturedByRefThenAssignedAClosure' => [
+                'code' => '<?php
+                    function f(): void {
+                        $cancel = null;
+                        $run = function () use (&$cancel): void {
+                            if ($cancel !== null) {
+                                $cancel();
+                            }
+                        };
+                        $cancel = static function (): void {};
+                        $run();
+                    }',
+            ],
+            'nullCapturedByRefThenCaught' => [
+                'code' => '<?php
+                    function f(callable $c): string {
+                        $error = null;
+                        $message = function () use (&$error): string {
+                            return $error !== null ? $error->getMessage() : "";
+                        };
+
+                        try {
+                            $c();
+                        } catch (RuntimeException | LogicException $error) {
+                        }
+
+                        return $message();
+                    }',
+            ],
+            'nullCapturedByRefThenIncrementedConcatenatedOrFilled' => [
+                'code' => '<?php
+                    function f(): string {
+                        $count = null;
+                        $total = null;
+                        $text = null;
+                        $list = null;
+                        $default = null;
+                        $get = function () use (&$count, &$total, &$text, &$list, &$default): string {
+                            return ($count !== null ? (string) ($count + 1) : "")
+                                . ($total !== null ? (string) ($total + 1) : "")
+                                . ($text !== null ? strtoupper($text) : "")
+                                . ($list !== null ? (string) count($list) : "")
+                                . ($default !== null ? strtoupper($default) : "");
+                        };
+                        $count++;
+                        $total += 2;
+                        $text .= "a";
+                        $list[] = 1;
+                        $fill = function () use (&$default): void {
+                            $default ??= "b";
+                        };
+                        $fill();
+
+                        return $get();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'NullOperand'],
+            ],
+            'nullCapturedByRefThenAssignedByForeachDestructuringOrReference' => [
+                'code' => '<?php
+                    /** @param list<string> $xs */
+                    function f(array $xs): bool {
+                        $item = null;
+                        $first = null;
+                        $bound = null;
+                        $get = function () use (&$item, &$first, &$bound): bool {
+                            return $item !== null || is_string($first) || is_string($bound);
+                        };
+                        foreach ($xs as $item) {
+                        }
+                        [$first] = ["a"];
+                        $alias = &$bound;
+                        $alias = "b";
+
+                        return $get();
+                    }',
+            ],
+            'nullCapturedByRefAssignedByAnotherClosureMadeBefore' => [
+                'code' => '<?php
+                    function f(): int {
+                        $value = null;
+                        $set = function () use (&$value): void {
+                            $value = 5;
+                        };
+                        $value = null;
+                        $get = function () use (&$value): int {
+                            return $value !== null ? $value + 1 : 0;
+                        };
+                        $set();
+
+                        return $get();
+                    }',
+            ],
+            'nullCapturedByRefInANestedClosureThenAssignedInTheOutermostScope' => [
+                'code' => '<?php
+                    function f(): int {
+                        $value = null;
+                        $outer = function () use (&$value): int {
+                            $inner = function () use (&$value): int {
+                                return $value !== null ? $value : 0;
+                            };
+
+                            return $inner();
+                        };
+                        $value = 7;
+
+                        return $outer();
+                    }',
+            ],
+            'nullCapturedByRefAssignedEarlierInTheSameLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): void {
+                        $callbacks = [];
+                        foreach ($xs as $_) {
+                            $value = "a";
+                            $value = null;
+                            $callbacks[] = function () use (&$value): void {
+                                if ($value !== null) {
+                                    echo $value;
+                                }
+                            };
+                        }
+                        foreach ($callbacks as $callback) {
+                            $callback();
+                        }
+                    }',
+            ],
+            'nullCapturedByRefThenAssignedStaysNullInTheEnclosingScope' => [
+                'code' => '<?php
+                    $value = null;
+                    $get = function () use (&$value): ?string {
+                        return $value;
+                    };
+                    $before = $value;
+                    $value = "a";
+                    $after = $value;',
+                'assertions' => [
+                    '$before===' => 'null',
+                    '$after===' => "'a'",
+                ],
+            ],
             'byRefCapturedArrayShapeLiteralIsNotItsCaptureTimeLiteral' => [
                 'code' => '<?php
                     function f(): void {
@@ -5760,6 +5958,38 @@ final class ClosureTest extends TestCase
                 'error_message' => 'MixedReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:32',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'nullCapturedByRefThatNothingElseWrites' => [
+                'code' => '<?php
+                    function f(): void {
+                        $value = "a";
+                        echo $value;
+                        $value = null;
+                        $get = function () use (&$value): void {
+                            if ($value !== null) {
+                                echo "set";
+                            }
+                        };
+                        $byValue = function () use ($value): void {
+                            $value = "b";
+                            echo $value;
+                        };
+                        $byValue();
+                        $get();
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33',
+            ],
+            'nullCapturedByRefThenAssignedMayStillBeNull' => [
+                'code' => '<?php
+                    function f(): void {
+                        $date = null;
+                        $show = function () use (&$date): void {
+                            echo $date->format("Y");
+                        };
+                        $date = new DateTimeImmutable();
+                        $show();
+                    }',
+                'error_message' => 'PossiblyNullReference',
             ],
             'closureWritingAByRefCaptureInANestedClosureDropsTheClausesOnIt' => [
                 'code' => '<?php
