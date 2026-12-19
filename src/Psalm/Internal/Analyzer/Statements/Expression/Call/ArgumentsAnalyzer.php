@@ -305,7 +305,9 @@ final class ArgumentsAnalyzer
                 CallAnalyzer::forgetVarsBoundByReferenceInto($statements_analyzer, $context, $arg->value);
             }
 
-            CallAnalyzer::forgetPropertiesWrittenByCallable($statements_analyzer, $context, $arg->value);
+            if (!self::isBuiltinOnlyReadingCallable($method_id, $param)) {
+                CallAnalyzer::forgetPropertiesWrittenByCallable($statements_analyzer, $context, $arg->value);
+            }
 
             $written_var_ids = ClosureAnalyzer::analyzeVarIdsWrittenByCall(
                 $statements_analyzer,
@@ -938,6 +940,25 @@ final class ArgumentsAnalyzer
         }
 
         return $last_param && $last_param->is_variadic ? $last_param : null;
+    }
+
+    /**
+     * Whether the argument is given to a builtin function that takes a callable there as any other value, without
+     * calling it: `is_callable([$this, 'method'])`, `count([$this, 'method'])`
+     */
+    private static function isBuiltinOnlyReadingCallable(?string $method_id, ?FunctionLikeParameter $param): bool
+    {
+        if ($method_id === null
+            || $param?->type === null
+            || str_contains($method_id, '::')
+            || !InternalCallMapHandler::inCallMap($method_id)
+        ) {
+            return false;
+        }
+
+        // what `call_user_func()` gives the callable it calls is `mixed` too
+        return strtolower($method_id) === 'is_callable'
+            || (!$param->type->hasMixed() && !$param->type->hasCallableType());
     }
 
     /**
