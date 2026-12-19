@@ -1050,7 +1050,7 @@ final class SimpleTypeInferer
      *
      * @psalm-pure
      */
-    private static function getTruthyPart(Union $type): ?Union
+    public static function getTruthyPart(Union $type): ?Union
     {
         $parts = [];
 
