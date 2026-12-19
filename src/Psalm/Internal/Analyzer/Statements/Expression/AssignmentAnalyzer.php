@@ -3117,14 +3117,6 @@ final class AssignmentAnalyzer
             );
 
             if ($offset_get_type && !$offset_get_type->isMixed()) {
-                // the `TValue|null` of ArrayAccess says its null is not meant to be handled: the item is a TValue
-                if ($offset_get_type->ignore_nullable_issues
-                    && $array_access_value_type
-                    && !$array_access_value_type->isMixed()
-                ) {
-                    return $array_access_value_type;
-                }
-
                 return $offset_get_type;
             }
 

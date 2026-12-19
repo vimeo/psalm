@@ -3176,10 +3176,10 @@ final class ArrayFetchAnalyzer
             $self_class,
             $type,
             $codebase->classlike_storage_provider->get($self_class ?? $type->value)->parent_class,
-            true,
-            false,
-            $receiver_storage->final,
-            true,
+            evaluate_class_constants: true,
+            evaluate_conditional_types: false,
+            final: $receiver_storage->final,
+            expand_generic: true,
         );
     }
 
