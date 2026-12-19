@@ -137,13 +137,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private array $var_branch_points = [];
 
     /**
-     * Possibly undefined variables should be initialised if we're altering code
-     *
-     * @var array<string, int>|null
-     */
-    private ?array $vars_to_initialize = null;
-
-    /**
      * @var array<string, FunctionAnalyzer>
      */
     private array $function_analyzers = [];
@@ -457,22 +450,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 $this->checkUnreferencedVars($stmts, $context);
             }
 
-            if ($codebase->alter_code
-                && $this->root_scope
-                && $this->depth === 1
-                && $this->vars_to_initialize
-            ) {
-                $file_contents = $codebase->getFileContents($this->getFilePath());
-
-                foreach ($this->vars_to_initialize as $var_id => $branch_point) {
-                    $newline_pos = (int)strrpos($file_contents, "\n", $branch_point - strlen($file_contents)) + 1;
-                    $indentation = substr($file_contents, $newline_pos, $branch_point - $newline_pos);
-                    FileManipulationBuffer::add($this->getFilePath(), [
-                        new FileManipulation($branch_point, $branch_point, $var_id . ' = null;' . "\n" . $indentation),
-                    ]);
-                }
-            }
-
             return null;
         } finally {
             $this->depth--;
@@ -565,10 +542,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && $stmt->expr->name instanceof PhpParser\Node\Name
                 && $stmt->expr->name->getParts() === ['define']
                 && !$stmt->expr->isPartialFunctionApplication()
-                && isset($stmt->expr->getArgs()[1])
+                && isset(($define_args = $stmt->expr->getArgs())[1])
             ) {
                 $const_name = ConstFetchAnalyzer::getConstName(
-                    $stmt->expr->getArgs()[0]->value,
+                    $define_args[0]->value,
                     $statements_analyzer->node_data,
                     $codebase,
                     $statements_analyzer->getAliases(),
@@ -581,7 +558,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         SimpleTypeInferer::infer(
                             $codebase,
                             $statements_analyzer->node_data,
-                            $stmt->expr->getArgs()[1]->value,
+                            $define_args[1]->value,
                             $statements_analyzer->getAliases(),
                             $statements_analyzer,
                         ) ?? Type::getMixed(),
@@ -1166,7 +1143,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-    ): ?bool {
+    ): ?false {
         StaticAnalyzer::taintBoundStaticVariables($statements_analyzer, $context);
         GlobalAnalyzer::taintBoundGlobals($statements_analyzer, $context);
 
@@ -1182,7 +1159,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-    ): ?bool {
+    ): ?false {
         $event = new AfterStatementAnalysisEvent(
             $stmt,
             $context,
@@ -1207,7 +1184,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-    ): ?bool {
+    ): ?false {
         $event = new BeforeStatementAnalysisEvent(
             $stmt,
             $context,
@@ -1741,11 +1718,17 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     public function addVariableInitialization(string $var_id, int $branch_point): void
     {
-        $this->vars_to_initialize[$var_id] = $branch_point;
+        $file_contents = $this->codebase->getFileContents($this->getFilePath());
+        $newline_pos = (int)strrpos($file_contents, "\n", $branch_point - strlen($file_contents)) + 1;
+        $indentation = substr($file_contents, $newline_pos, $branch_point - $newline_pos);
+
+        FileManipulationBuffer::add($this->getFilePath(), [
+            new FileManipulation($branch_point, $branch_point, $var_id . ' = null;' . "\n" . $indentation),
+        ]);
     }
 
     #[Override]
