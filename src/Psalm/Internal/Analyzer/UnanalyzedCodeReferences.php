@@ -121,10 +121,50 @@ final class UnanalyzedCodeReferences
             }
 
             if ($member !== null) {
-                $codebase->analyzer->addMixedMemberName($member, $caller);
-                $codebase->analyzer->addMixedMemberName(self::PREFIX . $member, $caller);
+                self::addMember($codebase, $member, $caller);
             }
         }
+
+        if ((new PhpParser\NodeFinder())->findFirst($nodes, self::isDynamicReference(...)) === null) {
+            return;
+        }
+
+        // any string of the scope may be the name
+        foreach ((new PhpParser\NodeFinder())->findInstanceOf(
+            $statements_analyzer->getOutermostStatements(),
+            PhpParser\Node\Scalar\String_::class,
+        ) as $string) {
+            if (preg_match('/^\w+$/D', $string->value) === 1) {
+                self::addMember($codebase, strtolower($string->value), $caller);
+                self::addMember($codebase, '$' . $string->value, $caller);
+            }
+        }
+    }
+
+    private static function addMember(Codebase $codebase, string $member, string $caller): void
+    {
+        $codebase->analyzer->addMixedMemberName($member, $caller);
+        $codebase->analyzer->addMixedMemberName(self::PREFIX . $member, $caller);
+    }
+
+    /**
+     * Whether the node is `$object->$name`, `A::$name()` or may be the callable `[$object, $name]`
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isDynamicReference(PhpParser\Node $node): bool
+    {
+        if ($node instanceof Expr\Array_) {
+            return count($node->items) === 2 && !$node->items[1]->value instanceof PhpParser\Node\Scalar\String_;
+        }
+
+        return ($node instanceof Expr\MethodCall
+                || $node instanceof Expr\NullsafeMethodCall
+                || $node instanceof Expr\StaticCall
+                || $node instanceof Expr\PropertyFetch
+                || $node instanceof Expr\NullsafePropertyFetch
+                || $node instanceof Expr\StaticPropertyFetch)
+            && !$node->name instanceof PhpParser\Node\Identifier;
     }
 
     /**

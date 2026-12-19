@@ -102,6 +102,7 @@ use function preg_replace;
 use function preg_split;
 use function reset;
 use function round;
+use function spl_object_id;
 use function str_starts_with;
 use function strlen;
 use function strrpos;
@@ -219,6 +220,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     /** @var list<PhpParser\Node\Expr> what isn't analysed of the expressions a `return` or a `throw` takes */
     public array $unanalyzed_exit_expressions = [];
+
+    /** @var array<int, PhpParser\Node> the statements and the parts of a loop the analysis stopped at, by object id */
+    private array $stopping_nodes = [];
+
+    /** The innermost of them the analysis is now stopped at */
+    public ?PhpParser\Node $stopping_node = null;
 
     /** @var list<PhpParser\Node\Stmt> the statement the analysis stopped at and the ones after it */
     public array $unanalyzed_statements = [];
@@ -414,6 +421,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         if ($this->depth === 0) {
             $this->outermost_statements = $stmts;
             $this->unanalyzed_exit_expressions = [];
+            $this->stopping_nodes = [];
             $this->resumeAnalysis();
         } elseif ($this->analysis_stopped) {
             return false;
@@ -458,7 +466,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
                     }
 
-                    if ($analysis_result === false || $this->analysis_stopped) {
+                    if ($this->stopsAt($stmt, $analysis_result === false || $this->analysis_stopped)) {
                         $this->analysis_stopped = true;
                         $this->unanalyzed_statements = array_slice($stmts, $offset);
                         $this->skipStatements(array_slice($stmts, $offset + 1), $context, $global_context);
@@ -519,7 +527,29 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public function resumeAnalysis(): void
     {
         $this->analysis_stopped = false;
+        $this->stopping_node = null;
         $this->unanalyzed_code_is_reported = false;
+    }
+
+    /**
+     * Whether the analysis stops at the node: it does each time a loop analyses it again, even if the code that isn't
+     * analysed may have changed the value it stopped for
+     *
+     * @psalm-external-mutation-free
+     */
+    public function stopsAt(PhpParser\Node $node, bool $stopped): bool
+    {
+        if ($stopped) {
+            $this->stopping_nodes[spl_object_id($node)] = $node;
+        }
+
+        if (!isset($this->stopping_nodes[spl_object_id($node)])) {
+            return false;
+        }
+
+        $this->stopping_node ??= $node;
+
+        return true;
     }
 
     /**

@@ -399,6 +399,7 @@ final class LoopAnalyzer
             IssueBuffer::stopRecording();
 
             $first_pass_issues = $recorded_issues;
+            $issues_at_stops = self::getIssuesAtStop($statements_analyzer, $recorded_issues);
 
             // the data flow of the last pass is linked to the reads of the first one by one more pass
             $max_passes = $assignment_depth;
@@ -784,6 +785,8 @@ final class LoopAnalyzer
 
                 IssueBuffer::stopRecording();
 
+                $issues_at_stops += self::getIssuesAtStop($statements_analyzer, $recorded_issues);
+
                 // a range the passes keep shifting (`$i += rand(1, 3)`) would go further on the iterations not
                 // analysed: its bound is moved to the next int the loop compares it with (`if ($i < 10) $i++`) and
                 // the body analysed once more with it. The pass after that one starts with what the widened pass
@@ -967,6 +970,25 @@ final class LoopAnalyzer
                 $bounds_before_loop,
                 $bounds_at_kept_pass_start,
             );
+
+            $stopping_node = $statements_analyzer->stopping_node;
+
+            if ($stopping_node !== null) {
+                // the value the analysis stopped for may be another one in the last pass
+                $recorded_issues = [
+                    ...array_filter(
+                        $recorded_issues,
+                        static fn(CodeIssue $issue): bool => $issue->code_location->raw_file_start
+                            < $stopping_node->getStartFilePos(),
+                    ),
+                    ...$issues_at_stops[spl_object_id($stopping_node)] ?? [],
+                    ...array_filter(
+                        $recorded_issues,
+                        static fn(CodeIssue $issue): bool => $issue->code_location->raw_file_start
+                            >= $stopping_node->getStartFilePos() && !self::isIssueIn($issue, $stopping_node),
+                    ),
+                ];
+            }
 
             if ($recorded_issues) {
                 $first_pass_mixed_issues = $statements_analyzer->analysis_stopped
@@ -2809,7 +2831,10 @@ final class LoopAnalyzer
         }
 
         foreach (array_values($post_expressions) as $offset => $post_expression) {
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $post_expression, $context) === false) {
+            $analysed = ExpressionAnalyzer::analyze($statements_analyzer, $post_expression, $context);
+
+            if ($statements_analyzer->stopsAt($post_expression, $analysed === false)) {
+                $statements_analyzer->analysis_stopped = true;
                 self::forgetWhatIsWrittenIn(array_slice($post_expressions, $offset), $context);
 
                 break;
@@ -2872,7 +2897,7 @@ final class LoopAnalyzer
         $loop_context->assigned_var_ids += $assigned_by_previous_evaluation;
         $loop_context->inside_conditional = $was_inside_conditional;
 
-        if ($analysed === false) {
+        if ($statements_analyzer->stopsAt($pre_condition, $analysed === false)) {
             $statements_analyzer->analysis_stopped = true;
 
             return [];
@@ -3903,6 +3928,37 @@ final class LoopAnalyzer
     }
 
     /**
+     * The issues of what the analysis of a pass stopped at, by the object id of that node
+     *
+     * @param array<CodeIssue> $issues
+     * @return array<int, array<CodeIssue>>
+     */
+    private static function getIssuesAtStop(StatementsAnalyzer $statements_analyzer, array $issues): array
+    {
+        $stopping_node = $statements_analyzer->stopping_node;
+
+        if ($stopping_node === null) {
+            return [];
+        }
+
+        return [
+            spl_object_id($stopping_node) => array_filter(
+                $issues,
+                static fn(CodeIssue $issue): bool => self::isIssueIn($issue, $stopping_node),
+            ),
+        ];
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isIssueIn(CodeIssue $issue, PhpParser\Node $node): bool
+    {
+        return $issue->code_location->raw_file_start >= $node->getStartFilePos()
+            && $issue->code_location->raw_file_end <= $node->getEndFilePos() + 1;
+    }
+
+    /**
      * @psalm-capabilities read-props
      */
     private static function getIssueKey(CodeIssue $issue): string
@@ -3953,6 +4009,11 @@ final class LoopAnalyzer
             static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\CallLike,
         ) !== null;
 
+        if ($calls) {
+            // the globals among them
+            $written_var_ids += $context->references_to_external_scope;
+        }
+
         foreach ($context->references_in_scope as $reference_id => $referenced_id) {
             // a closure that is called may write what it captured by reference
             if ($calls || isset($written_var_ids[$reference_id]) || isset($written_var_ids[$referenced_id])) {
@@ -3983,8 +4044,6 @@ final class LoopAnalyzer
             || ($node instanceof PhpParser\Node\Expr\FuncCall
                 && $node->name instanceof PhpParser\Node\Name
                 && strtolower($node->name->name) === 'extract')
-            || ($node instanceof PhpParser\Node\Expr\Assign
-                && $node->var instanceof PhpParser\Node\Expr\Variable
-                && !is_string($node->var->name));
+            || ($node instanceof PhpParser\Node\Expr\Variable && !is_string($node->name));
     }
 }
