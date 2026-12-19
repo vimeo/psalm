@@ -296,9 +296,8 @@ final class Scanner
     }
 
     /**
-     * @param bool $scan_afresh whether the next scan of the file reads it again instead of taking its storage from
-     *                          the cache: with the same contents, a class in it may no longer extend the same class,
-     *                          which the storage tells where a class_alias() gave the name it extends
+     * @param bool $scan_afresh ignore the cached storage on the next scan: an `extends` in it may have resolved a
+     *                          class_alias() that is gone
      * @psalm-external-mutation-free
      */
     public function removeFile(string $file_path, bool $scan_afresh = false): void

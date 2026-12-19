@@ -970,10 +970,12 @@ final class Populator
             ] as $inherited_name) {
                 $inherited_name_lc = strtolower($inherited_name);
                 $this->file_reference_provider->addFileInheritanceToClass($file_path, $inherited_name_lc);
-                $this->file_reference_provider->addFileInheritanceToClass(
-                    $file_path,
-                    strtolower($this->classlikes->getUnAliasedName($inherited_name_lc)),
-                );
+
+                $unaliased_name_lc = strtolower($this->classlikes->getUnAliasedName($inherited_name_lc));
+
+                if ($unaliased_name_lc !== $inherited_name_lc) {
+                    $this->file_reference_provider->addFileInheritanceToClass($file_path, $unaliased_name_lc);
+                }
             }
         }
 

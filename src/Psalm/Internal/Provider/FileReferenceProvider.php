@@ -269,15 +269,10 @@ final class FileReferenceProvider
     }
 
     /**
-     * Forgets the references made by a file deleted, or created again, while a server runs, and the analysed methods
-     * of the files referencing it: they are analysed again without, or with, what the file declares.
+     * Forgets the references made by a file deleted, or created again, while a server runs.
      */
-    public function forgetAnalysisOfFilesReferencing(string $file): void
+    public function forgetReferencesFromFile(string $file): void
     {
-        foreach (self::$file_references[$file]['a'] ?? [] as $referencing_file) {
-            unset(self::$analyzed_methods[$referencing_file]);
-        }
-
         $this->code_use_graph->removeReferencesFromFile($file);
     }
 
