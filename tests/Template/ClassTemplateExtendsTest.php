@@ -327,6 +327,7 @@ final class ClassTemplateExtendsTest extends TestCase
             '/** @var Http::STATUS_* */
                     public const DEFAULT_STATUS = 200;',
             'DEFAULT_STATUS',
+            // no false InvalidArgument, https://github.com/vimeo/psalm/issues/17447
             [],
         );
     }
@@ -340,6 +341,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     public const K' . $hop . ' = 200;';
         }
 
+        // no false InvalidArgument, https://github.com/vimeo/psalm/issues/17447
         $this->assertStubConstantChainInfersTheStatuses(implode("\n\n                    ", $constants), 'K0', []);
     }
 

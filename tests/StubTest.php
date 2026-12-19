@@ -762,6 +762,57 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->assertSame('Http::LOOP', $context->vars_in_scope['$d']->getId());
     }
 
+    public function testStubClassConstantCopiedIntoAnotherClassKeepsTheSelfOfItsClass(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $this->addStubFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'http.phpstub',
+            '<?php
+                final class Http {
+                    public const STATUS_OK = 200;
+                    public const STATUS_NOT_FOUND = 404;
+                    /** @var self::STATUS_* */
+                    public const DEFAULT_STATUS = 200;
+                }
+
+                final class Alias {
+                    public const STATUS_X = "wrong";
+                    public const COPY = Http::DEFAULT_STATUS;
+                }',
+        );
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                $c = Alias::COPY;
+
+                /** @param Alias::COPY $x */
+                function g(int $x): int {
+                    return $x;
+                }',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('200|404', $context->vars_in_scope['$c']->getId());
+    }
+
     public function testStubFileConstant(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(

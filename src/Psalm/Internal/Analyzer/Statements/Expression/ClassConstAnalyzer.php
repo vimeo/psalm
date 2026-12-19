@@ -141,7 +141,7 @@ final class ClassConstAnalyzer
         string $constant_name,
         bool $final = false,
     ): Union {
-        $declaring_storage = self::getDeclaringClass($codebase, $class_storage, $constant_name);
+        $declaring_storage = $codebase->classlikes->getConstantDeclaringStorage($class_storage, $constant_name);
 
         return TypeExpander::expandUnion(
             $codebase,
@@ -196,37 +196,6 @@ final class ClassConstAnalyzer
             ? null
             // a declared type may name its own constant (`@var static::NAME`): its `static` isn't late again
             : self::expandDeclaredType($codebase, $type, $class_storage, $constant_name, true);
-    }
-
-    /**
-     * The class or interface $class_storage has the constant from: the classes inheriting a constant share its storage
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function getDeclaringClass(
-        Codebase $codebase,
-        ClassLikeStorage $class_storage,
-        string $constant_name,
-    ): ClassLikeStorage {
-        $constant_storage = $class_storage->constants[$constant_name] ?? null;
-        $ancestors = [
-            ...$class_storage->parent_classes,
-            ...$class_storage->class_implements,
-            ...$class_storage->parent_interfaces,
-        ];
-
-        foreach ($ancestors as $ancestor) {
-            $ancestor_storage = $codebase->classlikes->getStorageFor($ancestor);
-
-            if ($constant_storage !== null
-                && $ancestor_storage !== null
-                && ($ancestor_storage->constants[$constant_name] ?? null) === $constant_storage
-            ) {
-                return self::getDeclaringClass($codebase, $ancestor_storage, $constant_name);
-            }
-        }
-
-        return $class_storage;
     }
 
     /**
