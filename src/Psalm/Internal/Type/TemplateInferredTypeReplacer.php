@@ -143,6 +143,33 @@ final class TemplateInferredTypeReplacer
     }
 
     /**
+     * Replaces the templates generated for the parameters that conditional types are about with their bounds
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public static function replaceGeneratedTemplates(Union $type, Codebase $codebase): Union
+    {
+        $generated_templates = [];
+
+        foreach ($type->getTemplateTypes() as $template_type) {
+            $name = $template_type->param_name;
+
+            if (str_starts_with($name, 'TGeneratedFromParam')) {
+                // a parameter narrowed in between has the same template with another bound
+                $generated_templates[$name][$template_type->defining_class] = Type::combineUnionTypes(
+                    $generated_templates[$name][$template_type->defining_class] ?? null,
+                    $template_type->as,
+                    $codebase,
+                );
+            }
+        }
+
+        return $generated_templates === []
+            ? $type
+            : self::replace($type, new TemplateResult([], $generated_templates), $codebase);
+    }
+
+    /**
      * Splits a type intersected with a template inferred as a union into one type per member of the union: `Foo&T`
      * with `T` inferred as `A|B` is `(Foo&A)|(Foo&B)`, not `Foo&A&B`
      *
@@ -755,6 +782,21 @@ final class TemplateInferredTypeReplacer
 
         $class_template_types = [];
 
+        $template_bound = $atomic_type->template_bound;
+
+        // the template is not known, but the template it is bounded by is
+        if (!$template_type
+            && $template_bound
+            && isset($inferred_lower_bounds[$template_bound->param_name][$template_bound->defining_class])
+        ) {
+            return [
+                $atomic_type->replaceTemplateBound(TemplateStandinTypeReplacer::getReadTypeFromBounds(
+                    $inferred_lower_bounds[$template_bound->param_name][$template_bound->defining_class],
+                    $codebase,
+                )),
+            ];
+        }
+
         if ($template_type) {
             foreach ($template_type->getAtomicTypes() as $template_type_part) {
                 if ($template_type_part instanceof TMixed
@@ -774,14 +816,20 @@ final class TemplateInferredTypeReplacer
                 } elseif ($template_type_part instanceof TTemplateParam) {
                     $first_atomic_type = $template_type_part->as->getSingleAtomic();
 
-                    $class_template_types[] = new TTemplateParamClass(
-                        $template_type_part->param_name,
-                        $template_type_part->as->hasMixed() ? 'object' : $template_type_part->as->getId(),
-                        $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
-                        $template_type_part->defining_class,
-                        is_interface: $atomic_type->is_interface,
-                        is_enum: $atomic_type->is_enum,
-                    );
+                    $class_template_types[] = TTemplateParamClass::ofTemplateBoundedByTemplate(
+                        $template_type_part,
+                        false,
+                        $atomic_type->is_interface,
+                        $atomic_type->is_enum,
+                    )
+                        ?? new TTemplateParamClass(
+                            $template_type_part->param_name,
+                            $template_type_part->as->hasMixed() ? 'object' : $template_type_part->as->getId(),
+                            $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
+                            $template_type_part->defining_class,
+                            is_interface: $atomic_type->is_interface,
+                            is_enum: $atomic_type->is_enum,
+                        );
                 }
             }
         }
@@ -1514,12 +1562,59 @@ final class TemplateInferredTypeReplacer
             return true;
         }
 
+        // between a shape with a fallback (a list, or an unsealed shape) and a generic array the branch is only
+        // chosen when one contains the other: this keeps the conservative answer of the comparison, as the values of
+        // both can still be the same (`[1]` is a `non-empty-list<int|string>` and an `array<int, int>`)
+        foreach ($overlapping_atomic_types as $offset => $conditional_atomic_type) {
+            if (self::isShapeWithFallback($candidate) && $conditional_atomic_type instanceof TArray
+                || $candidate instanceof TArray && self::isShapeWithFallback($conditional_atomic_type)
+            ) {
+                $candidate_result = new TypeComparisonResult();
+                $conditional_result = new TypeComparisonResult();
+
+                if (AtomicTypeComparator::isContainedBy(
+                    $codebase,
+                    $candidate,
+                    $conditional_atomic_type,
+                    false,
+                    false,
+                    $candidate_result,
+                )
+                    || AtomicTypeComparator::isContainedBy(
+                        $codebase,
+                        $conditional_atomic_type,
+                        $candidate,
+                        false,
+                        false,
+                        $conditional_result,
+                    )
+                    || ($candidate_result->type_coerced && $conditional_result->type_coerced)
+                ) {
+                    return false;
+                }
+
+                unset($overlapping_atomic_types[$offset]);
+            }
+        }
+
+        if (!$overlapping_atomic_types) {
+            return true;
+        }
+
         return !UnionTypeComparator::canExpressionTypesBeIdentical(
             $codebase,
             new Union([$candidate]),
             new Union($overlapping_atomic_types),
             false,
         );
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isShapeWithFallback(Atomic $type): bool
+    {
+        return $type instanceof TKeyedArray && $type->fallback_params !== null;
     }
 
     /**

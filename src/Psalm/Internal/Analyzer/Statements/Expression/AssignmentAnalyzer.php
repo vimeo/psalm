@@ -3750,13 +3750,64 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * The type of the item a nested destructuring takes from one of the types of the destructured value
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * The type of the items taken so far with the one a nested destructuring takes from one of the types of the
+     * destructured value
      */
-    private static function getNestedDestructuredItemType(Atomic $atomic_type, Codebase $codebase): Union
-    {
+    private static function addNestedDestructuredItemType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $array,
+        ?string $array_id,
+        Union $assign_value_type,
+        Atomic $assign_value_atomic_type,
+        PhpParser\Node\ArrayItem $item,
+        string|int|null $offset_value,
+        ?Union $item_value_type,
+    ): Union {
+        return Type::combineUnionTypes(
+            self::taintDestructuredItem(
+                $statements_analyzer,
+                $array,
+                $array_id,
+                $assign_value_type,
+                $offset_value,
+                self::getNestedDestructuredItemType(
+                    $statements_analyzer,
+                    $assign_value_atomic_type,
+                    $item,
+                    $offset_value,
+                ),
+            ),
+            $item_value_type,
+            allow_mixed_union: false,
+        );
+    }
+
+    /**
+     * The type of the item a nested destructuring takes from one of the types of the destructured value
+     */
+    private static function getNestedDestructuredItemType(
+        StatementsAnalyzer $statements_analyzer,
+        Atomic $atomic_type,
+        PhpParser\Node\ArrayItem $item,
+        string|int|null $offset_value,
+    ): Union {
+        $codebase = $statements_analyzer->getCodebase();
+
         if ($atomic_type instanceof TKeyedArray) {
+            $can_be_empty = true;
+            $item_type = self::getDestructuredArrayItemType(
+                $statements_analyzer,
+                $atomic_type,
+                $item,
+                $offset_value,
+                $can_be_empty,
+            );
+
+            if ($item_type !== null) {
+                return TypeVariableResolver::resolveTopLevel($item_type, $codebase);
+            }
+
+            // a key the shape can't have
             $atomic_type = $atomic_type->getGenericArrayType();
         }
 
@@ -4029,17 +4080,15 @@ final class AssignmentAnalyzer
                 if ($var instanceof PhpParser\Node\Expr\List_
                     || $var instanceof PhpParser\Node\Expr\Array_
                 ) {
-                    $item_value_type = Type::combineUnionTypes(
-                        self::taintDestructuredItem(
-                            $statements_analyzer,
-                            $array,
-                            $array_id,
-                            $assign_value_type,
-                            $offset_value,
-                            self::getNestedDestructuredItemType($assign_value_atomic_type, $codebase),
-                        ),
+                    $item_value_type = self::addNestedDestructuredItemType(
+                        $statements_analyzer,
+                        $array,
+                        $array_id,
+                        $assign_value_type,
+                        $assign_value_atomic_type,
+                        $assign_var_item,
+                        $offset_value,
                         $item_value_type,
-                        allow_mixed_union: false,
                     );
 
                     continue;
