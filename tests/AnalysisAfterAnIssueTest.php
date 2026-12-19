@@ -35,7 +35,7 @@ final class AnalysisAfterAnIssueTest extends TestCase
             'staticPropertyOfAMissingClass' => [
                 '<?php
                     function f(): void {
-                        echo (string) Missing::$a;
+                        $_a = Missing::$a;
                         echo strlen([]);
                     }',
                 ['UndefinedClass 3', 'InvalidArgument 4'],
@@ -44,7 +44,7 @@ final class AnalysisAfterAnIssueTest extends TestCase
                 '<?php
                     function f(): void {
                         /** @psalm-suppress UndefinedClass */
-                        echo (string) Missing::$a;
+                        $_a = Missing::$a;
                         echo strlen([]);
                     }',
                 ['InvalidArgument 5'],
@@ -79,7 +79,7 @@ final class AnalysisAfterAnIssueTest extends TestCase
                     function f(int $i): int {
                         switch ($i) {
                             case 1:
-                                echo (string) Missing::$a;
+                                $_a = Missing::$a;
                                 $b = 1;
                                 break;
                             default:
@@ -93,7 +93,7 @@ final class AnalysisAfterAnIssueTest extends TestCase
                 '<?php
                     function f(): void {
                         $name = "a";
-                        echo (string) Missing::$$name;
+                        $_a = Missing::$$name;
                     }',
                 ['UndefinedClass 4'],
             ],
