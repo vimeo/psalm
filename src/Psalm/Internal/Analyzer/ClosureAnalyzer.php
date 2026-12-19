@@ -654,6 +654,15 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             return $type;
         }
 
+        // nor when the closure gives it a value itself: its body is analysed with it
+        foreach (SharedVariableVisitor::getWrites($stmt->stmts, $var_name, $stmt) as $write) {
+            if (!$write instanceof PhpParser\Node\Expr\CallLike
+                && !self::getWrittenType($statements_analyzer, $write, $context)->isNull()
+            ) {
+                return $type;
+            }
+        }
+
         $scope = $statements_analyzer;
         $function = $scope->getSource();
 
@@ -675,7 +684,14 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $stmt,
         );
 
+        $is_passed_to_call = false;
+
         foreach ($writes as $write) {
+            if ($write instanceof PhpParser\Node\Expr\CallLike) {
+                $is_passed_to_call = true;
+                continue;
+            }
+
             $type = Type::combineUnionTypes(
                 $type,
                 self::getWrittenType($statements_analyzer, $write, $context),
@@ -683,7 +699,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             );
         }
 
-        return $type;
+        // the call may take it by reference, which only matters when nothing else writes it
+        return $is_passed_to_call && $type->isNull() ? Type::getMixed() : $type;
     }
 
     /**
