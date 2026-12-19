@@ -734,6 +734,13 @@ final class AssignmentAnalyzer
 
             $context->inside_general_use = $was_inside_general_use;
 
+            // the value of an assignment to a property is what the property holds, which the targets before it get
+            if (self::chainStoresAConvertedValue($assign_value)
+                && ($converted_value_type = $statements_analyzer->node_data->getType($assign_value)) !== null
+            ) {
+                $assign_value_type = $converted_value_type->setProperties(self::NOT_FROM_A_PROPERTY);
+            }
+
             // the offsets an array union keeps are those still known once its right side has run
             /** @var string|null $union_var_id */
             $union_var_id = $assign_value->getAttribute('unionKeepsOffsetsOf');
@@ -1126,7 +1133,14 @@ final class AssignmentAnalyzer
 
         $context->inside_assignment = $was_in_assignment;
 
-        return $assign_value_type;
+        // PHP evaluates an assignment to a property to what the property holds: an int is a float there
+        /** @var Union|null $stored_value_type */
+        $stored_value_type = $assign_var instanceof PhpParser\Node\Expr\PropertyFetch
+            || $assign_var instanceof PhpParser\Node\Expr\StaticPropertyFetch
+            ? $assign_var->getAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE)
+            : null;
+
+        return $stored_value_type ?? $assign_value_type;
     }
 
     /**
@@ -1251,6 +1265,25 @@ final class AssignmentAnalyzer
             }
         }
         return null;
+    }
+
+    /**
+     * Whether an assignment of the chain `$a = $b->p = 1` is to a property PHP converts what is assigned to
+     */
+    private static function chainStoresAConvertedValue(PhpParser\Node\Expr $assign_value): bool
+    {
+        while ($assign_value instanceof PhpParser\Node\Expr\Assign) {
+            if (($assign_value->var instanceof PhpParser\Node\Expr\PropertyFetch
+                    || $assign_value->var instanceof PhpParser\Node\Expr\StaticPropertyFetch)
+                && $assign_value->var->getAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE) !== null
+            ) {
+                return true;
+            }
+
+            $assign_value = $assign_value->expr;
+        }
+
+        return false;
     }
 
     /**
@@ -1826,6 +1859,9 @@ final class AssignmentAnalyzer
         Union $assign_value_type,
         Context $context,
     ): bool {
+        // what a previous pass of a loop left is no longer the type of the value of the assignment
+        $assign_var->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, null);
+
         // the target is written, not read: StaticPropertyAssignmentAnalyzer charges the write and reports a
         // property that is not defined
         $assign_var->setAttribute(StaticPropertyFetchAnalyzer::ASSIGNMENT_TARGET_ATTRIBUTE, true);
@@ -3714,13 +3750,64 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * The type of the item a nested destructuring takes from one of the types of the destructured value
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * The type of the items taken so far with the one a nested destructuring takes from one of the types of the
+     * destructured value
      */
-    private static function getNestedDestructuredItemType(Atomic $atomic_type, Codebase $codebase): Union
-    {
+    private static function addNestedDestructuredItemType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $array,
+        ?string $array_id,
+        Union $assign_value_type,
+        Atomic $assign_value_atomic_type,
+        PhpParser\Node\ArrayItem $item,
+        string|int|null $offset_value,
+        ?Union $item_value_type,
+    ): Union {
+        return Type::combineUnionTypes(
+            self::taintDestructuredItem(
+                $statements_analyzer,
+                $array,
+                $array_id,
+                $assign_value_type,
+                $offset_value,
+                self::getNestedDestructuredItemType(
+                    $statements_analyzer,
+                    $assign_value_atomic_type,
+                    $item,
+                    $offset_value,
+                ),
+            ),
+            $item_value_type,
+            allow_mixed_union: false,
+        );
+    }
+
+    /**
+     * The type of the item a nested destructuring takes from one of the types of the destructured value
+     */
+    private static function getNestedDestructuredItemType(
+        StatementsAnalyzer $statements_analyzer,
+        Atomic $atomic_type,
+        PhpParser\Node\ArrayItem $item,
+        string|int|null $offset_value,
+    ): Union {
+        $codebase = $statements_analyzer->getCodebase();
+
         if ($atomic_type instanceof TKeyedArray) {
+            $can_be_empty = true;
+            $item_type = self::getDestructuredArrayItemType(
+                $statements_analyzer,
+                $atomic_type,
+                $item,
+                $offset_value,
+                $can_be_empty,
+            );
+
+            if ($item_type !== null) {
+                return TypeVariableResolver::resolveTopLevel($item_type, $codebase);
+            }
+
+            // a key the shape can't have
             $atomic_type = $atomic_type->getGenericArrayType();
         }
 
@@ -3993,17 +4080,15 @@ final class AssignmentAnalyzer
                 if ($var instanceof PhpParser\Node\Expr\List_
                     || $var instanceof PhpParser\Node\Expr\Array_
                 ) {
-                    $item_value_type = Type::combineUnionTypes(
-                        self::taintDestructuredItem(
-                            $statements_analyzer,
-                            $array,
-                            $array_id,
-                            $assign_value_type,
-                            $offset_value,
-                            self::getNestedDestructuredItemType($assign_value_atomic_type, $codebase),
-                        ),
+                    $item_value_type = self::addNestedDestructuredItemType(
+                        $statements_analyzer,
+                        $array,
+                        $array_id,
+                        $assign_value_type,
+                        $assign_value_atomic_type,
+                        $assign_var_item,
+                        $offset_value,
                         $item_value_type,
-                        allow_mixed_union: false,
                     );
 
                     continue;
@@ -4110,6 +4195,9 @@ final class AssignmentAnalyzer
         Union $assign_value_type,
         ?string $var_id,
     ): void {
+        // what a previous pass of a loop left is no longer the type of the value of the assignment
+        $assign_var->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, null);
+
         if (!$assign_var->name instanceof PhpParser\Node\Identifier) {
             $was_inside_general_use = $context->inside_general_use;
             $context->inside_general_use = true;

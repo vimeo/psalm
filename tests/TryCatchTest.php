@@ -1276,6 +1276,162 @@ final class TryCatchTest extends TestCase
                     }
                     PHP,
             ],
+            'catchSeesAValueTheTryOverwritesLater' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+                    function install(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            $step = "download";
+                            download();
+                            $step = "install";
+                            install();
+                            $step = "done";
+                        } catch (RuntimeException) {
+                            /** @psalm-check-type-exact $step = "done"|"download"|"install"|"start" */
+                            if ($step === "download") {
+                                echo "The download failed";
+                            }
+                        }
+
+                        if ($step === "download") {
+                            echo "The download failed";
+                        }
+                    }
+                    PHP,
+            ],
+            'catchSeesAValueOverwrittenInANestedTryThatDoesNotCatchIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            try {
+                                $step = "download";
+                                download();
+                                $step = "done";
+                            } catch (LogicException) {
+                            }
+                        } catch (RuntimeException) {
+                            /** @psalm-check-type-exact $step = "done"|"download"|"start" */
+                            echo $step;
+                        }
+                    }
+                    PHP,
+            ],
+            'catchDoesNotSeeAValueOverwrittenBeforeAnythingThrows' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function install(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            $step = "download";
+                            $step = "install";
+                            install();
+                        } catch (RuntimeException) {
+                            /** @psalm-check-type-exact $step = "install"|"start" */
+                            echo $step;
+                        }
+                    }
+                    PHP,
+            ],
+            'catchSeesEveryValueAVariableHoldsInTheTry' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            $step = "download";
+                            download();
+                            $step = "done";
+                        } catch (RuntimeException) {
+                            /** @psalm-check-type-exact $step = "done"|"download"|"start" */
+                            echo $step;
+                        }
+                    }
+                    PHP,
+            ],
+            'catchKeepsThePreTryTypeOfAVariableTheTryNeverAssigns' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        $other = "keep";
+                        try {
+                            $step = "download";
+                            download();
+                            $step = "done";
+                        } catch (RuntimeException) {
+                            /** @psalm-check-type-exact $other = "keep" */
+                            echo $other;
+                        }
+                    }
+                    PHP,
+            ],
+            'catchSeesTheTypeOfAVariableAssignedInABranchThatCallsAndReturns' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function upload(string $path): void {
+                        if (!is_readable($path)) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    function import(string $path): string {
+                        $reason = 'none';
+                        try {
+                            if ($path !== '') {
+                                $reason = 'upload of ' . $path;
+                                upload($path);
+                                return 'done';
+                            }
+                        } catch (RuntimeException) {
+                            /** @psalm-check-type-exact $reason = non-falsy-string */
+                            return $reason;
+                        }
+
+                        return 'nothing';
+                    }
+                    PHP,
+            ],
+            'catchSeesTheTypesBeforeAndAfterAnUntypedByReferenceCall' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function begin(?string $loader, &$state): void {
+                        $state = [];
+                    }
+
+                    function tasks(array $state): string {
+                        return 'x';
+                    }
+
+                    function run(array $settings): void {
+                        $state = $settings + ['interactive' => true];
+                        try {
+                            begin(null, $state);
+                            $out = tasks($state);
+                        } catch (RuntimeException) {
+                            $out = 'e';
+                        }
+
+                        /** @psalm-check-type-exact $state = array<array-key, mixed>|mixed */
+                        echo json_encode([$state, $out]);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['MissingParamType', 'MixedArgument'],
+            ],
             'finallySeesAValueTheCatchOverwritesLater' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3236,6 +3392,31 @@ final class TryCatchTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'catchSeesAVariableAssignedInABranchThatCallsAndReturns' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function upload(string $path): void {
+                        if (!is_readable($path)) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    function import(string $path): string {
+                        try {
+                            if ($path !== '') {
+                                $reason = 'upload of ' . $path;
+                                upload($path);
+                                return 'done';
+                            }
+                        } catch (RuntimeException) {
+                            return $reason;
+                        }
+
+                        return 'nothing';
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
             ],
             'finallySeesANullTheTryOverwritesLater' => [
                 'code' => <<<'PHP'

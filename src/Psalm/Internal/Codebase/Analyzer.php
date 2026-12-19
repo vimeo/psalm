@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Crash\CrashContext;
+use Psalm\Internal\Diff\FileStatementsDiffer;
 use Psalm\Internal\FileChangedDuringRunException;
 use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -163,9 +164,10 @@ final class Analyzer
     private array $changed_files = [];
 
     /**
-     * The files of a diff run that changed since the previous run, which still exist
+     * The files of a diff run that changed since the previous run, which still exist, and whether the parser cache
+     * holds the statements of the contents the previous run scanned
      *
-     * @var list<string>
+     * @var array<string, bool>
      */
     private array $files_changed_since_previous_run = [];
 
@@ -263,7 +265,7 @@ final class Analyzer
     }
 
     /**
-     * @param list<string> $file_paths
+     * @param array<string, bool> $file_paths see $files_changed_since_previous_run
      * @psalm-external-mutation-free
      */
     public function setFilesChangedSincePreviousRun(array $file_paths): void
@@ -815,9 +817,13 @@ final class Analyzer
             foreach ($file_changed_members as $member_id => $_) {
                 $newly_invalidated_methods[$member_id] = true;
 
-                if (isset($all_referencing_methods[$member_id])) {
+                $reference_member_id = str_starts_with($member_id, FileStatementsDiffer::CHANGED_CONSTANT_PREFIX)
+                    ? substr($member_id, strlen(FileStatementsDiffer::CHANGED_CONSTANT_PREFIX))
+                    : $member_id;
+
+                if (isset($all_referencing_methods[$reference_member_id])) {
                     $newly_invalidated_methods = array_merge(
-                        $all_referencing_methods[$member_id],
+                        $all_referencing_methods[$reference_member_id],
                         $newly_invalidated_methods,
                     );
                 }
@@ -864,12 +870,13 @@ final class Analyzer
         }
 
         // the members a changed file changed are known only from comparing its statements with those the previous run
-        // saw, which the parser cache keeps of no file in a vendor directory (an extra file can be one), and of none
-        // without the cache of the previous run: any of its members may have changed
+        // saw, which the parser cache keeps of no file in a vendor directory (an extra file can be one), of none
+        // without the cache of the previous run, and of other contents after another run: any of its members may have
+        // changed
         $diff_map = $statements_provider->getDiffMap();
 
-        foreach ($this->files_changed_since_previous_run as $changed_file) {
-            if (isset($diff_map[$changed_file])) {
+        foreach ($this->files_changed_since_previous_run as $changed_file => $has_previous_statements) {
+            if ($has_previous_statements && isset($diff_map[$changed_file])) {
                 continue;
             }
 
@@ -1831,6 +1838,28 @@ final class Analyzer
             $type,
             $codebase,
         );
+    }
+
+    /**
+     * A callable of a method may be called with anything: no type is inferred for its params.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function addMethodCallable(Codebase $codebase, MethodIdentifier $method_id): void
+    {
+        if (!$codebase->infer_types_from_usage) {
+            return;
+        }
+
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id === null || !$codebase->methods->hasStorage($declaring_method_id)) {
+            return;
+        }
+
+        foreach ($codebase->methods->getStorage($declaring_method_id)->params as $offset => $_) {
+            $this->addPossibleMethodParamType($codebase, $declaring_method_id, $offset, Type::getMixed());
+        }
     }
 
     /**

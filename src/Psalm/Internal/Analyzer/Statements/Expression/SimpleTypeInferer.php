@@ -23,6 +23,7 @@ use Psalm\StatementsSource;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
@@ -31,7 +32,9 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 use ReflectionProperty;
 
@@ -146,7 +149,7 @@ final class SimpleTypeInferer
 
             if (BinaryOpAnalyzer::isComparison($stmt) || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship) {
                 return BinaryOpAnalyzer::getComparisonType(
-                    $stmt,
+                    $stmt::class,
                     self::infer(
                         $codebase,
                         $nodes,
@@ -311,6 +314,57 @@ final class SimpleTypeInferer
             );
 
             return $stmt_expr_type === null ? null : CastAnalyzer::getBoolCastType($stmt_expr_type, true);
+        }
+
+        if ($stmt instanceof PhpParser\Node\Expr\Ternary) {
+            $cond_type = self::infer(
+                $codebase,
+                $nodes,
+                $stmt->cond,
+                $aliases,
+                $file_source,
+                $existing_class_constants,
+                $fq_classlike_name,
+            );
+
+            // an unknown condition is left to ConstantTypeResolver, which takes the branch of a literal one and
+            // combines both otherwise, once the constants it names are scanned
+            if ($cond_type === null) {
+                return null;
+            }
+
+            // the value of a short ternary is the condition when it is truthy
+            $if_type = $cond_type->isAlwaysFalsy() ? null : ($stmt->if === null
+                ? self::getTruthyPart($cond_type)
+                : self::infer(
+                    $codebase,
+                    $nodes,
+                    $stmt->if,
+                    $aliases,
+                    $file_source,
+                    $existing_class_constants,
+                    $fq_classlike_name,
+                ));
+
+            if ($cond_type->isAlwaysTruthy()) {
+                return $if_type;
+            }
+
+            $else_type = self::infer(
+                $codebase,
+                $nodes,
+                $stmt->else,
+                $aliases,
+                $file_source,
+                $existing_class_constants,
+                $fq_classlike_name,
+            );
+
+            if ($cond_type->isAlwaysFalsy()) {
+                return $else_type;
+            }
+
+            return $if_type && $else_type ? Type::combineUnionTypes($if_type, $else_type) : null;
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ConstFetch) {
@@ -989,5 +1043,25 @@ final class SimpleTypeInferer
         }
 
         return false;
+    }
+
+    /**
+     * What a condition of this type is when it is truthy
+     *
+     * @psalm-pure
+     */
+    public static function getTruthyPart(Union $type): ?Union
+    {
+        $parts = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic->isFalsy() || $atomic instanceof TNull) {
+                continue;
+            }
+
+            $parts[] = $atomic instanceof TBool ? new TTrue() : $atomic;
+        }
+
+        return $parts === [] ? null : new Union($parts);
     }
 }

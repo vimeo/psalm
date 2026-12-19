@@ -372,6 +372,17 @@ final class WhileTest extends TestCase
                         }
                     }',
             ],
+            'whileStringConcatenatedOnEveryIteration' => [
+                'code' => '<?php
+                    $s = "";
+                    while (rand(0, 1)) {
+                        $s .= "a";
+                    }
+                    $is_three = $s === "aaa";',
+                'assertions' => [
+                    '$s===' => 'literal-string',
+                ],
+            ],
             'compoundAssignmentInTheConditionIsNarrowedByIt' => [
                 'code' => '<?php
                     $try = 8;
@@ -469,6 +480,16 @@ final class WhileTest extends TestCase
                         }
                         return $row;
                     }',
+            ],
+            'codeAfterAWhileTrueWithoutABreakIsNotReached' => [
+                'code' => '<?php
+                    while (true) {
+                        $a = "hello";
+                    }
+
+                    echo $a;',
+                'assertions' => [],
+                'ignored_issues' => [],
             ],
             'whileChainOfPropertyAssignmentsCarriesTheTypeToTheFirstOne' => [
                 'code' => '<?php
@@ -4024,15 +4045,6 @@ final class WhileTest extends TestCase
                     }
                     echo $name;',
                 'error_message' => 'PossiblyUndefinedGlobalVariable',
-            ],
-            'whileTrueNoBreak' => [
-                'code' => '<?php
-                    while (true) {
-                        $a = "hello";
-                    }
-
-                    echo $a;',
-                'error_message' => 'UndefinedGlobalVariable',
             ],
             'invalidateByRefAssignmentWithRedundantCondition' => [
                 'code' => '<?php

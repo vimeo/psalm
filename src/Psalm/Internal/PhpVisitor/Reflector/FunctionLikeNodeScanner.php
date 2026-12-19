@@ -140,6 +140,7 @@ final class FunctionLikeNodeScanner
                     $offset,
                     [],
                     $template_map,
+                    array_fill_keys(array_keys($this->type_aliases), true),
                 );
             } catch (DocblockParseException $e) {
                 $storage->docblock_issues[] = new InvalidDocblock(

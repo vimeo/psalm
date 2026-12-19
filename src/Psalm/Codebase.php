@@ -107,6 +107,7 @@ use function count;
 use function defined;
 use function error_log;
 use function explode;
+use function get_defined_constants;
 use function implode;
 use function in_array;
 use function intdiv;
@@ -200,6 +201,11 @@ final class Codebase
      * @var array<string, string>
      */
     private array $autoloaded_files = [];
+
+    /**
+     * @var array<string, mixed>|null
+     */
+    private static ?array $native_constants = null;
 
     /**
      * The constants of the autoloaded files invalidated since the last reload, null if none was invalidated
@@ -666,6 +672,38 @@ final class Codebase
     }
 
     /**
+     * Records a reference to a global or namespaced constant, whether declared or not.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
+     */
+    public function addReferenceToConstant(
+        string $const_name,
+        ?CodeLocation $location = null,
+        ?Context $context = null,
+        ?string $file_path = null,
+    ): void {
+        if (self::$native_constants === null) {
+            self::$native_constants = [];
+
+            foreach (get_defined_constants(true) as $extension => $constants) {
+                if ($extension !== 'user') {
+                    self::$native_constants += $constants;
+                }
+            }
+        }
+
+        if (!array_key_exists(CodeUseGraph::constantMemberId($const_name), self::$native_constants)) {
+            $this->code_use_graph->addReference(
+                CodeUseGraph::constantNode($const_name),
+                $context,
+                $location,
+                CodeUseGraph::EDGE_USE,
+                $file_path,
+            );
+        }
+    }
+
+    /**
      * Records that the code described by $context resolves a class name
      * through a `use` import alias of the given file, so that it gets
      * re-analysed when the import changes.
@@ -729,6 +767,7 @@ final class Codebase
         // Runs sharing the cache give bits from the same mapping: their storages land in the same cache
         $id = null;
         $this->project_cache_provider->updateCustomTaints(
+            /** @return array{count: int, custom: array<int, string>, map: array<string, int>} */
             function (?array $stored) use ($taint_type, $location, &$id): array {
                 if ($stored !== null) {
                     $this->importCustomTaints($stored);
@@ -3539,7 +3578,7 @@ final class Codebase
     private function getFunctionStorageOfTaintedCall(
         string $function_id,
         CodeLocation $call_location,
-    ): ?FunctionLikeStorage {
+    ): ?FunctionStorage {
         try {
             return $this->functions->getStorage(
                 null,

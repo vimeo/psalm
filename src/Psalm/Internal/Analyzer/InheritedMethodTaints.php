@@ -151,13 +151,12 @@ final class InheritedMethodTaints
 
         DataFlowNode::$body_suffix = $suffix;
         DataFlowNode::$method_suffixes[$method_id_lc] = $suffix;
-        IssueBuffer::startRecording();
+        $edits_before = IssueBuffer::startDiscardedRecording();
 
         try {
             $class_analyzer->analyzeMethodForInheritingClass($declaring_method_id->method_name, $context);
         } finally {
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopDiscardedRecording($edits_before);
             DataFlowNode::$body_suffix = $old_body_suffix;
 
             if ($old_method_suffix === null) {
