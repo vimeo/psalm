@@ -402,6 +402,70 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateWithANullableBoundIntersectedWithAnUnboundedOneCanStillBeNull' => [
+                'code' => '<?php
+                    interface I {}
+
+                    /**
+                     * @template T of I|null
+                     * @template U
+                     * @param T&U $value
+                     */
+                    function f(mixed $value): mixed {
+                        if ($value === null) {
+                            echo "null";
+                        }
+
+                        return $value ?? "default";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateWithAFalsableBoundIntersectedWithAnUnboundedOneCanStillBeFalse' => [
+                'code' => '<?php
+                    interface I {}
+
+                    /**
+                     * @template T of I|false
+                     * @template U
+                     * @param T&U $value
+                     */
+                    function f(mixed $value): mixed {
+                        if ($value === false) {
+                            echo "false";
+                        }
+
+                        return $value ?: "default";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unboundedTemplatesIntersectedWithEachOtherCanStillBeNullOrFalse' => [
+                'code' => '<?php
+                    interface I {}
+
+                    /**
+                     * @template T
+                     * @template U
+                     * @param T&U $value
+                     */
+                    function f(mixed $value): mixed {
+                        if ($value === null) {
+                            echo "null";
+                        }
+
+                        if ($value === false) {
+                            echo "false";
+                        }
+
+                        return $value ?? "default";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'templatesIntersectedWithEachOtherCanStillBeFalse' => [
                 'code' => '<?php
                     interface I {}
@@ -9435,6 +9499,56 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCallComparedWithATemplateWithANullableBoundIntersectedWithAnUnboundedOneIsPossiblyNull' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Holder {
+                        public function name(): string {
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @template T of I|null
+                     * @template U
+                     * @param T&U $x
+                     */
+                    function f(?Holder $h, mixed $x): string {
+                        if ($h?->name() === $x) {
+                            return $h->name();
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCallComparedWithUnboundedTemplatesIntersectedWithEachOtherIsPossiblyNull' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Holder {
+                        public function name(): string {
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @template U
+                     * @param T&U $x
+                     */
+                    function f(?Holder $h, mixed $x): string {
+                        if ($h?->name() === $x) {
+                            return $h->name();
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'PossiblyNullReference',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
