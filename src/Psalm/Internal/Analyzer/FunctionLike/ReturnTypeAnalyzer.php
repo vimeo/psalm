@@ -104,6 +104,65 @@ final class ReturnTypeAnalyzer
     }
 
     /**
+     * Whether $type, written on the method, contains the return type each of its overrides declares
+     */
+    private static function containsOverrideReturnTypes(
+        Codebase $codebase,
+        ?FunctionLikeStorage $storage,
+        Union $type,
+    ): bool {
+        if (!$storage instanceof MethodStorage
+            || !$storage->overridden_somewhere
+            || $storage->defining_fqcln === null
+            || $storage->cased_name === null
+        ) {
+            return true;
+        }
+
+        $method_name = strtolower($storage->cased_name);
+        $method_id = strtolower($storage->defining_fqcln) . '::' . $method_name;
+        $expanded_type = TypeExpander::expandUnion(
+            $codebase,
+            $type,
+            $storage->defining_fqcln,
+            $storage->defining_fqcln,
+            null,
+        );
+
+        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+            // the override may come from a trait the class uses
+            $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
+            $override = $declaring_method_id !== null && strtolower((string) $declaring_method_id) !== $method_id
+                ? $codebase->methods->getStorage($declaring_method_id)
+                : null;
+
+            if ($override?->return_type === null) {
+                continue;
+            }
+
+            foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
+                if (strtolower((string) $overridden_method_id) === $method_id
+                    && !UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        TypeExpander::expandUnion(
+                            $codebase,
+                            $override->return_type,
+                            $class_storage->name,
+                            $class_storage->name,
+                            $class_storage->parent_class,
+                        ),
+                        $expanded_type,
+                    )
+                ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Adds the null returned when the end of the body is reachable and a value is returned elsewhere.
      *
      * @param list<Union> $return_type_parts
@@ -214,6 +273,9 @@ final class ReturnTypeAnalyzer
         }
 
         $cased_method_id = $function_like_analyzer->getCorrectlyCasedMethodId();
+
+        // a return type written in a trait applies to every class using it, the inferred one only to this class
+        $is_in_trait = CallAnalyzer::isInTrait($source);
 
         // a docblock type the signature rules out is reported by checkReturnType(): the body is checked against what
         // PHP enforces
@@ -500,7 +562,7 @@ final class ReturnTypeAnalyzer
         if (!$return_type) {
             if ($function instanceof Closure || $function instanceof ArrowFunction) {
                 if (!$closure_inside_call || $inferred_return_type->isMixed()) {
-                    if ($codebase->shouldFixIssueType(
+                    if (!$is_in_trait && $codebase->shouldFixIssueType(
                         'MissingClosureReturnType',
                         $source->getFilePath(),
                         $suppressed_issues,
@@ -537,7 +599,9 @@ final class ReturnTypeAnalyzer
                 return null;
             }
 
-            if ($codebase->shouldFixIssueType('MissingReturnType', $source->getFilePath(), $suppressed_issues)
+            if (!$is_in_trait
+                && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
+                && $codebase->shouldFixIssueType('MissingReturnType', $source->getFilePath(), $suppressed_issues)
             ) {
                 if ($inferred_return_type->hasMixed() || $inferred_return_type->isNull()) {
                     return null;
@@ -652,7 +716,8 @@ final class ReturnTypeAnalyzer
                 return null;
             }
 
-            if ($codebase->shouldFixIssueType('InvalidReturnType', $source->getFilePath(), $suppressed_issues)
+            if (self::containsOverrideReturnTypes($codebase, $function_like_storage, Type::getVoid())
+                && $codebase->shouldFixIssueType('InvalidReturnType', $source->getFilePath(), $suppressed_issues)
             ) {
                 self::addOrUpdateReturnType(
                     $function,
@@ -842,7 +907,13 @@ final class ReturnTypeAnalyzer
                         || ($parent_class === null && $self_fq_class_name === $source->getFQCLN())
                     )
                 ) {
-                    if ($codebase->shouldFixIssueType('InvalidReturnType', $source->getFilePath(), $suppressed_issues)
+                    if (!$is_in_trait
+                        && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
+                        && $codebase->shouldFixIssueType(
+                            'InvalidReturnType',
+                            $source->getFilePath(),
+                            $suppressed_issues,
+                        )
                     ) {
                         self::addOrUpdateReturnType(
                             $function,
@@ -891,7 +962,7 @@ final class ReturnTypeAnalyzer
                 false,
             )) {
                 // a return type written in a trait applies to every class using it, the inferred one only to this class
-                $can_be_narrowed = !CallAnalyzer::isInTrait($source)
+                $can_be_narrowed = !$is_in_trait
                     && !($function_like_storage instanceof MethodStorage
                         && ($function_like_storage->inheritdoc
                             // an override may return any value of the declared type
@@ -983,11 +1054,13 @@ final class ReturnTypeAnalyzer
                 && !$nullable_declared_return_type->hasUnconstrainedMixedTemplate()
                 && !$nullable_declared_return_type->isVoid()
             ) {
-                if ($codebase->shouldFixIssueType(
-                    'InvalidNullableReturnType',
-                    $source->getFilePath(),
-                    $suppressed_issues,
-                )
+                if (!$is_in_trait
+                    && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
+                    && $codebase->shouldFixIssueType(
+                        'InvalidNullableReturnType',
+                        $source->getFilePath(),
+                        $suppressed_issues,
+                    )
                     && !$inferred_return_type->isNull()
                 ) {
                     self::addOrUpdateReturnType(
@@ -1026,11 +1099,13 @@ final class ReturnTypeAnalyzer
                 && !isset($declared_return_type->getAtomicTypes()['bool'])
                 && !$declared_return_type->hasScalar()
             ) {
-                if ($codebase->shouldFixIssueType(
-                    'InvalidFalsableReturnType',
-                    $source->getFilePath(),
-                    $suppressed_issues,
-                )
+                if (!$is_in_trait
+                    && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
+                    && $codebase->shouldFixIssueType(
+                        'InvalidFalsableReturnType',
+                        $source->getFilePath(),
+                        $suppressed_issues,
+                    )
                 ) {
                     self::addOrUpdateReturnType(
                         $function,
