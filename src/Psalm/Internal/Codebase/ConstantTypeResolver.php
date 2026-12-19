@@ -179,7 +179,7 @@ final class ConstantTypeResolver
     /**
      * A concat is a string whatever its operands are, also ones the resolver can't tell
      */
-    private static function resolveConcat(Atomic $left, Atomic $right): Atomic
+    private static function resolveConcat(Atomic $left, Atomic $right): TString
     {
         if (($left instanceof TLiteralString || $left instanceof TLiteralFloat || $left instanceof TLiteralInt)
             && ($right instanceof TLiteralString || $right instanceof TLiteralFloat || $right instanceof TLiteralInt)
