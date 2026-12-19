@@ -13,13 +13,11 @@ final class Request
     /**
      * @param array<string, string> $overlays absolute path of the original file => contents that replace it
      * @param positive-int|null $timeout_ms
-     * @param Strategy::*|null $forced_strategy
      */
     public function __construct(
         public readonly array $overlays,
         public readonly bool $whole_project = false,
         public readonly ?int $timeout_ms = null,
-        public readonly ?string $forced_strategy = null,
     ) {
     }
 

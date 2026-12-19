@@ -328,7 +328,7 @@ final class OverlayEndToEndTest extends TestCase
         );
 
         // every project file, to compare with
-        [, $all_files] = $this->overlay($overlay, ['PSALM_OVERLAY_SIGNATURE_SCOPE' => 'project']);
+        [, $all_files] = $this->overlay($overlay, [], true);
         $this->assertSame(['src/A.php', 'src/B.php', 'src/C.php'], $all_files['analyzed_files']);
         $this->assertSame($envelope['new_issues'], $all_files['new_issues']);
     }
@@ -342,25 +342,17 @@ final class OverlayEndToEndTest extends TestCase
             'C.php' => '<?php namespace App; final class C { public function f(A $a): void { $a->bar(); } }',
         ]);
         $this->recordReferences();
+        $overlay = ['src/A.php' => str_replace('public function foo', 'private function foo', $a)];
 
-        $process = self::newProcess(
-            [PHP_BINARY, $this->psalm, '--overlays-from=-', '--output-format=json', '--no-progress', '--threads=1'],
-            $this->project,
-            [...self::agentEnvVarsToUnset(), 'PSALM_OVERLAY_VERIFY' => '1'],
-            json_encode(['overlays' => [[
-                'path' => 'src/A.php',
-                'contents' => str_replace('public function foo', 'private function foo', $a),
-            ]]], JSON_THROW_ON_ERROR),
-        );
-        $process->run();
-        /** @var array{analyzed_files: list<string>, new_issues: list<array<string, mixed>>} $envelope */
-        $envelope = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
-
+        [, $envelope] = $this->overlay($overlay);
         // C references A, but not foo()
         $this->assertSame(['src/A.php', 'src/B.php'], $envelope['analyzed_files']);
         $this->assertSame([['InaccessibleMethod', 'src/B.php', 'error']], self::summarize($envelope));
-        // the answer every file that references A gives
-        $this->assertStringContainsString('"verify":"same"', $process->getErrorOutput());
+
+        // every project file, to compare with
+        [, $all_files] = $this->overlay($overlay, [], true);
+        $this->assertSame(['src/A.php', 'src/B.php', 'src/C.php'], $all_files['analyzed_files']);
+        $this->assertSame($envelope['new_issues'], $all_files['new_issues']);
     }
 
     public function testCacheIsNotWritten(): void
@@ -389,13 +381,12 @@ final class OverlayEndToEndTest extends TestCase
         $this->writeFiles(['A.php' => $a]);
         $this->recordReferences();
 
-        // the snapshot is scanned only, each pass populates it
-        [$code, , $stderr] = $this->overlay(
-            ['src/A.php' => str_replace('return $this->base();', 'return $this->base() + 1;', $a)],
-            ['PSALM_OVERLAY_DEBUG' => '1'],
+        // each pass sees the preloaded class
+        [$code, $envelope] = $this->overlay(
+            ['src/A.php' => str_replace('return $this->base();', 'return $this->base(1);', $a)],
         );
-        $this->assertSame(0, $code);
-        $this->assertStringContainsString('"populated_after_scan":0}', $stderr);
+        $this->assertSame(2, $code);
+        $this->assertSame([['TooManyArguments', 'src/A.php', 'error']], self::summarize($envelope));
 
         $process = self::newProcess(
             [PHP_BINARY, $this->psalm, '--overlay=preload.phpstub=preload.phpstub', '--output-format=json', '--no-progress'],

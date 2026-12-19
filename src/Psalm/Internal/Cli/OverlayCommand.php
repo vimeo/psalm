@@ -21,8 +21,6 @@ use Psalm\Internal\Overlay\ReferenceIndex;
 use Psalm\Internal\Overlay\Request;
 use Psalm\Internal\Overlay\RuntimeDeclarations;
 use Psalm\Internal\Overlay\SnapshotServer;
-use Psalm\Internal\Overlay\Strategy;
-use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\IssueBuffer;
 use Psalm\Report;
 use Symfony\Component\Filesystem\Path;
@@ -30,7 +28,6 @@ use Symfony\Component\Filesystem\Path;
 use function array_map;
 use function array_slice;
 use function ceil;
-use function count;
 use function defined;
 use function extension_loaded;
 use function fclose;
@@ -46,7 +43,6 @@ use function json_decode;
 use function max;
 use function microtime;
 use function proc_open;
-use function sort;
 use function str_replace;
 use function str_starts_with;
 use function stream_get_contents;
@@ -58,7 +54,6 @@ use function usleep;
 use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
-use const PHP_EOL;
 use const STDERR;
 use const STDIN;
 use const STDOUT;
@@ -109,33 +104,20 @@ final class OverlayCommand
 
             OverlayExitGuard::setPhase(OverlayFailure::WORKER_FAILED);
 
-            $fork = getenv(self::FRESH_ENV) !== '1' && getenv(self::NO_FORK_ENV) !== '1' && self::canFork();
-            if (!$fork) {
-                [$strategy, $files, $base_issues, $overlay_issues]
+            if (getenv(self::FRESH_ENV) === '1' || getenv(self::NO_FORK_ENV) === '1' || !self::canFork()) {
+                [, $files, $base_issues, $overlay_issues]
                     = $engine->runWithoutFork($request, getenv(self::FRESH_ENV) === '1');
                 $envelope = $engine->buildEnvelope($request, $files, $base_issues, $overlay_issues);
             } else {
                 $job = self::runJob($engine, $request, $deadline, $argv, $cwd);
-                $strategy = $job->strategy;
                 $envelope = $job->envelope;
 
                 if ($envelope === null) {
                     throw $job->failure ?? new OverlayFailure(OverlayFailure::WORKER_FAILED, 'No answer');
                 }
             }
-
-            if ($strategy === Strategy::VISIBILITY && getenv(Strategy::VERIFY_ENV) === '1') {
-                self::verify($engine, $request, $envelope, $argv, $cwd, $fork);
-            }
         } catch (OverlayFailure $failure) {
             OverlayExitGuard::fail($failure->kind, $failure->getMessage());
-        }
-
-        if (getenv(Strategy::DEBUG_ENV) === '1') {
-            fwrite(STDERR, Protocol::encode([
-                'strategy' => $strategy,
-                'analyzed' => count($envelope['analyzed_files']),
-            ]) . PHP_EOL);
         }
 
         // nothing interrupts the answer, and until it is out, a failure is not one
@@ -322,14 +304,6 @@ final class OverlayCommand
             $not_checked[] = 'purity_suggestions';
         }
 
-        if (getenv(Strategy::DEBUG_ENV) === '1') {
-            $populated = 0;
-            foreach (ClassLikeStorageProvider::getAll() as $storage) {
-                $populated += $storage->populated ? 1 : 0;
-            }
-            fwrite(STDERR, Protocol::encode(['populated_after_scan' => $populated]) . PHP_EOL);
-        }
-
         $registry_files = array_map(
             static fn(string $file): string => str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $file),
             $include_collector->getFilteredIncludedFiles(),
@@ -478,54 +452,6 @@ final class OverlayCommand
         }
 
         return $arguments;
-    }
-
-    /**
-     * The answer the request gets when visibility changes are analysed like any other signature change
-     *
-     * @param array{new_issues: list<IssueArray>, analyzed_files: list<string>, ...} $envelope
-     * @param array<int, string> $argv
-     * @param bool $fork whether the passes run in forked processes, or in this one
-     */
-    private static function verify(
-        Engine $engine,
-        Request $request,
-        array $envelope,
-        array $argv,
-        string $cwd,
-        bool $fork,
-    ): void {
-        $signature_request = new Request($request->overlays, $request->whole_project, null, Strategy::SIGNATURE);
-
-        if ($fork) {
-            $expected_envelope = self::runJob($engine, $signature_request, null, $argv, $cwd)->envelope;
-        } else {
-            // the snapshot of the first answer is populated
-            $engine = $engine->rebuilt();
-            [, $files, $base_issues, $overlay_issues] = $engine->runWithoutFork($signature_request, false);
-            $expected_envelope = $engine->buildEnvelope($signature_request, $files, $base_issues, $overlay_issues);
-        }
-
-        /** @param list<IssueArray> $issues */
-        $describe = static fn(array $issues): array => array_map(
-            /** @param IssueArray $issue */
-            static fn(array $issue): string => $issue['file_name'] . ':' . $issue['line_from'] . ' '
-                . $issue['type'] . ' ' . $issue['message'],
-            $issues,
-        );
-
-        $expected = $expected_envelope !== null ? $describe($expected_envelope['new_issues']) : ['(failed)'];
-        $actual = $describe($envelope['new_issues']);
-        sort($expected);
-        sort($actual);
-
-        fwrite(STDERR, Protocol::encode([
-            'verify' => $expected === $actual ? 'same' : 'different',
-            'visibility' => $actual,
-            'signature' => $expected,
-            'visibility_files' => count($envelope['analyzed_files']),
-            'signature_files' => $expected_envelope !== null ? count($expected_envelope['analyzed_files']) : null,
-        ]) . PHP_EOL);
     }
 
     /**
