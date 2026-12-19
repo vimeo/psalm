@@ -699,7 +699,7 @@ final class TypeChecker extends TypeVisitor
                                 'Extended template param ' . $expected_template_name
                                     . ' of ' . $atomic->getId()
                                     . ' must include at least '
-                                    . Capabilities::toString($lower_bound)
+                                    . Capabilities::toShortString($lower_bound)
                                     . ', ' . $type_param->getId() . ' given',
                                 $this->code_location,
                             ),

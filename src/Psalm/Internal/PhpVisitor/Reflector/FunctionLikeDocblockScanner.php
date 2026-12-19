@@ -866,11 +866,12 @@ final class FunctionLikeDocblockScanner
     ): array {
         $deferred_capabilities = [];
         $conditional_capabilities = [];
+        $excluded = false;
 
         foreach ($docblock_info->capabilities_expressions as $capabilities_expression) {
             try {
                 if (str_starts_with($capabilities_expression, '(')) {
-                    $conditional_capabilities[] = self::getConditionalCapabilities(
+                    $conditional = self::getConditionalCapabilities(
                         $capabilities_expression,
                         $aliases,
                         $type_aliases,
@@ -878,6 +879,8 @@ final class FunctionLikeDocblockScanner
                         $classlike_storage,
                         $cased_function_id,
                     );
+                    $conditional_capabilities[] = $conditional;
+                    $excluded = $excluded || CapabilitiesExpressionResolver::excludes($conditional);
 
                     continue;
                 }
@@ -888,6 +891,7 @@ final class FunctionLikeDocblockScanner
                     $classlike_storage->template_types ?? [],
                     $type_aliases,
                     $classlike_storage?->name,
+                    $excluded,
                 );
 
                 if ($resolved instanceof Union) {
@@ -902,6 +906,8 @@ final class FunctionLikeDocblockScanner
                 );
             }
         }
+
+        $storage->capabilities_excluded = $excluded;
 
         if ($conditional_capabilities !== []) {
             // a call requires the branches its arguments select, the body may do what any branch allows

@@ -530,6 +530,26 @@ final class AtomicStaticCallAnalyzer
         self::recordCallStaticReference($statements_analyzer, $stmt, $context, $method_id, $method_visible);
 
         if ($stmt->isFirstClassCallable()) {
+            $declaring_callee_id = $codebase->config->restricted_capabilities !== Capabilities::NONE
+                ? $codebase->methods->getDeclaringMethodId($method_id)
+                : null;
+
+            if ($declaring_callee_id !== null && $codebase->methods->hasStorage($declaring_callee_id)) {
+                $callee_storage = $codebase->methods->getStorage($declaring_callee_id);
+                $statements_analyzer->signalCallableCreation(
+                    $callee_storage,
+                    $stmt,
+                    // `static::` runs the method of the class of the object, which may override it
+                    $stmt->class instanceof PhpParser\Node\Name
+                        && $stmt->class->toLowerString() === 'static'
+                        && $context->self !== null
+                        && !$callee_storage->final
+                        && $callee_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                        ? strtolower($context->self)
+                        : '',
+                );
+            }
+
             // a closure of the method (`A::m(...)`) gives the same access to it as a call, unless __callStatic
             // takes the call instead
             if (!$hidden_by_magic_call) {

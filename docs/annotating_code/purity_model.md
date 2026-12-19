@@ -198,6 +198,103 @@ final class MyMessage implements Message {
 }
 ```
 
+### Excluding capabilities
+
+A set can also give the capabilities it excludes, each with `!` and joined with `&`:
+`!write-globals` is every capability but `write-globals`, and `!io&!time` every capability but `io`
+and `time`. Unlike a list, such a set also allows the capabilities later versions of Psalm add. It
+is accepted wherever a set is: in `@psalm-capabilities`, closure, callable and iterable types,
+purity arguments, the upper bound and default of a purity template, conditional capabilities and
+type aliases.
+
+`write-globals` includes `write-caches`, so `!write-globals` still allows calling code that
+declares `write-caches`. Excluding `write-caches` excludes `write-globals` too: write
+`!write-globals&!write-caches` to forbid both. Class contracts are not inherited, so each
+subclass declares the set again:
+
+```php
+<?php
+final class Names
+{
+    /** @var array<string, string> */
+    private static array $names = [];
+
+    /** @psalm-capabilities read-globals|write-caches */
+    public static function format(string $name): string
+    {
+        return self::$names[$name] ??= ucfirst($name);
+    }
+}
+
+/** @psalm-capabilities !write-globals */
+abstract class Controller {}
+
+/** @psalm-capabilities !write-globals */
+final class TenantController extends Controller
+{
+    private static ?int $tenant = null;
+
+    public function show(string $name): void
+    {
+        echo Names::format($name), time(); // no issue
+    }
+
+    public function switch(int $tenant): void
+    {
+        self::$tenant = $tenant; // ImpureStaticProperty: The context is !write-globals but writing a static property requires write-globals
+    }
+}
+
+/** @psalm-capabilities !write-globals&!write-caches */
+function render(string $name): string
+{
+    return Names::format($name); // ImpureMethodCall: The context is !write-globals&!write-caches but method Names::format requires read-globals|write-caches
+}
+```
+
+A set written this way names no capability, so a function-like declaring it does not declare
+`write-caches` and its body may not write global state. The list
+`read-props|write-this-props|write-props|read-globals|write-refs|io|time|write-caches` holds the
+same capabilities as `!write-globals`, but a function-like declaring the list declares
+`write-caches`, and its body may write any global state (see [Caches](#caches)):
+
+```php
+<?php
+final class State
+{
+    public static int $requests = 0;
+}
+
+/** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-refs|io|time|write-caches */
+function countAsCacheWrite(): void
+{
+    State::$requests = 1; // no issue
+}
+
+/** @psalm-capabilities !write-globals */
+function countRequest(): void
+{
+    State::$requests = 1; // ImpureStaticProperty: The context is !write-globals but writing a static property requires write-globals
+}
+```
+
+`!` only goes before a capability: `!pure`, `!impure`, `!` before a type alias or a purity
+template, exclusions joined with `|` or commas (`!io|!time`, `(!io)|io`), an exclusion in one of
+several `@psalm-capabilities` tags, and sets mixing allowed and excluded capabilities
+(`read-props|!io`) are reported as `InvalidDocblock`. So is the lower bound of a purity template
+written this way, directly or through a type alias.
+
+A type alias names a whole set, so it composes like any other set. `&` joins aliases of
+exclusions: with `@psalm-type NoIo = !io` and `@psalm-type NoTime = !time`, `NoIo&NoTime` is
+`!io&!time`. An imported alias can be joined with `&` only once Psalm has read the class defining
+it; otherwise the intersection is reported as `InvalidDocblock`. `|` and several
+`@psalm-capabilities` tags stay a union of sets: `NoIo|io` allows every capability, as `io` adds
+what `NoIo` lacks.
+
+Issue messages print the capabilities of a context by what it excludes when that takes fewer
+names, and quote a declaration written this way as such. What an operation or a call requires,
+types and suggested annotations always list the capabilities a set allows.
+
 ### Capability aliases
 
 A capability set can be named once with a type alias and used in `@psalm-capabilities`, in
@@ -357,6 +454,493 @@ abstract class Job {
     abstract public function run(): void; // MissingAbstractPureAnnotation
 }
 ```
+
+## Restricting directories
+
+[`<capabilityRestrictions>`](../running_psalm/configuration.md#capabilityrestrictions) in `psalm.xml` restricts what the
+code of some directories may do, without annotating it. A long-lived worker (Laravel Octane, RoadRunner, Swoole,
+FrankenPHP) can keep its request handling free of global state that would leak into the next request:
+
+```xml
+<capabilityRestrictions>
+  <restriction capabilities="!write-globals">
+    <directory name="src/App" />
+  </restriction>
+</capabilityRestrictions>
+```
+
+Psalm then reports [RestrictedCapability](../running_psalm/issues/RestrictedCapability.md) for each use of a forbidden
+capability by the code of `src/App`, annotated or not: a statement, a call of code that uses it, or an annotation that
+allows it. It follows the calls into the unannotated code of the project, and names the path to the use:
+
+```php
+<?php // src/Support/TenantContext.php
+namespace Support;
+
+class TenantContext
+{
+    private static ?int $current = null;
+
+    public function set(int $id): void
+    {
+        self::$current = $id; // no issue: src/Support is not restricted
+    }
+}
+```
+
+```php
+<?php // src/App/TenantController.php
+namespace App;
+
+use Support\TenantContext;
+
+final class TenantController
+{
+    private static int $requests = 0;
+
+    public function __construct(private TenantContext $context)
+    {
+    }
+
+    public function switch(int $id): void
+    {
+        self::$requests++; // RestrictedCapability: App\TenantController::switch() needs write-globals: writes App\TenantController::$requests, but psalm.xml restricts this file to !write-globals
+        $this->context->set($id); // RestrictedCapability: App\TenantController::switch() needs write-globals through Support\TenantContext::set(), which writes Support\TenantContext::$current (src/Support/TenantContext.php:10), but psalm.xml restricts this file to !write-globals
+    }
+}
+```
+
+`capabilities` is a set [excluding capabilities](#excluding-capabilities) or listing them. `!write-globals` lets the
+restricted code call a memoizer that declares `write-caches`, and `!write-globals&!write-caches` doesn't (in
+`psalm.xml`, `&` is written `&amp;`):
+
+```php
+<?php // src/Support/Names.php
+namespace Support;
+
+final class Names
+{
+    /** @var array<string, string> */
+    private static array $names = [];
+
+    /** @psalm-capabilities read-globals|write-caches */
+    public static function format(string $name): string
+    {
+        return self::$names[$name] ??= ucfirst($name);
+    }
+}
+```
+
+```php
+<?php // src/App/Greeter.php, restricted to !write-globals
+namespace App;
+
+use Support\Names;
+
+final class Greeter
+{
+    public function greet(string $name): string
+    {
+        return 'Hello ' . Names::format($name); // no issue
+    }
+}
+```
+
+```php
+<?php // src/Domain/Invoice.php, restricted to !write-globals&!write-caches
+namespace Domain;
+
+use Support\Names;
+
+final class Invoice
+{
+    public function customer(string $name): string
+    {
+        return Names::format($name); // RestrictedCapability: Domain\Invoice::customer() needs write-caches: calls Support\Names::format(), but psalm.xml restricts this file to !write-globals&!write-caches
+    }
+}
+```
+
+### One report per cause
+
+The code of a restricted file answers for what its own restriction forbids: a use is reported where it is, and the
+restricted code calling it is not reported again. Restricting the directory of a writer turns the reports at its callers
+into one at the write:
+
+```php
+<?php // src/App/Counter.php
+namespace App;
+
+final class Counter
+{
+    private static int $count = 0;
+
+    public static function next(): int
+    {
+        return ++self::$count; // RestrictedCapability
+    }
+}
+
+final class Page
+{
+    public function render(): string
+    {
+        return 'Visitor ' . Counter::next(); // no issue: reported in Counter::next()
+    }
+}
+```
+
+An annotation is taken at its word: a call of a function-like declaring a forbidden capability is reported at the
+call, and a function-like or a [class contract](#class-level-contracts) of a restricted file that allows one is
+reported at its declaration:
+
+```php
+<?php // src/App/Declared.php
+namespace App;
+
+final class Declared
+{
+    private static int $n = 0;
+
+    /** @psalm-capabilities read-globals|write-globals */
+    public static function bump(): int // RestrictedCapability: App\Declared::bump() is marked @psalm-capabilities read-globals|write-globals, which allows write-globals, but psalm.xml restricts this file to !write-globals
+    {
+        return ++self::$n;
+    }
+}
+
+/** @psalm-capabilities read-props|write-globals */
+final class Registry // RestrictedCapability
+{
+}
+```
+
+### Code Psalm doesn't analyse
+
+Psalm follows the code it analyses, the project files. A call of unannotated code it doesn't analyse, such as the
+libraries in `vendor`, an unknown callable or a function called by name, is not reported: it is not known to use
+anything. A [stub](../running_psalm/configuration.md#stubs) that declares what a library method does makes its calls
+count:
+
+```php
+<?php // stubs/Cache.phpstub
+namespace Vendor;
+
+final class Cache
+{
+    /** @psalm-capabilities write-globals */
+    public static function forget(string $key): void {}
+}
+```
+
+```php
+<?php // src/App/UsesVendor.php
+namespace App;
+
+use Vendor\Cache;
+
+final class UsesVendor
+{
+    public function save(string $key, string $value): void
+    {
+        Cache::put($key, $value); // no issue: Vendor\Cache::put() has no annotation and is not analysed
+        Cache::forget($key); // RestrictedCapability: App\UsesVendor::save() needs write-globals: calls Vendor\Cache::forget(), but psalm.xml restricts this file to !write-globals
+    }
+}
+```
+
+### Overrides
+
+A call of a method that a subclass may override, or of an interface method, counts what each override and
+implementation in the project does. The issue names the one that uses the capability. The code of the
+`<ignoreFiles>` of `<capabilityRestrictions>` is neither checked nor followed, so test doubles don't count:
+
+```xml
+<capabilityRestrictions>
+  <ignoreFiles>
+    <directory name="tests" />
+  </ignoreFiles>
+  <restriction capabilities="!write-globals">
+    <directory name="src/App" />
+  </restriction>
+</capabilityRestrictions>
+```
+
+```php
+<?php // src/Support/Job.php
+namespace Support;
+
+class Job
+{
+    public function run(): void
+    {
+    }
+}
+
+final class ImportJob extends Job
+{
+    private static int $imported = 0;
+
+    #[\Override]
+    public function run(): void
+    {
+        self::$imported++;
+    }
+}
+```
+
+```php
+<?php // tests/FakeJob.php
+namespace Tests;
+
+final class FakeJob extends \Support\Job
+{
+    public static int $runs = 0;
+
+    #[\Override]
+    public function run(): void
+    {
+        self::$runs++; // no issue, and Worker::work() is not charged for it
+    }
+}
+```
+
+```php
+<?php // src/App/Worker.php
+namespace App;
+
+use Support\Job;
+
+final class Worker
+{
+    public function work(Job $job): void
+    {
+        $job->run(); // RestrictedCapability: App\Worker::work() needs write-globals through Support\Job::run() as Support\ImportJob::run(), which writes Support\ImportJob::$imported (src/Support/Job.php:18), but psalm.xml restricts this file to !write-globals
+    }
+}
+```
+
+The `<ignoreFiles>` of a `<restriction>` are different: their code is not checked, but the restricted code calling it
+is charged for what it does.
+
+### Objects of global state
+
+An object under a static property, in a superglobal or in a variable `global` binds is global state: calling a method
+that writes its own object writes global state, also through code that isn't restricted:
+
+```php
+<?php // src/Support/Session.php
+namespace Support;
+
+class Session
+{
+    /** @var array<string, string> */
+    private array $data = [];
+
+    public function put(string $key, string $value): void
+    {
+        $this->data[$key] = $value;
+    }
+}
+```
+
+```php
+<?php // src/App/Login.php
+namespace App;
+
+use Support\Session;
+
+final class Login
+{
+    public static ?Session $session = null;
+
+    public function remember(Session $session): void
+    {
+        $session->put('user', 'ada'); // no issue: writes an object it is given
+    }
+
+    public function rememberGlobally(): void
+    {
+        self::$session?->put('user', 'ada'); // RestrictedCapability: App\Login::rememberGlobally() needs write-globals through Support\Session::put(), which writes $this->data (src/Support/Session.php:11), and the object is global state, but psalm.xml restricts this file to !write-globals
+    }
+}
+```
+
+A variable stays bound by `global` until `unset()`. After a branch that binds or unbinds it, it counts as bound.
+
+### What a restriction doesn't find
+
+A restriction reports what Psalm can show. It doesn't find writes through an object a callee returns, a local alias of
+global state or an object of global state given to a callee without an annotation, the statements of a file outside
+functions, which it doesn't check, or unannotated code Psalm doesn't analyse:
+
+```php
+<?php // src/App/Limits.php
+namespace App;
+
+final class Store
+{
+    /** @var list<string> */
+    public static array $items = [];
+
+    public static ?Store $instance = null;
+
+    public int $count = 0;
+
+    public static function fill(Store $store): void
+    {
+        $store->count++;
+    }
+}
+
+Store::$items[] = 'boot'; // no issue: statements outside functions are not checked
+
+final class Limits
+{
+    public static function container(): Store
+    {
+        return Store::$instance ?? new Store();
+    }
+
+    public function alias(): void
+    {
+        $store = Store::$instance;
+        if ($store !== null) {
+            $store->count++; // no issue: a local alias of global state
+        }
+    }
+
+    public function returned(): void
+    {
+        self::container()->count++; // no issue: an object a callee returns
+    }
+
+    public function handed(): void
+    {
+        if (Store::$instance !== null) {
+            Store::fill(Store::$instance); // no issue: an object of global state given to a callee that writes it
+        }
+    }
+}
+```
+
+### What it reports from declarations
+
+Declarations count as written. Builtins like `rand()`, `mt_rand()`, `shuffle()`, `str_shuffle()`, `array_rand()` and
+`error_reporting()` need `write-globals`, as do the log methods of psr/log and monolog, which declare it. Creating a
+closure or a first-class callable counts as running it, for the code that creates it:
+
+```php
+<?php // src/Support/Callbacks.php
+namespace Support;
+
+final class Callbacks
+{
+    private static int $calls = 0;
+
+    public function callback(): \Closure
+    {
+        return static function (): void {
+            self::$calls++;
+        };
+    }
+
+    public function compare(int $a, int $b): int
+    {
+        self::$calls++;
+
+        return $a <=> $b;
+    }
+}
+```
+
+```php
+<?php // src/App/Lazy.php
+namespace App;
+
+use Support\Callbacks;
+
+final class Lazy
+{
+    public function create(Callbacks $callbacks): \Closure
+    {
+        return $callbacks->callback(); // RestrictedCapability: App\Lazy::create() needs write-globals through Support\Callbacks::callback() → {closure} in Support\Callbacks::callback(), which writes Support\Callbacks::$calls (src/Support/Callbacks.php:11), but psalm.xml restricts this file to !write-globals
+    }
+
+    /** @param list<int> $ids */
+    public function sort(array $ids, Callbacks $callbacks): array
+    {
+        usort($ids, $callbacks->compare(...)); // RestrictedCapability: App\Lazy::sort() needs write-globals through Support\Callbacks::compare(), which writes Support\Callbacks::$calls (src/Support/Callbacks.php:17), but psalm.xml restricts this file to !write-globals
+        return $ids;
+    }
+
+    public function dice(): int
+    {
+        return mt_rand(1, 6); // RestrictedCapability: App\Lazy::dice() needs write-globals: calls mt_rand(), but psalm.xml restricts this file to !write-globals
+    }
+}
+```
+
+### Suppressing
+
+`@psalm-suppress RestrictedCapability` on a statement, a function-like or a class, an
+[`<issueHandlers>`](../running_psalm/dealing_with_code_issues.md#config-suppression) entry or the baseline silence a
+known violation:
+
+```php
+<?php // src/App/Suppressed.php
+namespace App;
+
+final class Suppressed
+{
+    private static int $n = 0;
+
+    public function bump(): void
+    {
+        /** @psalm-suppress RestrictedCapability */
+        self::$n++; // no issue
+    }
+}
+```
+
+### Migrating from a plugin that reports static declarations
+
+A plugin like Nextcloud's `StaticVarsChecker` reports every static property and `static` variable that is declared. A
+restriction reports what writes global state instead, also through the code it calls, builtins like `ini_set()`,
+superglobals and `global` variables, and ignores a static property that is only declared or read. Replace the plugin
+and its issue handler:
+
+```xml
+<plugins>
+  <plugin filename="build/psalm/StaticVarsChecker.php" />
+</plugins>
+<issueHandlers>
+  <PluginIssue name="ImpureStaticProperty">
+    <errorLevel type="suppress">
+      <directory name="lib/private/legacy" />
+    </errorLevel>
+  </PluginIssue>
+</issueHandlers>
+```
+
+with a restriction:
+
+```xml
+<capabilityRestrictions>
+  <restriction capabilities="!write-globals">
+    <directory name="apps" />
+    <directory name="lib" />
+    <ignoreFiles>
+      <directory name="lib/private/legacy" />
+    </ignoreFiles>
+  </restriction>
+</capabilityRestrictions>
+```
+
+`lib/private/legacy` is then not checked, and the restricted code calling it is charged for its writes. To keep its
+callers quiet too, suppress the issue there instead:
+`<RestrictedCapability><errorLevel type="suppress"><directory name="lib/private/legacy" /></errorLevel></RestrictedCapability>`.
+Existing violations go to the [baseline](../running_psalm/dealing_with_code_issues.md#using-a-baseline-file).
 
 ## How calls are charged
 
@@ -1461,8 +2045,9 @@ vendor/bin/psalm --alter --issues=MissingPureAnnotation,MissingImmutableAnnotati
 The suggestions and
 [taint analysis](../security_analysis/index.md#specializing-functions)
 (on by default) both need the inferred purity of unannotated code, so it is computed when either is
-on. Capability checks never use it: a call is checked against what the callee declares, with or
-without the suggestions.
+on. Capability checks don't use it: a call is checked against what the callee declares, with or
+without the suggestions. Only [`<capabilityRestrictions>`](#restricting-directories) follow the calls into unannotated
+code.
 
 ```php
 <?php

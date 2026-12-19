@@ -923,6 +923,10 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                         $use_context->bound_globals[$use_var_id] = $context->bound_globals[$use_var_id];
                     }
 
+                    if (isset($context->possibly_bound_globals[$use_var_id])) {
+                        $use_context->possibly_bound_globals[$use_var_id] = true;
+                    }
+
                     // shared with the enclosing scope, plus what that scope needs to write it
                     $use_context->captured_by_ref[$use_var_id]
                         = AssignmentAnalyzer::getExternalWriteCapabilities($context, $use_var_id);
@@ -1084,6 +1088,14 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             false,
             $closure_analyzer->getMutationNodeId(),
         );
+
+        $enclosing_function_like = $statements_analyzer->getSource();
+
+        if ($enclosing_function_like instanceof FunctionLikeAnalyzer
+            && $codebase->config->restricted_capabilities !== Capabilities::NONE
+        ) {
+            $enclosing_function_like->addCreatedCallable($stmt);
+        }
 
         $closure_type = $statements_analyzer->node_data->getType($stmt) ?? Type::getClosure();
 

@@ -419,6 +419,12 @@ final class Analyzer
                 : [],
         );
 
+        // after the issues went to the cache: these depend on the code of other files, every run finds them again
+        if ($this->config->restricted_capabilities !== Capabilities::NONE) {
+            Perf\Collector::step('capability_restrictions');
+            CapabilityRestrictionResolver::resolve($codebase);
+        }
+
         Perf\Collector::step('unused_suppressions');
 
         if ($codebase->track_unused_suppressions) {
@@ -959,7 +965,7 @@ final class Analyzer
             }
         }
 
-        $this->shiftFileOffsets($statements_provider);
+        $this->shiftFileOffsets($statements_provider, $codebase->code_use_graph);
 
         foreach ($this->files_to_analyze as $file_path) {
             $file_reference_provider->clearExistingIssuesForFile($file_path);
@@ -1027,13 +1033,33 @@ final class Analyzer
             $keep_nodes[CodeUseGraph::functionLikeNode(strtolower(explode('&', $trait_safe_method_id)[0]))] = true;
         }
 
-        $code_use_graph->removeReferencesFromFile($file_path, $keep_nodes);
-
         try {
             $file_storage = $codebase->file_storage_provider->get($file_path);
         } catch (InvalidArgumentException) {
+            $code_use_graph->removeReferencesFromFile($file_path, $keep_nodes);
+
             return;
         }
+
+        if ($keep_nodes !== [] && $this->config->restricted_capabilities !== Capabilities::NONE) {
+            // the closures of a kept function-like are kept with it: the capability restrictions follow them
+            $mutation_info = $code_use_graph->getMutationInfo();
+
+            do {
+                $kept = count($keep_nodes);
+
+                foreach ($file_storage->functions as $function_id => $_) {
+                    $node = CodeUseGraph::functionLikeNode(strtolower($function_id));
+                    $enclosing = $mutation_info[$node]['restriction']['enclosing'] ?? null;
+
+                    if ($enclosing !== null && isset($keep_nodes[$enclosing])) {
+                        $keep_nodes[$node] = true;
+                    }
+                }
+            } while (count($keep_nodes) !== $kept);
+        }
+
+        $code_use_graph->removeReferencesFromFile($file_path, $keep_nodes);
 
         foreach ($file_storage->classlikes_in_file as $fq_class_name_lc => $_) {
             $code_use_graph->removeReferencesFrom(CodeUseGraph::classNode($fq_class_name_lc));
@@ -1058,7 +1084,11 @@ final class Analyzer
         }
 
         foreach ($file_storage->functions as $function_id => $_) {
-            $code_use_graph->removeReferencesFrom(CodeUseGraph::functionLikeNode(strtolower($function_id)));
+            $node = CodeUseGraph::functionLikeNode(strtolower($function_id));
+
+            if (!isset($keep_nodes[$node])) {
+                $code_use_graph->removeReferencesFrom($node);
+            }
         }
     }
 
@@ -1111,7 +1141,7 @@ final class Analyzer
         return $inheritors;
     }
 
-    public function shiftFileOffsets(StatementsProvider $statements_provider): void
+    public function shiftFileOffsets(StatementsProvider $statements_provider, CodeUseGraph $code_use_graph): void
     {
         $diff_map = $statements_provider->getDiffMap();
         $deletion_ranges = $statements_provider->getDeletionRanges();
@@ -1152,6 +1182,15 @@ final class Analyzer
                             break;
                         }
                     }
+                }
+            }
+        }
+
+        if ($this->config->restricted_capabilities !== Capabilities::NONE) {
+            // what the capability restrictions recorded of the methods that are not analysed again moves with them
+            foreach ($diff_map as $file_path => $file_diff_map) {
+                if ($file_diff_map) {
+                    $code_use_graph->shiftCapabilityRestrictionOffsets($file_path, $file_diff_map);
                 }
             }
         }

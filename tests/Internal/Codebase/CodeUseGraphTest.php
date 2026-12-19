@@ -550,14 +550,14 @@ final class CodeUseGraphTest extends TestCase
 
         $info = $main->getMutationInfo()[$method];
 
-        self::assertSame(Capabilities::READ_PROPS | Capabilities::WRITE_THIS_PROPS, $info['intrinsic']);
-        self::assertSame(Capabilities::EXTERNAL_MUTATION_FREE, $info['allowed']);
+        self::assertSame(Capabilities::READ_PROPS | Capabilities::WRITE_THIS_PROPS, $info['intrinsic'] ?? null);
+        self::assertSame(Capabilities::EXTERNAL_MUTATION_FREE, $info['allowed'] ?? null);
         self::assertSame(
             ['a\\c::ref' => true, 'a\\t::shared' => false, 'a\\t::ref' => true],
             $info['callees'],
         );
-        self::assertSame(Capabilities::IO, $info['default_intrinsic']);
-        self::assertFalse($info['report']);
+        self::assertSame(Capabilities::IO, $info['default_intrinsic'] ?? null);
+        self::assertFalse($info['report'] ?? null);
         self::assertSame(['f' => ['a', 'b'], 'g' => ['c']], $info['wildcards'] ?? null);
     }
 
@@ -570,13 +570,13 @@ final class CodeUseGraphTest extends TestCase
         $graph->addMutationInfo($method, $cached_info);
         $graph->addMutationInfo($method, self::mutationInfo('/a.php'));
 
-        self::assertSame(Capabilities::NONE, $graph->getMutationInfo()[$method]['intrinsic']);
+        self::assertSame(Capabilities::NONE, $graph->getMutationInfo()[$method]['intrinsic'] ?? null);
 
         $cached = new CodeUseGraph();
         $cached->addMutationInfo($method, $cached_info);
         $graph->addGraph($cached);
 
-        self::assertSame(Capabilities::NONE, $graph->getMutationInfo()[$method]['intrinsic']);
+        self::assertSame(Capabilities::NONE, $graph->getMutationInfo()[$method]['intrinsic'] ?? null);
         self::assertTrue($graph->getMutationInfo()[$method]['fresh']);
     }
 
@@ -593,6 +593,7 @@ final class CodeUseGraphTest extends TestCase
             'default_intrinsic' => 0,
             'default_callees' => [],
             'location' => new Raw('', $file_path, basename($file_path), 0, 0),
+            'file' => $file_path,
             'cased_name' => 'm',
             'suppressed_issues' => [],
             'class' => null,

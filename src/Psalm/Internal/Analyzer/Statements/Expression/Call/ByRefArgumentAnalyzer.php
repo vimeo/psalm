@@ -10,6 +10,7 @@ use PhpParser\Node\Expr;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
@@ -36,6 +37,9 @@ final class ByRefArgumentAnalyzer
      * @param array<int, FunctionLikeParameter>|null $params the callee's parameters, null when unknown
      * @param list<Arg|PhpParser\Node\VariadicPlaceholder> $args
      * @param bool $impure_callee whether the callee is impure; the receiver adjustment can hide that from $capabilities
+     * @param CapabilitySet $assumed_capabilities what of $capabilities is assumed, not known (see
+     *     GlobalStateAnalyzer::getAssumedGlobalWrite()), with what the arguments are assumed to write
+     * @param-out CapabilitySet $assumed_capabilities
      * @return CapabilitySet
      */
     public static function adjustCapabilities(
@@ -45,6 +49,7 @@ final class ByRefArgumentAnalyzer
         ?array $params,
         array $args,
         bool $impure_callee = false,
+        int &$assumed_capabilities = Capabilities::NONE,
     ): int {
         // an impure callee may do anything, writing references it reaches some other way included; the capabilities
         // may already be without what a call of it costs the receiver (see $impure_callee)
@@ -60,6 +65,10 @@ final class ByRefArgumentAnalyzer
         }
 
         $capabilities &= ~Capabilities::WRITE_REFS;
+        // what the `<capabilityRestrictions>` need to know of the writes
+        $restricted = $statements_analyzer->getCodebase()->config->restricted_capabilities !== Capabilities::NONE;
+        $assumed_writes = Capabilities::NONE;
+        $known_writes = Capabilities::NONE;
 
         foreach ($args as $index => $arg) {
             if (!$arg instanceof Arg) {
@@ -72,7 +81,28 @@ final class ByRefArgumentAnalyzer
                 continue;
             }
 
-            $capabilities |= self::getWriteCapabilities($statements_analyzer, $context, $arg->value);
+            $writes = self::getWriteCapabilities($statements_analyzer, $context, $arg->value);
+            $capabilities |= $writes;
+
+            if (!$restricted) {
+                continue;
+            }
+
+            $assumed_write = match (true) {
+                // the property is assigned like the argument of AssignmentAnalyzer::assignByRefParam(), which counts
+                $arg->value instanceof Expr\PropertyFetch && $arg->value->name instanceof PhpParser\Node\Identifier
+                    => $writes,
+                ($writes & Capabilities::WRITE_GLOBALS) !== Capabilities::NONE
+                    => GlobalStateAnalyzer::getAssumedGlobalWrite($statements_analyzer, $arg->value, $context),
+                default => Capabilities::NONE,
+            };
+
+            $assumed_writes |= $assumed_write;
+            $known_writes |= $writes & ~$assumed_write;
+        }
+
+        if ($restricted) {
+            $assumed_capabilities = ($assumed_capabilities | $assumed_writes) & ~$known_writes;
         }
 
         return $capabilities;

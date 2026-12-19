@@ -165,6 +165,15 @@ final class Context
     public array $bound_globals = [];
 
     /**
+     * The variables that may be bound to a global here, for the `<capabilityRestrictions>`: those of $bound_globals,
+     * and after a branch, those a branch binds or keeps bound
+     *
+     * @internal
+     * @var array<string, true>
+     */
+    public array $possibly_bound_globals = [];
+
+    /**
      * The elements of an array a foreach loop iterates over, that an assignment in its body may copy under their
      * own key (see ArrayAssignmentAnalyzer::getElementCopySource()): value variable id => [key variable id, ids of
      * its parent nodes, ids of the parent nodes of the value variable, parent nodes of the iterated array]. The
@@ -840,6 +849,8 @@ final class Context
      */
     public function keepReferencesPossiblyBoundIn(Context $block_context): void
     {
+        $this->possibly_bound_globals += $block_context->possibly_bound_globals;
+
         foreach ($block_context->references_in_scope as $reference_id => $referenced_id) {
             if (($this->references_in_scope[$reference_id] ?? null) === $referenced_id) {
                 continue;
@@ -3382,11 +3393,11 @@ final class Context
         }
 
         if ($this->inside_param_default) {
-            return 'Parameter default values are ' . Capabilities::toString($this->capabilities) . ' but '
+            return 'Parameter default values are ' . Capabilities::toShortString($this->capabilities) . ' but '
                 . $expression . ' requires ' . Capabilities::toString($required_capabilities);
         }
 
-        return 'The context is ' . Capabilities::toString($this->capabilities) . ' but '
+        return 'The context is ' . Capabilities::toShortString($this->capabilities) . ' but '
             . $expression . ' requires ' . Capabilities::toString($required_capabilities);
     }
 

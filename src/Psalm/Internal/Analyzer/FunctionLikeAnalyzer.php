@@ -30,10 +30,13 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
+use Psalm\Internal\Codebase\CapabilityRestrictionResolver;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
@@ -77,6 +80,7 @@ use Psalm\Issue\MissingThrowsDocblock;
 use Psalm\Issue\ParadoxicalCondition;
 use Psalm\Issue\ReferenceConstraintViolation;
 use Psalm\Issue\ReservedWord;
+use Psalm\Issue\RestrictedCapability;
 use Psalm\Issue\UnresolvableConstant;
 use Psalm\Issue\UnusedClosureParam;
 use Psalm\Issue\UnusedDocblockParam;
@@ -111,6 +115,7 @@ use UnexpectedValueException;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
+use function array_intersect;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
@@ -131,7 +136,9 @@ use function max;
 use function mb_strpos;
 use function preg_match;
 use function reset;
+use function rtrim;
 use function sort;
+use function spl_object_id;
 use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
@@ -235,6 +242,150 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     public array $deferred_callees = [];
 
     /**
+     * The capabilities some `<capabilityRestrictions>` forbid: only their uses are recorded, for
+     * {@see CapabilityRestrictionResolver}. None without a restriction, and in code the restrictions don't follow.
+     *
+     * @var CapabilitySet
+     */
+    public int $watched_capabilities = Capabilities::NONE;
+
+    /**
+     * The capabilities the restrictions forbid this function-like, when its uses are checked: it has no purity
+     * annotation and no class contract, which would answer for them instead
+     *
+     * @var CapabilitySet
+     */
+    private int $restricted_capabilities = Capabilities::NONE;
+
+    /** The `capabilities` of the `<restriction>` elements that restrict it, as written */
+    private string $capability_restriction = '';
+
+    /** Whether an annotation or the contract of its class says what it may do, which its callers are charged */
+    private bool $declares_capabilities = false;
+
+    /** For a closure, the function-like the closure is in, which keeps its record in a diff run */
+    private ?string $enclosing_node = null;
+
+    /** The name of that function-like */
+    private ?string $enclosing_name = null;
+
+    /**
+     * The classes of the objects it calls the methods of $virtual_callees on (`''` for an object of exactly that class,
+     * `'*'` for any), each with the method, as `<class> <method node>`, and where it first calls the method on such an
+     * object, see {@see CapabilityRestrictionResolver::packSite()}
+     *
+     * @var array<string, int>
+     */
+    private array $receiver_classes = [];
+
+    /**
+     * Set on a method call whose object is a variable bound to a global where it is called, or a property or an item
+     * under one (see GlobalStateAnalyzer::isBoundToGlobal()), for the capability restrictions
+     */
+    public const BOUND_GLOBAL_RECEIVER = 'bound_global_receiver';
+
+    /**
+     * The closures and first-class callables it creates, which answer for what they do where they are created, for
+     * the capability restrictions (see isCreatedHere())
+     *
+     * @var list<PhpParser\Node\Expr>
+     */
+    private array $created_callables = [];
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function addCreatedCallable(PhpParser\Node\Expr $node): void
+    {
+        $this->created_callables[] = $node;
+    }
+
+    /**
+     * Whether each of the closures a value may be was created by this function-like: what it does is charged where it
+     * was created, not where it runs
+     *
+     * @param array<array-key, Atomic> $atomics
+     * @psalm-mutation-free
+     */
+    public function isCreatedHere(StatementsAnalyzer $statements_analyzer, array $atomics): bool
+    {
+        if ($atomics === [] || $this->created_callables === []) {
+            return false;
+        }
+
+        $created = [];
+
+        foreach ($this->created_callables as $node) {
+            foreach ($statements_analyzer->node_data->getType($node)?->getAtomicTypes() ?? [] as $atomic) {
+                $created[spl_object_id($atomic)] = true;
+            }
+        }
+
+        foreach ($atomics as $atomic) {
+            if (!isset($created[spl_object_id($atomic)])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The methods without an annotation it calls on `$this`
+     *
+     * @var array<string, true>
+     */
+    private array $this_callees = [];
+
+    /**
+     * Where it first calls each method without an annotation on global state, see
+     * {@see CapabilityRestrictionResolver::packSite()}
+     *
+     * @var array<string, int>
+     */
+    private array $global_receiver_sites = [];
+
+    /**
+     * The first use this function-like makes itself of each watched capability (one bit): its offset and what it is.
+     * Using a capability is doing it in a statement or calling a function-like that declares it; what a callee
+     * without an annotation could do is not a use.
+     *
+     * @var array<int, array{int, string}>
+     */
+    private array $capability_uses = [];
+
+    /**
+     * The methods without an annotation it calls that a subclass may override or implement (graph node => whether
+     * mutations of the callee's own instance are fine)
+     *
+     * @var array<string, bool>
+     */
+    private array $virtual_callees = [];
+
+    /**
+     * Where a function-like with restricted capabilities first calls each function-like without an annotation, see
+     * {@see CapabilityRestrictionResolver::packSite()}
+     *
+     * @var array<string, int>
+     */
+    private array $callee_sites = [];
+
+    /**
+     * The suppressions of RestrictedCapability that cover the call at each site recorded
+     *
+     * @var array<int, array<array-key, string>>
+     */
+    private array $suppressed_sites = [];
+
+    /**
+     * For a recorded site a suppression covers, the first call under the same key none covers: by the kind of the
+     * site (`c` a callee, `r` a receiver, `g` global state) and its key, as `<kind> <key>`
+     *
+     * @var array<string, int>
+     */
+    private array $unsuppressed_sites = [];
+
+    /**
      * Whether the parameter default values are being analysed: what they do is recorded in
      * $param_default_intrinsic_capabilities and $param_default_callees instead.
      */
@@ -333,6 +484,395 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Records, for the `<capabilityRestrictions>`, a mutation signalled to
+     * {@see SourceAnalyzer::signalMutationOnlyInferred()}, and reports a use of a capability they forbid it
+     *
+     * @param CapabilitySet $capabilities
+     * @param CapabilitySet $assumed the part of them that is no use: what the object written may be, or what the
+     *     closures given to the callee do
+     * @param ?FunctionLikeStorage $callee the function-like called, when the mutation is a call of a known one
+     * @param ?string $receiver_class for a callee a subclass may override or implement, the class of the object it is
+     *     called on, whose subclasses may run another method: '' for an object of exactly that class
+     * @param ?string $what the message of the mutation
+     */
+    public function recordCapabilityUse(
+        SourceAnalyzer $source,
+        int $capabilities,
+        int $assumed,
+        ?FunctionLikeStorage $callee,
+        ?string $receiver_class,
+        bool $callee_internal_mutations_ok,
+        ?string $callee_id,
+        ?PhpParser\Node $node,
+        ?string $what,
+    ): void {
+        // a function-like with a declaration answers for it, not for its body (see initCapabilityRestriction())
+        if ($this->declares_capabilities) {
+            return;
+        }
+
+        $config = $this->codebase->config;
+
+        if ($callee !== null
+            && $callee->location !== null
+            && !$config->followsCapabilitiesInPath($callee->location->file_path)
+        ) {
+            // code that doesn't run with the restricted code
+            return;
+        }
+
+        if ($callee !== null
+            && !$callee->has_mutations_annotation
+            && $callee->location !== null
+            // else it is never analysed, and no code of the project runs in its place: what is known of it (a
+            // builtin from the callmap) is a use, what it could do is not
+            && ($receiver_class !== null || $config->isInProjectDirs($callee->location->file_path))
+        ) {
+            // code without an annotation: what it uses is known once everything is analysed
+            $callee_id ??= CodeUseGraph::functionLikeNodeForStorage($callee);
+
+            if ($callee_id === null) {
+                return;
+            }
+
+            if ($node === null) {
+                return;
+            }
+
+            if ($receiver_class !== null) {
+                $this->virtual_callees[$callee_id]
+                    = ($this->virtual_callees[$callee_id] ?? true) && $callee_internal_mutations_ok;
+                $this->recordSite($source, $this->receiver_classes, 'r', $receiver_class . ' ' . $callee_id, $node);
+            }
+
+            if ($node instanceof PhpParser\Node\Expr\MethodCall
+                || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                if (MethodCallPurityAnalyzer::isReceiverThis($node->var)) {
+                    $this->this_callees[$callee_id] = true;
+                } elseif (($config->restricted_capabilities & Capabilities::WRITE_GLOBALS) !== Capabilities::NONE
+                    && ($node->getAttribute(self::BOUND_GLOBAL_RECEIVER) === true
+                        || self::isRootedInGlobalState($node->var))
+                ) {
+                    // what the callee writes of its own object is global state here
+                    $this->recordSite($source, $this->global_receiver_sites, 'g', $callee_id, $node);
+                }
+            }
+
+            if ($this->restricted_capabilities !== Capabilities::NONE) {
+                $this->recordSite($source, $this->callee_sites, 'c', $callee_id, $node);
+            }
+
+            return;
+        }
+
+        // a use is one the code shows: what the purity templates of a callee are bound to is signalled without a
+        // node, and is what the closures given do, which answer for it where they are
+        if ($node === null) {
+            return;
+        }
+
+        if ($callee !== null && $callee->has_mutations_annotation) {
+            // what it declares, and its writes of the receiver or the references it is given
+            $capabilities &= $callee->capabilities
+                | (Capabilities::mayWriteProperties($callee->capabilities)
+                    || ($callee->capabilities & Capabilities::WRITE_REFS) !== 0
+                    ? Capabilities::WRITE_PROPS | Capabilities::WRITE_GLOBALS
+                    : Capabilities::NONE);
+        } elseif (Capabilities::allowsAnyOf($capabilities, Capabilities::ALL & ~Capabilities::RECEIVER_LOCAL)) {
+            // a callee that could do anything (an unknown callable, a builtin Psalm knows nothing of, code that is
+            // never analysed) is not known to use any one capability
+            return;
+        }
+
+        $used = $capabilities & ~$assumed & $this->watched_capabilities;
+
+        if ($used !== Capabilities::NONE && $callee !== null && $callee->location !== null) {
+            // a callee in a restricted file answers for what it declares there, not for what the call adds to it,
+            // like the global state its object is
+            $used &= ~($config->getForbiddenCapabilities($callee->location->file_path)
+                & ($callee->has_mutations_annotation ? $callee->capabilities : Capabilities::ALL));
+        }
+
+        if ($used === Capabilities::NONE) {
+            return;
+        }
+
+        $description = null;
+
+        // the lowest bit of the capabilities left, one by one
+        for ($left = $used; $left !== 0; $left &= $left - 1) {
+            $capability = $left & -$left;
+
+            if (!isset($this->capability_uses[$capability])) {
+                $this->capability_uses[$capability] = [
+                    (int) $node->getAttribute('startFilePos'),
+                    $description ??= self::describeCapabilityUse($source, $node, $callee, $used, $what),
+                ];
+            }
+        }
+
+        $restricted = $used & $this->restricted_capabilities;
+
+        if ($restricted !== Capabilities::NONE) {
+            IssueBuffer::maybeAdd(
+                new RestrictedCapability(
+                    CapabilityRestrictionResolver::getMessage(
+                        $this->getCapabilityRestrictionName(),
+                        $restricted,
+                        ': ' . ($description ?? self::describeCapabilityUse($source, $node, $callee, $used, $what)),
+                        $this->capability_restriction,
+                    ),
+                    new CodeLocation($source, $node),
+                ),
+                $source->getSuppressedIssues(),
+            );
+        }
+    }
+
+    /**
+     * What a use of capabilities is, for a message: `writes App\Counter::$count`, `calls ini_set()`
+     *
+     * @param CapabilitySet $used
+     */
+    private static function describeCapabilityUse(
+        SourceAnalyzer $source,
+        PhpParser\Node $node,
+        ?FunctionLikeStorage $callee,
+        int $used,
+        ?string $what,
+    ): string {
+        if ($callee !== null) {
+            return 'calls ' . CapabilityRestrictionResolver::getFunctionLikeName(
+                $callee instanceof MethodStorage ? $callee->defining_fqcln : null,
+                $callee->cased_name ?? '{closure}',
+            );
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\FuncCall) {
+            if ($node->name instanceof PhpParser\Node\Name) {
+                return 'calls ' . $node->name->toString() . '()';
+            }
+
+            if ($node->name instanceof PhpParser\Node\Expr\Variable && is_string($node->name->name)) {
+                return 'calls $' . $node->name->name;
+            }
+        }
+
+        if ($node instanceof PhpParser\Node\Stmt\Echo_ || $node instanceof PhpParser\Node\Expr\Print_) {
+            return 'prints';
+        }
+
+        if ($node instanceof PhpParser\Node\Stmt\Static_
+            && isset($node->vars[0])
+            && is_string($node->vars[0]->var->name)
+        ) {
+            return 'uses static variable $' . $node->vars[0]->var->name;
+        }
+
+        $verb = ($used & ~(Capabilities::READ_PROPS | Capabilities::READ_GLOBALS)) !== Capabilities::NONE
+            ? 'writes '
+            : 'reads ';
+        $root = $node;
+
+        while ($root instanceof PhpParser\Node\Expr\ArrayDimFetch
+            || $root instanceof PhpParser\Node\Expr\PropertyFetch
+            || $root instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+        ) {
+            $root = $root->var;
+        }
+
+        if ($what !== null && (str_starts_with($what, 'superglobal ') || str_starts_with($what, 'global variable '))) {
+            return $verb . $what;
+        }
+
+        // `App\Registry::$shared->name`, `$this->name`, or the static property of an array item
+        $id = $node instanceof PhpParser\Node\Expr
+            && ($root instanceof PhpParser\Node\Expr\StaticPropertyFetch || $root !== $node)
+                ? ExpressionIdentifier::getExtendedVarId($node, $source->getFQCLN(), $source)
+                : null;
+
+        if ($id === null && $root instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
+            $id = ExpressionIdentifier::getExtendedVarId($root, $source->getFQCLN(), $source);
+        }
+
+        if ($id !== null) {
+            return $verb . $id;
+        }
+
+        // the message of the mutation, which an impurity issue continues
+        return $what !== null ? rtrim($what, ',') : 'uses it';
+    }
+
+    /**
+     * Whether an expression is a static property or a superglobal, or a property or an item under one
+     *
+     * @psalm-mutation-free
+     */
+    private static function isRootedInGlobalState(PhpParser\Node\Expr $expr): bool
+    {
+        while ($expr instanceof PhpParser\Node\Expr\PropertyFetch
+            || $expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            || $expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+        ) {
+            $expr = $expr->var;
+        }
+
+        return $expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
+            || ($expr instanceof PhpParser\Node\Expr\Variable
+                && is_string($expr->name)
+                && VariableFetchAnalyzer::isSuperGlobal('$' . $expr->name));
+    }
+
+    /**
+     * Records the site of the first call under a key, and when a suppression covers it, of the first one none covers
+     *
+     * @param array<string, int> $sites
+     */
+    private function recordSite(
+        SourceAnalyzer $source,
+        array &$sites,
+        string $kind,
+        string $key,
+        PhpParser\Node $node,
+    ): void {
+        $existing = $sites[$key] ?? null;
+        $follow_up = $kind . ' ' . $key;
+
+        if ($existing !== null
+            && (!isset($this->suppressed_sites[$existing]) || isset($this->unsuppressed_sites[$follow_up]))
+        ) {
+            return;
+        }
+
+        $suppressions = array_intersect($source->getSuppressedIssues(), ['RestrictedCapability', 'all']);
+
+        if ($existing !== null && $suppressions !== []) {
+            return;
+        }
+
+        $site = CapabilityRestrictionResolver::packSite(
+            (int) $node->getAttribute('startFilePos'),
+            (int) $node->getAttribute('endFilePos'),
+        );
+
+        if ($existing !== null) {
+            $this->unsuppressed_sites[$follow_up] = $site;
+
+            return;
+        }
+
+        $sites[$key] = $site;
+
+        if ($suppressions !== []) {
+            $this->suppressed_sites[$site] = $suppressions;
+        }
+    }
+
+    /**
+     * What the `<capabilityRestrictions>` need of this function-like: whether they follow its calls, and whether
+     * they check its uses or its annotation, which they check right here
+     */
+    private function initCapabilityRestriction(Codebase $codebase, FunctionLikeStorage $storage): void
+    {
+        $config = $codebase->config;
+        $file_path = $storage->location->file_path ?? $this->file_path;
+
+        if (!$config->followsCapabilitiesInPath($file_path)) {
+            return;
+        }
+
+        // what the methods write of their own object is global state when it is called on global state
+        $this->watched_capabilities = $config->restricted_capabilities
+            | (($config->restricted_capabilities & Capabilities::WRITE_GLOBALS) !== Capabilities::NONE
+                ? Capabilities::WRITE_THIS_PROPS
+                : Capabilities::NONE);
+
+        if ($this instanceof ClosureAnalyzer) {
+            $enclosing = $this->source;
+
+            while (!$enclosing instanceof self && $enclosing->getSource() !== $enclosing) {
+                $enclosing = $enclosing->getSource();
+            }
+
+            if ($enclosing instanceof self) {
+                $this->enclosing_node = $enclosing->getMutationNodeId();
+                $this->enclosing_name = $enclosing->getCapabilityRestrictionName();
+            }
+        }
+
+        // an annotation, or the contract of the class (see ClassAnalyzer), is what the callers are charged
+        if ($storage->has_mutations_annotation || $storage->capabilities !== Capabilities::ALL) {
+            $this->declares_capabilities = true;
+            $declared = $storage->capabilities & $this->watched_capabilities;
+
+            if ($declared !== Capabilities::NONE && $storage->location !== null) {
+                $description = 'is marked @' . Capabilities::toDeclaredFunctionAnnotation(
+                    $storage->capabilities,
+                    $storage->capabilities_excluded,
+                );
+
+                for ($left = $declared; $left !== 0; $left &= $left - 1) {
+                    $this->capability_uses[$left & -$left] = [$storage->location->raw_file_start, $description];
+                }
+            }
+        }
+
+        $forbidden = $config->getForbiddenCapabilities($file_path);
+
+        if ($forbidden === Capabilities::NONE) {
+            return;
+        }
+
+        if (!$storage->has_mutations_annotation) {
+            if (!$this->declares_capabilities) {
+                $this->restricted_capabilities = $forbidden;
+                $this->capability_restriction = $config->describeCapabilityRestriction($file_path);
+            }
+
+            return;
+        }
+
+        if ($storage->location !== null
+            && !$this->function instanceof VirtualNode
+            && ($storage->capabilities & $forbidden) !== Capabilities::NONE
+        ) {
+            IssueBuffer::maybeAdd(
+                new RestrictedCapability(
+                    CapabilityRestrictionResolver::getMessage(
+                        $this->getCapabilityRestrictionName() . ' is marked @'
+                            . Capabilities::toDeclaredFunctionAnnotation(
+                                $storage->capabilities,
+                                $storage->capabilities_excluded,
+                            ) . ', which',
+                        $storage->capabilities & $forbidden,
+                        '',
+                        $config->describeCapabilityRestriction($file_path),
+                        'allows',
+                    ),
+                    $storage->location,
+                ),
+                $storage->suppressed_issues,
+            );
+        }
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private function getCapabilityRestrictionName(): string
+    {
+        if ($this->enclosing_name !== null) {
+            return '{closure} in ' . $this->enclosing_name;
+        }
+
+        return CapabilityRestrictionResolver::getFunctionLikeName(
+            $this->storage instanceof MethodStorage ? $this->storage->defining_fqcln : null,
+            $this->storage->cased_name ?? '{closure}',
+        );
+    }
+
+    /**
      * @param bool          $add_mutations  whether or not to add mutations to this method
      * @param array<string, Union> $byref_vars
      * @param-out array<string, Union> $byref_vars
@@ -372,6 +912,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         $codebase = $this->codebase;
         $project_analyzer = $this->getProjectAnalyzer();
+
+        if ($codebase->config->restricted_capabilities !== Capabilities::NONE) {
+            $this->initCapabilityRestriction($codebase, $storage);
+        }
 
         $docblock_suppressed_issues = $storage->docblock_suppressed_issues;
 
@@ -598,7 +1142,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             );
         }
 
-        $context->capabilities = Capabilities::forBody($storage->capabilities, $storage->has_mutations_annotation);
+        $context->capabilities = Capabilities::forBody(
+            $storage->capabilities,
+            $storage->has_mutations_annotation && !$storage->capabilities_excluded,
+        );
         if ($storage instanceof MethodStorage) {
             if (
                 // Allow constructors to mutate (override immutability)
@@ -985,12 +1532,21 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && $storage->has_mutations_annotation
                 && !Capabilities::allowsAnyOf($storage->containing_class_capabilities, $storage->capabilities)
             ) {
+                $class_excluded = $storage->defining_fqcln !== null
+                    && $codebase->classlike_storage_provider->get($storage->defining_fqcln)->capabilities_excluded;
+
                 IssueBuffer::maybeAdd(
                     new ImpureFunctionCall(
                         $storage->cased_name . ' is marked @'
-                            . Capabilities::toFunctionAnnotation($storage->capabilities)
-                            . ' but its containing class allows fewer capabilities'
-                        .', @'.Capabilities::toClassAnnotation($storage->containing_class_capabilities),
+                            . Capabilities::toDeclaredFunctionAnnotation(
+                                $storage->capabilities,
+                                $storage->capabilities_excluded,
+                            )
+                            . ' but its containing class allows fewer capabilities, @'
+                            . Capabilities::toDeclaredClassAnnotation(
+                                $storage->containing_class_capabilities,
+                                $class_excluded,
+                            ),
                         $storage->location,
                     ),
                     $storage->suppressed_issues,
@@ -1070,41 +1626,73 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     );
                 }
             } elseif ($storage->location
-                && ($project_analyzer->suggestsPurityAnnotations() || $codebase->taint_flow_graph !== null)
+                && ($project_analyzer->suggestsPurityAnnotations()
+                    || $codebase->taint_flow_graph !== null
+                    || $this->watched_capabilities !== Capabilities::NONE)
                 && ($node_id = $this->getMutationNodeId()) !== null
             ) {
                 // the final level depends on the callees' levels: resolved after analysis, which reports
                 // MissingPureAnnotation and queues the fix (see MutationLevelResolver), and which taint
                 // analysis reads to specialize the calls of unannotated functions
                 $codebase->code_use_graph->addMutationInfo($node_id, [
-                    // the calls of an unannotated overridden method may run any of its overrides,
-                    // which could do anything: annotating it would restrict them
-                    'intrinsic' => ($storage instanceof MethodStorage
-                        && $storage->overridden_somewhere
-                        && !$storage->has_mutations_annotation
-                            ? Capabilities::ALL
-                            : $this->intrinsic_capabilities)
-                        | $this->getPurityTemplateLowerBounds($codebase, $storage),
-                    'allowed' => $storage->capabilities,
                     'callees' => $this->deferred_callees,
-                    'default_intrinsic' => $this->param_default_intrinsic_capabilities,
                     'default_callees' => $this->param_default_callees,
-                    'location' => $storage->location,
+                    'file' => $storage->location->file_path,
                     'cased_name' => $storage->cased_name ?? '{closure}',
                     'suppressed_issues' => $storage->suppressed_issues,
                     'class' => $storage instanceof MethodStorage ? $storage->defining_fqcln : null,
-                    'start' => (int) $this->function->getAttribute('startFilePos'),
                     'fresh' => true,
-                    // inline callbacks are not worth annotating, closures assigned to a variable are;
-                    // an explicit `@psalm-impure` is a deliberate choice (e.g. a hook overrides may use
-                    // freely), not a missing annotation, and so is the explicit annotation of an
-                    // overridden method: it is what its overrides may do, not what its own body does
-                    'report' => (!($this->function instanceof Closure || $this->function instanceof ArrowFunction)
-                            || $this->function->getAttribute('assigned_var_id') !== null)
-                        && !($storage->has_mutations_annotation
-                            && ($storage->capabilities === Capabilities::ALL
-                                || ($storage instanceof MethodStorage && $storage->overridden_somewhere))),
-                ] + ($project_analyzer->suggestsPurityAnnotations()
+                ] + ($project_analyzer->suggestsPurityAnnotations() || $codebase->taint_flow_graph !== null
+                    // what the levels need, which only the purity suggestions and the taint analysis resolve
+                    ? [
+                        // the calls of an unannotated overridden method may run any of its overrides,
+                        // which could do anything: annotating it would restrict them
+                        'intrinsic' => ($storage instanceof MethodStorage
+                            && $storage->overridden_somewhere
+                            && !$storage->has_mutations_annotation
+                                ? Capabilities::ALL
+                                : $this->intrinsic_capabilities)
+                            | $this->getPurityTemplateLowerBounds($codebase, $storage),
+                        'allowed' => $storage->capabilities,
+                        'location' => $storage->location,
+                        'default_intrinsic' => $this->param_default_intrinsic_capabilities,
+                        'start' => (int) $this->function->getAttribute('startFilePos'),
+                        // inline callbacks are not worth annotating, closures assigned to a variable are;
+                        // an explicit `@psalm-impure` is a deliberate choice (e.g. a hook overrides may use
+                        // freely), not a missing annotation, and so is the explicit annotation of an
+                        // overridden method: it is what its overrides may do, not what its own body does
+                        'report' => (!($this->function instanceof Closure
+                                || $this->function instanceof ArrowFunction)
+                                || $this->function->getAttribute('assigned_var_id') !== null)
+                            && !($storage->has_mutations_annotation
+                                && ($storage->capabilities === Capabilities::ALL
+                                    || ($storage instanceof MethodStorage && $storage->overridden_somewhere))),
+                    ]
+                    : []) + ($this->watched_capabilities !== Capabilities::NONE
+                    ? [
+                        // what is empty or false is left out: there is one record for every function-like followed
+                        'restriction' => array_filter([
+                            'checked' => $this->restricted_capabilities !== Capabilities::NONE,
+                            // where its issues go when a call has no site
+                            'span' => $this->restricted_capabilities !== Capabilities::NONE
+                                ? CapabilityRestrictionResolver::packSite(
+                                    $storage->location->raw_file_start,
+                                    $storage->location->raw_file_end,
+                                )
+                                : null,
+                            'declared' => $this->declares_capabilities,
+                            'enclosing' => $this->enclosing_node,
+                            'uses' => $this->capability_uses,
+                            'virtual' => $this->virtual_callees,
+                            'receivers' => $this->receiver_classes,
+                            'this_callees' => $this->this_callees,
+                            'callee_sites' => $this->callee_sites,
+                            'global_receiver_sites' => $this->global_receiver_sites,
+                            'suppressed' => $this->suppressed_sites,
+                            'unsuppressed' => $this->unsuppressed_sites,
+                        ]),
+                    ]
+                    : []) + ($project_analyzer->suggestsPurityAnnotations()
                     ? [
                         'wildcards' => array_map(
                             static fn(array $paths): array => array_keys($paths),
@@ -1876,6 +2464,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     {
         unset(
             $context->bound_globals[$var_id],
+            $context->possibly_bound_globals[$var_id],
             $context->byref_constraints[$var_id],
         );
         $context->releaseReferencesOf($var_id);

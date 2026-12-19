@@ -13,6 +13,7 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 
 use function array_diff_key;
+use function array_filter;
 use function array_intersect_key;
 use function array_keys;
 use function array_pop;
@@ -218,6 +219,14 @@ final class CodeUseGraph
      * @var array<string, MutationInfo>
      */
     private array $mutation_info = [];
+
+    /**
+     * The node ids and class names of the mutation info merged from the workers and the cache, each kept once: they
+     * are the keys of many arrays, which would otherwise each hold a copy
+     *
+     * @var array<string, string>
+     */
+    private array $interned = [];
 
     /**
      * The levels resolved from $mutation_info, see {@see self::getMutationLevels()}.
@@ -721,8 +730,165 @@ final class CodeUseGraph
         }
 
         foreach ($other->mutation_info as $node_id => $info) {
-            $this->addMutationInfo($node_id, $info);
+            $this->addMutationInfo($this->intern($node_id), $this->internMutationInfo($info));
         }
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    private function intern(string $string): string
+    {
+        return $this->interned[$string] ??= $string;
+    }
+
+    /**
+     * @template T
+     * @param array<string, T> $map
+     * @return array<string, T>
+     * @psalm-external-mutation-free
+     */
+    private function internKeys(array $map): array
+    {
+        $interned = [];
+
+        foreach ($map as $key => $value) {
+            $interned[$this->intern($key)] = $value;
+        }
+
+        return $interned;
+    }
+
+    /**
+     * @param MutationInfo $info
+     * @return MutationInfo
+     * @psalm-external-mutation-free
+     */
+    private function internMutationInfo(array $info): array
+    {
+        $info['callees'] = $this->internKeys($info['callees']);
+        $info['default_callees'] = $this->internKeys($info['default_callees']);
+
+        if ($info['class'] !== null) {
+            $info['class'] = $this->intern($info['class']);
+        }
+
+        if (!isset($info['restriction'])) {
+            return $info;
+        }
+
+        $restriction = $info['restriction'];
+
+        if (isset($restriction['enclosing'])) {
+            $restriction['enclosing'] = $this->intern($restriction['enclosing']);
+        }
+
+        if (isset($restriction['virtual'])) {
+            $restriction['virtual'] = $this->internKeys($restriction['virtual']);
+        }
+
+        if (isset($restriction['this_callees'])) {
+            $restriction['this_callees'] = $this->internKeys($restriction['this_callees']);
+        }
+
+        if (isset($restriction['callee_sites'])) {
+            $restriction['callee_sites'] = $this->internKeys($restriction['callee_sites']);
+        }
+
+        if (isset($restriction['global_receiver_sites'])) {
+            $restriction['global_receiver_sites'] = $this->internKeys($restriction['global_receiver_sites']);
+        }
+
+        $info['restriction'] = $restriction;
+
+        return $info;
+    }
+
+    /**
+     * Moves the offsets the capability restrictions recorded for the function-likes of a file that changed, as the
+     * issues of the methods that are not analysed again move (see Analyzer::shiftFileOffsets())
+     *
+     * @param array<int, array{int, int, int, int}> $diff_map
+     * @psalm-external-mutation-free
+     */
+    public function shiftCapabilityRestrictionOffsets(string $file_path, array $diff_map): void
+    {
+        foreach ($this->mutation_info as $node_id => $info) {
+            if (!isset($info['restriction']) || $info['file'] !== $file_path) {
+                continue;
+            }
+
+            $restriction = $info['restriction'];
+
+            if (isset($restriction['span'])) {
+                $restriction['span'] = self::shiftSite($diff_map, $restriction['span']);
+            }
+
+            foreach ($restriction['uses'] ?? [] as $capability => [$start, $what]) {
+                $restriction['uses'][$capability] = [$start + self::getOffsetShift($diff_map, $start), $what];
+            }
+
+            foreach ($restriction['callee_sites'] ?? [] as $callee_id => $site) {
+                $restriction['callee_sites'][$callee_id] = self::shiftSite($diff_map, $site);
+            }
+
+            foreach ($restriction['global_receiver_sites'] ?? [] as $callee_id => $site) {
+                $restriction['global_receiver_sites'][$callee_id] = self::shiftSite($diff_map, $site);
+            }
+
+            foreach ($restriction['receivers'] ?? [] as $receiver => $site) {
+                $restriction['receivers'][$receiver] = self::shiftSite($diff_map, $site);
+            }
+
+            if (isset($restriction['suppressed'])) {
+                $suppressed = [];
+
+                foreach ($restriction['suppressed'] as $site => $suppressions) {
+                    $suppressed[self::shiftSite($diff_map, $site)] = $suppressions;
+                }
+
+                $restriction['suppressed'] = $suppressed;
+            }
+
+            if (isset($restriction['unsuppressed'])) {
+                $unsuppressed = [];
+
+                foreach ($restriction['unsuppressed'] as $follow_up => $later_site) {
+                    $unsuppressed[$follow_up] = self::shiftSite($diff_map, $later_site);
+                }
+
+                $restriction['unsuppressed'] = $unsuppressed;
+            }
+
+            $this->mutation_info[$node_id]['restriction'] = $restriction;
+        }
+    }
+
+    /**
+     * @param array<int, array{int, int, int, int}> $diff_map
+     * @psalm-pure
+     */
+    private static function shiftSite(array $diff_map, int $site): int
+    {
+        return CapabilityRestrictionResolver::shiftSite(
+            $site,
+            self::getOffsetShift($diff_map, CapabilityRestrictionResolver::unpackSite($site)[0]),
+        );
+    }
+
+    /**
+     * @param array<int, array{int, int, int, int}> $diff_map
+     * @psalm-pure
+     */
+    private static function getOffsetShift(array $diff_map, int $offset): int
+    {
+        foreach ($diff_map as [$from, $to, $file_offset]) {
+            if ($offset >= $from && $offset <= $to) {
+                return $file_offset;
+            }
+        }
+
+        return 0;
     }
 
     /**
@@ -766,7 +932,7 @@ final class CodeUseGraph
 
         if (!$this->record_edges) {
             // stale info is pruned by file, which addReference() notes only while edges are recorded
-            $this->noteNodeFile($node_id, $info['location']->file_path);
+            $this->noteNodeFile($node_id, $info['file']);
         }
     }
 
@@ -787,14 +953,44 @@ final class CodeUseGraph
             $wildcards[$param] = array_values(array_unique([...$wildcards[$param] ?? [], ...$paths]));
         }
 
+        $restriction = [];
+
+        if (isset($a['restriction'], $b['restriction'])) {
+            $ra = $a['restriction'];
+            $rb = $b['restriction'];
+            // what is empty is left out, as when it is recorded
+            $restriction = ['restriction' => array_filter([
+                'checked' => $ra['checked'] ?? false,
+                'span' => $ra['span'] ?? null,
+                'declared' => $ra['declared'] ?? false,
+                'enclosing' => $ra['enclosing'] ?? null,
+                'uses' => ($ra['uses'] ?? []) + ($rb['uses'] ?? []),
+                'virtual' => self::mergeCallees($ra['virtual'] ?? [], $rb['virtual'] ?? []),
+                'receivers' => ($ra['receivers'] ?? []) + ($rb['receivers'] ?? []),
+                'this_callees' => ($ra['this_callees'] ?? []) + ($rb['this_callees'] ?? []),
+                'callee_sites' => ($ra['callee_sites'] ?? []) + ($rb['callee_sites'] ?? []),
+                'global_receiver_sites' => ($ra['global_receiver_sites'] ?? []) + ($rb['global_receiver_sites'] ?? []),
+                'suppressed' => ($ra['suppressed'] ?? []) + ($rb['suppressed'] ?? []),
+                'unsuppressed' => ($ra['unsuppressed'] ?? []) + ($rb['unsuppressed'] ?? []),
+            ])];
+        }
+
+        $levels = [];
+
+        if (isset($a['intrinsic'], $b['intrinsic'])) {
+            $levels = [
+                'intrinsic' => $a['intrinsic'] | $b['intrinsic'],
+                'allowed' => ($a['allowed'] ?? Capabilities::ALL) & ($b['allowed'] ?? Capabilities::ALL),
+                'default_intrinsic' => ($a['default_intrinsic'] ?? Capabilities::NONE)
+                    | ($b['default_intrinsic'] ?? Capabilities::NONE),
+                'report' => ($a['report'] ?? false) && ($b['report'] ?? false),
+            ];
+        }
+
         return [
-            'intrinsic' => $a['intrinsic'] | $b['intrinsic'],
-            'allowed' => $a['allowed'] & $b['allowed'],
             'callees' => self::mergeCallees($a['callees'], $b['callees']),
-            'default_intrinsic' => $a['default_intrinsic'] | $b['default_intrinsic'],
             'default_callees' => self::mergeCallees($a['default_callees'], $b['default_callees']),
-            'report' => $a['report'] && $b['report'],
-        ] + ($wildcards !== null ? ['wildcards' => $wildcards] : []) + $a;
+        ] + $levels + $restriction + ($wildcards !== null ? ['wildcards' => $wildcards] : []) + $a;
     }
 
     /**
@@ -1484,7 +1680,12 @@ final class CodeUseGraph
             }
         }
 
-        $this->mutation_info += $data['mutation_info'] ?? [];
+        foreach ($data['mutation_info'] ?? [] as $node_id => $info) {
+            if (!isset($this->mutation_info[$node_id])) {
+                $this->mutation_info[$this->intern($node_id)] = $this->internMutationInfo($info);
+            }
+        }
+
         $this->mutation_levels = null;
     }
 }

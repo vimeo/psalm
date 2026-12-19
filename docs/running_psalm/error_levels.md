@@ -374,6 +374,7 @@ These issues are only reported when their corresponding feature is enabled (e.g.
  - [PossiblyUnusedParam](issues/PossiblyUnusedParam.md)
  - [PossiblyUnusedProperty](issues/PossiblyUnusedProperty.md)
  - [PossiblyUnusedReturnValue](issues/PossiblyUnusedReturnValue.md)
+ - [RestrictedCapability](issues/RestrictedCapability.md)
  - [TaintedCallable](issues/TaintedCallable.md)
  - [TaintedCookie](issues/TaintedCookie.md)
  - [TaintedCustom](issues/TaintedCustom.md)

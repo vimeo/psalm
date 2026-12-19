@@ -10,8 +10,10 @@ use PhpParser;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\Context;
 use Psalm\FileManipulation;
+use Psalm\Internal\Codebase\CapabilityRestrictionResolver;
 use Psalm\Internal\Codebase\MixinLookup;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -36,6 +38,7 @@ use Psalm\Issue\InvalidTemplateParam;
 use Psalm\Issue\MissingDependency;
 use Psalm\Issue\MissingTemplateParam;
 use Psalm\Issue\ReservedWord;
+use Psalm\Issue\RestrictedCapability;
 use Psalm\Issue\TooManyTemplateParams;
 use Psalm\Issue\UndefinedAttributeClass;
 use Psalm\Issue\UndefinedClass;
@@ -134,6 +137,46 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         $this->file_analyzer = $source->getFileAnalyzer();
         $codebase = $source->getCodebase();
         $this->storage = $codebase->classlike_storage_provider->get($fq_class_name);
+    }
+
+    /**
+     * Reports the contract of a class, an interface or a trait that allows a capability the `<capabilityRestrictions>`
+     * forbid its file: its methods without an annotation answer for the contract, not for what they do
+     *
+     * @param array<array-key, string> $suppressed_issues
+     */
+    public static function checkCapabilityRestriction(
+        Config $config,
+        ClassLikeStorage $storage,
+        string $file_path,
+        array $suppressed_issues,
+    ): void {
+        $forbidden = $config->getForbiddenCapabilities($file_path);
+
+        if ($storage->has_mutations_annotation
+            && !$storage->is_marker_interface
+            && $storage->location !== null
+            && ($storage->capabilities & $forbidden) !== Capabilities::NONE
+        ) {
+            IssueBuffer::maybeAdd(
+                new RestrictedCapability(
+                    CapabilityRestrictionResolver::getMessage(
+                        $storage->name . ' is marked @'
+                            . Capabilities::toDeclaredClassAnnotation(
+                                $storage->capabilities,
+                                $storage->capabilities_excluded,
+                            )
+                            . ', which',
+                        $storage->capabilities & $forbidden,
+                        '',
+                        $config->describeCapabilityRestriction($file_path),
+                        'allows',
+                    ),
+                    $storage->location,
+                ),
+                $suppressed_issues,
+            );
+        }
     }
 
     /**
@@ -1528,7 +1571,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                             IssueBuffer::maybeAdd(
                                 new InvalidTemplateParam(
                                     'Extended template param ' . $template_name
-                                        . ' must include at least ' . Capabilities::toString($lower_bound)
+                                        . ' must include at least ' . Capabilities::toShortString($lower_bound)
                                         . ', ' . $extended_type->getId() . ' given',
                                     $code_location,
                                 ),

@@ -757,6 +757,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $context,
                 );
 
+                if ($function_call_info->function_storage !== null
+                    && $config->restricted_capabilities !== Capabilities::NONE
+                ) {
+                    $statements_analyzer->signalCallableCreation($function_call_info->function_storage, $real_stmt);
+                }
+
                 return true;
             }
         }
@@ -2596,6 +2602,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 : null,
             false,
             $function_call_info->function_storage,
+            // the type of a closure created in this scope is what its body does, which answers for it, and a
+            // first-class callable answers where it is created (see SourceAnalyzer::signalCallableCreation())
+            assumed_capabilities: $codebase->config->restricted_capabilities !== Capabilities::NONE
+                && ($statements_analyzer->node_data->isPureCompatible($function_name)
+                    || ($source instanceof FunctionLikeAnalyzer
+                        && $source->isCreatedHere($statements_analyzer, [$var_type_part])))
+                    ? $closure_capabilities
+                    : Capabilities::NONE,
         )) {
             if (!$function_call_info->function_storage) {
                 $function_call_info->function_storage = new FunctionStorage();
@@ -3684,6 +3698,88 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
     }
 
+    /**
+     * What the `<capabilityRestrictions>` take as no use in a call of a function given callables: what the callables
+     * need, when a callable could do anything, or when each was created by the caller, as a closure or a first-class
+     * callable, which answers for it where it is created (see SourceAnalyzer::signalCallableCreation() and
+     * ClosureAnalyzer). The function's own writes through its by-reference arguments still count.
+     *
+     * @param array<int, FunctionLikeParameter>|null $params
+     * @param list<PhpParser\Node\Arg> $args
+     * @param CapabilitySet $call_capabilities what the call needs, its callables included
+     * @param CapabilitySet $own_capabilities what the function needs itself
+     * @param CapabilitySet $assumed_capabilities what is taken as no use without the callables
+     * @return CapabilitySet
+     */
+    private static function getAssumedCallableCapabilities(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        ?array $params,
+        array $args,
+        int $call_capabilities,
+        int $own_capabilities,
+        int $assumed_capabilities,
+    ): int {
+        $callable_capabilities = $call_capabilities & ~$own_capabilities;
+
+        if ($callable_capabilities === Capabilities::NONE
+            || (!Capabilities::allowsAnyOf($callable_capabilities, Capabilities::ALL & ~Capabilities::RECEIVER_LOCAL)
+                && !self::passesCreatedCallablesOnly($statements_analyzer, $params, $args))
+        ) {
+            return $assumed_capabilities;
+        }
+
+        $own_assumed_capabilities = Capabilities::NONE;
+        $own_writes = ByRefArgumentAnalyzer::adjustCapabilities(
+            $statements_analyzer,
+            $context,
+            $own_capabilities,
+            $params,
+            $args,
+            assumed_capabilities: $own_assumed_capabilities,
+        );
+
+        // the call is then known to use what the function writes through its by-reference arguments only
+        return $own_assumed_capabilities | (Capabilities::ALL & ~$own_writes);
+    }
+
+    /**
+     * Whether each callable given to the callable parameters of a function was created by the caller
+     *
+     * @param array<int, FunctionLikeParameter>|null $params
+     * @param list<PhpParser\Node\Arg> $args
+     * @psalm-mutation-free
+     */
+    private static function passesCreatedCallablesOnly(
+        StatementsAnalyzer $statements_analyzer,
+        ?array $params,
+        array $args,
+    ): bool {
+        $function_like_analyzer = $statements_analyzer->getSource();
+
+        if ($params === null || !$function_like_analyzer instanceof FunctionLikeAnalyzer) {
+            return false;
+        }
+
+        foreach ($args as $index => $arg) {
+            $param = ByRefArgumentAnalyzer::getParam($params, $arg, $index);
+
+            if ($param?->type === null || !$param->type->hasCallableType()) {
+                continue;
+            }
+
+            $arg_type = $statements_analyzer->node_data->getType($arg->value);
+
+            if ($arg_type === null
+                || !$function_like_analyzer->isCreatedHere($statements_analyzer, $arg_type->getAtomicTypes())
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static function checkFunctionCallPurity(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -3703,12 +3799,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     && $statements_analyzer->getSource()->track_mutations))
         ) {
             $must_use = true;
+            $assumed_capabilities = Capabilities::NONE;
 
             // a builtin whose stub says which templates its purity comes from is taken at its word
             $purity_from_stub = $function_call_info->in_call_map
                 && $function_call_info->is_stubbed
                 && $function_call_info->function_storage
                 && $function_call_info->function_storage->purity_from_templates !== [];
+
+            $own_capabilities = null;
+            $callable_capabilities = Capabilities::NONE;
 
             $mutations = $function_call_info->function_id && $function_call_info->in_call_map && !$purity_from_stub
                 ? $codebase->functions->getCallMapFunctionCapabilities(
@@ -3718,6 +3818,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $function_call_info->function_id,
                     $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
                     $must_use,
+                    $callable_capabilities,
                 )
                 : ((!$function_call_info->in_call_map || $purity_from_stub)
                     && $function_call_info->function_storage
@@ -3726,7 +3827,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         $statements_analyzer,
                         $codebase,
                         $function_call_info->function_storage,
-                        CallPurityResolver::getOwnCapabilities(
+                        $own_capabilities = CallPurityResolver::getOwnCapabilities(
                             $codebase,
                             $function_call_info->function_storage,
                             $template_result,
@@ -3739,6 +3840,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             if ($mutations !== null) {
                 // what this call reads, not what it writes through its by-reference arguments
                 $reads_globals = ($mutations & Capabilities::READ_GLOBALS) !== 0;
+                $call_capabilities = $mutations;
 
                 $mutations = ByRefArgumentAnalyzer::adjustCapabilities(
                     $statements_analyzer,
@@ -3746,7 +3848,20 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $mutations,
                     $function_call_info->function_params,
                     $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
+                    assumed_capabilities: $assumed_capabilities,
                 );
+
+                if ($config->restricted_capabilities !== Capabilities::NONE) {
+                    $assumed_capabilities = self::getAssumedCallableCapabilities(
+                        $statements_analyzer,
+                        $context,
+                        $function_call_info->function_params,
+                        $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
+                        $call_capabilities,
+                        $own_capabilities ?? $call_capabilities & ~$callable_capabilities,
+                        $assumed_capabilities,
+                    );
+                }
 
                 $statements_analyzer->signalMutation(
                     $mutations,
@@ -3757,6 +3872,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     null,
                     false,
                     $function_call_info->function_storage,
+                    assumed_capabilities: $assumed_capabilities,
                 );
 
                 if (!$stmt->isFirstClassCallable()) {

@@ -3364,6 +3364,19 @@ final class TypeParseTest extends TestCase
         $this->assertSame('Closure[io|time]():int', (string) Type::parseString('Closure[time|io](): int'));
     }
 
+    public function testPurityExcludingCapabilitiesPrintsTheCapabilitiesItAllows(): void
+    {
+        $this->assertSame(
+            'Closure[read-props|write-this-props|write-props|read-globals|write-refs|io|time|write-caches]():void',
+            (string) Type::parseString('Closure[!write-globals](): void'),
+        );
+        $this->assertSame(
+            'Foo[read-props|write-this-props|write-props|read-globals|write-globals|write-refs, pure]<int>',
+            (string) Type::parseString('Foo[!io&!time, pure]<int>'),
+        );
+        $this->assertSame('Closure[write-caches]():void', (string) Type::parseString('Closure[write-caches](): void'));
+    }
+
     public function testEmptyPurityBracketsAreAnArray(): void
     {
         $this->assertSame('array<array-key, Foo>', Type::parseString('Foo[]')->getId());

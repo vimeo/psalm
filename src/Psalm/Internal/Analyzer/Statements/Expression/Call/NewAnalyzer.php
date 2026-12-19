@@ -1461,6 +1461,7 @@ final class NewAnalyzer extends CallAnalyzer
 
         $args = $stmt->getArgs();
 
+        $assumed_capabilities = Capabilities::NONE;
         $constructor_capabilities = ByRefArgumentAnalyzer::adjustCapabilities(
             $statements_analyzer,
             $context,
@@ -1468,6 +1469,7 @@ final class NewAnalyzer extends CallAnalyzer
             $method_storage->params,
             $args,
             $own_capabilities === Capabilities::ALL,
+            $assumed_capabilities,
         );
 
         $stmt->setAttribute(self::CALLEE_CAPABILITIES_ATTRIBUTE, $constructor_capabilities);
@@ -1482,6 +1484,7 @@ final class NewAnalyzer extends CallAnalyzer
             false,
             $method_storage,
             true,
+            assumed_capabilities: $assumed_capabilities,
         );
 
         // the constructor's level does not include what its purity templates are bound to here

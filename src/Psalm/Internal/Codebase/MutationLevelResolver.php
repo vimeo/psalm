@@ -40,19 +40,34 @@ use function implode;
  *
  * @psalm-import-type CapabilitySet from Capabilities
  * @psalm-type MutationInfo = array{
- *     intrinsic: CapabilitySet,
- *     allowed: CapabilitySet,
+ *     intrinsic?: CapabilitySet,
+ *     allowed?: CapabilitySet,
  *     callees: array<string, bool>,
- *     default_intrinsic: CapabilitySet,
+ *     default_intrinsic?: CapabilitySet,
  *     default_callees: array<string, bool>,
- *     location: CodeLocation,
+ *     location?: CodeLocation,
+ *     file: string,
  *     cased_name: string,
  *     suppressed_issues: array<int, string>,
  *     class: ?string,
- *     start: int,
+ *     start?: int,
  *     fresh: bool,
- *     report: bool,
- *     wildcards?: array<string, list<string>>
+ *     report?: bool,
+ *     wildcards?: array<string, list<string>>,
+ *     restriction?: array{
+ *         checked?: bool,
+ *         span?: ?int,
+ *         declared?: bool,
+ *         enclosing?: ?string,
+ *         uses?: array<int, array{int, string}>,
+ *         virtual?: array<string, bool>,
+ *         receivers?: array<string, int>,
+ *         this_callees?: array<string, true>,
+ *         callee_sites?: array<string, int>,
+ *         global_receiver_sites?: array<string, int>,
+ *         suppressed?: array<int, array<array-key, string>>,
+ *         unsuppressed?: array<string, int>
+ *     }
  * }
  * @internal
  */
@@ -80,7 +95,8 @@ final class MutationLevelResolver
         $default_checks = [];
 
         foreach ($infos as $node_id => $info) {
-            $levels[$node_id] = $info['intrinsic'];
+            // a record made for the capability restrictions only (see FunctionLikeAnalyzer) tells nothing of the level
+            $levels[$node_id] = $info['intrinsic'] ?? Capabilities::ALL;
 
             foreach ($info['callees'] as $callee_id => $_) {
                 $callers[$callee_id][$node_id] = true;
@@ -90,7 +106,9 @@ final class MutationLevelResolver
                 $default_callers[$callee_id][$node_id] = true;
             }
 
-            if ($info['default_intrinsic'] !== Capabilities::NONE || $info['default_callees'] !== []) {
+            if (($info['default_intrinsic'] ?? Capabilities::NONE) !== Capabilities::NONE
+                || $info['default_callees'] !== []
+            ) {
                 $default_checks[$node_id] = true;
             }
         }
@@ -116,7 +134,7 @@ final class MutationLevelResolver
                 }
 
                 $info = $infos[$node_id];
-                $default_level = $info['default_intrinsic'];
+                $default_level = $info['default_intrinsic'] ?? Capabilities::NONE;
 
                 foreach ($info['default_callees'] as $callee_id => $internal_mutations_ok) {
                     $callee_level = $levels[$callee_id] ?? Capabilities::ALL;
@@ -233,9 +251,10 @@ final class MutationLevelResolver
             // stricter one than the current annotation applies
             $level = Capabilities::toNamedLevel($level);
 
-            if (!$info['report']
-                || !Capabilities::allowsAnyOf($info['allowed'], $level)
-                || Capabilities::equals($level, Capabilities::toNamedLevel($info['allowed']))
+            if (!($info['report'] ?? false)
+                || !isset($info['location'])
+                || !Capabilities::allowsAnyOf($info['allowed'] ?? Capabilities::ALL, $level)
+                || Capabilities::equals($level, Capabilities::toNamedLevel($info['allowed'] ?? Capabilities::ALL))
             ) {
                 continue;
             }
@@ -262,12 +281,12 @@ final class MutationLevelResolver
 
             if ($codebase->shouldFixIssueType(
                 'MissingPureAnnotation',
-                $info['location']->file_path,
+                $info['file'],
                 $info['suppressed_issues'],
             )) {
-                $file_path = $info['location']->file_path;
+                $file_path = $info['file'];
 
-                $stmt = self::findFunctionLike($codebase, $file_path, $info['start']);
+                $stmt = self::findFunctionLike($codebase, $file_path, $info['start'] ?? 0);
 
                 if ($stmt !== null) {
                     $manipulator = FunctionDocblockManipulator::getForFunction(

@@ -69,6 +69,8 @@ use Psalm\Plugin\PluginInterface;
 use Psalm\Plugin\Shepherd;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
+use Psalm\Storage\Capabilities;
+use Psalm\Storage\CapabilitiesParseException;
 use Psalm\Type\TaintKind;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -161,6 +163,7 @@ use function strtolower;
 use function substr;
 use function substr_count;
 use function sys_get_temp_dir;
+use function trim;
 use function unlink;
 use function usleep;
 use function version_compare;
@@ -184,6 +187,7 @@ use const SCANDIR_SORT_NONE;
  * @api
  * @psalm-suppress PropertyNotSetInConstructor
  * @psalm-consistent-constructor
+ * @psalm-import-type CapabilitySet from Capabilities
  */
 final class Config
 {
@@ -694,6 +698,28 @@ final class Config
     private ?IncludeCollector $include_collector = null;
 
     private ?TaintAnalysisFileFilter $taint_analysis_ignored_files = null;
+
+    /**
+     * The `<capabilityRestrictions><restriction>` elements: their files, the capabilities their code may use, and
+     * their `capabilities` attribute as written
+     *
+     * @var list<array{ProjectFileFilter, CapabilitySet, string}>
+     */
+    private array $capability_restrictions = [];
+
+    /**
+     * The capabilities some `<restriction>` forbids: only their uses are recorded, none without a restriction
+     *
+     * @internal
+     * @var CapabilitySet
+     */
+    public int $restricted_capabilities = Capabilities::NONE;
+
+    /** @var array<string, CapabilitySet> */
+    private array $forbidden_capabilities_by_file = [];
+
+    /** `<capabilityRestrictions><ignoreFiles>`: code that doesn't run with the restricted code, like tests */
+    private ?ProjectFileFilter $capability_restrictions_ignored_files = null;
 
     /**
      * The custom taints declared in `<taintAnalysis><taints>` => the aliases of built-in taints each is added to
@@ -1891,6 +1917,41 @@ final class Config
             $config->loadCustomTaints($config_xml->taintAnalysis->taints->taint);
         }
 
+        if (isset($config_xml->capabilityRestrictions->ignoreFiles)) {
+            $restrictions_ignore_files_xml = $config_xml->capabilityRestrictions->ignoreFiles;
+            self::checkOneIgnoreFiles($config_xml->capabilityRestrictions, '<capabilityRestrictions>');
+            $config->capability_restrictions_ignored_files = self::loadWithContext(
+                '<capabilityRestrictions><ignoreFiles>',
+                static fn(): ProjectFileFilter => ProjectFileFilter::loadFromXMLElement(
+                    $restrictions_ignore_files_xml,
+                    $base_dir,
+                    false,
+                ),
+            );
+        }
+
+        if (isset($config_xml->capabilityRestrictions->restriction)) {
+            foreach ($config_xml->capabilityRestrictions->restriction as $restriction_xml) {
+                $capabilities = trim((string) $restriction_xml['capabilities']);
+                $element = '<capabilityRestrictions><restriction capabilities="' . $capabilities . '">';
+                self::checkOneIgnoreFiles($restriction_xml, $element);
+                $files = self::loadWithContext(
+                    $element,
+                    static fn(): ProjectFileFilter => ProjectFileFilter::loadFromXMLElement(
+                        $restriction_xml,
+                        $base_dir,
+                        true,
+                    ),
+                );
+
+                try {
+                    $config->addCapabilityRestriction($files, $capabilities);
+                } catch (CapabilitiesParseException $e) {
+                    throw new ConfigException('In ' . $element . ': ' . $e->getMessage(), 0, $e);
+                }
+            }
+        }
+
         if (isset($config_xml->fileExtensions->extension)) {
             $config->file_extensions = [];
 
@@ -3008,6 +3069,98 @@ final class Config
     public function mustBeIgnored(string $file_path): bool
     {
         return $this->project_files && $this->project_files->forbids($file_path);
+    }
+
+    /**
+     * Only the first `<ignoreFiles>` of an element is read: a second one is an error, not ignored
+     *
+     * @throws ConfigException
+     */
+    private static function checkOneIgnoreFiles(SimpleXMLElement $element_xml, string $element): void
+    {
+        $ignore_files_xml = $element_xml->ignoreFiles;
+
+        if ($ignore_files_xml instanceof SimpleXMLElement && count($ignore_files_xml) > 1) {
+            throw new ConfigException($element . ' takes one <ignoreFiles>: list all the files it ignores in it');
+        }
+    }
+
+    /**
+     * A `<capabilityRestrictions><restriction>`: the code of $files may only use $capabilities
+     *
+     * @internal
+     * @throws CapabilitiesParseException
+     * @psalm-external-mutation-free
+     */
+    public function addCapabilityRestriction(ProjectFileFilter $files, string $capabilities): void
+    {
+        $allowed = str_contains($capabilities, '!')
+            ? Capabilities::fromExcluded($capabilities)
+            : Capabilities::fromList($capabilities);
+
+        $this->capability_restrictions[] = [$files, $allowed, $capabilities];
+        $this->restricted_capabilities |= Capabilities::ALL & ~$allowed;
+        $this->forbidden_capabilities_by_file = [];
+    }
+
+    /**
+     * Whether the capability restrictions follow the calls into the code of a file: not into the code of the
+     * `<capabilityRestrictions><ignoreFiles>`
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function followsCapabilitiesInPath(string $file_path): bool
+    {
+        return !$this->capability_restrictions_ignored_files
+            || $this->capability_restrictions_ignored_files->allows($file_path);
+    }
+
+    /**
+     * The capabilities the `<capabilityRestrictions>` forbid the code of a file
+     *
+     * @internal
+     * @return CapabilitySet
+     * @psalm-external-mutation-free
+     */
+    public function getForbiddenCapabilities(string $file_path): int
+    {
+        if ($this->restricted_capabilities === Capabilities::NONE || !$this->followsCapabilitiesInPath($file_path)) {
+            return Capabilities::NONE;
+        }
+
+        if (isset($this->forbidden_capabilities_by_file[$file_path])) {
+            return $this->forbidden_capabilities_by_file[$file_path];
+        }
+
+        $forbidden = Capabilities::NONE;
+
+        foreach ($this->capability_restrictions as [$files, $allowed]) {
+            if ($files->allows($file_path)) {
+                $forbidden |= Capabilities::ALL & ~$allowed;
+            }
+        }
+
+        return $this->forbidden_capabilities_by_file[$file_path] = $forbidden;
+    }
+
+    /**
+     * The `capabilities` attributes of the `<restriction>` elements that restrict a file, as written
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function describeCapabilityRestriction(string $file_path): string
+    {
+        $written = [];
+
+        foreach ($this->capability_restrictions as [$files, , $capabilities]) {
+            if ($files->allows($file_path)) {
+                $written[] = $capabilities;
+            }
+        }
+
+        return implode(' and ', $written);
     }
 
     /**

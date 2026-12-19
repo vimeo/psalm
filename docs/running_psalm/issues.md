@@ -259,6 +259,7 @@
  - [ReferenceConstraintViolation](issues/ReferenceConstraintViolation.md)
  - [ReferenceReusedFromConfusingScope](issues/ReferenceReusedFromConfusingScope.md)
  - [ReservedWord](issues/ReservedWord.md)
+ - [RestrictedCapability](issues/RestrictedCapability.md)
  - [RiskyCast](issues/RiskyCast.md)
  - [RiskyTruthyFalsyComparison](issues/RiskyTruthyFalsyComparison.md)
  - [StringIncrement](issues/StringIncrement.md)

@@ -46,6 +46,7 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\PluginRegistrationSocket;
+use Psalm\Storage\Capabilities;
 use Psalm\Tests\Config\Plugin\FileTypeSelfRegisteringPlugin;
 use Psalm\Tests\Config\Plugin\TestPluginIssue;
 use Psalm\Tests\Config\Plugin\TestPluginIssueDefaultLevel;
@@ -1865,6 +1866,25 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             </extraFiles>',
             'In <extraFiles>: Could not resolve config path to ',
         ];
+        yield 'capability restriction' => [
+            '<capabilityRestrictions>
+                <restriction capabilities="!write-globals">
+                    <directory name="missing_dir/" />
+                </restriction>
+            </capabilityRestrictions>',
+            'In <capabilityRestrictions><restriction capabilities="!write-globals">: Could not resolve config path to ',
+        ];
+        yield 'ignoreFiles of the capability restrictions' => [
+            '<capabilityRestrictions>
+                <ignoreFiles>
+                    <directory name="missing_dir/" />
+                </ignoreFiles>
+                <restriction capabilities="!write-globals">
+                    <directory name="src" />
+                </restriction>
+            </capabilityRestrictions>',
+            'In <capabilityRestrictions><ignoreFiles>: Could not resolve config path to ',
+        ];
         yield 'ignoreFiles of the taint analysis' => [
             '<taintAnalysis>
                 <ignoreFiles>
@@ -1888,6 +1908,154 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 </projectFiles>
             </psalm>',
         );
+    }
+
+    public function testCapabilityRestrictionsIntersectPerFile(): void
+    {
+        $config = Config::loadFromXML(
+            dirname(__DIR__, 2),
+            '<?xml version="1.0"?>
+            <psalm>
+                <projectFiles>
+                    <directory name="src" />
+                    <directory name="tests" />
+                </projectFiles>
+                <capabilityRestrictions>
+                    <restriction capabilities="!write-globals">
+                        <ignoreFiles>
+                            <directory name="src/Psalm/Internal/Analyzer" />
+                        </ignoreFiles>
+                        <directory name="src/Psalm/Internal" />
+                    </restriction>
+                    <ignoreFiles>
+                        <directory name="tests" />
+                    </ignoreFiles>
+                    <restriction capabilities="!write-globals&amp;!write-caches">
+                        <file name="src/Psalm/Internal/Codebase/Analyzer.php" />
+                    </restriction>
+                </capabilityRestrictions>
+            </psalm>',
+        );
+
+        $path = static fn(string $path): string => (string) realpath(dirname(__DIR__, 2) . '/' . $path);
+        $codebase_analyzer = $path('src/Psalm/Internal/Codebase/Analyzer.php');
+        $statements_analyzer = $path('src/Psalm/Internal/Analyzer/StatementsAnalyzer.php');
+
+        $this->assertSame(Capabilities::WRITE_GLOBALS, $config->restricted_capabilities);
+        $this->assertSame(
+            Capabilities::WRITE_OTHER_GLOBALS,
+            $config->getForbiddenCapabilities($path('src/Psalm/Internal/Codebase/Functions.php')),
+        );
+        $this->assertSame(Capabilities::WRITE_GLOBALS, $config->getForbiddenCapabilities($codebase_analyzer));
+        $this->assertSame(
+            '!write-globals and !write-globals&!write-caches',
+            $config->describeCapabilityRestriction($codebase_analyzer),
+        );
+        $this->assertSame(Capabilities::NONE, $config->getForbiddenCapabilities($statements_analyzer));
+        $this->assertTrue($config->followsCapabilitiesInPath($statements_analyzer));
+        $this->assertSame(Capabilities::NONE, $config->getForbiddenCapabilities($path('src/Psalm/Config.php')));
+        $this->assertFalse($config->followsCapabilitiesInPath($path('tests/Config/ConfigTest.php')));
+    }
+
+    #[DataProvider('provideTwoIgnoreFiles')]
+    public function testCapabilityRestrictionsTakeOneIgnoreFiles(string $restrictions, string $message): void
+    {
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage($message);
+        Config::loadFromXML(
+            dirname(__DIR__, 2),
+            '<?xml version="1.0"?>
+            <psalm>
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+                <capabilityRestrictions>' . $restrictions . '</capabilityRestrictions>
+            </psalm>',
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function provideTwoIgnoreFiles(): iterable
+    {
+        yield 'of the capability restrictions' => [
+            '<ignoreFiles>
+                <directory name="src/Psalm/Internal" />
+            </ignoreFiles>
+            <restriction capabilities="!write-globals">
+                <directory name="src" />
+            </restriction>
+            <ignoreFiles>
+                <directory name="tests" />
+            </ignoreFiles>',
+            '<capabilityRestrictions> takes one <ignoreFiles>: list all the files it ignores in it',
+        ];
+        yield 'of a restriction' => [
+            '<restriction capabilities="!write-globals">
+                <ignoreFiles>
+                    <directory name="src/Psalm/Internal" />
+                </ignoreFiles>
+                <directory name="src" />
+                <ignoreFiles>
+                    <directory name="tests" />
+                </ignoreFiles>
+            </restriction>',
+            '<capabilityRestrictions><restriction capabilities="!write-globals"> takes one <ignoreFiles>: list all'
+                . ' the files it ignores in it',
+        ];
+    }
+
+    #[DataProvider('provideInvalidCapabilityRestrictions')]
+    public function testInvalidCapabilityRestrictionIsAConfigError(string $capabilities, string $message): void
+    {
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage($message);
+        Config::loadFromXML(
+            dirname(__DIR__, 2),
+            '<?xml version="1.0"?>
+            <psalm>
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+                <capabilityRestrictions>
+                    <restriction capabilities="' . $capabilities . '">
+                        <directory name="src" />
+                    </restriction>
+                </capabilityRestrictions>
+            </psalm>',
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function provideInvalidCapabilityRestrictions(): iterable
+    {
+        yield 'unknown capability' => [
+            'write-everything',
+            'In <capabilityRestrictions><restriction capabilities="write-everything">: Unknown capability'
+                . ' write-everything',
+        ];
+        yield 'exclusions joined with a pipe' => [
+            '!write-globals|!write-caches',
+            'In <capabilityRestrictions><restriction capabilities="!write-globals|!write-caches">: Invalid'
+                . ' capability set !write-globals|!write-caches: join the capabilities a set excludes with &, as in'
+                . ' !write-globals&!write-caches',
+        ];
+        yield 'allowed and excluded capabilities' => [
+            'read-props|!io',
+            'In <capabilityRestrictions><restriction capabilities="read-props|!io">: Invalid capability set'
+                . ' read-props|!io: a set lists either the capabilities it allows, separated by |, or the ones it'
+                . ' excludes, each with ! and joined with &, as in !write-globals&!write-caches',
+        ];
+        yield 'excluding pure' => [
+            '!pure',
+            'In <capabilityRestrictions><restriction capabilities="!pure">: !pure excludes no capability: pure and'
+                . ' impure are sets, write impure instead',
+        ];
     }
 
     #[DataProvider('provideInvalidMinTypeCoverage')]
