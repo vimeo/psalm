@@ -98,18 +98,12 @@ trait UnionTrait
      */
     public function __construct(array $types, array $properties = [])
     {
-        // Without properties, the type maps, cached ids and $checked already hold their defaults.
         if ($properties !== []) {
             foreach ($properties as $key => $value) {
                 $this->{$key} = $value;
             }
-            $this->literal_int_types = [];
-            $this->literal_string_types = [];
-            $this->literal_float_types = [];
-            $this->typed_class_strings = [];
+            // a new union is always unchecked, whatever $properties say
             $this->checked = false;
-            $this->id = null;
-            $this->exact_id = null;
         }
 
         $keyed_types = [];
@@ -144,8 +138,8 @@ trait UnionTrait
      * The properties that the constructor takes and that differ from their defaults, to make a union of the same
      * atomic types with the same flags.
      *
-     * Handing get_object_vars() to the constructor instead makes it assign every property dynamically, only to
-     * overwrite most of them again: the type maps, the cached ids and $checked are reset there.
+     * Don't hand get_object_vars() to the constructor instead: it would also copy the type maps and the cached ids,
+     * which the constructor does not reset.
      *
      * @return TProperties
      * @psalm-mutation-free
