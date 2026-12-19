@@ -95,6 +95,7 @@ use function array_pop;
 use function array_push;
 use function array_search;
 use function array_values;
+use function assert;
 use function count;
 use function in_array;
 use function is_int;
@@ -2685,6 +2686,16 @@ final class NewAnalyzer extends CallAnalyzer
 
                 // the template is bound through an inherited constructor: open to the same widening as when the
                 // class declares the constructor
+                $parent_lower_bounds = array_merge(...self::getTemplateBounds(
+                    $fq_class_name,
+                    $template_name,
+                    $storage->template_extended_params,
+                    $lower_bounds,
+                ));
+
+                // a parent template the class gives it to has bounds, as the condition says
+                assert($parent_lower_bounds !== []);
+
                 $generic_param_type = self::getTypeVariableOfBoundTemplate(
                     $statements_analyzer,
                     $stmt,
@@ -2696,12 +2707,7 @@ final class NewAnalyzer extends CallAnalyzer
                     $base_type,
                     $generic_param_type,
                     $unconstrainable_templates,
-                    array_merge(...self::getTemplateBounds(
-                        $fq_class_name,
-                        $template_name,
-                        $storage->template_extended_params,
-                        $lower_bounds,
-                    )),
+                    $parent_lower_bounds,
                     self::getTemplateBounds(
                         $fq_class_name,
                         $template_name,
