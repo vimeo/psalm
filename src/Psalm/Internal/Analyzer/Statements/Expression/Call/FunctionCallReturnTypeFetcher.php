@@ -1662,7 +1662,7 @@ final class FunctionCallReturnTypeFetcher
     public static function getClosureStorage(
         StatementsAnalyzer $statements_analyzer,
         string $closure_id,
-    ): ?FunctionLikeStorage {
+    ): ?FunctionStorage {
         if (!str_ends_with($closure_id, ':-:closure')) {
             return null;
         }
@@ -1983,7 +1983,7 @@ final class FunctionCallReturnTypeFetcher
     private static function getCallableStorage(
         StatementsAnalyzer $statements_analyzer,
         string $function_id,
-    ): ?FunctionLikeStorage {
+    ): ?FunctionStorage {
         $codebase = $statements_analyzer->getCodebase();
 
         // the closure of a method has the method's id
