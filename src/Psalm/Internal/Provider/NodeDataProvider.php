@@ -62,6 +62,13 @@ final class NodeDataProvider implements NodeTypeProvider
     /** @var SplObjectStorage<Node, array<int, Possibilities>> */
     private SplObjectStorage $node_if_false_assertions;
 
+    /**
+     * The assertions only some targets of a call make, where it returns true and where it returns false
+     *
+     * @var SplObjectStorage<Expr, array{list<Possibilities>, list<Possibilities>}>
+     */
+    private SplObjectStorage $assertions_of_some_targets;
+
     /** @var SplObjectStorage<Expr, list<string>> */
     private SplObjectStorage $node_literal_prefixes;
 
@@ -120,6 +127,7 @@ final class NodeDataProvider implements NodeTypeProvider
         $this->negated_left_reconciliations = new SplObjectStorage();
         $this->node_if_true_assertions = new SplObjectStorage();
         $this->node_if_false_assertions = new SplObjectStorage();
+        $this->assertions_of_some_targets = new SplObjectStorage();
         $this->node_literal_prefixes = new SplObjectStorage();
         $this->node_string_contexts = new SplObjectStorage();
         $this->written_by_reference = new SplObjectStorage();
@@ -363,6 +371,38 @@ final class NodeDataProvider implements NodeTypeProvider
     }
 
     /**
+     * Records the assertions where a call returns true and where it returns false that only some of its targets make
+     * (see CallAnalyzer::setCommonAssertions())
+     *
+     * @param list<Possibilities> $if_true_assertions
+     * @param list<Possibilities> $if_false_assertions
+     */
+    public function setAssertionsOfSomeTargets(
+        Expr $node,
+        array $if_true_assertions,
+        array $if_false_assertions,
+    ): void {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->assertions_of_some_targets, $node);
+        }
+
+        if ($if_true_assertions || $if_false_assertions) {
+            $this->assertions_of_some_targets[$node] = [$if_true_assertions, $if_false_assertions];
+        } else {
+            unset($this->assertions_of_some_targets[$node]);
+        }
+    }
+
+    /**
+     * @return array{list<Possibilities>, list<Possibilities>}
+     * @psalm-capabilities read-props
+     */
+    public function getAssertionsOfSomeTargets(Expr $node): array
+    {
+        return $this->assertions_of_some_targets[$node] ?? [[], []];
+    }
+
+    /**
      * The literal strings a string concatenation or interpolation can start with (see
      * ConcatAnalyzer::getLiteralPrefixes())
      *
@@ -500,11 +540,14 @@ final class NodeDataProvider implements NodeTypeProvider
             && isset($this->evaluated[$node], $this->node_types[$node]);
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     public function isPureCompatible(Expr $node): bool
     {
         $node_type = $this->getType($node);
 
-        return ($node_type && $node_type->reference_free) || $node->getAttribute('pure', false);
+        return $node_type !== null && $node_type->reference_free;
     }
 
     public function clearNodeOfTypeAndAssertions(Expr $node): void
