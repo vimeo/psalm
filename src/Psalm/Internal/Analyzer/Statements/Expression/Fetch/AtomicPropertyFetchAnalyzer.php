@@ -215,6 +215,19 @@ final class AtomicPropertyFetchAnalyzer
         if (!$codebase->classExists($lhs_type_part->value, null, $context)
             && !$codebase->classlikes->enumExists($lhs_type_part->value, null, $context)
         ) {
+            // `class_exists()` found the class, of which nothing is known
+            if ($context->isPhantomClass($lhs_type_part->value)
+                && self::findClassWithProperty($codebase, $intersection_types, $prop_name) === null
+            ) {
+                $has_valid_fetch_type = true;
+                $statements_analyzer->node_data->setType(
+                    $stmt,
+                    self::combineWithTypeOfEarlierParts($statements_analyzer, $stmt, Type::getMixed()),
+                );
+
+                return;
+            }
+
             $interface_exists = false;
             $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
 

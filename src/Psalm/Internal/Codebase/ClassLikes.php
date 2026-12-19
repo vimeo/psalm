@@ -2488,7 +2488,9 @@ final class ClassLikes
                 }
             }
 
-            if (!$method_referenced && UnanalyzedCodeReferences::mayUse($codebase, $method_name)) {
+            if (!$method_referenced
+                && UnanalyzedCodeReferences::mayUse($codebase, $classlike_storage->name, $method_name)
+            ) {
                 continue;
             }
 
@@ -2638,7 +2640,11 @@ final class ClassLikes
                 ) {
                     $method_return_referenced = $codebase->code_use_graph->isUsed(
                         CodeUseGraph::functionLikeReturnNode(strtolower((string) $method_id)),
-                    ) || UnanalyzedCodeReferences::mayUse($codebase, $method_id->method_name);
+                    ) || UnanalyzedCodeReferences::mayUse(
+                        $codebase,
+                        $classlike_storage->name,
+                        $method_id->method_name,
+                    );
 
                     if (!$method_return_referenced) {
                         if ($method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
@@ -3042,7 +3048,7 @@ final class ClassLikes
                 continue;
             }
 
-            if (UnanalyzedCodeReferences::mayUse($codebase, '$' . $property_name)) {
+            if (UnanalyzedCodeReferences::mayUse($codebase, $classlike_storage->name, '$' . $property_name)) {
                 continue;
             }
 

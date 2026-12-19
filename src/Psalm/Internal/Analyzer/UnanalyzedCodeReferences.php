@@ -11,10 +11,12 @@ use Psalm\Context;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 
+use function array_all;
 use function count;
 use function in_array;
 use function is_string;
 use function preg_match;
+use function str_starts_with;
 use function strtolower;
 
 /**
@@ -103,7 +105,7 @@ final class UnanalyzedCodeReferences
                 }
             } elseif ($node instanceof Expr\Array_) {
                 // the callable `[$object, 'name']`
-                if (count($node->items) === 2 && $node->items[1]->value instanceof PhpParser\Node\Scalar\String_) {
+                if (self::mayBeACallable($node) && $node->items[1]->value instanceof PhpParser\Node\Scalar\String_) {
                     $member = strtolower($node->items[1]->value->value);
                 }
             } elseif (($node instanceof Expr\MethodCall
@@ -125,8 +127,19 @@ final class UnanalyzedCodeReferences
             }
         }
 
-        if ((new PhpParser\NodeFinder())->findFirst($nodes, self::isDynamicReference(...)) === null) {
+        $dynamic_references = (new PhpParser\NodeFinder())->find($nodes, self::isDynamicReference(...));
+
+        if (!$dynamic_references) {
             return;
+        }
+
+        foreach ($dynamic_references as $node) {
+            $fq_class_name = self::getClassOfDynamicReference($node, $statements_analyzer, $context);
+
+            if ($fq_class_name !== null) {
+                self::addMember($codebase, strtolower($fq_class_name) . '::', $caller);
+                self::addMember($codebase, strtolower($fq_class_name) . '::$', $caller);
+            }
         }
 
         // any string of the scope may be the name
@@ -155,7 +168,7 @@ final class UnanalyzedCodeReferences
     private static function isDynamicReference(PhpParser\Node $node): bool
     {
         if ($node instanceof Expr\Array_) {
-            return count($node->items) === 2 && !$node->items[1]->value instanceof PhpParser\Node\Scalar\String_;
+            return self::mayBeACallable($node) && !$node->items[1]->value instanceof PhpParser\Node\Scalar\String_;
         }
 
         return ($node instanceof Expr\MethodCall
@@ -168,12 +181,79 @@ final class UnanalyzedCodeReferences
     }
 
     /**
-     * @param string $member a method name in lower case, or a property name with its `$`
-     * @psalm-mutation-free
+     * Whether the array has the two items of a callable, none of which is a number or an array
+     *
+     * @psalm-capabilities read-props
      */
-    public static function mayUse(Codebase $codebase, string $member): bool
+    private static function mayBeACallable(Expr\Array_ $array): bool
     {
-        return $codebase->analyzer->hasMixedMemberName(self::PREFIX . $member);
+        return count($array->items) === 2
+            && array_all(
+                $array->items,
+                static fn(PhpParser\Node\ArrayItem $item): bool => $item->key === null
+                    && !$item->unpack
+                    && !$item->value instanceof PhpParser\Node\Scalar\Int_
+                    && !$item->value instanceof PhpParser\Node\Scalar\Float_
+                    && !$item->value instanceof Expr\Array_,
+            );
+    }
+
+    /**
+     * The class whose member a dynamic name is, when the code names it
+     */
+    private static function getClassOfDynamicReference(
+        PhpParser\Node $node,
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+    ): ?string {
+        $class = match (true) {
+            $node instanceof Expr\MethodCall,
+            $node instanceof Expr\NullsafeMethodCall,
+            $node instanceof Expr\PropertyFetch,
+            $node instanceof Expr\NullsafePropertyFetch => $node->var,
+            $node instanceof Expr\StaticCall, $node instanceof Expr\StaticPropertyFetch => $node->class,
+            $node instanceof Expr\Array_ => $node->items[0]->value,
+            default => null,
+        };
+
+        if ($class instanceof Expr\ClassConstFetch
+            && $class->name instanceof PhpParser\Node\Identifier
+            && $class->name->toLowerString() === 'class'
+        ) {
+            $class = $class->class;
+        }
+
+        if ($class instanceof Expr\Variable) {
+            return $class->name === 'this' ? $context->self : null;
+        }
+
+        return $class instanceof PhpParser\Node\Name
+            ? self::getClassName($class, $statements_analyzer, $context)
+            : null;
+    }
+
+    private static function getClassName(
+        PhpParser\Node\Name $name,
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+    ): ?string {
+        return match (strtolower($name->toString())) {
+            'self', 'static' => $context->self,
+            'parent' => $statements_analyzer->getParentFQCLN(),
+            default => ClassLikeAnalyzer::getFQCLNFromNameObject($name, $statements_analyzer->getAliases()),
+        };
+    }
+
+    /**
+     * @param string $member a method name in lower case, or a property name with its `$`
+     * @psalm-capabilities read-props
+     */
+    public static function mayUse(Codebase $codebase, string $fq_class_name, string $member): bool
+    {
+        return $codebase->analyzer->hasMixedMemberName(self::PREFIX . $member)
+            || $codebase->analyzer->hasMixedMemberName(
+                self::PREFIX . strtolower($fq_class_name) . (str_starts_with($member, '$') ? '::$' : '::'),
+            );
     }
 
     private static function addReferenceToConstructor(
@@ -187,11 +267,7 @@ final class UnanalyzedCodeReferences
 
         $codebase = $statements_analyzer->getCodebase();
 
-        $fq_class_name = match (strtolower($node->class->toString())) {
-            'self', 'static' => $context->self,
-            'parent' => $statements_analyzer->getParentFQCLN(),
-            default => ClassLikeAnalyzer::getFQCLNFromNameObject($node->class, $statements_analyzer->getAliases()),
-        };
+        $fq_class_name = self::getClassName($node->class, $statements_analyzer, $context);
 
         if ($fq_class_name === null || !$codebase->classlike_storage_provider->has($fq_class_name)) {
             return;

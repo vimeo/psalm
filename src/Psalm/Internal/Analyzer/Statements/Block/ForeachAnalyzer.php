@@ -455,7 +455,7 @@ final class ForeachAnalyzer
 
         $vars_possibly_in_scope_before_loop = $context->vars_possibly_in_scope;
 
-        $loop_result = LoopAnalyzer::analyze(
+        LoopAnalyzer::analyze(
             $statements_analyzer,
             $stmt->stmts,
             [],
@@ -472,10 +472,6 @@ final class ForeachAnalyzer
             FunctionDocblockManipulator::setManipulators($function_fixes_before);
             // the body never runs
             $statements_analyzer->resumeAnalysis();
-        }
-
-        if ($loop_result === false) {
-            return false;
         }
 
         if (!$inner_loop_context) {

@@ -200,7 +200,7 @@ final class AnalysisStopTest extends TestCase
                             if ($j === 3) { echo 1; }
                         }
                     }',
-                ['UndefinedClass 3', 'TypeDoesNotContainType 4', 'TypeDoesNotContainType 4'],
+                ['TypeDoesNotContainType 4', 'TypeDoesNotContainType 4', 'UndefinedClass 3'],
             ],
             'valueTheAnalysisStopsForReplacedAfterTheStopInALoop' => [
                 '<?php
@@ -220,6 +220,47 @@ final class AnalysisStopTest extends TestCase
                         }
                     }',
                 ['UndefinedClass 7', 'UndefinedClass 10', 'UnanalyzedCode 11'],
+            ],
+            'valueTheFirstIterationKnowsIsNotReportedAtAStopInALoop' => [
+                '<?php
+                    /** @param list<int> $l */
+                    function f(array $l): void {
+                        $previous = null;
+                        foreach ($l as $i) {
+                            new Missing($previous ?? 1);
+                            $previous = $i;
+                        }
+                    }
+                    /** @param list<int> $l */
+                    function g(array $l): void {
+                        $first = true;
+                        foreach ($l as $_) {
+                            if ($first) {
+                                $first = false;
+                            } elseif (Missing::$p) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                ['UndefinedClass 6', 'UnanalyzedCode 7', 'UndefinedClass 16'],
+            ],
+            'propertyOfAClassThatClassExistsFoundDoesNotStop' => [
+                '<?php
+                    final class A { public int $p = 1; }
+                    function f(object $o): void {
+                        if (class_exists(Missing::class) && ($o instanceof A || $o instanceof Missing)) {
+                            if ($o->p) { echo 1; }
+                            $o->p = 2;
+                            echo strlen([]);
+                        }
+                    }
+                    function g(object $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            if ($o->p) { echo 1; }
+                            echo strlen([]);
+                        }
+                    }',
+                ['InvalidArgument 7', 'InvalidArgument 13'],
             ],
             'valueTheConditionStopsForReplacedInALoop' => [
                 '<?php
@@ -1198,8 +1239,6 @@ final class AnalysisStopTest extends TestCase
                     private function callback(): void {}
                     private static function staticCallback(): void {}
                     private function neverCalled(): void {}
-                    public function dynamic(): void { $n = \'calledByName\'; new Missing(); $this->$n(); }
-                    private function calledByName(): void {}
                     public function run(): void {
                         $m = new Missing();
                         $m->go();
@@ -1217,24 +1256,53 @@ final class AnalysisStopTest extends TestCase
                     public function inReturn(): int { return (new Missing())->go($this->calledInReturn()); }
                     private function calledInReturn(): int { return 1; }
                 }
+                final class ByName {
+                    private const NAME = \'inAConstant\';
+                    private int $property = 1;
+                    public function run(): void { new Missing(); $this->{self::NAME}(); }
+                    private function inAConstant(): void {}
+                }
+                final class NotByName {
+                    public function run(): void {
+                        echo \'neverCalled\';
+                        new Missing();
+                        echo count([1, 2]), count([\'a\' => 1, \'b\' => 2]);
+                    }
+                    private function neverCalled(): void {}
+                }
+                final class ByAVariable {
+                    public function run(object $o): void { $n = \'calledByName\'; new Missing(); $o->$n(); }
+                    private function calledByName(): void {}
+                }
                 (new Service())->run();
-                (new Service())->dynamic();
+                (new ByName())->run();
+                (new NotByName())->run();
+                (new ByAVariable())->run(new ByAVariable());
                 echo (new Service())->inReturn();',
         );
 
-        self::assertSame(['UndefinedClass 21', 'UnanalyzedCode 21', 'UndefinedClass 24', 'UnanalyzedCode 25', 'UndefinedClass 37'], $issues);
+        $stops = [
+            'UndefinedClass 22',
+            'UnanalyzedCode 23',
+            'UndefinedClass 35',
+            'UndefinedClass 41',
+            'UnanalyzedCode 41',
+            'UndefinedClass 47',
+            'UnanalyzedCode 48',
+            'UndefinedClass 53',
+            'UnanalyzedCode 53',
+        ];
+
+        self::assertSame($stops, $issues);
 
         $this->project_analyzer->consolidateAnalyzedData();
 
         self::assertSame(
             [
-                'UndefinedClass 21',
-                'UnanalyzedCode 21',
-                'UndefinedClass 24',
-                'UnanalyzedCode 25',
-                'UndefinedClass 37',
+                ...$stops,
                 'PossiblyUnusedMethod 7',
                 'UnusedMethod 20',
+                'UnusedMethod 50',
             ],
             $this->getReportedIssues(),
         );

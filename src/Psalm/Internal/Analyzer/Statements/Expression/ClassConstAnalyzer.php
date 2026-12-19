@@ -207,6 +207,43 @@ final class ClassConstAnalyzer
             && ($constant->signature_type !== null || $constant->type?->from_docblock === true);
     }
 
+    /**
+     * Whether the class the code names is missing, which is reported
+     *
+     * @param bool $is_class_name whether only the name of the class is read (`Foo::class`)
+     */
+    private static function isMissingClass(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Name $class,
+        string $fq_class_name,
+        bool $is_class_name,
+        Context $context,
+    ): bool {
+        $fq_class_name_lc = strtolower($fq_class_name);
+
+        if (isset($context->phantom_classes[$fq_class_name_lc])
+            || ($is_class_name
+                // PHP allows the name of a class that is missing, such as in the message about it
+                && ($context->inside_class_exists || isset($context->negated_phantom_classes[$fq_class_name_lc])))
+        ) {
+            return false;
+        }
+
+        return ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+            $statements_analyzer,
+            $fq_class_name,
+            new CodeLocation($statements_analyzer->getSource(), $class),
+            $context,
+            $statements_analyzer->getSuppressedIssues(),
+            new ClassLikeNameOptions(
+                false,
+                true,
+                context: $context,
+                required_at_runtime: !$is_class_name,
+            ),
+        ) === false;
+    }
+
     public static function analyzeFetch(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\ClassConstFetch $stmt,
@@ -262,29 +299,13 @@ final class ClassConstAnalyzer
                 $is_class_name = $stmt->name instanceof PhpParser\Node\Identifier
                     && $stmt->name->toLowerString() === 'class';
 
-                $is_missing = false;
-
-                if ((!$context->inside_class_exists || !$is_class_name)
-                    && !isset($context->phantom_classes[strtolower($fq_class_name)])
-                    // PHP allows the name of a class that is missing, such as in the message about it
-                    && (!$is_class_name || !isset($context->negated_phantom_classes[strtolower($fq_class_name)]))
-                ) {
-                    $is_missing = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
-                        $statements_analyzer,
-                        $fq_class_name,
-                        new CodeLocation($statements_analyzer->getSource(), $stmt->class),
-                        $context,
-                        $statements_analyzer->getSuppressedIssues(),
-                        new ClassLikeNameOptions(
-                            false,
-                            true,
-                            context: $context,
-                            required_at_runtime: !$is_class_name,
-                        ),
-                    ) === false;
-                }
-
-                if ($is_missing) {
+                if (self::isMissingClass(
+                    $statements_analyzer,
+                    $stmt->class,
+                    $fq_class_name,
+                    $is_class_name,
+                    $context,
+                )) {
                     return $is_class_name;
                 }
             }
