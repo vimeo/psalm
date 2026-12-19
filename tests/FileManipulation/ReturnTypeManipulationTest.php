@@ -1106,6 +1106,236 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'safe_types' => false,
                 'allow_backwards_incompatible_changes' => true,
             ],
+            'dontNarrowTheReturnTypeOfAnOverriddenMethod' => [
+                'input' => '<?php
+                    abstract class Node {
+                        public function getId(): string {
+                            throw new LogicException("must override getId()");
+                        }
+
+                        public function isNegation(): bool {
+                            return false;
+                        }
+                    }
+
+                    final class Not extends Node {
+                        private string $id = "not";
+
+                        public function getId(): string {
+                            return $this->id;
+                        }
+
+                        public function isNegation(): bool {
+                            return (bool) rand(0, 1);
+                        }
+                    }',
+                'output' => '<?php
+                    abstract class Node {
+                        public function getId(): string {
+                            throw new LogicException("must override getId()");
+                        }
+
+                        public function isNegation(): bool {
+                            return false;
+                        }
+                    }
+
+                    final class Not extends Node {
+                        private string $id = "not";
+
+                        public function getId(): string {
+                            return $this->id;
+                        }
+
+                        public function isNegation(): bool {
+                            return (bool) rand(0, 1);
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => false,
+            ],
+            'dontNarrowTheReturnTypeOfAMethodOverriddenInAGrandchild' => [
+                'input' => '<?php
+                    class A {
+                        /** @return ?int */
+                        public function get() {
+                            return 1;
+                        }
+                    }
+
+                    class B extends A {}
+
+                    class C extends B {
+                        private ?int $value = null;
+
+                        public function get() {
+                            return $this->value;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /** @return ?int */
+                        public function get() {
+                            return 1;
+                        }
+                    }
+
+                    class B extends A {}
+
+                    class C extends B {
+                        private ?int $value = null;
+
+                        public function get() {
+                            return $this->value;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => false,
+            ],
+            'dontNarrowTheReturnTypeOfAMethodOverriddenInAnAnonymousClass' => [
+                'input' => '<?php
+                    class A {
+                        public function get(): ?int {
+                            return 1;
+                        }
+                    }
+
+                    function f(): A {
+                        return new class extends A {
+                            private ?int $value = null;
+
+                            public function get(): ?int {
+                                return $this->value;
+                            }
+                        };
+                    }',
+                'output' => '<?php
+                    class A {
+                        public function get(): ?int {
+                            return 1;
+                        }
+                    }
+
+                    function f(): A {
+                        return new class extends A {
+                            private ?int $value = null;
+
+                            public function get(): ?int {
+                                return $this->value;
+                            }
+                        };
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => false,
+            ],
+            'dontNarrowTheReturnTypeOfAMethodOverriddenByATraitOfTheChild' => [
+                'input' => '<?php
+                    trait T {
+                        private ?int $value = null;
+
+                        public function get(): ?int {
+                            return $this->value;
+                        }
+                    }
+
+                    class A {
+                        public function get(): ?int {
+                            return 1;
+                        }
+                    }
+
+                    class B extends A {
+                        use T;
+                    }',
+                'output' => '<?php
+                    trait T {
+                        private ?int $value = null;
+
+                        public function get(): ?int {
+                            return $this->value;
+                        }
+                    }
+
+                    class A {
+                        public function get(): ?int {
+                            return 1;
+                        }
+                    }
+
+                    class B extends A {
+                        use T;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => false,
+            ],
+            'narrowTheReturnTypeOfMethodsThatTheChildClassDoesNotOverride' => [
+                'input' => '<?php
+                    class A {
+                        private function get(): ?int {
+                            return 1;
+                        }
+
+                        public function name(): ?string {
+                            return "a";
+                        }
+
+                        public function call(): void {
+                            echo $this->get();
+                        }
+                    }
+
+                    class B extends A {
+                        private ?int $value = null;
+
+                        public function get(): ?int {
+                            return $this->value;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /**
+                         * @return int
+                         *
+                         * @psalm-return 1
+                         */
+                        private function get(): ?int {
+                            return 1;
+                        }
+
+                        /**
+                         * @return string
+                         *
+                         * @psalm-return \'a\'
+                         */
+                        public function name(): ?string {
+                            return "a";
+                        }
+
+                        public function call(): void {
+                            echo $this->get();
+                        }
+                    }
+
+                    class B extends A {
+                        private ?int $value = null;
+
+                        public function get(): ?int {
+                            return $this->value;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => false,
+            ],
             'dontReplaceConditionalReturnTypeWithTheBoundOfItsParameter' => [
                 'input' => '<?php
                     /**
@@ -1617,9 +1847,7 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                     }',
                 'output' => '<?php
                     class A {
-                        /**
-                         * @return static
-                         */
+                        /** @return A */
                         public function getMe() {
                             return $this;
                         }

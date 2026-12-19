@@ -760,6 +760,83 @@ final class ConstantTest extends TestCase
                         public const R = "y";
                     }',
             ],
+            'classConstantOfATernaryIsTheUnionOfItsBranches' => [
+                'code' => '<?php
+                    abstract class C {
+                        const X = (PHP_VERSION_ID > 80000) ? 1 : 5;
+                        const Y = self::X + 5;
+                    }
+
+                    $y = C::Y;',
+                'assertions' => ['$y===' => '6|10'],
+            ],
+            'classConstantOfATernaryOfAnotherClassIsNotItsFirstBranch' => [
+                'code' => '<?php
+                    final class C {
+                        const X = PHP_VERSION_ID > 80000 ? 1 : 5;
+                    }
+
+                    final class D {
+                        const Z = [C::X][0];
+                    }
+
+                    $z = D::Z;',
+                'assertions' => ['$z===' => '1|5'],
+            ],
+            'classConstantWithAValueNoInferrerUnderstandsIsDefined' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var int */
+                        const A = PHP_VERSION_ID ?? 1;
+                    }
+
+                    $a = C::A;',
+                'assertions' => ['$a===' => 'int'],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull'],
+            ],
+            'classConstantWithAValueNoInferrerUnderstandsHasItsNativeType' => [
+                'code' => '<?php
+                    final class C {
+                        const int A = PHP_VERSION_ID ?? 1;
+                    }
+
+                    $a = C::A;',
+                'assertions' => ['$a===' => 'int'],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull'],
+                'php_version' => '8.3',
+            ],
+            'classConstantOfAShortTernaryIsTheTruthyConditionOrTheElse' => [
+                'code' => '<?php
+                    final class C {
+                        const A = (PHP_VERSION_ID > 80000) ?: 5;
+                        const B = (PHP_VERSION_ID > 80000 ? "x" : false) ?: 5;
+                    }
+
+                    $a = C::A;
+                    $b = C::B;',
+                'assertions' => ['$a===' => '5|true', '$b===' => "'x'|5"],
+            ],
+            'classConstantOfATernaryOnALaterNonLiteralConstantIsTheTypeOfItsBranches' => [
+                'code' => '<?php
+                    final class C {
+                        const A = self::LATER ? 1 : 5;
+                        const LATER = PHP_VERSION_ID > 80000;
+                    }
+
+                    $a = C::A;',
+                'assertions' => ['$a===' => '1|5'],
+            ],
+            'classConstantOfATernaryOnALaterConstantTakesItsBranch' => [
+                'code' => '<?php
+                    final class C {
+                        const A = self::LATER ? "yes" : "no";
+                        const LATER = false;
+                    }
+
+                    $a = C::A;',
+                'assertions' => ['$a===' => "'no'"],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
+            ],
             'classConstantOfSelfAndStaticInAnIntersectionInATrait' => [
                 'code' => '<?php
                     namespace App;
