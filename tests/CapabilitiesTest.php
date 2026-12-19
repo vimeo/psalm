@@ -9934,6 +9934,37 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'scalarArgumentForAStringableWildcardParameter' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param string|Stringable[_] $s
+                     */
+                    function shout(string|Stringable $s): string {
+                        return (string) $s;
+                    }
+
+                    shout(404);',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:27',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'docblockAddingPurityArgumentsToAnIntersectionIsADocblockType' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    /** @param Stringable[pure]&Marker $message */
+                    function refined(Stringable $message): string {
+                        if (!$message instanceof Marker) {
+                            return "fallback";
+                        }
+
+                        return (string) $message;
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:30',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'implicitToStringFollowsTheConditionalCapabilitiesOfAClassTemplateBoundToAnotherType' => [
                 'code' => '<?php
                     /** @template T */

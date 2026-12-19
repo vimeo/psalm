@@ -29,6 +29,7 @@ use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\ParseTreeCreator;
+use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\PurityWildcard;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TypeAlias;
@@ -1425,6 +1426,10 @@ final class FunctionLikeDocblockScanner
                             $type->from_docblock = false;
                         }
                     }
+
+                    if (self::addsOnlyPurityArguments($new_param_type, $storage_param->type)) {
+                        self::setFromSignature($new_param_type);
+                    }
                 }
 
                 $storage_param->type = $new_param_type;
@@ -1456,6 +1461,8 @@ final class FunctionLikeDocblockScanner
             if ($all_typehint_types_match) {
                 /** @psalm-suppress InaccessibleProperty We just created this type */
                 $new_param_type->from_docblock = false;
+            } elseif (self::addsOnlyPurityArguments($new_param_type, $storage_param->type)) {
+                self::setFromSignature($new_param_type);
             }
 
             // what a shape or list adds to a native `array` is the docblock's (see Reconciler)
@@ -1483,6 +1490,30 @@ final class FunctionLikeDocblockScanner
 
         $storage->has_undertyped_native_parameters = $params_without_docblock_type !== [];
         $storage->unused_docblock_parameters = $unused_docblock_params;
+    }
+
+    /**
+     * Whether a docblock type is the native one with purity arguments (`Stringable[_]` for `Stringable`), which no
+     * check at runtime tells apart: the type is the signature's
+     *
+     * @psalm-mutation-free
+     */
+    private static function addsOnlyPurityArguments(Union $docblock_type, Union $native_type): bool
+    {
+        return $docblock_type->getId() !== $native_type->getId()
+            && PurityArguments::getIdWithoutPurityArguments($docblock_type)
+                === PurityArguments::getIdWithoutPurityArguments($native_type);
+    }
+
+    private static function setFromSignature(Union $type): void
+    {
+        /** @psalm-suppress InaccessibleProperty We just created this type */
+        $type->from_docblock = false;
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            /** @psalm-suppress InaccessibleProperty We just created this type */
+            $atomic->from_docblock = false;
+        }
     }
 
     /**
