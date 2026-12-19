@@ -421,7 +421,14 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $bound_objects[] = $bound_atomic;
             }
 
-            if ($bound_objects === []) {
+            // a class-string of a template bounded by several classes is named after the first of them until an
+            // assertion narrows it to another class, which it then names only
+            if ($bound_objects === []
+                || ($lhs_type_part instanceof TTemplateParamClass
+                    && $lhs_type_part->as_type !== null
+                    && ($lhs_type_part->as_type->extra_types !== []
+                        || strtolower($bound_objects[0]->value) !== strtolower($lhs_type_part->as)))
+            ) {
                 $expanded[] = $lhs_type_part;
 
                 continue;

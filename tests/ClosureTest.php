@@ -1546,6 +1546,47 @@ final class ClosureTest extends TestCase
                         return $class::create();
                     }',
             ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToAChildClass' => [
+                'code' => '<?php
+                    class A {
+                        public static function a(): void {}
+                    }
+                    final class B {
+                        public static function b(): void {}
+                    }
+                    final class ChildOfA extends A {
+                        public static function onlyOnChild(): void {}
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c): void {
+                        if (is_a($c, ChildOfA::class, true)) {
+                            $c::onlyOnChild();
+                        }
+                    }',
+            ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToAnotherOfTheBounds' => [
+                'code' => '<?php
+                    class A {
+                        public static function a(): void {}
+                    }
+                    class B {
+                        public static function b(): void {}
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c): void {
+                        if (is_a($c, B::class, true)) {
+                            $c::b();
+                        }
+                    }',
+            ],
             'closureGivenToAStaticMethodOfAClassStringOfATemplateBoundedByAUnionIsRedundantOnlyIfItIsForEachOfTheBounds' => [
                 'code' => '<?php
                     final class Ints {
@@ -6741,6 +6782,32 @@ final class ClosureTest extends TestCase
                         return $q->map(fn(?int $i): int => abs($i));
                     }',
                 'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:64',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToAnInterfaceIsLookedUpOnIt' => [
+                'code' => '<?php
+                    final class A {
+                        public static function a(): void {}
+                    }
+                    final class B {
+                        public static function b(): void {}
+                    }
+                    interface HasI {
+                        public static function i(): void;
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c): void {
+                        if (is_a($c, HasI::class, true)) {
+                            $c::i();
+                            $c::b();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:29 - Method HasI::b does not exist',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
