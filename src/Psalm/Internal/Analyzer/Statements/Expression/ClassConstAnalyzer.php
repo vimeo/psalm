@@ -262,7 +262,7 @@ final class ClassConstAnalyzer
 
             if ($class_name_lc === 'self' || $class_name_lc === 'static') {
                 if (!$context->self) {
-                    return !IssueBuffer::accepts(
+                    return !IssueBuffer::acceptsOrRecords(
                         new NonStaticSelfCall(
                             'Cannot use ' . $class_name_lc . ' outside class context',
                             new CodeLocation($statements_analyzer->getSource(), $stmt),
@@ -276,7 +276,7 @@ final class ClassConstAnalyzer
                 $fq_class_name = $statements_analyzer->getParentFQCLN();
 
                 if ($fq_class_name === null) {
-                    return !IssueBuffer::accepts(
+                    return !IssueBuffer::acceptsOrRecords(
                         new ParentNotFound(
                             'Cannot fetch a class constant on parent as this class does not extend another',
                             new CodeLocation($statements_analyzer->getSource(), $stmt),

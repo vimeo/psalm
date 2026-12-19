@@ -34,6 +34,7 @@ use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
@@ -64,6 +65,7 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
@@ -118,6 +120,8 @@ final class InstancePropertyAssignmentAnalyzer
         bool $object_analyzed = false,
     ): void {
         $codebase = $statements_analyzer->getCodebase();
+
+        $stmt->setAttribute(self::STORED_VALUE_TYPE, null);
 
         if ($stmt instanceof PropertyItem) {
             if (!$context->self || !$stmt->default) {
@@ -482,6 +486,25 @@ final class InstancePropertyAssignmentAnalyzer
             }
         }
 
+        if ($can_narrow_property) {
+            $stored_value_type = null;
+            $is_converted = false;
+
+            foreach ($assigned_properties as $assigned_property) {
+                $stored_type = self::getStoredType(
+                    $codebase,
+                    $assigned_property->assignment_type,
+                    $assigned_property->native_type,
+                );
+                $is_converted = $is_converted || $stored_type !== $assigned_property->assignment_type;
+                $stored_value_type = Type::combineUnionTypes($stored_value_type, $stored_type, $codebase);
+            }
+
+            if ($is_converted) {
+                $stmt->setAttribute(self::STORED_VALUE_TYPE, $stored_value_type);
+            }
+        }
+
         foreach ($assigned_properties as $assigned_property) {
             $class_property_type = $assigned_property->property_type;
             $assignment_type = $assigned_property->assignment_type;
@@ -628,6 +651,9 @@ final class InstancePropertyAssignmentAnalyzer
      * AssignmentAnalyzer doesn't charge it again
      */
     public const WRITE_CHARGED = 'psalm-property-write-charged';
+
+    /** The type of the value an assignment to a property evaluates to, where PHP converts what was assigned */
+    public const STORED_VALUE_TYPE = 'psalm-property-stored-value-type';
 
     /**
      * Whether the class a class-string names is within the bound of one of the templates whose class-strings the
@@ -1442,6 +1468,13 @@ final class InstancePropertyAssignmentAnalyzer
                     $lhs_atomic_types,
                     $lhs_type_part->as->getAtomicTypes(),
                 );
+
+                continue;
+            }
+
+            // only the object a callable may be has properties
+            if ($lhs_type_part instanceof TCallable) {
+                $lhs_atomic_types = array_merge($lhs_atomic_types, AtomicParts::splitCallable($lhs_type_part));
 
                 continue;
             }

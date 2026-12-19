@@ -129,6 +129,9 @@ function check(int $i, bool $b, string $s, ?string $t, ?Foo $o, Foo $p, float $f
 
 If Psalm analyses code for PHP 7, a comparison with a `string` stays too, because `'abc' == 0` is true there.
 
+Psalter treats the result of int arithmetic (`+`, `-`, `*`, `++`) as an int, but PHP gives a float if it overflows:
+Psalter replaces `$i + 1 == $i` with `$i + 1 === $i`, which is false instead of true if `$i` is `PHP_INT_MAX`.
+
 Psalter trusts the types Psalm infers, docblock types included. Reading an offset that an array doesn't have gives
 null, so Psalter counts an offset read in the comparison as possibly null, unless the array shape has the key.
 

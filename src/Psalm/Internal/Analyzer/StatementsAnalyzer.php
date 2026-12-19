@@ -137,13 +137,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private array $var_branch_points = [];
 
     /**
-     * Possibly undefined variables should be initialised if we're altering code
-     *
-     * @var array<string, int>|null
-     */
-    private ?array $vars_to_initialize = null;
-
-    /**
      * @var array<string, FunctionAnalyzer>
      */
     private array $function_analyzers = [];
@@ -167,7 +160,22 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     private ?ParsedDocblock $parsed_docblock = null;
 
+    /**
+     * The code locations whose thrown exception of a class is a value of a template, by the templates
+     * (name:defining entity)
+     *
+     * @var array<string, array<string, array<string, true>>>
+     */
+    private array $thrown_template_hashes = [];
+
     private ?string $fake_this_class = null;
+
+    /**
+     * The statements this was last asked to analyse, as opposed to the blocks in them
+     *
+     * @var array<PhpParser\Node\Stmt>
+     */
+    private array $outermost_statements = [];
 
     /**
      * The source's class when this analyzer is built. An enclosing analyzer's later `setFQCLN()` doesn't reach it,
@@ -387,7 +395,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
         if (!$stmts) {
             return null;
         }
-        $this->depth++;
+        if ($this->depth++ === 0) {
+            $this->outermost_statements = $stmts;
+        }
+
         $outer_block_start = $this->block_start;
         $first_stmt_start = reset($stmts)->getStartFilePos();
 
@@ -447,22 +458,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && $context->check_variables
             ) {
                 $this->checkUnreferencedVars($stmts, $context);
-            }
-
-            if ($codebase->alter_code
-                && $this->root_scope
-                && $this->depth === 1
-                && $this->vars_to_initialize
-            ) {
-                $file_contents = $codebase->getFileContents($this->getFilePath());
-
-                foreach ($this->vars_to_initialize as $var_id => $branch_point) {
-                    $newline_pos = (int)strrpos($file_contents, "\n", $branch_point - strlen($file_contents)) + 1;
-                    $indentation = substr($file_contents, $newline_pos, $branch_point - $newline_pos);
-                    FileManipulationBuffer::add($this->getFilePath(), [
-                        new FileManipulation($branch_point, $branch_point, $var_id . ' = null;' . "\n" . $indentation),
-                    ]);
-                }
             }
 
             return null;
@@ -557,10 +552,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && $stmt->expr->name instanceof PhpParser\Node\Name
                 && $stmt->expr->name->getParts() === ['define']
                 && !$stmt->expr->isPartialFunctionApplication()
-                && isset($stmt->expr->getArgs()[1])
+                && isset(($define_args = $stmt->expr->getArgs())[1])
             ) {
                 $const_name = ConstFetchAnalyzer::getConstName(
-                    $stmt->expr->getArgs()[0]->value,
+                    $define_args[0]->value,
                     $statements_analyzer->node_data,
                     $codebase,
                     $statements_analyzer->getAliases(),
@@ -573,7 +568,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         SimpleTypeInferer::infer(
                             $codebase,
                             $statements_analyzer->node_data,
-                            $stmt->expr->getArgs()[1]->value,
+                            $define_args[1]->value,
                             $statements_analyzer->getAliases(),
                             $statements_analyzer,
                         ) ?? Type::getMixed(),
@@ -1158,7 +1153,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-    ): ?bool {
+    ): ?false {
         StaticAnalyzer::taintBoundStaticVariables($statements_analyzer, $context);
         GlobalAnalyzer::taintBoundGlobals($statements_analyzer, $context);
 
@@ -1174,7 +1169,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-    ): ?bool {
+    ): ?false {
         $event = new AfterStatementAnalysisEvent(
             $stmt,
             $context,
@@ -1199,7 +1194,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-    ): ?bool {
+    ): ?false {
         $event = new BeforeStatementAnalysisEvent(
             $stmt,
             $context,
@@ -1732,11 +1727,17 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     public function addVariableInitialization(string $var_id, int $branch_point): void
     {
-        $this->vars_to_initialize[$var_id] = $branch_point;
+        $file_contents = $this->codebase->getFileContents($this->getFilePath());
+        $newline_pos = (int)strrpos($file_contents, "\n", $branch_point - strlen($file_contents)) + 1;
+        $indentation = substr($file_contents, $newline_pos, $branch_point - $newline_pos);
+
+        FileManipulationBuffer::add($this->getFilePath(), [
+            new FileManipulation($branch_point, $branch_point, $var_id . ' = null;' . "\n" . $indentation),
+        ]);
     }
 
     #[Override]
@@ -1783,12 +1784,54 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * @return array<PhpParser\Node\Stmt>
+     * @psalm-mutation-free
+     */
+    public function getOutermostStatements(): array
+    {
+        return $this->outermost_statements;
+    }
+
+    /**
      * @param array<string, true> $byref_uses
      * @psalm-external-mutation-free
      */
     public function setByRefUses(array $byref_uses): void
     {
         $this->byref_uses = $byref_uses;
+    }
+
+    /**
+     * Records that the exception of a class thrown at a location is a value of the given template (`throw $e` of type
+     * `E`, or a call throwing a template of its callee that is bound to `E`): another class thrown at the same
+     * location is not
+     *
+     * @psalm-external-mutation-free
+     */
+    public function markThrownAsTemplate(
+        string $location_hash,
+        string $thrown_class,
+        string $template_name,
+        string $defining_entity,
+    ): void {
+        $this->thrown_template_hashes[$location_hash][$thrown_class][$template_name . ':' . $defining_entity] = true;
+    }
+
+    /**
+     * @param list<array{string, string}> $templates the template's name and defining entity
+     * @psalm-mutation-free
+     */
+    public function isThrownAsTemplate(string $location_hash, string $thrown_class, array $templates): bool
+    {
+        foreach ($templates as [$template_name, $defining_entity]) {
+            if (isset(
+                $this->thrown_template_hashes[$location_hash][$thrown_class][$template_name . ':' . $defining_entity],
+            )) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
