@@ -7,6 +7,7 @@ namespace Psalm\Internal\Fork;
 use Composer\XdebugHandler\XdebugHandler;
 use Override;
 use Psalm\Internal\Cli\OverlayExitGuard;
+use Psalm\Internal\CliUtils;
 
 use function addcslashes;
 use function array_merge;
@@ -16,6 +17,7 @@ use function count;
 use function extension_loaded;
 use function file_get_contents;
 use function file_put_contents;
+use function function_exists;
 use function getenv;
 use function implode;
 use function in_array;
@@ -23,19 +25,29 @@ use function ini_get;
 use function intdiv;
 use function is_dir;
 use function is_int;
+use function is_resource;
 use function is_writable;
 use function max;
 use function mkdir;
+use function pcntl_async_signals;
+use function pcntl_signal;
 use function preg_quote;
 use function preg_replace;
+use function proc_close;
+use function proc_get_status;
+use function proc_open;
 use function putenv;
 use function strlen;
 use function strtolower;
 use function trim;
 use function uniqid;
+use function unlink;
+use function usleep;
 
 use const PHP_EOL;
 use const PHP_OS_FAMILY;
+use const SIGINT;
+use const SIG_IGN;
 
 /**
  * @internal
@@ -293,10 +305,51 @@ final class PsalmRestarter extends XdebugHandler
             putenv(self::HUGE_PAGES_ENV . '=1');
         }
 
-        // the restarted process answers, this one exits with its status
-        OverlayExitGuard::answered();
+        if (OverlayExitGuard::isInstalled()) {
+            $this->restartForOverlay($command);
+        }
 
         parent::restart($command);
+    }
+
+    /**
+     * The restarted process answers, this one exits with its status. XdebugHandler exits with what proc_close()
+     * returns, which for a process a signal ended is the number of the signal: SIGINT would read as "new errors".
+     *
+     * @param non-empty-list<string> $command
+     */
+    private function restartForOverlay(array $command): never
+    {
+        // the restarted process keeps the deadline
+        OverlayExitGuard::answered();
+
+        if (function_exists('pcntl_signal')) {
+            pcntl_async_signals(true);
+            // Ctrl-C ends the restarted process, and this one answers for it
+            pcntl_signal(SIGINT, SIG_IGN);
+        }
+
+        // XdebugHandler runs PHP_BINARY
+        $process = proc_open(CliUtils::withoutShell($command), [], $pipes);
+        if (!is_resource($process)) {
+            @unlink((string) $this->tmpIni);
+            OverlayExitGuard::fail('worker_failed', 'Psalm could not restart');
+        }
+
+        $status = proc_get_status($process);
+        while ($status['running']) {
+            usleep(10_000);
+            $status = proc_get_status($process);
+        }
+
+        proc_close($process);
+        @unlink((string) $this->tmpIni);
+
+        if ($status['signaled']) {
+            OverlayExitGuard::fail('worker_failed', 'Psalm was stopped by signal ' . $status['termsig']);
+        }
+
+        exit($status['exitcode']);
     }
 
     /**

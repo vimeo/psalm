@@ -709,8 +709,8 @@ final class CliUtils
 
     /**
      * A command for proc_open() as a list, which runs without a shell: the arguments are not shell code. Psalm's
-     * own proc_open() sink does not tell a list from a command line. Only for a program Psalm chose (PHP_BINARY):
-     * the program of a list is still run.
+     * proc_open() sink checks only the program of a list whose first element it knows, not of a list built from
+     * another one. Only for a program Psalm chose (PHP_BINARY): the program of a list is still run.
      *
      * @param list<string> $command
      * @return list<string>

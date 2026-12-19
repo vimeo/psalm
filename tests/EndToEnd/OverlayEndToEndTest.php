@@ -42,6 +42,8 @@ use function json_encode;
 use function ksort;
 use function microtime;
 use function mkdir;
+use function posix_kill;
+use function preg_match;
 use function preg_replace;
 use function proc_close;
 use function proc_open;
@@ -65,6 +67,7 @@ use const DIRECTORY_SEPARATOR;
 use const GLOB_ONLYDIR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
+use const SIGKILL;
 
 /**
  * `psalm --overlay`, run as a process the way Infection runs it
@@ -868,6 +871,58 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame('config', self::decodeError($process->getOutput()), $process->getOutput());
     }
 
+    public function testASignalThatStopsTheRestartedProcessIsNoAnswer(): void
+    {
+        if (!self::hasWatchdog()) {
+            $this->markTestSkipped('Needs posix to find and signal the restarted process');
+        }
+
+        $this->writeSlowProject();
+        $this->recordReferences();
+
+        // the configuration given by its absolute path, so that the processes of this run can be found
+        $config = $this->project . '/psalm.xml';
+        $process = self::newProcess(
+            // without opcache for the command line, Psalm restarts with it
+            [PHP_BINARY, '-d', 'opcache.enable_cli=0', $this->psalm, '-c', $config, '--overlays-from=-',
+                '--output-format=json', '--no-progress', '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_ALLOW_XDEBUG' => false, 'PSALM_TEST_SLOW' => 'all'],
+            json_encode(['overlays' => [['path' => 'src/UseFn.php', 'contents' => self::USE_FN]]], JSON_THROW_ON_ERROR),
+        );
+        $process->start();
+
+        $restarted = null;
+        $give_up = microtime(true) + 10.0;
+        while ($restarted === null && $process->isRunning() && microtime(true) < $give_up) {
+            $ps = self::newProcess(['ps', '-axww', '-o', 'pid=,ppid=,command='], $this->project);
+            $ps->mustRun();
+            foreach (explode("\n", $ps->getOutput()) as $line) {
+                if (preg_match('/^\s*(\d+)\s+(\d+)\s+(.*)$/', $line, $columns)
+                    && (int) $columns[2] === $process->getPid()
+                    && str_contains($columns[3], $config)
+                ) {
+                    $restarted = (int) $columns[1];
+                }
+            }
+
+            usleep(50_000);
+        }
+
+        if ($restarted === null) {
+            $process->stop();
+            $this->markTestSkipped('Psalm did not restart');
+        }
+
+        // as the OOM killer does
+        posix_kill($restarted, SIGKILL);
+        $process->wait();
+
+        // proc_close() gives the number of the signal (SIGINT is 2), which XdebugHandler exits with
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('worker_failed', self::decodeError($process->getOutput()), $process->getOutput());
+    }
+
     /**
      * Composer loads functions.php into every Psalm process: it sleeps in those that PSALM_TEST_SLOW names
      */
@@ -1048,6 +1103,8 @@ final class OverlayEndToEndTest extends TestCase
         yield 'deadline' => ['timeout', true, ['--overlay=src/A.php=src/B.php', '--overlay-timeout=0.001']];
         yield 'global cache removal' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--clear-global-cache']];
         yield 'cache consolidation' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--consolidate-cache']];
+        yield 'report file' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--report=report.json']];
+        yield 'reference cache off' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--no-reference-cache']];
     }
 
     /**

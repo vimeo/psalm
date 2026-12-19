@@ -55,6 +55,14 @@ Every new issue is listed with its `severity`. The exit status looks at `error` 
 | `2` | at least one |
 | `255` | no answer: a config error, a missing or out of date reference index, an invalid overlay, a timeout, a crash |
 
+Only options that configure the analysis and its output go with overlays. The others are refused (`invalid_request`) rather than ignored:
+
+```bash
+psalm --overlay=src/A.php=/tmp/A.php --threads=4 --output-format=json  # answers
+psalm --overlay=src/A.php=/tmp/A.php --report=psalm.sarif                # exit 255: writes a file
+psalm --overlay=src/A.php=/tmp/A.php --no-reference-cache                # exit 255: the index is in that cache
+```
+
 With `--output-format=json` a failure prints `{"protocol":1,"error":{"kind":"...","message":"..."}}`. The kinds are `invalid_request`, `invalid_overlay`, `unsupported`, `references_not_recorded`, `references_stale`, `project_changed`, `worker_failed`, `timeout`, `cancelled` and `config`.
 
 ## Which files are analysed
