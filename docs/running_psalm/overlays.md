@@ -87,7 +87,7 @@ Overlays of files that do not exist yet, and `{"path": "...", "deleted": true}`,
 
 `"timeout_ms"` in a request read with `--overlays-from` counts from the start of the process as well, and stops the analysis from the moment the request is read.
 
-Without pcntl (Windows), the deadline is PHP's time limit, which counts whole seconds: a run may take up to a second longer than its timeout.
+Without pcntl (Windows), the deadline is PHP's time limit, which counts whole seconds: a run may take up to a second longer than its timeout, and a run that finishes past its timeout still exits with `timeout`.
 
 ## Protocol versions
 

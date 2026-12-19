@@ -253,6 +253,11 @@ final class OverlayExitGuard
      */
     public static function disarm(): void
     {
+        // without the watchdog, PHP's time limit stops a run only at the next whole second
+        if (self::$deadline !== null && microtime(true) >= self::$deadline) {
+            self::fail('timeout', self::TIMEOUT_MESSAGE);
+        }
+
         self::$disarmed = true;
         self::stopWatchdog();
     }
