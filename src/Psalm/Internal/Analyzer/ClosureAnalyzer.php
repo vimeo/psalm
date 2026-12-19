@@ -46,6 +46,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
@@ -639,8 +640,9 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
-     * The type of a variable that is null when a closure that tests it captures it by reference, joined with the types
-     * it may be given before the closure is called: null says nothing about them, unlike the type of another value.
+     * The type of a variable that is null or an empty array when a closure that tests it captures it by reference,
+     * joined with the types it may be given before the closure is called: those types stay exact when literals are
+     * widened, yet say nothing about what the shared variable may hold then.
      */
     private static function addTypesWrittenToSharedVariable(
         StatementsAnalyzer $statements_analyzer,
@@ -656,11 +658,13 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
         // its body is analysed with what it writes, which an unknown value would hide
         $closure_fills_it = false;
+        $null_at_capture = $type->isNull();
 
         foreach (SharedVariableVisitor::getWrites($stmt->stmts, $var_name, $stmt) as $write) {
-            if (!$write instanceof PhpParser\Node\Expr\CallLike
-                && !self::getWrittenType($statements_analyzer, $write, $context)->isNull()
-            ) {
+            $written_type = self::getWrittenType($statements_analyzer, $write, $context);
+            $leaves_it_as_captured = $null_at_capture ? $written_type->isNull() : $written_type->isEmptyArray();
+
+            if (!$write instanceof PhpParser\Node\Expr\CallLike && !$leaves_it_as_captured) {
                 $closure_fills_it = true;
                 break;
             }
@@ -703,7 +707,9 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         }
 
         // the call may take it by reference, which only matters when nothing else writes it
-        return $is_passed_to_call && !$closure_fills_it && $type->isNull() ? Type::getMixed() : $type;
+        return $is_passed_to_call && !$closure_fills_it && ($type->isNull() || $type->isEmptyArray())
+            ? Type::getMixed()
+            : $type;
     }
 
     /**
@@ -714,6 +720,18 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         PhpParser\Node $write,
         Context $context,
     ): Union {
+        if (($write instanceof PhpParser\Node\Expr\Assign
+                || $write instanceof PhpParser\Node\Expr\AssignOp
+                || $write instanceof PhpParser\Node\Expr\AssignRef
+                || $write instanceof PhpParser\Node\Expr\PreInc
+                || $write instanceof PhpParser\Node\Expr\PostInc
+                || $write instanceof PhpParser\Node\Expr\PreDec
+                || $write instanceof PhpParser\Node\Expr\PostDec)
+            && $write->var instanceof PhpParser\Node\Expr\ArrayDimFetch
+        ) {
+            return new Union([new TNonEmptyArray([Type::getArrayKey(), Type::getMixed()])]);
+        }
+
         if ((!$write instanceof PhpParser\Node\Expr\Assign && !$write instanceof PhpParser\Node\Expr\AssignOp\Coalesce)
             || !$write->var instanceof PhpParser\Node\Expr\Variable
         ) {
@@ -1018,7 +1036,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
                     $captured_type = $use_context->vars_in_scope[$use_var_id];
                     $use_context->vars_in_scope[$use_var_id] = self::widenLiteralsOfByRefCapture(
-                        $captured_type->isNull()
+                        $captured_type->isNull() || $captured_type->isEmptyArray()
                             ? self::addTypesWrittenToSharedVariable(
                                 $statements_analyzer,
                                 $stmt,
