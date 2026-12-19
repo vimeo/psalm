@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Internal\Codebase;
 
 use InvalidArgumentException;
+use Psalm\Aliases;
+use Psalm\Codebase;
 use Psalm\Exception\CircularReferenceException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
@@ -13,6 +15,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Provider\FileStorageProvider;
+use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArrayOffsetFetch;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArraySpread;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArrayValue;
@@ -30,6 +33,7 @@ use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseXor;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedComparison;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedConcatOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedDivisionOp;
+use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedExpression;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedMultiplicationOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedShift;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedShiftLeft;
@@ -78,6 +82,61 @@ use function strtolower;
  */
 final class ConstantTypeResolver
 {
+    /**
+     * The expressions being inferred, by object id: an expression reached again through the constants it reads is
+     * circular
+     *
+     * @var array<int, true>
+     */
+    private static array $inferring_expression_ids = [];
+
+    /**
+     * The expression is inferred as the scanner would have if every class had been scanned before its file. Where
+     * that gives no single literal, the structural form of the expression may: SimpleTypeInferer gives `10 / 2` as
+     * `float|int`.
+     */
+    private static function inferExpression(
+        Codebase $codebase,
+        UnresolvedExpression $c,
+        array $visited_constant_ids,
+    ): ?Union {
+        $c_id = spl_object_id($c);
+
+        if (isset(self::$inferring_expression_ids[$c_id])) {
+            throw new CircularReferenceException('Found a circular reference');
+        }
+
+        self::$inferring_expression_ids[$c_id] = true;
+
+        try {
+            $type = SimpleTypeInferer::infer(
+                $codebase,
+                new NodeDataProvider(),
+                $c->expr,
+                new Aliases($c->namespace),
+                null,
+                null,
+                $c->fq_classlike_name,
+            );
+
+            if (($type !== null && $type->isSingleLiteral()) || $c->fallback === null) {
+                return $type;
+            }
+
+            $structural_type = self::resolve($codebase->classlikes, $c->fallback, null, $visited_constant_ids);
+
+            return $type === null
+                || $structural_type instanceof TLiteralInt
+                || $structural_type instanceof TLiteralFloat
+                || $structural_type instanceof TLiteralString
+                || $structural_type instanceof TNever
+                ? new Union([$structural_type])
+                : $type;
+        } finally {
+            unset(self::$inferring_expression_ids[$c_id]);
+        }
+    }
+
     /**
      * The fully qualified names a constant may have, in the order PHP tries them: an unqualified name in a namespace
      * is the constant of that namespace, else the global one
@@ -459,6 +518,14 @@ final class ConstantTypeResolver
 
         if ($c instanceof ScalarValue) {
             return new Union([self::getLiteralTypeFromScalarValue($c->value)]);
+        }
+
+        if ($c instanceof UnresolvedExpression) {
+            return self::inferExpression(
+                $statements_analyzer?->getCodebase() ?? ProjectAnalyzer::getInstance()->getCodebase(),
+                $c,
+                $visited_constant_ids,
+            ) ?? Type::getMixed();
         }
 
         if ($c instanceof UnresolvedBinaryOp) {

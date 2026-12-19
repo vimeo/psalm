@@ -4,6 +4,7 @@ namespace Psalm\Internal\Stubs\Generator;
 
 use PhpParser;
 use Psalm\Codebase;
+use Psalm\Exception\CircularReferenceException;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\Scalar\VirtualInt;
@@ -70,7 +71,7 @@ final class ClassLikeStubGenerator
                 ...$trait_uses,
                 ...self::getConstantNodes($codebase, $storage),
                 ...self::getPropertyNodes($storage),
-                ...self::getMethodNodes($storage),
+                ...self::getMethodNodes($codebase, $storage),
             ]
         ];
 
@@ -298,12 +299,17 @@ final class ClassLikeStubGenerator
             }
 
             if ($constant_storage->unresolved_node) {
-                $type = new Union([
-                    ConstantTypeResolver::resolve(
-                        $codebase->classlikes,
-                        $constant_storage->unresolved_node
-                    )
-                ]);
+                try {
+                    $type = new Union([
+                        ConstantTypeResolver::resolve(
+                            $codebase->classlikes,
+                            $constant_storage->unresolved_node
+                        )
+                    ]);
+                } catch (CircularReferenceException) {
+                    // reported where the constants are declared
+                    $type = Type::getMixed();
+                }
             } elseif ($constant_storage->type) {
                 $type = $constant_storage->type;
             } else {
@@ -443,7 +449,7 @@ final class ClassLikeStubGenerator
     /**
      * @return list<PhpParser\Node\Stmt\ClassMethod>
      */
-    private static function getMethodNodes(ClassLikeStorage $storage): array {
+    private static function getMethodNodes(Codebase $codebase, ClassLikeStorage $storage): array {
         $namespace_name = implode('\\', array_slice(explode('\\', $storage->name), 0, -1));
         $method_nodes = [];
 
@@ -470,13 +476,13 @@ final class ClassLikeStubGenerator
                             && !$method_storage->final_from_docblock
                             ? PhpParser\Modifiers::FINAL
                             : 0),
-                    'params' => StubsGenerator::getFunctionParamNodes($method_storage),
+                    'params' => StubsGenerator::getFunctionParamNodes($codebase, $method_storage),
                     'returnType' => $method_storage->signature_return_type
                         ? StubsGenerator::getParserTypeFromPsalmType($method_storage->signature_return_type)
                         : null,
                     'stmts' =>  $storage->is_interface || $method_storage->abstract ? null : [],
                 ],
-                ['comments' => StubsGenerator::getDocblockComments($method_storage, $namespace_name)]
+                ['comments' => StubsGenerator::getDocblockComments($codebase, $method_storage, $namespace_name)]
             );
         }
 
