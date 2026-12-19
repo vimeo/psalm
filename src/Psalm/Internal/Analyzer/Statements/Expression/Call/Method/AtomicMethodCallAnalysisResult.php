@@ -17,6 +17,11 @@ final class AtomicMethodCallAnalysisResult
 
     public bool $returns_by_ref = false;
 
+    /**
+     * Whether a method of a receiver of the call returns by value: the call returns a reference only if none does
+     */
+    public bool $returns_by_value = false;
+
     public bool $has_mock = false;
 
     public bool $has_valid_method_call_type = false;
