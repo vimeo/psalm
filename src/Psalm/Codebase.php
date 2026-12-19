@@ -3577,7 +3577,7 @@ final class Codebase
     private function getFunctionStorageOfTaintedCall(
         string $function_id,
         CodeLocation $call_location,
-    ): ?FunctionLikeStorage {
+    ): ?FunctionStorage {
         try {
             return $this->functions->getStorage(
                 null,

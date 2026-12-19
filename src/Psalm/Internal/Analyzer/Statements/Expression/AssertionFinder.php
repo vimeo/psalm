@@ -2654,12 +2654,11 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
-     * @return false|int
      */
     private static function hasGetTypeCheck(
         PhpParser\Node\Expr\BinaryOp $conditional,
         FileSource $source,
-    ): bool|int {
+    ): false|int {
         if (self::isFunctionCallToOneOf($conditional->right, $source, ['gettype'], 1)
             && $conditional->left instanceof PhpParser\Node\Scalar\String_
         ) {
@@ -2677,12 +2676,11 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
-     * @return false|int
      */
     private static function hasGetDebugTypeCheck(
         PhpParser\Node\Expr\BinaryOp $conditional,
         FileSource $source,
-    ): bool|int {
+    ): false|int {
         if (self::isFunctionCallToOneOf($conditional->right, $source, ['get_debug_type'], 1)
             && ($conditional->left instanceof PhpParser\Node\Scalar\String_
                 || $conditional->left instanceof PhpParser\Node\Expr\ClassConstFetch)
@@ -2702,12 +2700,11 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
-     * @return false|int
      */
     private static function hasGetClassCheck(
         PhpParser\Node\Expr\BinaryOp $conditional,
         FileSource $source,
-    ): bool|int {
+    ): false|int {
         if (!$source instanceof StatementsAnalyzer) {
             return false;
         }
@@ -2799,13 +2796,12 @@ final class AssertionFinder
 
     /**
      * @param Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
-     * @return false|int
      */
     private static function hasNonEmptyCountEqualityCheck(
         PhpParser\Node\Expr\BinaryOp $conditional,
         FileSource $source,
         ?int &$min_count,
-    ): bool|int {
+    ): false|int {
         if (self::isFunctionCallToOneOf($conditional->left, $source, ['count', 'sizeof'], 1)
             && ($conditional instanceof BinaryOp\Greater || $conditional instanceof BinaryOp\GreaterOrEqual)
         ) {
@@ -2837,13 +2833,12 @@ final class AssertionFinder
 
     /**
      * @param Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
-     * @return false|int
      */
     private static function hasLessThanCountEqualityCheck(
         PhpParser\Node\Expr\BinaryOp $conditional,
         FileSource $source,
         ?int &$max_count,
-    ): bool|int {
+    ): false|int {
         $left_count = self::isFunctionCallToOneOf($conditional->left, $source, ['count', 'sizeof'], 1);
 
         $operator_less_than_or_equal =
@@ -2888,13 +2883,12 @@ final class AssertionFinder
 
     /**
      * @param Equal|Identical|NotEqual|NotIdentical $conditional
-     * @return false|int
      */
     private static function hasCountEqualityCheck(
         PhpParser\Node\Expr\BinaryOp $conditional,
         FileSource $source,
         ?int &$count,
-    ): bool|int {
+    ): false|int {
         $left_count = self::isFunctionCallToOneOf($conditional->left, $source, ['count', 'sizeof'], 1);
 
         $right_value = $left_count ? self::getIntLiteralValue($source, $conditional->right) : null;
@@ -2925,14 +2919,13 @@ final class AssertionFinder
 
     /**
      * @param Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
-     * @return false|int
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function hasIntLiteralComparison(
         FileSource $source,
         PhpParser\Node\Expr\BinaryOp $conditional,
         ?int &$literal_value_comparison,
-    ): bool|int {
+    ): false|int {
         $value_right = self::getIntLiteralValue($source, $conditional->right)
             ?? self::getIntExtremeValue($source, $conditional->right);
 
@@ -3108,13 +3101,12 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
-     * @return false|int
      * @psalm-capabilities read-props
      */
     private static function hasTypedValueComparison(
         PhpParser\Node\Expr\BinaryOp $conditional,
         FileSource $source,
-    ): bool|int {
+    ): false|int {
         if (!$source instanceof StatementsAnalyzer) {
             return false;
         }
