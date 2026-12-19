@@ -273,7 +273,8 @@ final class MemoizedStubScannerTest extends TestCase
         $other_scanned = $this->getScannedStub($stub, $other_code, $prepare_other, false);
         self::assertNotSame($scanned, $other_scanned);
 
-        foreach ([1, 2] as $_) {
+        // scanned, reused, then reused with the locations the first reuse kept
+        foreach ([1, 2, 3] as $_) {
             self::assertSame($other_scanned, $this->getScannedStub($stub, $other_code, $prepare_other, true));
             self::assertSame($scanned, $this->getScannedStub($stub, $code, $prepare, true));
         }

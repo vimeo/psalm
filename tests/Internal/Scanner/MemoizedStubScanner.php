@@ -11,6 +11,7 @@ use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\ParserFactory;
 use PhpToken;
+use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Exception\DocblockParseException;
@@ -24,6 +25,8 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
 use Psalm\Tests\TestConfig;
 use ReflectionClass;
+use ReflectionNamedType;
+use ReflectionProperty;
 
 use function array_diff_key;
 use function array_fill_keys;
@@ -68,8 +71,8 @@ use const T_VARIABLE;
  * later scans from the same state what that one produced: every test case scans the same stubs again, which takes
  * most of its time.
  *
- * What a scan produces is kept serialized, so no test case shares an object with another one. The key holds all that
- * the scan reads:
+ * What a scan produces is kept serialized, so the test cases share no object but the locations, which always compute
+ * the same values. The key holds all that the scan reads:
  *  - the contents and the path of the stub, the settings of the config and of the codebase;
  *  - the storages, as they are before the scan, of the classes the stub declares and of the parents and interfaces of
  *    those that reflection registers first. The scanned snippet, the classes it made reflected and the earlier stubs
@@ -88,6 +91,7 @@ use const T_VARIABLE;
  *
  * @psalm-type Scan = array{
  *     storages: string,
+ *     locations: ?array<int, array<string, CodeLocation>>,
  *     storage_order: list<string>,
  *     kinds: list<array{'class'|'interface'|'trait'|'enum', string, ?string}>,
  *     reflected: array<string, bool>,
@@ -142,6 +146,9 @@ final class MemoizedStubScanner extends FileScanner
     /** @var array<string, array{array<lowercase-string, list<lowercase-string>>, array<string, int>}> see readStub() */
     private static array $stubs = [];
 
+    /** @var array<class-string, list<string>> see getLocationProperties() */
+    private static array $location_properties = [];
+
     #[Override]
     public function scan(
         Codebase $codebase,
@@ -180,7 +187,7 @@ final class MemoizedStubScanner extends FileScanner
             unset(self::$scans[$key]);
             self::$scans[$key] = $scan;
             $progress?->debug('Deep scanning ' . $this->file_path . "\n");
-            $this->restore($codebase, $file_storage, $scan);
+            $this->restore($codebase, $file_storage, $scan, $key);
             self::$restored_scans++;
 
             return;
@@ -570,6 +577,7 @@ final class MemoizedStubScanner extends FileScanner
 
         return [
             'storages' => serialize([$file_storage, $touched]),
+            'locations' => null,
             'storage_order' => array_keys(array_intersect_key($new_storages, $touched)),
             'kinds' => $this->getKinds($file_storage, $created, $storages),
             'reflected' => array_diff_key($scanner_data[8], $earlier_reflected),
@@ -684,11 +692,17 @@ final class MemoizedStubScanner extends FileScanner
     /**
      * @param Scan $scan
      */
-    private function restore(Codebase $codebase, FileStorage $file_storage, array $scan): void
+    private function restore(Codebase $codebase, FileStorage $file_storage, array $scan, string $key): void
     {
         /** @var array{FileStorage, array<string, ClassLikeStorage>} $storages */
         $storages = unserialize(self::getSerializedStorages($scan));
         [$scanned_file_storage, $classlike_storages] = $storages;
+        $holders = self::getLocationHolders($scanned_file_storage, $classlike_storages);
+        foreach ($scan['locations'] ?? self::takeLocations($key, $storages, $holders) as $i => $locations) {
+            foreach ($locations as $name => $location) {
+                $holders[$i]->$name = $location;
+            }
+        }
         self::copyProperties($scanned_file_storage, $file_storage);
 
         $provider = $codebase->classlike_storage_provider;
@@ -746,6 +760,90 @@ final class MemoizedStubScanner extends FileScanner
                 $codebase->addUnresolvedGlobalConstant($name, $file_storage->unresolved_constants[$name]);
             }
         }
+    }
+
+    /**
+     * Takes the locations out of the storages of a scan reused for the first time, and keeps both: the later test cases
+     * share the locations, which are a fifth of the objects to unserialize. Most scans are never reused.
+     *
+     * @param array{FileStorage, array<string, ClassLikeStorage>} $storages
+     * @param list<object> $holders
+     * @return array<int, array<string, CodeLocation>> by the index of their holder and the name of the property
+     */
+    private static function takeLocations(string $key, array $storages, array $holders): array
+    {
+        $locations = [];
+
+        foreach ($holders as $i => $holder) {
+            foreach (self::getLocationProperties($holder::class) as $name) {
+                /** @var ?CodeLocation $location */
+                $location = $holder->$name;
+
+                if ($location !== null) {
+                    $locations[$i][$name] = $location;
+                    $holder->$name = null;
+                }
+            }
+        }
+
+        $serialized = serialize($storages);
+        self::$size += strlen($serialized) - strlen(self::$scans[$key]['storages']);
+        self::$scans[$key]['storages'] = $serialized;
+        self::$scans[$key]['locations'] = $locations;
+
+        return $locations;
+    }
+
+    /**
+     * The objects that hold most locations, always in the same order
+     *
+     * @param array<string, ClassLikeStorage> $classlike_storages
+     * @return list<object>
+     * @psalm-mutation-free
+     */
+    private static function getLocationHolders(FileStorage $file_storage, array $classlike_storages): array
+    {
+        $holders = [];
+        $functions = array_values($file_storage->functions);
+
+        foreach ($classlike_storages as $storage) {
+            $holders[] = $storage;
+
+            foreach ($storage->properties as $property) {
+                $holders[] = $property;
+            }
+
+            foreach ($storage->methods as $method) {
+                $functions[] = $method;
+            }
+        }
+
+        foreach ($functions as $function) {
+            $holders[] = $function;
+
+            foreach ($function->params as $param) {
+                $holders[] = $param;
+            }
+        }
+
+        return $holders;
+    }
+
+    /**
+     * @param class-string $class
+     * @return list<string>
+     */
+    private static function getLocationProperties(string $class): array
+    {
+        return self::$location_properties[$class] ??= array_values(array_map(
+            static fn(ReflectionProperty $property): string => $property->name,
+            array_filter(
+                (new ReflectionClass($class))->getProperties(ReflectionProperty::IS_PUBLIC),
+                static fn(ReflectionProperty $property): bool => !$property->isReadOnly()
+                    && $property->getType() instanceof ReflectionNamedType
+                    && $property->getType()->getName() === CodeLocation::class,
+            ),
+        ));
     }
 
     /**
