@@ -1400,6 +1400,48 @@ final class Codebase
      */
     public function scanFiles(int $threads = 1, string $step = 'scan.extra'): void
     {
+        [$has_changes, $previous_stage] = $this->scanQueuedFiles($threads, $step);
+
+        Perf\Collector::stage('scan.populate');
+
+        if ($has_changes) {
+            $this->populateAfterScan($threads);
+        }
+
+        Perf\Collector::stage($previous_stage);
+    }
+
+    /**
+     * @internal the scan of scanFiles(), for a caller that populates later
+     * @param string $step see scanFiles()
+     * @return bool whether anything was scanned
+     */
+    public function scanFilesWithoutPopulating(int $threads = 1, string $step = 'scan.extra'): bool
+    {
+        [$has_changes, $previous_stage] = $this->scanQueuedFiles($threads, $step);
+
+        Perf\Collector::stage($previous_stage);
+
+        return $has_changes;
+    }
+
+    /**
+     * @internal the populate step of scanFiles()
+     */
+    public function populateScannedFiles(int $threads = 1): void
+    {
+        $previous_stage = Perf\Collector::stage('scan.populate');
+
+        $this->populateAfterScan($threads);
+
+        Perf\Collector::stage($previous_stage);
+    }
+
+    /**
+     * @return array{bool, string} whether anything was scanned, and the stage to go back to after `scan.files`
+     */
+    private function scanQueuedFiles(int $threads, string $step): array
+    {
         // the classes of the global variables of the config are named nowhere else
         foreach ($this->config->globals as $global_type) {
             (new TypeScanner($this->scanner, null, []))->traverseArray(
@@ -1419,18 +1461,17 @@ final class Codebase
             }
         }
 
-        Perf\Collector::stage('scan.populate');
+        return [$has_changes, $previous_stage];
+    }
 
-        if ($has_changes) {
-            // the classes scanned again may make other `new`
-            $this->constructor_argument_starts = null;
-            $this->populator->populateCodebase(share_equal_values: $threads === 1);
-            // the files scanned again may declare other constants
-            $this->global_constant_types_by_wildcard = [];
-            $this->global_constant_names = null;
-        }
-
-        Perf\Collector::stage($previous_stage);
+    private function populateAfterScan(int $threads): void
+    {
+        // the classes scanned again may make other `new`
+        $this->constructor_argument_starts = null;
+        $this->populator->populateCodebase(share_equal_values: $threads === 1);
+        // the files scanned again may declare other constants
+        $this->global_constant_types_by_wildcard = [];
+        $this->global_constant_names = null;
     }
 
     /**
