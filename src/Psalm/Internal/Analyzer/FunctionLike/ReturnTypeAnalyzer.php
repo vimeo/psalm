@@ -17,6 +17,7 @@ use Psalm\Context;
 use Psalm\Exception\UnresolvableConstantException;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InterfaceAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
@@ -99,6 +100,21 @@ final class ReturnTypeAnalyzer
                 || (!$codebase->classlike_storage_provider->get($fq_class_name)->final
                     && !$codebase->classlike_storage_provider->get($fq_class_name)->anonymous)
             );
+    }
+
+    /**
+     * A return type written in a trait, on a method or on a closure in it, applies to every class using the trait,
+     * but the type inferred for it is the one of the class analyzed.
+     *
+     * @psalm-mutation-free
+     */
+    private static function isDeclaredInTrait(StatementsSource $source): bool
+    {
+        while (!$source instanceof ClassLikeAnalyzer && !$source instanceof FileAnalyzer) {
+            $source = $source->getSource();
+        }
+
+        return $source instanceof TraitAnalyzer;
     }
 
     /**
@@ -887,14 +903,15 @@ final class ReturnTypeAnalyzer
                 false,
                 false,
             )) {
+                $can_be_narrowed = !self::isDeclaredInTrait($source)
+                    && !($function_like_storage instanceof MethodStorage && $function_like_storage->inheritdoc);
+
                 if ($codebase->alter_code) {
-                    if ($codebase->shouldFixIssueType(
+                    if ($can_be_narrowed && $codebase->shouldFixIssueType(
                         'LessSpecificReturnType',
                         $source->getFilePath(),
                         $suppressed_issues,
-                    )
-                        && !($function_like_storage instanceof MethodStorage && $function_like_storage->inheritdoc)
-                    ) {
+                    )) {
                         self::addOrUpdateReturnType(
                             $function,
                             $project_analyzer,
@@ -949,7 +966,7 @@ final class ReturnTypeAnalyzer
                                 $return_type_location,
                             ),
                             $suppressed_issues,
-                            !($function_like_storage instanceof MethodStorage && $function_like_storage->inheritdoc),
+                            $can_be_narrowed,
                         )) {
                             return false;
                         }
