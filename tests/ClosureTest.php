@@ -5992,6 +5992,32 @@ final class ClosureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToAnInterfaceIsLookedUpOnIt' => [
+                'code' => '<?php
+                    final class A {
+                        public static function a(): void {}
+                    }
+                    final class B {
+                        public static function b(): void {}
+                    }
+                    interface HasI {
+                        public static function i(): void;
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c): void {
+                        if (is_a($c, HasI::class, true)) {
+                            $c::i();
+                            $c::b();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:29 - Method HasI::b does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'staticMethodOfOneBoundOfATemplateBoundedByAUnionIsMissingOnTheOther' => [
                 'code' => '<?php
                     final class Ints {
