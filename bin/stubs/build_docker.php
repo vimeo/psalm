@@ -715,7 +715,7 @@ function generateDockerfile(string $version, array $extensions, array $pieInstal
     $installerUrl = INSTALLER_URL;
     $baseImage = phpBaseImage($version);
 
-    $extensionList = implode(' ', array_diff($extensions, array_keys($pieInstalls)));
+    $installerExtensions = array_diff($extensions, array_keys($pieInstalls));
     // install-php-extensions refuses a version it doesn't know yet: let it treat the version like
     // the ones it supports.
     $supportStep = '';
@@ -734,12 +734,21 @@ function generateDockerfile(string $version, array $extensions, array $pieInstal
 
     // grpc takes the longest to build by far: it gets a layer of its own, before everything
     // else, which stays cached until the base image or the grpc version changes
-    $ownLayerInstalls = array_filter(
-        $pieInstalls,
-        static fn(string $extension): bool => PIE_PACKAGES[explode('-', $extension, 2)[0]]['own_layer'] ?? false,
-        ARRAY_FILTER_USE_KEY,
-    );
+    $hasOwnLayer = static fn(string $extension): bool
+        => PIE_PACKAGES[explode('-', $extension, 2)[0]]['own_layer'] ?? false;
+    $ownLayerInstalls = array_filter($pieInstalls, $hasOwnLayer, ARRAY_FILTER_USE_KEY);
     $ownLayerStep = pieStep($ownLayerInstalls, $cppflags);
+    // where PIE doesn't install it, the layer also depends on install-php-extensions. The version is only
+    // echoed: install-php-extensions picks an older one on the base images that can't build the newest
+    $installerOwnLayerSteps = '';
+    foreach (array_filter($installerExtensions, $hasOwnLayer) as $extension) {
+        $installerOwnLayerSteps .= "\n\nRUN echo \"$extension: " . extensionVersion($extension, '') . "\" && \\\n"
+            . "    {$packageStep}{$cppflags}install-php-extensions $extension";
+    }
+    $extensionList = implode(' ', array_filter(
+        $installerExtensions,
+        static fn(string $extension): bool => !$hasOwnLayer($extension),
+    ));
     // after install-php-extensions, which installs sockets, and igbinary where PIE has no release of it
     $pieStep = pieStep(array_diff_key($pieInstalls, $ownLayerInstalls), $cppflags);
     // PHP 8.5 builds opcache in and always loads it
@@ -751,7 +760,7 @@ function generateDockerfile(string $version, array $extensions, array $pieInstal
         {$ownLayerStep}
         ADD $installerUrl /usr/local/bin/
 
-        RUN chmod +x /usr/local/bin/install-php-extensions{$supportStep}
+        RUN chmod +x /usr/local/bin/install-php-extensions{$supportStep}{$installerOwnLayerSteps}
 
         # CACHEBUST is a hash of the PHP base image digest and every installed
         # extension's version, resolved from each extension's real source. It changes
