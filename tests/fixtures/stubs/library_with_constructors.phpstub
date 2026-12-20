@@ -30,3 +30,22 @@ class Base
 
     public function __construct() {}
 }
+
+trait Labelled
+{
+    protected string $label;
+}
+
+trait HasLabel
+{
+    use Labelled;
+
+    public function __construct() {}
+}
+
+class LabelledBase
+{
+    use Labelled;
+
+    public function __construct() {}
+}

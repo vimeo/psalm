@@ -9,6 +9,7 @@ use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
@@ -602,21 +603,23 @@ final class StaticCallAnalyzer extends CallAnalyzer
         }
 
         // the constructor of a stubbed class isn't analysed (a stub has no body, and the real constructor is in
-        // another file): the properties of its class, and of the stubbed classes it extends, are taken as initialized
-        // by it
+        // another file): the properties of its class, and of the stubbed classes it extends, the traits they use
+        // included, are taken as initialized by it
         $stubbed_class_storage = $construct_class_storage;
         while ($stubbed_class_storage->stubbed) {
-            foreach ($stubbed_class_storage->properties as $property_name => $property_storage) {
-                $context_type = $context->vars_in_scope['$this->' . $property_name] ?? null;
-                if (!$property_storage->is_static
-                    && (!$context_type || !$context_type->initialized)
-                    && self::isPropertyOf($self_storage, $property_name, $stubbed_class_storage)
-                ) {
-                    $context->vars_in_scope['$this->' . $property_name]
-                        = ($property_storage->type ?? Type::getMixed())->setProperties([
-                            'initialized_class' => $construct_fq_class_name,
-                            'initialized' => true,
-                        ]);
+            foreach (ClassAnalyzer::getWithUsedTraits($codebase, $stubbed_class_storage) as $declaring_storage) {
+                foreach ($declaring_storage->properties as $property_name => $property_storage) {
+                    $context_type = $context->vars_in_scope['$this->' . $property_name] ?? null;
+                    if (!$property_storage->is_static
+                        && (!$context_type || !$context_type->initialized)
+                        && self::isPropertyOf($self_storage, $property_name, $declaring_storage)
+                    ) {
+                        $context->vars_in_scope['$this->' . $property_name]
+                            = ($property_storage->type ?? Type::getMixed())->setProperties([
+                                'initialized_class' => $construct_fq_class_name,
+                                'initialized' => true,
+                            ]);
+                    }
                 }
             }
 

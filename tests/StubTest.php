@@ -3017,6 +3017,24 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testPropertyOfATraitUsedByAStubbedTraitIsInitializedByItsConstructor(): void
+    {
+        $this->analyzeUserOfStubbedLibrary(
+            '<?php
+                namespace App;
+
+                final class Tag {
+                    use \Vendor\HasLabel;
+
+                    public function label(): string {
+                        return $this->label;
+                    }
+                }
+
+                echo (new Tag())->label();',
+        );
+    }
+
     public function testPropertyOfStubbedParentIsInitializedByItsConstructor(): void
     {
         $this->analyzeUserOfStubbedLibrary(
@@ -3030,6 +3048,45 @@ final class StubTest extends DeferredAnalyzerTestCase
                 }
 
                 echo (new Child())->name();',
+        );
+    }
+
+    public function testPropertyOfATraitUsedByAStubbedParentIsInitializedByItsConstructor(): void
+    {
+        $this->analyzeUserOfStubbedLibrary(
+            '<?php
+                namespace App;
+
+                final class Tag extends \Vendor\LabelledBase {
+                    public function label(): string {
+                        return $this->label;
+                    }
+                }
+
+                echo (new Tag())->label();',
+        );
+    }
+
+    public function testPropertyOfATraitUsedByAStubbedParentIsInitializedByAParentConstructorCall(): void
+    {
+        $this->analyzeUserOfStubbedLibrary(
+            '<?php
+                namespace App;
+
+                final class Tag extends \Vendor\LabelledBase {
+                    private int $count;
+
+                    public function __construct() {
+                        parent::__construct();
+                        $this->count = 1;
+                    }
+
+                    public function label(): string {
+                        return $this->label . $this->count;
+                    }
+                }
+
+                echo (new Tag())->label();',
         );
     }
 
@@ -3159,6 +3216,26 @@ final class StubTest extends DeferredAnalyzerTestCase
                         $this->name = "x";
                         $this->secret = "y";
                         echo $this->secret;
+                    }
+                }
+
+                trait Labelled {
+                    protected string $label;
+                }
+
+                trait HasLabel {
+                    use Labelled;
+
+                    public function __construct() {
+                        $this->label = "x";
+                    }
+                }
+
+                class LabelledBase {
+                    use Labelled;
+
+                    public function __construct() {
+                        $this->label = "x";
                     }
                 }',
         );
