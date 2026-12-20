@@ -8,7 +8,6 @@ use PhpParser;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
-use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
@@ -31,7 +30,6 @@ use function array_slice;
 use function count;
 use function implode;
 use function min;
-use function reset;
 use function str_starts_with;
 
 /**
@@ -86,8 +84,6 @@ final class ReturnTypeVariables
                         && !self::isPartOfAnother($template, $types_of_the_object)
                         && self::isOnlyGivenValues($statements_analyzer, $stmt, $callee, $template, $template_result)
                     ) {
-                        $opened = true;
-
                         if (!isset(
                             NewAnalyzer::getUnconstrainableTemplates($codebase, $storage)[$template_names[$offset]],
                         )) {
@@ -98,15 +94,16 @@ final class ReturnTypeVariables
                                 $template,
                                 $template_result,
                             );
-                        } elseif (self::acceptsEveryArgumentOfTheClass(
+                            $opened = true;
+                        } elseif (!self::getUpperBound(
                             $statements_analyzer,
-                            $stmt,
-                            $callee,
+                            self::getArgs($stmt),
+                            self::getParams($statements_analyzer, $callee),
                             $template,
-                            $template_result,
-                            reset($storage->template_types[$template_names[$offset]]),
+                            MethodCallReturnTypeFetcher::withCallerStaticResolved($template_result),
                         )) {
                             $projections[$offset] = TypeArgumentProjection::Inferred;
+                            $opened = true;
                         }
                     }
                 }
@@ -218,32 +215,8 @@ final class ReturnTypeVariables
     }
 
     /**
-     * Whether the call can be made for every type the class takes as an argument, which the declared type of the
-     * object may then be given: not for the `Setting<object>` of an `R of Animal`, nor if a callback limits `R`
-     */
-    private static function acceptsEveryArgumentOfTheClass(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr $stmt,
-        FunctionLikeStorage|MethodIdentifier $callee,
-        TTemplateParam $template,
-        TemplateResult $template_result,
-        Union $class_constraint,
-    ): bool {
-        return UnionTypeComparator::isContainedBy(
-            $statements_analyzer->getCodebase(),
-            $class_constraint,
-            $template->as,
-        ) && self::getUpperBound(
-            $statements_analyzer,
-            self::getArgs($stmt),
-            self::getParams($statements_analyzer, $callee),
-            $template,
-            MethodCallReturnTypeFetcher::withCallerStaticResolved($template_result),
-        ) === null;
-    }
-
-    /**
      * @return array<int, PhpParser\Node\Arg>
+     * @psalm-pure
      */
     private static function getArgs(PhpParser\Node\Expr $stmt): array
     {
@@ -251,7 +224,7 @@ final class ReturnTypeVariables
     }
 
     /**
-     * @return array<int, FunctionLikeParameter>
+     * @return list<FunctionLikeParameter>
      */
     private static function getParams(
         StatementsAnalyzer $statements_analyzer,

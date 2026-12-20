@@ -165,7 +165,8 @@ The practical differences:
 - Templates with a `mixed` constraint and templates with no public mutation channel
   (named only in the constructor) are never turned into type variables — there is
   nothing to check, and nothing later could constrain them — so plain `@template T`
-  classes behave exactly as before. A new object of such a class still fits a wider type argument:
+  classes keep the type argument they were constructed with. A new object of such a class, or one a generic call
+  returns, still fits a wider type argument:
 
   ```php
   <?php
@@ -174,6 +175,15 @@ The practical differences:
   final class Setting {
       /** @param T $value */
       public function __construct(private readonly mixed $value) {}
+  }
+
+  /**
+   * @template R
+   * @param R $value
+   * @return Setting<R>
+   */
+  function setting(mixed $value): Setting {
+      return new Setting($value);
   }
 
   /** @param Setting<string> $setting */
@@ -185,6 +195,7 @@ The practical differences:
    */
   function saveAll(string $locale, Setting $setting): void {
       save(new Setting($locale)); // no issue
+      save(setting($locale)); // no issue
       save(new Setting(5)); // InvalidArgument
       save($setting); // InvalidArgument: the declared type argument is invariant
   }
