@@ -803,6 +803,14 @@ final class TryAnalyzer
                         $context->vars_in_scope[$var_id] = $type_after_finally;
                     }
                 }
+
+                // what the finally forgot by assigning its object, array or key isn't known after the try
+                foreach ($context->getItemsForgottenIn(
+                    $post_try_context,
+                    $context->parent_remove_vars,
+                ) as $forgotten_var_id) {
+                    $context->remove($forgotten_var_id, false);
+                }
             }
         }
 
