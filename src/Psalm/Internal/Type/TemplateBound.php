@@ -40,6 +40,8 @@ final class TemplateBound
          */
         public ?CodeLocation $pos = null,
     ) {
+        // an object that holds a number typed `mixed` may be given any other value
+        $this->type = $type->forgetMixedNumber();
     }
 
     /**
