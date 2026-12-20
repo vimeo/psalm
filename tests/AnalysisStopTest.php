@@ -105,15 +105,6 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 5', 'UnanalyzedCode 6'],
             ],
-            'staticPropertyOfAMissingClassStops' => [
-                '<?php
-                    function f(): void {
-                        $a = Missing::$a;
-                        echo $a;
-                        echo strlen([]);
-                    }',
-                ['UndefinedClass 3', 'UnanalyzedCode 4'],
-            ],
             'staticPropertyOfAMissingClassSuppressedDoesNotStop' => [
                 '<?php
                     function f(): void {
@@ -1688,6 +1679,193 @@ final class AnalysisStopTest extends TestCase
                     function f(object $o): void {
                         if ($o instanceof Missing) {
                             $o->foo = 1;
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 3', 'UndefinedClass 4', 'InvalidArgument 5'],
+            ],
+            'argumentsOfACallOnAnObjectOfAMissingClassAreAnalysed' => [
+                '<?php
+                    function f(object $o): void {
+                        if ($o instanceof Missing) {
+                            $o->a(strlen([]));
+                        }
+                    }
+                    interface HasMissing {
+                        /** @return ?Missing */
+                        public function m();
+                    }
+                    function g(HasMissing $h): void {
+                        $h->m()?->a(strlen([]));
+                    }
+                    function h(object $o): void {
+                        if ($o instanceof Missing) {
+                            $o::a(strlen([]));
+                        }
+                    }',
+                [
+                    'UndefinedClass 3', 'UndefinedClass 4', 'InvalidArgument 4',
+                    'UndefinedDocblockClass 12', 'InvalidArgument 12',
+                    'UndefinedClass 15', 'UndefinedClass 16', 'InvalidArgument 16',
+                    'UndefinedDocblockClass 8',
+                ],
+            ],
+            'classOfAnIntersectionKnownInAnyOrderDoesNotStop' => [
+                '<?php
+                    class A {
+                        public const int C = 1;
+                        public static int $s = 1;
+                        public int $p = 1;
+                        public function m(): int { return 1; }
+                        public static function n(): int { return 1; }
+                    }
+                    /** @return A&Missing */
+                    function a() { throw new Exception(); }
+                    /** @return Missing&A */
+                    function b() { throw new Exception(); }
+                    function f0(): void {
+                        $o = a();
+                        echo $o->m();
+                        echo strlen([]);
+                    }
+                    function f1(): void {
+                        $o = b();
+                        echo $o->m();
+                        echo strlen([]);
+                    }
+                    function f2(): void {
+                        $o = a();
+                        echo $o->p;
+                        echo strlen([]);
+                    }
+                    function f3(): void {
+                        $o = b();
+                        echo $o->p;
+                        echo strlen([]);
+                    }
+                    function f4(): void {
+                        $o = a();
+                        echo (clone $o)->p;
+                        echo strlen([]);
+                    }
+                    function f5(): void {
+                        $o = b();
+                        echo (clone $o)->p;
+                        echo strlen([]);
+                    }',
+                [
+                    'UndefinedDocblockClass 9', 'UndefinedDocblockClass 11',
+                    'UndefinedDocblockClass 15', 'InvalidArgument 16',
+                    'UndefinedDocblockClass 20', 'InvalidArgument 21',
+                    'InvalidArgument 26', 'InvalidArgument 31', 'InvalidArgument 36', 'InvalidArgument 41',
+                ],
+            ],
+            'memberTheMissingClassOfAnIntersectionMayHaveInAnyOrderStops' => [
+                '<?php
+                    class A {
+                        public const int C = 1;
+                        public static int $s = 1;
+                        public int $p = 1;
+                        public function m(): int { return 1; }
+                        public static function n(): int { return 1; }
+                    }
+                    /** @return A&Missing */
+                    function a() { throw new Exception(); }
+                    /** @return Missing&A */
+                    function b() { throw new Exception(); }
+                    function f0(): void {
+                        $o = a();
+                        $o->unknown();
+                        echo strlen([]);
+                    }
+                    function f1(): void {
+                        $o = b();
+                        $o->unknown();
+                        echo strlen([]);
+                    }
+                    function f2(): void {
+                        $o = a();
+                        echo $o->unknown;
+                        echo strlen([]);
+                    }
+                    function f3(): void {
+                        $o = b();
+                        echo $o->unknown;
+                        echo strlen([]);
+                    }
+                    function f4(): void {
+                        $o = a();
+                        $o();
+                        echo strlen([]);
+                    }
+                    function f5(): void {
+                        $o = b();
+                        $o();
+                        echo strlen([]);
+                    }',
+                [
+                    'UndefinedDocblockClass 9', 'UndefinedDocblockClass 11',
+                    'UndefinedDocblockClass 15', 'UnanalyzedCode 16',
+                    'UndefinedDocblockClass 20', 'UnanalyzedCode 21',
+                    'UndefinedDocblockClass 25', 'UnanalyzedCode 26',
+                    'UndefinedDocblockClass 30', 'UnanalyzedCode 31',
+                    'UndefinedDocblockClass 35', 'UnanalyzedCode 36',
+                    'UndefinedDocblockClass 40', 'UnanalyzedCode 41',
+                ],
+            ],
+            'staticMemberOfAnIntersectionKnownInAnyOrderDoesNotStop' => [
+                '<?php
+                    class A {
+                        public const int C = 1;
+                        public static int $s = 1;
+                        public int $p = 1;
+                        public function m(): int { return 1; }
+                        public static function n(): int { return 1; }
+                    }
+                    /** @return A&Missing */
+                    function a() { throw new Exception(); }
+                    /** @return Missing&A */
+                    function b() { throw new Exception(); }
+                    function f0(): void {
+                        $o = a();
+                        echo $o::n();
+                        echo strlen([]);
+                    }
+                    function f1(): void {
+                        $o = b();
+                        echo $o::n();
+                        echo strlen([]);
+                    }
+                    function f2(): void {
+                        $o = a();
+                        echo $o::$s;
+                        echo strlen([]);
+                    }
+                    function f3(): void {
+                        $o = b();
+                        echo $o::$s;
+                        echo strlen([]);
+                    }
+                    function f4(): void {
+                        $o = a();
+                        echo $o::C;
+                        echo strlen([]);
+                    }
+                    function f5(): void {
+                        $o = b();
+                        echo $o::C;
+                        echo strlen([]);
+                    }',
+                [
+                    'UndefinedDocblockClass 9', 'UndefinedDocblockClass 11', 'InvalidArgument 16', 'InvalidArgument 21',
+                    'InvalidArgument 26', 'InvalidArgument 31', 'InvalidArgument 36', 'InvalidArgument 41',
+                ],
+            ],
+            'unsetOfAPropertyOfAnObjectOfAMissingClassDoesNotStop' => [
+                '<?php
+                    function f(object $o): void {
+                        if ($o instanceof Missing) {
+                            unset($o->foo);
                             echo strlen([]);
                         }
                     }',

@@ -1690,8 +1690,6 @@ final class AtomicPropertyFetchAnalyzer
         bool $intersected_with_class,
         bool $property_was_found,
     ): bool {
-        $inside_isset = $context->inside_isset;
-
         if ($codebase->interfaceExists($lhs_type_part->value)) {
             $interface_exists = true;
             $interface_storage = $codebase->classlike_storage_provider->get($lhs_type_part->value);
@@ -1799,17 +1797,20 @@ final class AtomicPropertyFetchAnalyzer
                     return false;
                 }
 
-                $missing_class_type = $inside_isset ? null : self::findMissingClass($codebase, $intersection_types);
+                $missing_class_type = $context->inside_isset
+                    ? null
+                    : self::findMissingClass($codebase, $intersection_types);
 
                 // the missing class may have the property
-                if ($missing_class_type !== null) {
-                    $is_reported = self::reportMissingClass($statements_analyzer, $context, $stmt, $missing_class_type);
+                if ($missing_class_type !== null && PropertyAccessAnalyzer::reportUndefinedClass(
+                    $statements_analyzer,
+                    $stmt,
+                    $missing_class_type,
+                    false,
+                )) {
+                    $interface_exists = false;
 
-                    if ($is_reported || $context->isPhantomClass($missing_class_type->value)) {
-                        $interface_exists = false;
-
-                        return $is_reported;
-                    }
+                    return true;
                 }
 
                 // isset() and ?? only test whether the property is there, one that property_exists() found is
@@ -1850,24 +1851,6 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         return false;
-    }
-
-    /**
-     * @return bool false when the analysis goes on: the issue is suppressed, or `class_exists()` found the class
-     */
-    private static function reportMissingClass(
-        StatementsAnalyzer $statements_analyzer,
-        Context $context,
-        PropertyFetch $stmt,
-        TNamedObject $class,
-    ): bool {
-        if ($context->isPhantomClass($class->value)) {
-            self::setTypeOfPhantomClassProperty($statements_analyzer, $stmt);
-
-            return false;
-        }
-
-        return PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $class, false);
     }
 
     /**

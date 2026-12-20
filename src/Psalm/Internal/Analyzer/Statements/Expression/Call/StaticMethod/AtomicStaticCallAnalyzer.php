@@ -101,6 +101,10 @@ final class AtomicStaticCallAnalyzer
         $intersection_types = [];
 
         if ($lhs_type_part instanceof TNamedObject) {
+            $lhs_type_part = ClassLikeAnalyzer::putExistingClassFirst(
+                $statements_analyzer->getCodebase(),
+                $lhs_type_part,
+            );
             $fq_class_name = $lhs_type_part->value;
 
             // StaticCallAnalyzer reports calling a method directly on a trait

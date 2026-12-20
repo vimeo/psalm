@@ -592,6 +592,57 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * `Missing&A` as `A&Missing`: what `A` declares is known, whatever the order of the intersection
+     */
+    public static function putExistingClassFirst(Codebase $codebase, TNamedObject $type): TNamedObject
+    {
+        $intersection_types = $type->getIntersectionTypes();
+
+        if ($intersection_types === []
+            || $type->value === 'static'
+            || $codebase->classOrInterfaceOrEnumExists($type->value)
+        ) {
+            return $type;
+        }
+
+        foreach ($intersection_types as $key => $intersection_type) {
+            if ($intersection_type instanceof TNamedObject
+                && $codebase->classOrInterfaceOrEnumExists($intersection_type->value)
+            ) {
+                $missing_type = $type->setIntersectionTypes([]);
+                unset($intersection_types[$key]);
+
+                return $intersection_type->setIntersectionTypes([
+                    ...$intersection_type->getIntersectionTypes(),
+                    $missing_type->getKey() => $missing_type,
+                    ...$intersection_types,
+                ]);
+            }
+        }
+
+        return $type;
+    }
+
+    /**
+     * Whether the class of an object is missing, which is reported
+     */
+    public static function isOfAMissingClass(
+        StatementsSource $statements_source,
+        Context $context,
+        CodeLocation $location,
+        TNamedObject $type,
+    ): bool {
+        return self::checkFullyQualifiedClassLikeName(
+            $statements_source,
+            $type->value,
+            $location,
+            $context,
+            $statements_source->getSuppressedIssues(),
+            new ClassLikeNameOptions(true, from_docblock: $type->from_docblock, context: $context),
+        ) === false;
+    }
+
+    /**
      * @param  array<string>    $suppressed_issues
      */
     public static function checkFullyQualifiedClassLikeName(
