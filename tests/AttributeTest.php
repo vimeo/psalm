@@ -1203,6 +1203,34 @@ final class AttributeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'getAttributesCalledThroughALiteralMethodNameIsReported' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    function f(ReflectionClass $reflection): void
+                    {
+                        $m = "getAttributes";
+                        $reflection->$m(OnMethod::class);
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - Attribute OnMethod cannot be used on a class',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesAmongSeveralLiteralMethodNamesIsReported' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    function f(ReflectionClass $reflection): void
+                    {
+                        $m = rand(0, 1) ? "getAttributes" : "getMethod";
+                        $reflection->$m(OnMethod::class);
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - Attribute OnMethod cannot be used on a class',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'getAttributesInATraitIsCheckedForEachClassUsingIt' => [
                 'code' => '<?php
                     #[Attribute(Attribute::TARGET_CLASS)]

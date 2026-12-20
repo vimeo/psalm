@@ -29,9 +29,11 @@ use Psalm\Storage\HasAttributesInterface;
 use Psalm\Type\Union;
 
 use function array_key_first;
+use function array_map;
 use function array_shift;
 use function count;
 use function implode;
+use function in_array;
 use function strtolower;
 
 /**
@@ -399,18 +401,30 @@ final class AttributesAnalyzer
      * targets of one of them. A method that is not a known reflector's may accept any attribute.
      *
      * @param array<string, bool> $existent_method_ids
+     * @param list<string> $called_method_names the methods called: `$r->$name()` can call several
      * @param list<Arg> $args
      */
     public static function analyzeGetAttributesCall(
         StatementsAnalyzer $statements_analyzer,
         array $existent_method_ids,
+        array $called_method_names,
         array $args,
     ): void {
+        if (!in_array('getattributes', array_map(strtolower(...), $called_method_names), true)) {
+            return;
+        }
+
         $codebase = $statements_analyzer->getCodebase();
         $target = 0;
 
         foreach ($existent_method_ids as $existent_method_id => $_) {
             $method_id = MethodIdentifier::wrap($existent_method_id);
+
+            // the other methods get no attribute name
+            if ($method_id->method_name !== 'getattributes') {
+                continue;
+            }
+
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
             $method_target = self::getTargetOfGetAttributes((string) $declaring_method_id);
 
