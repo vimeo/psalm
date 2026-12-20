@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Mcp;
 
+use JsonException;
 use PHPUnit\Framework\TestCase;
 use Psalm\Internal\Mcp\CheckReport;
+use Psalm\Internal\Mcp\TaintReport;
 use Psalm\Internal\Mcp\ToolError;
 
 use function json_encode;
@@ -114,6 +116,26 @@ final class CheckReportTest extends TestCase
         $this->expectException(ToolError::class);
 
         CheckReport::create('short', '{', ['InvalidReturnType'], self::PATH);
+    }
+
+    public function testAnInvalidReportKeepsTheJsonError(): void
+    {
+        try {
+            CheckReport::create('short', '{', ['InvalidReturnType'], self::PATH);
+            $this->fail('Expected a ToolError');
+        } catch (ToolError $e) {
+            $this->assertInstanceOf(JsonException::class, $e->getPrevious());
+        }
+    }
+
+    public function testAnInvalidTaintReportKeepsTheJsonError(): void
+    {
+        try {
+            TaintReport::create('{', null, null, []);
+            $this->fail('Expected a ToolError');
+        } catch (ToolError $e) {
+            $this->assertInstanceOf(JsonException::class, $e->getPrevious());
+        }
     }
 
     /**

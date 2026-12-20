@@ -6,10 +6,18 @@ namespace Psalm\Tests\Config;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use JsonException;
 use Psalm\Config\Creator;
+use Psalm\Exception\ConfigCreationException;
 use Psalm\Internal\Analyzer\IssueData;
 
 use function dirname;
+use function file_put_contents;
+use function mkdir;
+use function rmdir;
+use function sys_get_temp_dir;
+use function uniqid;
+use function unlink;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -77,6 +85,23 @@ final class CreatorTest extends TestCase
     </projectFiles>
 </psalm>
 ', $contents);
+    }
+
+    public function testAnInvalidComposerJsonKeepsTheJsonError(): void
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-creator-', true);
+        mkdir($dir);
+        file_put_contents($dir . DIRECTORY_SEPARATOR . 'composer.json', '{');
+
+        try {
+            Creator::getPaths($dir, null);
+            $this->fail('Expected a ConfigCreationException');
+        } catch (ConfigCreationException $e) {
+            $this->assertInstanceOf(JsonException::class, $e->getPrevious());
+        } finally {
+            unlink($dir . DIRECTORY_SEPARATOR . 'composer.json');
+            rmdir($dir);
+        }
     }
 
     #[DataProvider('providerIssuePaths')]
