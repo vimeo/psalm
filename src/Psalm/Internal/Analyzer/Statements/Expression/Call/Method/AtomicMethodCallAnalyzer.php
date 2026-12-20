@@ -413,8 +413,6 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         $is_mock = ExpressionAnalyzer::isMock($fq_class_name);
 
-        $result->has_mock = $result->has_mock || $is_mock;
-
         if ($fq_class_name === 'static') {
             $fq_class_name = (string) $context->self;
         }
@@ -949,7 +947,6 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
             $result->returns_by_ref = $intersection_result->returns_by_ref;
             $result->returns_by_value = $intersection_result->returns_by_value;
-            $result->has_mock = $intersection_result->has_mock;
             $result->has_valid_method_call_type = $intersection_result->has_valid_method_call_type;
             $result->has_mixed_method_call = $intersection_result->has_mixed_method_call;
             $result->invalid_method_call_types = $intersection_result->invalid_method_call_types;
@@ -1013,6 +1010,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         MethodIdentifier $method_id,
         array $intersection_siblings,
     ): array {
+        if ($intersection_siblings === []) {
+            return [];
+        }
+
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
 
         $method_ids = [];

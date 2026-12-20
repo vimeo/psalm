@@ -1007,14 +1007,12 @@ final class MissingMethodCallHandler
             return;
         }
 
-        if ((!$is_interface && !$config->use_phpdoc_method_without_magic_or_parent)
-            || !isset($class_storage->pseudo_methods[$method_name_lc])
-        ) {
-            if ($is_interface) {
-                $result->non_existent_interface_method_ids[] = $intersection_method_id ?: $cased_method_id;
-            } else {
-                $result->non_existent_class_method_ids[] = $intersection_method_id ?: $cased_method_id;
-            }
+        $non_existent_method_id = $intersection_method_id ?? $cased_method_id;
+
+        if ($is_interface) {
+            $result->non_existent_interface_method_ids[] = $non_existent_method_id;
+        } else {
+            $result->non_existent_class_method_ids[] = $non_existent_method_id;
         }
     }
 
