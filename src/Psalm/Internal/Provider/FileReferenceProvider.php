@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
+use InvalidArgumentException;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
@@ -380,7 +381,20 @@ final class FileReferenceProvider
     {
         $referenced_files = [];
 
-        $file_classes = ClassLikeAnalyzer::getClassesForFile($codebase, $file);
+        try {
+            $file_storage = $codebase->file_storage_provider->get($file);
+        } catch (InvalidArgumentException) {
+            return [];
+        }
+
+        $file_classes = $file_storage->classlikes_in_file;
+
+        // a class extending or using the name a class_alias() of the file gives inherits from the file too, whether
+        // it is known by that name or by the name of the aliased class
+        foreach ($file_storage->classlike_aliases as $alias_name => $fq_classlike_name) {
+            $file_classes[strtolower($alias_name)] = $alias_name;
+            $file_classes[strtolower($fq_classlike_name)] = $fq_classlike_name;
+        }
 
         foreach ($file_classes as $file_class_lc => $_) {
             if (isset(self::$files_inheriting_classes[$file_class_lc])) {
@@ -417,6 +431,26 @@ final class FileReferenceProvider
     public function getScannedFileHash(string $file): ?string
     {
         return self::$file_references[$file]['h'] ?? null;
+    }
+
+    /**
+     * Forgets the references made by a file deleted, or created again, while a server runs.
+     */
+    public function forgetReferencesFromFile(string $file): void
+    {
+        $this->code_use_graph->removeReferencesFromFile($file);
+    }
+
+    /**
+     * Forgets the analysed methods of files whose classes inherit other members than when they were analysed.
+     *
+     * @param array<string> $files
+     */
+    public function forgetAnalysisOfFiles(array $files): void
+    {
+        foreach ($files as $file) {
+            unset(self::$analyzed_methods[$file]);
+        }
     }
 
     /**

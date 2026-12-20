@@ -49,16 +49,19 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_flip;
@@ -225,12 +228,16 @@ final class AtomicPropertyFetchAnalyzer
                 $interface_exists,
                 $fq_class_name,
                 $override_property_visibility,
-                $context->inside_isset,
+                $context,
                 $intersected_with_class,
                 $property_var_id !== null && $context->hasFoundProperty($property_var_id),
             );
 
             if (!$class_exists && !$interface_exists) {
+                $has_valid_fetch_type = $has_valid_fetch_type
+                    || $context->isPhantomClass($lhs_type_part->value)
+                    || PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types);
+
                 return;
             }
         } else {
@@ -244,7 +251,11 @@ final class AtomicPropertyFetchAnalyzer
         $property_id = $fq_class_name . '::$' . $prop_name;
 
         if ($class_storage->is_enum || in_array('UnitEnum', $codebase->getParentInterfaces($fq_class_name), true)) {
-            if ($prop_name === 'value' && !$class_storage->is_enum) {
+            // only BackedEnum declares value: a pure enum may implement an interface that extends only UnitEnum
+            if ($prop_name === 'value'
+                && !$class_storage->is_enum
+                && self::isBackedEnumInterface($codebase, $lhs_type_part)
+            ) {
                 $has_valid_fetch_type = true;
                 $statements_analyzer->node_data->setType(
                     $stmt,
@@ -263,6 +274,21 @@ final class AtomicPropertyFetchAnalyzer
             } elseif ($prop_name === 'name') {
                 $has_valid_fetch_type = true;
                 self::handleEnumName($statements_analyzer, $stmt, $stmt_var_type, $class_storage, $lhs_type_part);
+            } elseif (($shape = self::findShapeWithProperty($lhs_type_part, $prop_name)) !== null) {
+                self::analyze(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $in_assignment,
+                    $var_id,
+                    $stmt_var_id,
+                    $stmt_var_type,
+                    $shape,
+                    $prop_name,
+                    $has_valid_fetch_type,
+                    $invalid_fetch_types,
+                    $is_static_access,
+                );
             } else {
                 self::handleNonExistentProperty(
                     $statements_analyzer,
@@ -425,6 +451,21 @@ final class AtomicPropertyFetchAnalyzer
                 $intersection_has_property = false;
 
                 foreach ($intersection_types as $intersection_type) {
+                    $part_with_siblings = self::withSiblingParts(
+                        $codebase,
+                        $lhs_type_part,
+                        $intersection_types,
+                        $intersection_type,
+                    );
+
+                    // an interface of enums has no properties, so another part of the intersection answers for it
+                    if ($part_with_siblings !== $intersection_type
+                        && $part_with_siblings instanceof TNamedObject
+                        && self::anotherIntersectionPartMayHaveProperty($codebase, $part_with_siblings, $prop_name)
+                    ) {
+                        continue;
+                    }
+
                     self::analyze(
                         $statements_analyzer,
                         $stmt,
@@ -433,7 +474,7 @@ final class AtomicPropertyFetchAnalyzer
                         $var_id,
                         $stmt_var_id,
                         $stmt_var_type,
-                        $intersection_type,
+                        $part_with_siblings,
                         $prop_name,
                         $intersection_has_property,
                         $invalid_fetch_types,
@@ -1436,8 +1477,7 @@ final class AtomicPropertyFetchAnalyzer
         $taints = 0;
 
         foreach ($enum_cases as $enum_case) {
-            $case_value = $enum_case->getValue($statements_analyzer->getCodebase()->classlikes);
-            $case_values[] = $case_value ?? new TMixed();
+            $case_values[] = $enum_case->getValueType($statements_analyzer->getCodebase()->classlikes);
             $taints |= $enum_case->taint_source_types;
         }
 
@@ -1635,7 +1675,7 @@ final class AtomicPropertyFetchAnalyzer
         bool &$interface_exists,
         string &$fq_class_name,
         bool &$override_property_visibility,
-        bool $inside_isset,
+        Context $context,
         bool $intersected_with_class,
         bool $property_was_found,
     ): void {
@@ -1695,17 +1735,42 @@ final class AtomicPropertyFetchAnalyzer
                 ? null
                 : self::findInterfaceWithPropertyHook($codebase, $lhs_type_part, $prop_name, false);
 
+            // In PHP Core enum interfaces have properties
+            $is_enum_interface = in_array($fq_class_name, ['UnitEnum', 'BackedEnum'], true)
+                || in_array('UnitEnum', $codebase->getParentInterfaces($fq_class_name), true)
+                || $intersects_with_enum;
+
+            $intersects_with_phantom_class = PropertyAccessAnalyzer::intersectsWithPhantomClass(
+                $context,
+                $intersection_types,
+            );
+
+            $pseudo_property_class = $intersects_with_phantom_class
+                ? self::findClassWithPseudoProperty($codebase, $intersection_types, $prop_name, false)
+                : null;
+
+            $first_class_type = $pseudo_property_class ?? $first_class_type;
+
+            // the class `class_exists()` found may have the property
+            if ($hook_interface === null
+                && !$is_enum_interface
+                && !$intersects_with_shape_property
+                && $pseudo_property_class === null
+                && $intersects_with_phantom_class
+                && self::findMixinWithProperty($codebase, $lhs_type_part, $prop_name) === null
+            ) {
+                $interface_exists = false;
+                self::setTypeOfPhantomClassProperty($statements_analyzer, $stmt);
+
+                return;
+            }
+
             if ($hook_interface === null && $first_class_type !== null) {
                 $lhs_type_part = $first_class_type;
                 $fq_class_name = $first_class_type->value;
                 $class_exists = true;
                 return;
             }
-
-            // In PHP Core enum interfaces have properties
-            $is_enum_interface = in_array($fq_class_name, ['UnitEnum', 'BackedEnum'], true)
-                || in_array('UnitEnum', $codebase->getParentInterfaces($fq_class_name), true)
-                || $intersects_with_enum;
 
             if ($hook_interface !== null) {
                 $lhs_type_part = $hook_interface;
@@ -1722,7 +1787,7 @@ final class AtomicPropertyFetchAnalyzer
                 }
 
                 // isset() and ?? only test whether the property is there, one that property_exists() found is
-                if (!$inside_isset && !$property_was_found && IssueBuffer::accepts(
+                if (!$context->inside_isset && !$property_was_found && IssueBuffer::accepts(
                     new NoInterfaceProperties(
                         'Interfaces cannot have properties',
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
@@ -1740,8 +1805,38 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         if (!$class_exists && !$interface_exists) {
-            PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, false);
+            if (!$context->isPhantomClass($lhs_type_part->value)) {
+                PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, false);
+
+                return;
+            }
+
+            $declaring_class = self::findClassWithProperty($codebase, $intersection_types, $prop_name)
+                ?? self::findClassWithPseudoProperty($codebase, $intersection_types, $prop_name, false);
+
+            if ($declaring_class === null) {
+                self::setTypeOfPhantomClassProperty($statements_analyzer, $stmt);
+
+                return;
+            }
+
+            $lhs_type_part = $declaring_class;
+            $fq_class_name = $declaring_class->value;
+            $class_exists = true;
         }
+    }
+
+    /**
+     * Nothing is known of the properties of a class `class_exists()` found
+     */
+    private static function setTypeOfPhantomClassProperty(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+    ): void {
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            self::combineWithTypeOfEarlierParts($statements_analyzer, $stmt, Type::getMixed()),
+        );
     }
 
     /**
@@ -1756,6 +1851,39 @@ final class AtomicPropertyFetchAnalyzer
             if ($type instanceof TNamedObject
                 && $codebase->classExists($type->value)
                 && isset($codebase->classlike_storage_provider->get($type->value)->declaring_property_ids[$prop_name])
+            ) {
+                return $type;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The first of the types that is a class whose `@property` stands for the property
+     *
+     * @param array<Atomic> $types
+     */
+    public static function findClassWithPseudoProperty(
+        Codebase $codebase,
+        array $types,
+        string $prop_name,
+        bool $is_write,
+    ): ?TNamedObject {
+        foreach ($types as $type) {
+            if (!$type instanceof TNamedObject || !$codebase->classExists($type->value)) {
+                continue;
+            }
+
+            $class_storage = $codebase->classlike_storage_provider->get($type->value);
+            $pseudo_property_types = $is_write
+                ? $class_storage->pseudo_property_set_types
+                : $class_storage->pseudo_property_get_types;
+
+            if (isset($pseudo_property_types['$' . $prop_name])
+                && (isset($class_storage->declaring_method_ids[$is_write ? '__set' : '__get'])
+                    || $codebase->config->use_phpdoc_property_without_magic_or_parent
+                    || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase))
             ) {
                 return $type;
             }
@@ -1946,7 +2074,11 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        if ($class_storage->is_interface) {
+        // only enums implement an interface of enums, and they have no other properties
+        if ($class_storage->is_interface
+            && (!self::isEnumInterface($codebase, $class_storage->name)
+                || self::anotherIntersectionPartMayHaveProperty($codebase, $lhs_type_part, $prop_name))
+        ) {
             return;
         }
 
@@ -1960,6 +2092,114 @@ final class AtomicPropertyFetchAnalyzer
             $var_id,
             $missing_in_isset,
         );
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function findShapeWithProperty(
+        TNamedObject $lhs_type_part,
+        string $prop_name,
+    ): ?TObjectWithProperties {
+        foreach ($lhs_type_part->getIntersectionTypes() as $type_part) {
+            if ($type_part instanceof TObjectWithProperties && isset($type_part->properties[$prop_name])) {
+                return $type_part;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * An interface of enums is read together with the other parts of the intersection it is in, as one of them
+     * may have the property
+     *
+     * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $parts
+     */
+    private static function withSiblingParts(
+        Codebase $codebase,
+        TNamedObject $primary,
+        array $parts,
+        Atomic $part,
+    ): Atomic {
+        if (!$part instanceof TNamedObject
+            || !$codebase->interfaceExists($part->value)
+            || !self::isEnumInterface($codebase, $part->value)
+        ) {
+            return $part;
+        }
+
+        unset($parts[$part->getKey()]);
+        $parts[$primary->getKey()] = $primary->setIntersectionTypes([]);
+
+        return $part->setIntersectionTypes([...$part->getIntersectionTypes(), ...$parts]);
+    }
+
+    private static function anotherIntersectionPartMayHaveProperty(
+        Codebase $codebase,
+        TNamedObject $lhs_type_part,
+        string $prop_name,
+    ): bool {
+        foreach ($lhs_type_part->extra_types as $type_part) {
+            if ($type_part instanceof TObjectWithProperties) {
+                if (isset($type_part->properties[$prop_name])) {
+                    return true;
+                }
+
+                continue;
+            }
+
+            // a callable or an iterable object is no more than its signature
+            if ($type_part instanceof TCallableObject || $type_part instanceof TIterable) {
+                continue;
+            }
+
+            if (!$type_part instanceof TNamedObject || !$codebase->classOrInterfaceOrEnumExists($type_part->value)) {
+                return true;
+            }
+
+            $storage = $codebase->classlike_storage_provider->get($type_part->value);
+
+            if (isset($storage->declaring_property_ids[$prop_name])
+                || isset($storage->pseudo_property_get_types['$' . $prop_name])
+                || isset($storage->declaring_method_ids['__get'])
+                || self::findMixinWithProperty($codebase, $type_part, $prop_name) !== null
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the interface is UnitEnum or extends it: only enums implement it
+     *
+     * @psalm-pure
+     */
+    private static function isEnumInterface(Codebase $codebase, string $interface): bool
+    {
+        return strtolower($interface) === 'unitenum'
+            || in_array('UnitEnum', $codebase->getParentInterfaces($interface), true);
+    }
+
+    /**
+     * The interfaces that extend BackedEnum declare its `value`
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isBackedEnumInterface(Codebase $codebase, TNamedObject $lhs_type_part): bool
+    {
+        foreach ([$lhs_type_part, ...$lhs_type_part->extra_types] as $type_part) {
+            if ($type_part instanceof TNamedObject
+                && $codebase->classlike_storage_provider->has($type_part->value)
+                && isset($codebase->classlike_storage_provider->get($type_part->value)->declaring_property_ids['value'])
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

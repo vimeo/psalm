@@ -118,19 +118,16 @@ use function array_slice;
 use function array_values;
 use function assert;
 use function count;
-use function explode;
 use function implode;
 use function in_array;
 use function is_int;
 use function is_string;
 use function max;
-use function preg_replace;
 use function reset;
 use function spl_object_id;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
-use function strpos;
 use function strtolower;
 
 use const SORT_ASC;
@@ -436,15 +433,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $function_storage = $function_call_info->function_storage;
 
-        // record the call sites of user functions, as Methods::methodExists() does for methods
-        if ($codebase->collect_locations
-            && $function_storage !== null
+        // record the uses of user functions, as Methods::methodExists() does for methods: the method-level cache
+        // of the language server re-analyses the callers of a function whose signature changed through them
+        if ($function_storage !== null
             && $function_storage->location !== null
             && $function_call_info->function_id !== null
         ) {
             $codebase->addReferenceToFunctionLike(
                 strtolower($function_call_info->function_id),
-                new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                $codebase->collect_locations ? new CodeLocation($statements_analyzer->getSource(), $stmt->name) : null,
                 $context,
                 $context->insideUse(),
                 $statements_analyzer->getFilePath(),
@@ -467,6 +464,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         $set_inside_conditional = false;
+        $arguments_analyzed = true;
         $was_inside_assert = $context->inside_assert;
 
         if ($function_name instanceof PhpParser\Node\Name
@@ -535,14 +533,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $function_call_info->function_params === null,
                 );
 
-                ArgumentsAnalyzer::analyze(
+                $arguments_analyzed = ArgumentsAnalyzer::analyze(
                     $statements_analyzer,
                     $stmt->getArgs(),
                     $function_call_info->function_params,
                     $function_call_info->function_id,
                     $context,
                     $template_result,
-                );
+                ) !== false;
 
                 if ($function_call_info->arguments_counted) {
                     $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
@@ -592,17 +590,19 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt->getArgs(),
             );
 
-            ArgumentsAnalyzer::checkArgumentsMatch(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                $function_call_info->function_id,
-                $function_call_info->function_params,
-                $function_call_info->function_storage,
-                null,
-                $template_result,
-                $code_location,
-                $context,
-            );
+            if ($arguments_analyzed) {
+                ArgumentsAnalyzer::checkArgumentsMatch(
+                    $statements_analyzer,
+                    $stmt->getArgs(),
+                    $function_call_info->function_id,
+                    $function_call_info->function_params,
+                    $function_call_info->function_storage,
+                    null,
+                    $template_result,
+                    $code_location,
+                    $context,
+                );
+            }
         }
 
         if ($passes_list_references) {
@@ -835,9 +835,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context->vars_in_scope[$const_name] = $const_type;
         }
 
-        // a called closure may write properties of what it captured
+        // a called closure may write properties of what it captured, a called method those of its object
         if ($function_name instanceof PhpParser\Node\Expr && !$stmt->isFirstClassCallable()) {
-            CallAnalyzer::forgetCapturedPropertiesWrittenByClosure($statements_analyzer, $context, $function_name);
+            CallAnalyzer::forgetPropertiesWrittenByCallable($statements_analyzer, $context, $function_name);
         }
 
         // a called closure may write what it captured by reference
@@ -1315,7 +1315,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Expr $call,
     ): ?Union {
         $statements_analyzer->node_data->startTrial();
-        IssueBuffer::startRecording();
+        $edits_before = IssueBuffer::startDiscardedRecording();
 
         // the arguments are counted by the analysis of the real call
         $analyzer = $statements_analyzer->getCodebase()->analyzer;
@@ -1328,8 +1328,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             return $statements_analyzer->node_data->getType($call);
         } finally {
             $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopDiscardedRecording($edits_before);
             $statements_analyzer->node_data->rollbackTrial();
         }
     }
@@ -1582,6 +1581,21 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt,
             );
         }
+    }
+
+    /**
+     * What a call of the closure returns: what its body returns is inferred from the variables it captured by
+     * reference as they were once it was created, and holds only while they still are
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getReturnTypeOfClosureCall(Context $context, TClosure|TCallable $closure): ?Union
+    {
+        return $closure instanceof TClosure
+            && $closure->body_return_type !== null
+            && ClosureAnalyzer::holdsCreationTypes($context->vars_in_scope, $closure)
+                ? $closure->body_return_type
+                : $closure->return_type;
     }
 
     /**
@@ -2008,9 +2022,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             return [];
         }
 
-        try {
-            $storage = $codebase->functions->getStorage($statements_analyzer, $function_id);
-        } catch (UnexpectedValueException) {
+        $storage = $codebase->functions->findStorage($statements_analyzer, $function_id);
+
+        if ($storage === null) {
             return [];
         }
 
@@ -2602,8 +2616,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $function_call_info->has_callable = true;
 
         // the type variables the closure returns resolve as those a method call returns
-        $closure_return_type = $var_type_part->return_type
-            ? TypeVariableTracker::resolveTypeVariables($var_type_part->return_type, $codebase)
+        $closure_return_type = self::getReturnTypeOfClosureCall($context, $var_type_part);
+        $closure_return_type = $closure_return_type
+            ? TypeVariableTracker::resolveTypeVariables($closure_return_type, $codebase)
             : null;
 
         self::addToTypeOfCall($statements_analyzer, $real_stmt, $closure_return_type);
@@ -3006,7 +3021,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                             $statements_analyzer->getFilePath(),
                         );
 
-                        if ($potential_method_id === 'not-callable') {
+                        if ($potential_method_id instanceof MethodIdentifier) {
+                            $codebase->methodExists(
+                                $potential_method_id,
+                                $context->calling_method_id,
+                                null,
+                                $statements_analyzer,
+                                $statements_analyzer->getFilePath(),
+                            );
+                        } else {
                             $potential_method_id = null;
                         }
                     } elseif ($var_type_part instanceof TLiteralString) {
@@ -3015,11 +3038,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                             continue;
                         }
 
-                        if (strpos($var_type_part->value, '::')) {
-                            $parts = explode('::', strtolower($var_type_part->value));
-                            $fq_class_name = $parts[0];
-                            $fq_class_name = (string) preg_replace('/^\\\/', '', $fq_class_name, 1);
-                            $potential_method_id = new MethodIdentifier($fq_class_name, $parts[1]);
+                        // each of the names may be called
+                        $callable_id = CallableStringResolver::resolveUse(
+                            $statements_analyzer,
+                            $var_type_part->value,
+                            $context,
+                            new CodeLocation($statements_analyzer->getSource(), $function_name),
+                        );
+
+                        if ($callable_id instanceof MethodIdentifier) {
+                            $potential_method_id = $callable_id;
                         } else {
                             $function_call_info->new_function_name = new VirtualFullyQualified(
                                 $var_type_part->value,
@@ -3034,16 +3062,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                             $potential_method_id,
                             $var_type_part instanceof TKeyedArray ? array_values($var_type_part->properties)[0] : null,
                         ];
-                    }
-
-                    if ($potential_method_id) {
-                        $codebase->methodExists(
-                            $potential_method_id,
-                            $context->calling_method_id,
-                            null,
-                            $statements_analyzer,
-                            $statements_analyzer->getFilePath(),
-                        );
                     }
 
                     // this is also kind of fine

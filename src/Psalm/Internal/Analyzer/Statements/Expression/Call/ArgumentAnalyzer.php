@@ -166,6 +166,7 @@ final class ArgumentAnalyzer
         bool $specialize_taint,
         bool $in_call_map,
         bool $static_is_called_class = false,
+        bool $unpacked_position_known = true,
     ): void {
         if ($arg->getAttribute(self::NOT_PASSED) === true) {
             return;
@@ -320,6 +321,7 @@ final class ArgumentAnalyzer
             $specialize_taint,
             $in_call_map,
             $static_is_called_class,
+            $unpacked_position_known,
         );
     }
 
@@ -411,6 +413,7 @@ final class ArgumentAnalyzer
         bool $specialize_taint,
         bool $in_call_map,
         bool $static_is_called_class,
+        bool $unpacked_position_known,
     ): void {
         if (!$function_param->type) {
             if (!$codebase->infer_types_from_usage && !$statements_analyzer->data_flow_graph) {
@@ -444,7 +447,7 @@ final class ArgumentAnalyzer
         }
 
         // `static` is the object the method is called on, with its template arguments, as for the params of closures
-        $static_class_type = $template_result?->static_class_type;
+        $static_class_type = $template_result->static_class_type ?? $template_result?->trait_user_static_type;
         $param_type = TypeExpander::expandUnion(
             $codebase,
             $param_type,
@@ -479,34 +482,13 @@ final class ArgumentAnalyzer
             $arg_type_param = $arg_value_type;
 
             if ($arg->unpack) {
-                $arg_type_param = null;
-
-                foreach ($arg_value_type->getAtomicTypes() as $arg_atomic_type) {
-                    if ($arg_atomic_type instanceof TArray
-                        || $arg_atomic_type instanceof TKeyedArray
-                    ) {
-                        if ($arg_atomic_type instanceof TKeyedArray) {
-                            $arg_type_param = $arg_atomic_type->getGenericValueType();
-                        } else {
-                            $arg_type_param = $arg_atomic_type->type_params[1];
-                        }
-                    } elseif ($arg_atomic_type instanceof TIterable) {
-                        $arg_type_param = $arg_atomic_type->type_params[1];
-                    } elseif ($arg_atomic_type instanceof TNamedObject) {
-                        ForeachAnalyzer::getKeyValueParamsForTraversableObject(
-                            $arg_atomic_type,
-                            $codebase,
-                            $key_type,
-                            $arg_type_param,
-                        );
-                    }
-                }
-
-                if (!$arg_type_param) {
-                    $arg_type_param = new Union([
-                        new TMixed(),
-                    ], ['parent_nodes' => $arg_value_type->parent_nodes]);
-                }
+                $arg_type_param = self::getUnpackedTemplateArgType(
+                    $statements_analyzer,
+                    $function_param,
+                    $arg_value_type,
+                    $unpacked_argument_offset,
+                    $unpacked_position_known,
+                );
             }
 
             $param_type = TemplateStandinTypeReplacer::replace(
@@ -658,6 +640,60 @@ final class ArgumentAnalyzer
             $arg->name?->name,
             $unpacked_argument_offset,
         );
+    }
+
+    /**
+     * What an unpacked argument gives the parameter, for binding its templates
+     */
+    private static function getUnpackedTemplateArgType(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeParameter $function_param,
+        Union $arg_value_type,
+        int $unpacked_argument_offset,
+        bool $unpacked_position_known,
+    ): Union {
+        $codebase = $statements_analyzer->getCodebase();
+        $arg_type_param = null;
+
+        foreach ($arg_value_type->getAtomicTypes() as $arg_atomic_type) {
+            if ($arg_atomic_type instanceof TArray
+                || $arg_atomic_type instanceof TKeyedArray
+            ) {
+                if ($arg_atomic_type instanceof TKeyedArray) {
+                    $positional_shape = self::getPositionalShape($arg_atomic_type, $function_param);
+
+                    // the element the parameter takes, as when checking it, where its position is certain: after
+                    // an unpacked argument of unknown length, or in a shape without an order, any element can be it
+                    $arg_type_param = ($positional_shape instanceof TKeyedArray
+                        && ($function_param->is_variadic
+                            || ($unpacked_position_known && $positional_shape->is_list)
+                            || ($codebase->analysis_php_version_id >= 8_00_00
+                                && isset($positional_shape->properties[$function_param->name])))
+                        ? self::getUnpackedElementType(
+                            $statements_analyzer,
+                            $positional_shape,
+                            $function_param,
+                            $unpacked_argument_offset,
+                        )?->setPossiblyUndefined(false)
+                        : null) ?? $arg_atomic_type->getGenericValueType();
+                } else {
+                    $arg_type_param = $arg_atomic_type->type_params[1];
+                }
+            } elseif ($arg_atomic_type instanceof TIterable) {
+                $arg_type_param = $arg_atomic_type->type_params[1];
+            } elseif ($arg_atomic_type instanceof TNamedObject) {
+                ForeachAnalyzer::getKeyValueParamsForTraversableObject(
+                    $arg_atomic_type,
+                    $codebase,
+                    $key_type,
+                    $arg_type_param,
+                );
+            }
+        }
+
+        return $arg_type_param ?? new Union([
+            new TMixed(),
+        ], ['parent_nodes' => $arg_value_type->parent_nodes]);
     }
 
     private static function analyzeMixedUnpackedArgument(
@@ -955,7 +991,7 @@ final class ArgumentAnalyzer
      *
      * @param list<TTemplateParam> $bindable_template_params
      */
-    private static function addConstraintFallbacks(
+    public static function addConstraintFallbacks(
         Codebase $codebase,
         TemplateResult $template_result,
         array $bindable_template_params,
@@ -985,8 +1021,9 @@ final class ArgumentAnalyzer
                 && $declared_atomic->param_name === $template_type->param_name
                 && !$arg_type->hasMixed();
 
+            // an argument that never gets a value gives the templates of its parameter no value either
             $fallback_bound = new TemplateBound(
-                $is_param_itself
+                $is_param_itself || $arg_type->isNever()
                     ? $arg_type
                     : $template_result->upper_bounds[$template_type->param_name][$template_type->defining_class]->type
                         ?? self::getBound($template_result, $template_type),
@@ -1264,6 +1301,21 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * The rest of a param that may be callable, which a value that isn't callable may fit
+     *
+     * @psalm-pure
+     */
+    private static function getParamTypeWithoutCallables(Union $param_type): ?Union
+    {
+        $param_types_without_callable = array_filter(
+            $param_type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => !$atomic->isCallableType(),
+        );
+
+        return $param_types_without_callable === [] ? null : new Union($param_types_without_callable);
+    }
+
+    /**
      * `[$object, 'm']` with a method private to the class the code is in, as that class
      *
      * @psalm-capabilities read-props
@@ -1508,6 +1560,33 @@ final class ArgumentAnalyzer
             $param_type = self::resolveTypeVariablesInCallables($param_type, $input_type, $codebase);
         }
 
+        foreach ($param_type->getAtomicTypes() as $param_atomic_type) {
+            if ($param_atomic_type instanceof TCallable
+                || $param_atomic_type instanceof TClosure
+                || $param_atomic_type instanceof TCallableString
+            ) {
+                // a string passed as a callable, even where only a Closure is accepted, uses what it names, also when
+                // it was given the type of its callable form already
+                /** @var Union|null $original_input_type set by HighOrderFunctionArgHandler */
+                $original_input_type = $unpack
+                    ? null
+                    : $input_expr->getAttribute(HighOrderFunctionArgHandler::ORIGINAL_ARG_TYPE_ATTRIBUTE);
+
+                foreach (($original_input_type ?? $input_type)->getAtomicTypes() as $input_atomic_type) {
+                    if ($input_atomic_type instanceof TLiteralString) {
+                        CallableStringResolver::resolveUse(
+                            $statements_analyzer,
+                            $input_atomic_type->value,
+                            $context,
+                            $arg_location,
+                        );
+                    }
+                }
+
+                break;
+            }
+        }
+
         if ($param_type->hasCallableType() && $param_type->isSingleAtomic()) {
             // we do this replacement early because later we don't have access to the
             // $statements_analyzer, which is necessary to understand string function names
@@ -1528,7 +1607,6 @@ final class ArgumentAnalyzer
                 );
 
                 if ($candidate_callable && $candidate_callable !== $atomic_type) {
-                    // if we had an array callable, mark it as used now, since it's not possible later
                     $potential_method_id = null;
 
                     if ($atomic_type instanceof TKeyedArray) {
@@ -1538,27 +1616,24 @@ final class ArgumentAnalyzer
                             $context->calling_method_id,
                             $statements_analyzer->getFilePath(),
                         );
-                    } elseif ($atomic_type instanceof TLiteralString
-                              && strpos($atomic_type->value, '::')
-                    ) {
-                        $parts = explode('::', $atomic_type->value);
-                        $potential_method_id = new MethodIdentifier(
-                            $parts[0],
-                            strtolower($parts[1]),
-                        );
+
+                        // if we had an array callable, mark it as used now, since it's not possible later
+                        if ($potential_method_id instanceof MethodIdentifier) {
+                            $codebase->methodExists(
+                                $potential_method_id,
+                                $context->calling_method_id,
+                                $arg_location,
+                                $statements_analyzer,
+                                $statements_analyzer->getFilePath(),
+                                true,
+                                $context->insideUse(),
+                            );
+                        }
+                    } elseif ($atomic_type instanceof TLiteralString) {
+                        $potential_method_id = CallableStringResolver::getId($codebase, $atomic_type->value);
                     }
 
-                    if ($potential_method_id && $potential_method_id !== 'not-callable') {
-                        $codebase->methodExists(
-                            $potential_method_id,
-                            $context->calling_method_id,
-                            $arg_location,
-                            $statements_analyzer,
-                            $statements_analyzer->getFilePath(),
-                            true,
-                            $context->insideUse(),
-                        );
-
+                    if ($potential_method_id instanceof MethodIdentifier) {
                         if (self::verifyCallableInContext(
                             $potential_method_id,
                             $cased_method_id,
@@ -1589,16 +1664,28 @@ final class ArgumentAnalyzer
 
         $union_comparison_results = new TypeComparisonResult();
 
+        $callable_input_type = $param_type->hasCallableType()
+            ? self::getCallablePairOfScope($codebase, $input_type, $context->self)
+            : $input_type;
+
         $type_match_found = UnionTypeComparator::isContainedBy(
             $codebase,
-            $param_type->hasCallableType()
-                ? self::getCallablePairOfScope($codebase, $input_type, $context->self)
-                : $input_type,
+            $callable_input_type,
             $param_type,
             true,
             !isset($param_type->getAtomicTypes()['true']),
             $union_comparison_results,
         );
+
+        // the pair of a private method is callable in the scope of the class, but fits the rest of the param as it is
+        if ($callable_input_type !== $input_type
+            && (!$type_match_found || $union_comparison_results->type_coerced)
+            && ($param_type_without_callable = self::getParamTypeWithoutCallables($param_type)) !== null
+            && UnionTypeComparator::isContainedBy($codebase, $input_type, $param_type_without_callable)
+        ) {
+            $union_comparison_results = new TypeComparisonResult();
+            $type_match_found = true;
+        }
 
         // the callable form of a string naming a function doesn't fit, but the string may fit the rest of the param
         /** @var Union|null $original_input_type set by HighOrderFunctionArgHandler */
@@ -1608,17 +1695,10 @@ final class ArgumentAnalyzer
             && (!$type_match_found || $union_comparison_results->type_coerced)
             && $param_type->hasCallableType()
         ) {
-            $param_types_without_callable = array_filter(
-                $param_type->getAtomicTypes(),
-                static fn(Atomic $atomic) => !$atomic->isCallableType(),
-            );
+            $param_type_without_callable = self::getParamTypeWithoutCallables($param_type);
 
-            if ($param_types_without_callable
-                && UnionTypeComparator::isContainedBy(
-                    $codebase,
-                    $original_input_type,
-                    new Union($param_types_without_callable),
-                )
+            if ($param_type_without_callable !== null
+                && UnionTypeComparator::isContainedBy($codebase, $original_input_type, $param_type_without_callable)
             ) {
                 $input_type = $original_input_type;
                 $union_comparison_results = new TypeComparisonResult();
@@ -1698,13 +1778,7 @@ final class ArgumentAnalyzer
         ) {
             $potential_method_ids = [];
 
-            $param_types_without_callable = array_filter(
-                $param_type->getAtomicTypes(),
-                static fn(Atomic $atomic) => !$atomic->isCallableType(),
-            );
-            $param_type_without_callable = [] !== $param_types_without_callable
-                ? new Union($param_types_without_callable)
-                : null;
+            $param_type_without_callable = self::getParamTypeWithoutCallables($param_type);
 
             $callable_input_type = self::getCallablePairOfScope($codebase, $input_type, $context->self);
 
@@ -1935,7 +2009,7 @@ final class ArgumentAnalyzer
         Context $context,
         Codebase $codebase,
         StatementsAnalyzer $statements_analyzer,
-    ): ?bool {
+    ): ?false {
         if (!$method_id
             || $potential_method_id->fq_class_name !== $context->self
             || $method_id->fq_class_name !== $context->self) {

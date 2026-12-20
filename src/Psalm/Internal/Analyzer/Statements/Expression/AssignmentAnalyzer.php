@@ -734,6 +734,13 @@ final class AssignmentAnalyzer
 
             $context->inside_general_use = $was_inside_general_use;
 
+            // the value of an assignment to a property is what the property holds, which the targets before it get
+            if (self::chainStoresAConvertedValue($assign_value)
+                && ($converted_value_type = $statements_analyzer->node_data->getType($assign_value)) !== null
+            ) {
+                $assign_value_type = $converted_value_type->setProperties(self::NOT_FROM_A_PROPERTY);
+            }
+
             // the offsets an array union keeps are those still known once its right side has run
             /** @var string|null $union_var_id */
             $union_var_id = $assign_value->getAttribute('unionKeepsOffsetsOf');
@@ -1126,7 +1133,14 @@ final class AssignmentAnalyzer
 
         $context->inside_assignment = $was_in_assignment;
 
-        return $assign_value_type;
+        // PHP evaluates an assignment to a property to what the property holds: an int is a float there
+        /** @var Union|null $stored_value_type */
+        $stored_value_type = $assign_var instanceof PhpParser\Node\Expr\PropertyFetch
+            || $assign_var instanceof PhpParser\Node\Expr\StaticPropertyFetch
+            ? $assign_var->getAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE)
+            : null;
+
+        return $stored_value_type ?? $assign_value_type;
     }
 
     /**
@@ -1251,6 +1265,25 @@ final class AssignmentAnalyzer
             }
         }
         return null;
+    }
+
+    /**
+     * Whether an assignment of the chain `$a = $b->p = 1` is to a property PHP converts what is assigned to
+     */
+    private static function chainStoresAConvertedValue(PhpParser\Node\Expr $assign_value): bool
+    {
+        while ($assign_value instanceof PhpParser\Node\Expr\Assign) {
+            if (($assign_value->var instanceof PhpParser\Node\Expr\PropertyFetch
+                    || $assign_value->var instanceof PhpParser\Node\Expr\StaticPropertyFetch)
+                && $assign_value->var->getAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE) !== null
+            ) {
+                return true;
+            }
+
+            $assign_value = $assign_value->expr;
+        }
+
+        return false;
     }
 
     /**
@@ -1826,6 +1859,9 @@ final class AssignmentAnalyzer
         Union $assign_value_type,
         Context $context,
     ): bool {
+        // what a previous pass of a loop left is no longer the type of the value of the assignment
+        $assign_var->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, null);
+
         // the target is written, not read: StaticPropertyAssignmentAnalyzer charges the write and reports a
         // property that is not defined
         $assign_var->setAttribute(StaticPropertyFetchAnalyzer::ASSIGNMENT_TARGET_ATTRIBUTE, true);
@@ -2040,6 +2076,10 @@ final class AssignmentAnalyzer
                 ?? Type::getMixed();
         }
 
+        $rhs_offset_is_set = $stmt->expr instanceof ArrayDimFetch
+            ? self::getOffsetSetState($statements_analyzer, $stmt->expr)
+            : null;
+
         $rhs_type = $context->vars_in_scope[$rhs_var_id];
         $rhs_possibly_undefined = $rhs_type->possibly_undefined || $rhs_type->possibly_undefined_from_try
             || $rhs_was_possibly_undefined
@@ -2048,7 +2088,7 @@ final class AssignmentAnalyzer
             || ($context->inside_conditional
                 && $stmt->expr instanceof ArrayDimFetch
                 && !$rhs_was_set
-                && !self::isOffsetSet($statements_analyzer, $stmt->expr));
+                && $rhs_offset_is_set !== true);
 
         // binding a reference to a variable or an offset that is not set creates it as null (a superglobal read
         // is taken as defined)
@@ -2064,13 +2104,17 @@ final class AssignmentAnalyzer
             && !$rhs_was_set
             && !$rhs_type->isNullable()
             && !$rhs_type->hasMixed()
-            && !self::isOffsetSet($statements_analyzer, $stmt->expr)
+            && !self::getOffsetSetState($statements_analyzer, $stmt->expr)
             && $statements_analyzer->node_data->getType($stmt->expr->var)?->isArray() === true
         ) {
             // an offset of unknown key outside a condition is taken as set, as a read of it is, but the binding
             // creates it as null when it is not: a check against null is no contradiction
             $context->vars_in_scope[$rhs_var_id] = $rhs_type->getBuilder()->addType(new TNull())->freeze()
                 ->setProperties(['ignore_nullable_issues' => true]);
+        }
+
+        if ($stmt->expr instanceof ArrayDimFetch && $rhs_offset_is_set === false) {
+            self::createBoundOffsetInShape($statements_analyzer, $stmt->expr, $context, $rhs_var_id);
         }
 
         FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->getCodebase(), $context, $lhs_var_id);
@@ -2234,7 +2278,7 @@ final class AssignmentAnalyzer
                 // for an item known to be possibly unset, or of unknown key in a condition)
                 if ($stmt->expr instanceof ArrayDimFetch
                     && ($rhs_possibly_undefined
-                        || (!$rhs_was_set && !self::isOffsetSet($statements_analyzer, $stmt->expr)))
+                        || (!$rhs_was_set && !self::getOffsetSetState($statements_analyzer, $stmt->expr)))
                 ) {
                     if (!$referenced_type->isNullable() && !$referenced_type->hasMixed()) {
                         IssueBuffer::maybeAdd(
@@ -2529,42 +2573,123 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * Whether the type of the array $expr fetches an item of says the item is set
+     * The shape of a local array holds the offset a reference bound to it created (a property keeps its declared type).
+     * The chain is analysed again to write it, so it must not have side effects.
+     */
+    private static function createBoundOffsetInShape(
+        StatementsAnalyzer $statements_analyzer,
+        ArrayDimFetch $expr,
+        Context $context,
+        string $var_id,
+    ): void {
+        if (!self::isLocalArrayWithPlainOffsets($expr)) {
+            return;
+        }
+
+        $created_type = $context->vars_in_scope[$var_id];
+
+        ArrayAssignmentAnalyzer::updateArrayType(
+            $statements_analyzer,
+            $expr,
+            null,
+            $created_type,
+            $context,
+            true,
+            false,
+        );
+
+        $context->vars_in_scope[$var_id] = $created_type;
+    }
+
+    /**
+     * Whether $expr fetches an offset of a variable through keys that are a literal, a constant or a variable, which
+     * can be analysed again without evaluating anything twice
      *
      * @psalm-capabilities read-props
      */
-    private static function isOffsetSet(StatementsAnalyzer $statements_analyzer, ArrayDimFetch $expr): bool
+    private static function isLocalArrayWithPlainOffsets(ArrayDimFetch $expr): bool
+    {
+        while ($expr->var instanceof ArrayDimFetch) {
+            if (!self::isPlainOffset($expr->dim)) {
+                return false;
+            }
+
+            $expr = $expr->var;
+        }
+
+        return $expr->var instanceof PhpParser\Node\Expr\Variable && self::isPlainOffset($expr->dim);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isPlainOffset(?Expr $dim): bool
+    {
+        return $dim instanceof PhpParser\Node\Scalar\String_
+            || $dim instanceof PhpParser\Node\Scalar\Int_
+            || $dim instanceof PhpParser\Node\Expr\ConstFetch
+            || $dim instanceof PhpParser\Node\Expr\ClassConstFetch
+            || $dim instanceof PhpParser\Node\Expr\Variable;
+    }
+
+    /**
+     * Whether the type of the array $expr fetches an item of says the item is set: false when a shape says it may be
+     * missing, null when the type doesn't tell
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getOffsetSetState(StatementsAnalyzer $statements_analyzer, ArrayDimFetch $expr): ?bool
     {
         $array_type = $statements_analyzer->node_data->getType($expr->var);
         $key_type = $expr->dim ? $statements_analyzer->node_data->getType($expr->dim) : null;
 
         if ($array_type === null || $key_type === null) {
-            return false;
+            return null;
         }
 
         $keys = [];
 
         foreach ($key_type->getAtomicTypes() as $key_atomic_type) {
             if (!$key_atomic_type instanceof TLiteralInt && !$key_atomic_type instanceof TLiteralString) {
-                return false;
+                return null;
             }
 
             $keys[] = $key_atomic_type->value;
         }
 
+        $is_set = true;
+
         foreach ($array_type->getAtomicTypes() as $atomic_type) {
+            // the binding makes a null array one that holds the offset ({@see self::makeReferencedArrayNonNull()})
+            if (($atomic_type instanceof TArray && $atomic_type->isEmptyArray()) || $atomic_type instanceof TNull) {
+                $is_set = false;
+                continue;
+            }
+
             if (!$atomic_type instanceof TKeyedArray) {
-                return false;
+                return null;
             }
 
             foreach ($keys as $key) {
-                if (!isset($atomic_type->properties[$key]) || $atomic_type->properties[$key]->possibly_undefined) {
-                    return false;
+                if (!isset($atomic_type->properties[$key])) {
+                    // a list or another unsealed shape holds items it doesn't name
+                    if ($atomic_type->fallback_params !== null) {
+                        return null;
+                    }
+
+                    $is_set = false;
+                } elseif ($atomic_type->properties[$key]->possibly_undefined) {
+                    // a list keeps its shape, its optional items are those of its type
+                    if ($atomic_type->fallback_params !== null && $atomic_type->is_list) {
+                        return null;
+                    }
+
+                    $is_set = false;
                 }
             }
         }
 
-        return true;
+        return $is_set;
     }
 
     /**
@@ -3098,19 +3223,45 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * The type of an item destructured from an ArrayAccess object: what it gives when traversed, else the values of
-     * its ArrayAccess parameters.
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * The type of an item destructured from an ArrayAccess object, which offsetGet() gives: the return type of its
+     * offsetGet(), else the values of its ArrayAccess parameters
      */
-    private static function getArrayAccessItemType(Atomic $atomic_type, Codebase $codebase): Union
-    {
-        $key_type = null;
-        $value_type = null;
+    private static function getArrayAccessItemType(
+        StatementsAnalyzer $statements_analyzer,
+        Atomic $atomic_type,
+        Codebase $codebase,
+    ): Union {
+        if (!$atomic_type instanceof TNamedObject) {
+            return Type::getMixed();
+        }
 
-        ForeachAnalyzer::getKeyValueParamsForTraversableObject($atomic_type, $codebase, $key_type, $value_type);
+        $array_access_value_type = null;
 
-        return $value_type ?? ForeachAnalyzer::getArrayAccessValueType($atomic_type, $codebase) ?? Type::getMixed();
+        // of the part of an intersection that has offsetGet()
+        foreach ([$atomic_type, ...$atomic_type->getIntersectionTypes()] as $part) {
+            if (!$part instanceof TNamedObject) {
+                continue;
+            }
+
+            $array_access_value_type = ForeachAnalyzer::getArrayAccessValueType($part, $codebase)
+                ?? $array_access_value_type;
+
+            $offset_get_type = ArrayFetchAnalyzer::getDeclaredOffsetGetType(
+                $codebase,
+                $part,
+                $statements_analyzer,
+            );
+
+            if ($offset_get_type && !$offset_get_type->isMixed()) {
+                return $offset_get_type;
+            }
+
+            if ($array_access_value_type && !$array_access_value_type->isMixed()) {
+                return $array_access_value_type;
+            }
+        }
+
+        return $array_access_value_type ?? Type::getMixed();
     }
 
     /**
@@ -3696,7 +3847,7 @@ final class AssignmentAnalyzer
                 $can_be_empty,
             );
         } elseif ($assign_value_atomic_type->hasArrayAccessInterface($codebase)) {
-            $item_type = self::getArrayAccessItemType($assign_value_atomic_type, $codebase);
+            $item_type = self::getArrayAccessItemType($statements_analyzer, $assign_value_atomic_type, $codebase);
         }
 
         if (!$item_type) {
@@ -3714,20 +3865,71 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * The type of the item a nested destructuring takes from one of the types of the destructured value
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * The type of the items taken so far with the one a nested destructuring takes from one of the types of the
+     * destructured value
      */
-    private static function getNestedDestructuredItemType(Atomic $atomic_type, Codebase $codebase): Union
-    {
+    private static function addNestedDestructuredItemType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $array,
+        ?string $array_id,
+        Union $assign_value_type,
+        Atomic $assign_value_atomic_type,
+        PhpParser\Node\ArrayItem $item,
+        string|int|null $offset_value,
+        ?Union $item_value_type,
+    ): Union {
+        return Type::combineUnionTypes(
+            self::taintDestructuredItem(
+                $statements_analyzer,
+                $array,
+                $array_id,
+                $assign_value_type,
+                $offset_value,
+                self::getNestedDestructuredItemType(
+                    $statements_analyzer,
+                    $assign_value_atomic_type,
+                    $item,
+                    $offset_value,
+                ),
+            ),
+            $item_value_type,
+            allow_mixed_union: false,
+        );
+    }
+
+    /**
+     * The type of the item a nested destructuring takes from one of the types of the destructured value
+     */
+    private static function getNestedDestructuredItemType(
+        StatementsAnalyzer $statements_analyzer,
+        Atomic $atomic_type,
+        PhpParser\Node\ArrayItem $item,
+        string|int|null $offset_value,
+    ): Union {
+        $codebase = $statements_analyzer->getCodebase();
+
         if ($atomic_type instanceof TKeyedArray) {
+            $can_be_empty = true;
+            $item_type = self::getDestructuredArrayItemType(
+                $statements_analyzer,
+                $atomic_type,
+                $item,
+                $offset_value,
+                $can_be_empty,
+            );
+
+            if ($item_type !== null) {
+                return TypeVariableResolver::resolveTopLevel($item_type, $codebase);
+            }
+
+            // a key the shape can't have
             $atomic_type = $atomic_type->getGenericArrayType();
         }
 
         if ($atomic_type instanceof TArray) {
             $item_type = $atomic_type->type_params[1];
         } elseif ($atomic_type->hasArrayAccessInterface($codebase)) {
-            $item_type = self::getArrayAccessItemType($atomic_type, $codebase);
+            $item_type = self::getArrayAccessItemType($statements_analyzer, $atomic_type, $codebase);
         } elseif ($atomic_type instanceof TNull || $atomic_type instanceof Scalar) {
             // PHP gives null for any item of a value that is not an array
             return Type::getNull();
@@ -3993,17 +4195,15 @@ final class AssignmentAnalyzer
                 if ($var instanceof PhpParser\Node\Expr\List_
                     || $var instanceof PhpParser\Node\Expr\Array_
                 ) {
-                    $item_value_type = Type::combineUnionTypes(
-                        self::taintDestructuredItem(
-                            $statements_analyzer,
-                            $array,
-                            $array_id,
-                            $assign_value_type,
-                            $offset_value,
-                            self::getNestedDestructuredItemType($assign_value_atomic_type, $codebase),
-                        ),
+                    $item_value_type = self::addNestedDestructuredItemType(
+                        $statements_analyzer,
+                        $array,
+                        $array_id,
+                        $assign_value_type,
+                        $assign_value_atomic_type,
+                        $assign_var_item,
+                        $offset_value,
                         $item_value_type,
-                        allow_mixed_union: false,
                     );
 
                     continue;
@@ -4110,6 +4310,9 @@ final class AssignmentAnalyzer
         Union $assign_value_type,
         ?string $var_id,
     ): void {
+        // what a previous pass of a loop left is no longer the type of the value of the assignment
+        $assign_var->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, null);
+
         if (!$assign_var->name instanceof PhpParser\Node\Identifier) {
             $was_inside_general_use = $context->inside_general_use;
             $context->inside_general_use = true;

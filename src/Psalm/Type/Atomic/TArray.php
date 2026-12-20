@@ -102,6 +102,36 @@ class TArray extends Atomic
         return true;
     }
 
+    /**
+     * @internal
+     */
+    #[Override]
+    public function isSameAs(Atomic $other): bool
+    {
+        if ($this === $other) {
+            return true;
+        }
+
+        if ($other::class !== static::class
+            || $this->from_docblock !== $other->from_docblock
+            || $this->from_type_variable !== $other->from_type_variable
+            || $this->value !== $other->value
+        ) {
+            return false;
+        }
+
+        if ($this instanceof TNonEmptyArray
+            && $other instanceof TNonEmptyArray
+            // the combiner drops the count: array_push($a, ...$b) combines $a and $b to add their items
+            && ($this->count !== null || $other->count !== null || $this->min_count !== $other->min_count)
+        ) {
+            return false;
+        }
+
+        return $this->type_params[0]->isSameAs($other->type_params[0])
+            && $this->type_params[1]->isSameAs($other->type_params[1]);
+    }
+
     #[Override]
     public function getAssertionString(): string
     {

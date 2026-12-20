@@ -1859,10 +1859,11 @@ class Reconciler
      * The type of a variable or of an offset of one that the known types give: mixed where nothing is known of it,
      * null for an offset of something other than an array (an ArrayAccess), whose value isn't known either
      *
+     * @internal
      * @param array<string, Union> $existing_types
      * @psalm-external-mutation-free
      */
-    private static function getPathType(string $path, array $existing_types): ?Union
+    public static function getPathType(string $path, array $existing_types): ?Union
     {
         if (isset($existing_types[$path])) {
             return $existing_types[$path];
@@ -3784,6 +3785,7 @@ class Reconciler
 
         $offset_type = null;
         $possibly_undefined = false;
+        $is_generic = false;
 
         foreach ($existing_types[$base_key]->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray) {
@@ -3810,6 +3812,7 @@ class Reconciler
 
                 $value_type = $atomic_type->type_params[1];
                 $possibly_undefined = true;
+                $is_generic = true;
             } elseif ($atomic_type instanceof TNull) {
                 continue;
             } else {
@@ -3839,7 +3842,14 @@ class Reconciler
             $result_type = $builder->freeze();
         }
 
-        if ($result_type->isNever()) {
+        // that an offset of a generic array is missing, null or any mixed value is nothing new: as an optional one, a
+        // read of it after the branches would be possibly undefined
+        $mixed_type = $result_type->getAtomicTypes()['mixed'] ?? null;
+        if ($result_type->isNever()
+            || ($is_generic
+                && !$offset_exists
+                && ($result_type->isNull() || ($mixed_type !== null && $mixed_type::class === TMixed::class)))
+        ) {
             return null;
         }
 
@@ -4305,6 +4315,16 @@ class Reconciler
 
         return $atomic_types;
     }
+
+    /**
+     * @psalm-pure
+     */
+    private static function canAddPropertyToShape(Atomic $type): bool
+    {
+        return $type::class === TObject::class
+            || ($type instanceof TObjectWithProperties && $type->properties !== []);
+    }
+
     /**
      * Narrowing `$obj->prop` also narrows `prop` in the object shape of `$obj`.
      *
@@ -4338,10 +4358,14 @@ class Reconciler
         $base_may_be_null = self::mayHoldNull($result_type);
         $has_shape = false;
 
+        // an object has the properties its type doesn't name too, of any type
+        $adds_property = !$result_type->hasMixed() && !$result_type->isNever();
+
         foreach ($base_type->getAtomicTypes() as $base_atomic_type) {
             $has_shape = $has_shape
                 || ($base_atomic_type instanceof TObjectWithProperties
-                    && isset($base_atomic_type->properties[$property_name]));
+                    && isset($base_atomic_type->properties[$property_name]))
+                || ($adds_property && self::canAddPropertyToShape($base_atomic_type));
         }
 
         if (!$has_shape) {
@@ -4353,6 +4377,26 @@ class Reconciler
 
         foreach ($base_type->getAtomicTypes() as $base_atomic_type) {
             if ($base_atomic_type instanceof TNull && !$base_may_be_null) {
+                $changed = true;
+
+                continue;
+            }
+
+            if ($adds_property
+                && self::canAddPropertyToShape($base_atomic_type)
+                && !isset($base_atomic_type->properties[$property_name])
+            ) {
+                $new_atomic_types[] = $base_atomic_type instanceof TObjectWithProperties
+                    ? $base_atomic_type
+                        ->setProperties([...$base_atomic_type->properties, $property_name => $result_type])
+                        ->setNarrowedFrom([...$base_atomic_type->narrowed_from, $property_name => Type::getMixed()])
+                    : new TObjectWithProperties(
+                        [$property_name => $result_type],
+                        [],
+                        [],
+                        $base_atomic_type->from_docblock,
+                        [$property_name => Type::getMixed()],
+                    );
                 $changed = true;
 
                 continue;

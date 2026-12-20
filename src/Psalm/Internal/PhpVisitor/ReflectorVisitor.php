@@ -204,6 +204,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             $this->conditional_depth++;
         }
 
+        ExpressionScanner::markDefaultDefines($node);
+
         if ($node instanceof PhpParser\Node\Stmt\Expression) {
             $doc_comment = $node->getDocComment();
             $this->documented_expression = $doc_comment !== null ? [$node->expr, $doc_comment] : null;
@@ -1082,14 +1084,14 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $name = $target->name->name;
         $writes_property = !$path && $writes_last;
 
-        if ($target->var->name !== 'this') {
-            $var_name = $target->var->name;
+        $var_name = $target->var->name;
 
-            if (ExpressionScanner::isParamOrCapture($storage, $var_name)) {
-                $storage->param_property_mutations[$var_name][$name] = $writes_property
-                    || ($storage->param_property_mutations[$var_name][$name] ?? false);
-            }
+        if (ExpressionScanner::isParamOrCapture($storage, $var_name)) {
+            $storage->param_property_mutations[$var_name][$name] = $writes_property
+                || ($storage->param_property_mutations[$var_name][$name] ?? false);
+        }
 
+        if ($var_name !== 'this') {
             return;
         }
 
@@ -1133,8 +1135,11 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             return;
         }
 
+        $writes_property = true;
+
         while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
             $target = $target->var;
+            $writes_property = false;
         }
 
         $functionlike_storage = end($this->functionlike_node_scanners)->storage;
@@ -1144,7 +1149,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             : null;
 
         if ($static_property_id !== null && $functionlike_storage instanceof MethodStorage) {
-            $functionlike_storage->static_property_mutations[$static_property_id] = true;
+            $functionlike_storage->static_property_mutations[$static_property_id] = $writes_property
+                || ($functionlike_storage->static_property_mutations[$static_property_id] ?? false);
         }
     }
 

@@ -41,7 +41,7 @@ use const ARRAY_FILTER_USE_KEY;
 use const DIRECTORY_SEPARATOR;
 use const E_ALL;
 
-class TestCase extends BaseTestCase
+abstract class TestCase extends BaseTestCase
 {
     /**
      * Null keeps the analyzer's default PHP version.
@@ -117,6 +117,7 @@ class TestCase extends BaseTestCase
             $this->testConfig,
             $providers,
         );
+        $this->project_analyzer->getCodebase()->populator->may_share_equal_values = false;
 
         $php_version = static::ANALYSIS_PHP_VERSION;
         if ($php_version !== null) {
