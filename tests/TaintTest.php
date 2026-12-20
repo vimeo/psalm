@@ -40482,8 +40482,6 @@ final class TaintTest extends TestCase
             ],
             'taintPropertyOfAnInterfaceIntersectedWithAPhantomClass' => [
                 'code' => '<?php
-                    class A {}
-
                     function f(Countable $o): void {
                         if (class_exists(OptionalLibrary::class) && $o instanceof OptionalLibrary) {
                             $o->p = (string) $_GET["p"];

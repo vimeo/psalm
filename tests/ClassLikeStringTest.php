@@ -1095,6 +1095,24 @@ final class ClassLikeStringTest extends TestCase
                         return 0;
                     }',
             ],
+            'classExistsGuardsAPseudoPropertyWithoutMagicMethods' => [
+                'code' => '<?php
+                    interface I {}
+                    /** @property int $p */
+                    class A {}
+                    function f(object $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing && $o instanceof A) {
+                            if ($o->p) { echo 1; }
+                            $o->p = 1;
+                        }
+                    }
+                    function g(I $o): void {
+                        if (class_exists(Missing::class) && $o instanceof A && $o instanceof Missing) {
+                            if ($o->p) { echo 1; }
+                            $o->p = 1;
+                        }
+                    }',
+            ],
             'classExistsGuardsTheReadOfAProperty' => [
                 'code' => '<?php
                     function f(object $o): void {

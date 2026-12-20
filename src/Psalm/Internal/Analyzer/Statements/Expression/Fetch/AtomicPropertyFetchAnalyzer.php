@@ -1860,7 +1860,7 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
-     * The first of the types that is a class with a `@property` for the property
+     * The first of the types that is a class whose `@property` stands for the property
      *
      * @param array<Atomic> $types
      */
@@ -1880,7 +1880,11 @@ final class AtomicPropertyFetchAnalyzer
                 ? $class_storage->pseudo_property_set_types
                 : $class_storage->pseudo_property_get_types;
 
-            if (isset($pseudo_property_types['$' . $prop_name])) {
+            if (isset($pseudo_property_types['$' . $prop_name])
+                && (isset($class_storage->declaring_method_ids[$is_write ? '__set' : '__get'])
+                    || $codebase->config->use_phpdoc_property_without_magic_or_parent
+                    || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase))
+            ) {
                 return $type;
             }
         }
