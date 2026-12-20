@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -189,6 +190,97 @@ final class MethodCallTest extends TestCase
             array_map(
                 static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from
                     . ($issue->type === 'Trace' ? ' ' . $issue->message : ''),
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testANewOfAnAbstractClassStopsAlsoInALoop(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class A {
+                    public function __construct(int $i) {}
+                }
+
+                function f(): void {
+                    $a = new A();
+                }
+
+                function g(array $arr): void {
+                    foreach ($arr as $_) {
+                        $a = new A();
+                    }
+                }
+
+                function fSuppressed(): void {
+                    /** @psalm-suppress AbstractInstantiation */
+                    $a = new A();
+                }
+
+                function gSuppressed(array $arr): void {
+                    foreach ($arr as $_) {
+                        /** @psalm-suppress AbstractInstantiation */
+                        $a = new A();
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // the constructor arguments aren't checked unless the issue is suppressed, in the loop as before it
+        self::assertSame(
+            [
+                'AbstractInstantiation:7',
+                'AbstractInstantiation:12',
+                'TooFewArguments:18',
+                'TooFewArguments:24',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testANewOfAnAbstractClassReportedAsInfoChecksItsArgumentsAlsoInALoop(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->setCustomErrorLevel('AbstractInstantiation', Config::REPORT_INFO);
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class A {
+                    public function __construct(int $i) {}
+                }
+
+                function f(): void {
+                    $a = new A();
+                }
+
+                function g(array $arr): void {
+                    foreach ($arr as $_) {
+                        $a = new A();
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // an issue that is only reported as info doesn't skip the arguments, in a loop as outside it
+        self::assertSame(
+            [
+                'AbstractInstantiation:7',
+                'TooFewArguments:7',
+                'AbstractInstantiation:12',
+                'TooFewArguments:12',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
