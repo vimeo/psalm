@@ -458,6 +458,19 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'enumInstantiationSuppressedInTheDocblock' => [
+                'code' => '<?php
+                    enum Status {}
+
+                    /** @psalm-suppress UndefinedClass */
+                    function f(): void {
+                        new Status;
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'matchOnTheValueOfAUnionOfEnums' => [
                 'code' => '<?php
                     enum Foo1: string {

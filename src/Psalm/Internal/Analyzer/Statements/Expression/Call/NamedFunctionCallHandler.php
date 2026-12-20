@@ -709,6 +709,7 @@ final class NamedFunctionCallHandler
                             'Possibly undesired iteration over object properties',
                             new CodeLocation($statements_analyzer, $function_name),
                         ),
+                        $statements_analyzer->getSuppressedIssues(),
                     );
                 } else {
                     IssueBuffer::maybeAdd(
@@ -716,6 +717,7 @@ final class NamedFunctionCallHandler
                             'Possibly undesired iteration over object properties',
                             new CodeLocation($statements_analyzer, $function_name),
                         ),
+                        $statements_analyzer->getSuppressedIssues(),
                     );
                 }
             }
@@ -741,17 +743,23 @@ final class NamedFunctionCallHandler
                     && $third_arg_type->isFalse()
                 ) {
                     if ($first_arg_type->from_docblock) {
-                        IssueBuffer::maybeAdd(new RedundantFunctionCallGivenDocblockType(
-                            'Call to is_a always return false when first argument is string '
-                            . 'unless third argument is true',
-                            new CodeLocation($statements_analyzer, $function_name),
-                        ));
+                        IssueBuffer::maybeAdd(
+                            new RedundantFunctionCallGivenDocblockType(
+                                'Call to is_a always return false when first argument is string '
+                                . 'unless third argument is true',
+                                new CodeLocation($statements_analyzer, $function_name),
+                            ),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
                     } else {
-                        IssueBuffer::maybeAdd(new RedundantFunctionCall(
-                            'Call to is_a always return false when first argument is string '
-                            . 'unless third argument is true',
-                            new CodeLocation($statements_analyzer, $function_name),
-                        ));
+                        IssueBuffer::maybeAdd(
+                            new RedundantFunctionCall(
+                                'Call to is_a always return false when first argument is string '
+                                . 'unless third argument is true',
+                                new CodeLocation($statements_analyzer, $function_name),
+                            ),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
                     }
                 }
             }
