@@ -126,9 +126,9 @@ final class ObjectComparator
                 && $intersection_container_type_lower
                 && $codebase->interfaceExists($intersection_container_type_lower);
 
-            foreach ($intersection_input_types as $input_type_key => $intersection_input_type) {
+            foreach ($intersection_input_types as $intersection_input_type) {
                 if ($container_type_is_interface
-                    && !isset($intersection_container_types[$input_type_key])
+                    && !self::hasTypeWithKey($intersection_container_types, $intersection_input_type->getKey())
                 ) {
                     $any_inputs_contained = true;
                 } elseif (self::isIntersectionShallowlyContainedBy(
@@ -153,8 +153,26 @@ final class ObjectComparator
     }
 
     /**
+     * @param array<TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $types
+     * @psalm-mutation-free
+     */
+    private static function hasTypeWithKey(array $types, string $key): bool
+    {
+        foreach ($types as $type) {
+            if ($type->getKey() === $key) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The members of a type part's intersection: only a part with several members needs them keyed, to drop the
+     * duplicates
+     *
      * @param TNamedObject|TTemplateParam|TIterable  $type_part
-     * @return array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>
+     * @return array<array-key, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>
      * @psalm-mutation-free
      */
     private static function getIntersectionTypes(Atomic $type_part): array
@@ -175,7 +193,7 @@ final class ObjectComparator
                 }
             }
 
-            return [$type_part->getKey() => $type_part];
+            return [$type_part];
         }
 
         $extra_types = $type_part->extra_types;
@@ -357,12 +375,6 @@ final class ObjectComparator
             ) {
                 return true;
             }
-        }
-
-        if ($intersection_input_type_lower === 'traversable'
-            && $intersection_container_type_lower === 'iterable'
-        ) {
-            return true;
         }
 
         if ($allow_interface_equality
