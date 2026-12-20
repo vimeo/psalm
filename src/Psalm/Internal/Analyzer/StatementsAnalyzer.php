@@ -659,8 +659,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     /**
      * The first statement of the blocks of a statement that is after a position
-     *
-     * @psalm-capabilities read-props
      */
     private static function getFirstStatementAfter(PhpParser\Node\Stmt $stmt, int $position): ?PhpParser\Node\Stmt
     {

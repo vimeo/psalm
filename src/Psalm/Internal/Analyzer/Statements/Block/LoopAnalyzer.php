@@ -35,8 +35,10 @@ use Psalm\Internal\TypeVisitor\KnownArraySizesCollector;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\MissingDependency;
 use Psalm\Issue\MixedIssue;
+use Psalm\Issue\PossiblyUndefinedVariable;
 use Psalm\Issue\UndefinedClass;
 use Psalm\Issue\UndefinedDocblockClass;
+use Psalm\Issue\UndefinedVariable;
 use Psalm\Issue\UnhandledMatchCondition;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
@@ -2800,8 +2802,11 @@ final class LoopAnalyzer
     ): array {
         $assigned_var_ids = [];
 
-        // what runs after the code the analysis stopped at is only analysed for what it writes
-        $edits_before = $statements_analyzer->analysis_stopped ? IssueBuffer::startDiscardedRecording() : null;
+        $body_stopped = $statements_analyzer->analysis_stopped;
+
+        if ($body_stopped) {
+            IssueBuffer::startRecording();
+        }
 
         if ($is_do) {
             $inner_do_context = clone $context;
@@ -2836,8 +2841,23 @@ final class LoopAnalyzer
             }
         }
 
-        if ($edits_before !== null) {
-            IssueBuffer::stopDiscardedRecording($edits_before);
+        if ($body_stopped) {
+            $issues = IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+            $forgotten_var_ids = self::getWrittenVarIds(
+                $statements_analyzer->unanalyzed_statements,
+                $context->self,
+            );
+
+            foreach ($issues as $issue) {
+                // what the code not analysed assigns isn't known here
+                if (!self::isDueToAMixedValue($issue)
+                    && !(($issue instanceof UndefinedVariable || $issue instanceof PossiblyUndefinedVariable)
+                        && self::isAboutOneOf($issue, $forgotten_var_ids))
+                ) {
+                    IssueBuffer::bubbleUp($issue);
+                }
+            }
         }
 
         return $assigned_var_ids;
@@ -3901,7 +3921,7 @@ final class LoopAnalyzer
     }
 
     /**
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function isDueToAMixedValue(CodeIssue $issue): bool
     {
@@ -4033,14 +4053,7 @@ final class LoopAnalyzer
      */
     private static function forgetWhatIsWrittenIn(array $nodes, Context $context): array
     {
-        $visitor = new AssignmentMapVisitor($context->self);
-        $traverser = new PhpParser\NodeTraverser;
-        $traverser->addVisitor($visitor);
-        $traverser->traverse($nodes);
-
-        $written_var_ids = $visitor->getWrittenVarIds()
-            + $visitor->getDefinedVarIds()
-            + $visitor->getByRefArgVarIds();
+        $written_var_ids = self::getWrittenVarIds($nodes, $context->self);
 
         $node_finder = new PhpParser\NodeFinder();
 
@@ -4094,7 +4107,22 @@ final class LoopAnalyzer
     }
 
     /**
+     * @param array<PhpParser\Node> $nodes
+     * @return array<string, true> the variables that the nodes may write
+     */
+    private static function getWrittenVarIds(array $nodes, ?string $this_class_name): array
+    {
+        $visitor = new AssignmentMapVisitor($this_class_name);
+        $traverser = new PhpParser\NodeTraverser;
+        $traverser->addVisitor($visitor);
+        $traverser->traverse($nodes);
+
+        return $visitor->getWrittenVarIds() + $visitor->getDefinedVarIds() + $visitor->getByRefArgVarIds();
+    }
+
+    /**
      * @param array<string, true> $var_ids
+     * @psalm-capabilities read-props
      */
     private static function isAboutOneOf(CodeIssue $issue, array $var_ids): bool
     {
@@ -4104,7 +4132,7 @@ final class LoopAnalyzer
 
         preg_match_all('/\$\w+/', $issue->code_location->getSelectedText(), $matches);
 
-        return array_intersect_key($var_ids, array_flip($matches[0])) !== [];
+        return array_intersect_key($var_ids, array_flip($matches[0] ?? [])) !== [];
     }
 
     /**
