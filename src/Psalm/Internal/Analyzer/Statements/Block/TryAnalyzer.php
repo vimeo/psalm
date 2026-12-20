@@ -62,7 +62,6 @@ final class TryAnalyzer
 
         $codebase = $statements_analyzer->codebase;
 
-        /** @var int $i */
         foreach ($stmt->catches as $i => $catch) {
             $catch_actions[$i] = ScopeAnalyzer::getControlActions(
                 $catch->stmts,
@@ -100,7 +99,6 @@ final class TryAnalyzer
         $try_scope->outer = $outer_try_scope;
         $try_scope->has_finally = $stmt->finally !== null;
 
-        /** @var int $catch_i */
         foreach ($stmt->catches as $catch_i => $catch) {
             foreach ($catch->types as $catch_type) {
                 $catch_class = $codebase->classlikes->getUnAliasedNameLc(
@@ -287,7 +285,6 @@ final class TryAnalyzer
         // what the catches throw runs the finally and leaves the try
         $try_scope->catch_classes = [];
 
-        /** @var int $i */
         foreach ($stmt->catches as $i => $catch) {
             $catch_context = clone $original_context;
             $catch_context->has_returned = false;

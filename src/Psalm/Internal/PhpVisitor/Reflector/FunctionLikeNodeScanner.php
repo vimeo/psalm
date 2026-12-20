@@ -7,11 +7,6 @@ namespace Psalm\Internal\PhpVisitor\Reflector;
 use LogicException;
 use PhpParser;
 use PhpParser\Modifiers;
-use PhpParser\Node\Identifier;
-use PhpParser\Node\IntersectionType;
-use PhpParser\Node\Name;
-use PhpParser\Node\NullableType;
-use PhpParser\Node\UnionType;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
@@ -335,14 +330,11 @@ final class FunctionLikeNodeScanner
         $parser_return_type = $stmt->getReturnType();
 
         if ($parser_return_type) {
-            $original_type = $parser_return_type;
-            /** @var Identifier|IntersectionType|Name|NullableType|UnionType $original_type */
-
             $storage->return_type = TypeHintResolver::resolve(
-                $original_type,
+                $parser_return_type,
                 new CodeLocation(
                     $this->file_scanner,
-                    $original_type,
+                    $parser_return_type,
                 ),
                 $this->codebase,
                 $this->file_storage,
@@ -354,7 +346,7 @@ final class FunctionLikeNodeScanner
 
             $storage->return_type_location = new CodeLocation(
                 $this->file_scanner,
-                $original_type,
+                $parser_return_type,
             );
 
             if ($stmt->returnsByRef()) {
@@ -1213,8 +1205,6 @@ final class FunctionLikeNodeScanner
         $param_typehint = $param->type;
 
         if ($param_typehint) {
-            /** @var Identifier|IntersectionType|Name|NullableType|UnionType $param_typehint */
-
             $param_type = TypeHintResolver::resolve(
                 $param_typehint,
                 new CodeLocation(

@@ -10,10 +10,7 @@ use LogicException;
 use PhpParser;
 use PhpParser\Node\Expr\BinaryOp\Concat;
 use PhpParser\Node\Identifier;
-use PhpParser\Node\IntersectionType;
 use PhpParser\Node\Name;
-use PhpParser\Node\NullableType;
-use PhpParser\Node\UnionType;
 use PhpParser\NodeFinder;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
@@ -1899,7 +1896,6 @@ final class ClassLikeNodeScanner
                 $fq_classlike_name,
             );
 
-            /** @var Identifier|IntersectionType|Name|NullableType|UnionType|null $parser_const_type */
             $parser_const_type = $stmt->type;
             $signature_type = $parser_const_type === null ? null : TypeHintResolver::resolve(
                 $parser_const_type,
@@ -2350,7 +2346,6 @@ final class ClassLikeNodeScanner
 
         if ($stmt->type) {
             $parser_property_type = $stmt->type;
-            /** @var Identifier|IntersectionType|Name|NullableType|UnionType $parser_property_type */
 
             $signature_type_location = new CodeLocation(
                 $this->file_scanner,
@@ -2612,13 +2607,7 @@ final class ClassLikeNodeScanner
                     // Hook docblocks are not part of the external write contract yet.
                     $param_type = null;
                     $hook_param_type = $hook->params[0]->type ?? null;
-                    if ($hook_name === 'set'
-                        && ($hook_param_type instanceof PhpParser\Node\Identifier
-                            || $hook_param_type instanceof PhpParser\Node\Name
-                            || $hook_param_type instanceof PhpParser\Node\NullableType
-                            || $hook_param_type instanceof PhpParser\Node\UnionType
-                            || $hook_param_type instanceof PhpParser\Node\IntersectionType)
-                    ) {
+                    if ($hook_name === 'set' && $hook_param_type !== null) {
                         $param_type = TypeHintResolver::resolve(
                             $hook_param_type,
                             new CodeLocation($this->file_scanner, $hook_param_type),
