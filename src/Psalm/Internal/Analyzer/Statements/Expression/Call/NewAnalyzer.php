@@ -2112,6 +2112,7 @@ final class NewAnalyzer extends CallAnalyzer
      * @param array<int, PhpParser\Node\Arg> $args
      * @param list<FunctionLikeParameter> $params
      * @param list<array{string, string}> $templates `[class, template]`, see getTemplatesGivenTo()
+     * @psalm-capabilities read-props
      */
     public static function isTemplateBoundThroughKnownObject(
         StatementsAnalyzer $statements_analyzer,
@@ -2807,6 +2808,7 @@ final class NewAnalyzer extends CallAnalyzer
      * template later, and the constructor arguments only gave values for it.
      *
      * @return array<int, TypeArgumentProjection>
+     * @psalm-capabilities read-props
      */
     private static function getInferredProjections(
         StatementsAnalyzer $statements_analyzer,
