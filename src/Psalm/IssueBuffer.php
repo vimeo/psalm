@@ -1056,7 +1056,7 @@ final class IssueBuffer
 
         $baselined_issue_counts = [];
 
-        if ($issue_baseline !== []) {
+        if (!empty($issue_baseline)) {
             // Set severity for issues in baseline to INFO
             foreach ($issues_data as $file_path => $file_issues) {
                 foreach ($file_issues as $key => $issue_data) {
