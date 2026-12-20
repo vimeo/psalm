@@ -430,6 +430,10 @@ final class Capabilities
      */
     public static function isPurityArgument(Union $type): bool
     {
+        if ($type->getRecursiveParts() !== null) {
+            return false;
+        }
+
         foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TCapabilities) {
                 continue;

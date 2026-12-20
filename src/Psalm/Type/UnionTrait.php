@@ -16,6 +16,7 @@ use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsFromTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\ContainsLiteralVisitor;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
+use Psalm\Internal\TypeVisitor\RecursiveUnionCollector;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Internal\TypeVisitor\TypeScanner;
@@ -392,6 +393,11 @@ trait UnionTrait
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
+        // the alias can't be named out of the class that declares it
+        if ($this->recursive_parts !== null) {
+            return 'mixed';
+        }
+
         $other_types = [];
 
         $literal_ints = [];
@@ -795,13 +801,46 @@ trait UnionTrait
      */
     public function holdsNoObject(): bool
     {
+        return $this->recursive_parts === null
+            ? $this->layerHoldsNoObject(false)
+            : array_all(
+                RecursiveUnionCollector::collect($this),
+                static fn(Union $layer): bool => $layer->layerHoldsNoObject(true),
+            );
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function itemHoldsNoObject(Union $item, bool $is_layer): bool
+    {
+        return $is_layer
+            ? $item->getRecursiveParts() !== null || $item->layerHoldsNoObject(true)
+            : $item->holdsNoObject();
+    }
+
+    /**
+     * @internal
+     * @param bool $is_layer whether the recursive unions this one holds are read apart, see holdsNoObject()
+     * @psalm-mutation-free
+     */
+    public function layerHoldsNoObject(bool $is_layer): bool
+    {
         foreach ($this->types as $type) {
             if ($type instanceof TArray) {
-                if (!$type->type_params[1]->holdsNoObject()) {
+                if (!self::itemHoldsNoObject($type->type_params[1], $is_layer)) {
                     return false;
                 }
             } elseif ($type instanceof TKeyedArray) {
-                if (!$type->getGenericValueType()->holdsNoObject()) {
+                foreach ($type->properties as $property) {
+                    if (!self::itemHoldsNoObject($property, $is_layer)) {
+                        return false;
+                    }
+                }
+
+                if ($type->fallback_params !== null
+                    && !self::itemHoldsNoObject($type->fallback_params[1], $is_layer)
+                ) {
                     return false;
                 }
             } elseif (!$type instanceof Scalar
@@ -1176,6 +1215,10 @@ trait UnionTrait
      */
     public function isMixed(bool $check_templates = false): bool
     {
+        if ($this->recursive_parts !== null) {
+            return false;
+        }
+
         foreach ($this->types as $key => $t) {
             if ($key === 'mixed' || $t instanceof TMixed) {
                 continue;
@@ -1206,6 +1249,10 @@ trait UnionTrait
      */
     public function isVanillaMixed(): bool
     {
+        if ($this->recursive_parts !== null) {
+            return false;
+        }
+
         return isset($this->types['mixed'])
             && $this->types['mixed']::class === TMixed::class
             && !$this->types['mixed']->from_loop_isset
@@ -1303,6 +1350,10 @@ trait UnionTrait
      */
     public function isNever(): bool
     {
+        if ($this->recursive_parts !== null) {
+            return false;
+        }
+
         return isset($this->types['never']) && count($this->types) === 1;
     }
 
@@ -1869,7 +1920,9 @@ trait UnionTrait
             return false;
         }
 
-        if (count($this->types) !== count($other_type->types)) {
+        $recursive = $this->recursive_parts !== null || $other_type->recursive_parts !== null;
+
+        if ($recursive ? $this->getId() !== $other_type->getId() : count($this->types) !== count($other_type->types)) {
             return false;
         }
 
@@ -1889,6 +1942,10 @@ trait UnionTrait
 
         if ($this->different || $other_type->different) {
             return false;
+        }
+
+        if ($recursive) {
+            return true;
         }
 
         $other_atomic_types = $other_type->types;
@@ -1927,6 +1984,16 @@ trait UnionTrait
      */
     public function hasSameTypesAs(self $other): bool
     {
+        if ($this->recursive_parts !== null || $other->recursive_parts !== null) {
+            // ids leave out the data-flow nodes of the types next to the aliases
+            return $this->getId() === $other->getId()
+                && ($this->recursive_parts === null || $other->recursive_parts === null || array_all(
+                    $this->recursive_parts,
+                    static fn(Atomic $part, int $i): bool => isset($other->recursive_parts[$i])
+                        && $part->isSameAs($other->recursive_parts[$i]),
+                ));
+        }
+
         if ($this->types === $other->types) {
             return true;
         }
@@ -2086,10 +2153,28 @@ trait UnionTrait
      */
     public function getTaintsToRemove(int $input_taints): int
     {
+        if ($this->recursive_parts === null) {
+            return $this->getTaintsToRemoveOfLayer($input_taints, false);
+        }
+
+        $taints_to_remove = $input_taints;
+        foreach (RecursiveUnionCollector::collect($this) as $layer) {
+            $taints_to_remove &= $layer->getTaintsToRemoveOfLayer($input_taints, true);
+        }
+
+        return $taints_to_remove;
+    }
+
+    /**
+     * @internal
+     * @param bool $is_layer whether the recursive unions this one holds are read apart, see getTaintsToRemove()
+     */
+    public function getTaintsToRemoveOfLayer(int $input_taints, bool $is_layer): int
+    {
         // a value has a taint only if every type it can have holds it
         $taints_to_remove = $input_taints;
         foreach ($this->types as $atomic) {
-            $taints_to_remove &= self::getAtomicTaintsToRemove($atomic, $input_taints);
+            $taints_to_remove &= self::getAtomicTaintsToRemove($atomic, $input_taints, $is_layer);
             if ($taints_to_remove === 0) {
                 break;
             }
@@ -2106,7 +2191,21 @@ trait UnionTrait
     /**
      * @psalm-pure
      */
-    private static function getAtomicTaintsToRemove(Atomic $atomic, int $input_taints): int
+    private static function getItemTaintsToRemove(Union $item, int $input_taints, bool $is_layer): int
+    {
+        if (!$is_layer) {
+            return $item->getTaintsToRemove($input_taints);
+        }
+
+        return $item->getRecursiveParts() === null
+            ? $item->getTaintsToRemoveOfLayer($input_taints, true)
+            : $input_taints;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getAtomicTaintsToRemove(Atomic $atomic, int $input_taints, bool $is_layer = false): int
     {
         if ($atomic->isFromTypeVariable()) {
             return 0;
@@ -2114,7 +2213,7 @@ trait UnionTrait
 
         // the value of a template is always within its bound
         if ($atomic instanceof TTemplateParam) {
-            return $atomic->as->getTaintsToRemove($input_taints);
+            return self::getItemTaintsToRemove($atomic->as, $input_taints, $is_layer);
         }
 
         // a value the code wrote, or null, cannot hold what the client sends
@@ -2176,12 +2275,12 @@ trait UnionTrait
         if ($atomic instanceof TKeyedArray) {
             $taints_to_remove = $input_taints;
             foreach ($atomic->properties as $property) {
-                $taints_to_remove &= $property->getTaintsToRemove($input_taints);
+                $taints_to_remove &= self::getItemTaintsToRemove($property, $input_taints, $is_layer);
             }
 
             if ($atomic->fallback_params !== null) {
                 $taints_to_remove &= self::getArrayKeyTaintsToRemove($atomic->fallback_params[0], $input_taints)
-                    & $atomic->fallback_params[1]->getTaintsToRemove($input_taints);
+                    & self::getItemTaintsToRemove($atomic->fallback_params[1], $input_taints, $is_layer);
             }
 
             return $taints_to_remove;
@@ -2189,7 +2288,7 @@ trait UnionTrait
 
         if ($atomic instanceof TArray) {
             return self::getArrayKeyTaintsToRemove($atomic->type_params[0], $input_taints)
-                & $atomic->type_params[1]->getTaintsToRemove($input_taints);
+                & self::getItemTaintsToRemove($atomic->type_params[1], $input_taints, $is_layer);
         }
 
         return 0;
