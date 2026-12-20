@@ -121,10 +121,7 @@ final class IncludeAnalyzer
             );
         }
 
-        if ($stmt_expr_type
-            && $stmt_expr_type->parent_nodes
-            && $statements_analyzer->getTaintFlowGraphWithSuppressed()
-        ) {
+        if ($stmt_expr_type && $stmt_expr_type->parent_nodes && $statements_analyzer->taint_flow_graph) {
             $statements_analyzer->addValueSink(
                 $stmt,
                 $context,
