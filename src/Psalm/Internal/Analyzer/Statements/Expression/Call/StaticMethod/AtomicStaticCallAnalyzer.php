@@ -104,6 +104,8 @@ final class AtomicStaticCallAnalyzer
             $lhs_type_part = ClassLikeAnalyzer::putExistingClassFirst(
                 $statements_analyzer->getCodebase(),
                 $lhs_type_part,
+                static fn(ClassLikeStorage $storage): bool => !$stmt->name instanceof PhpParser\Node\Identifier
+                    || ClassLikeAnalyzer::declaresMethod($storage, $stmt->name->name),
             );
             $fq_class_name = $lhs_type_part->value;
 

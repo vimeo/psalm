@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer;
 
+use Closure;
 use InvalidArgumentException;
 use Override;
 use PhpParser;
@@ -593,9 +594,15 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
     /**
      * `Missing&A` as `A&Missing`: what `A` declares is known, whatever the order of the intersection
+     *
+     * @param (Closure(ClassLikeStorage): bool)|null $has_member whether a class has the member used: the missing class
+     *     may have one the others don't
      */
-    public static function putExistingClassFirst(Codebase $codebase, TNamedObject $type): TNamedObject
-    {
+    public static function putExistingClassFirst(
+        Codebase $codebase,
+        TNamedObject $type,
+        ?Closure $has_member = null,
+    ): TNamedObject {
         $intersection_types = $type->getIntersectionTypes();
 
         if ($intersection_types === []
@@ -608,6 +615,10 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         foreach ($intersection_types as $key => $intersection_type) {
             if ($intersection_type instanceof TNamedObject
                 && $codebase->classOrInterfaceOrEnumExists($intersection_type->value)
+                && ($has_member === null
+                    || $has_member($codebase->classlike_storage_provider->get(
+                        $codebase->classlikes->getUnAliasedName($intersection_type->value),
+                    )))
             ) {
                 $missing_type = $type->setIntersectionTypes([]);
                 unset($intersection_types[$key]);
@@ -621,6 +632,19 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
 
         return $type;
+    }
+
+    /**
+     * Whether a class has a method or a `@method`
+     *
+     * @psalm-mutation-free
+     */
+    public static function declaresMethod(ClassLikeStorage $storage, string $method_name): bool
+    {
+        $method_name_lc = strtolower($method_name);
+
+        return isset($storage->declaring_method_ids[$method_name_lc])
+            || isset($storage->pseudo_methods[$method_name_lc]);
     }
 
     /**

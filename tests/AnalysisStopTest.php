@@ -1871,6 +1871,41 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 3', 'UndefinedClass 4', 'InvalidArgument 5'],
             ],
+            'argumentsOfACallOnAnObjectThatMayBeOfAMissingClassAreAnalysedOnce' => [
+                '<?php
+                    final class A { public function m(int $i): int { return $i; } }
+                    function f(object $o, ?int $i): void {
+                        if ($o instanceof A || $o instanceof Missing) {
+                            $o->m($i = $i === null ? 1 : $i);
+                        }
+                    }',
+                ['UndefinedClass 4', 'UndefinedClass 5'],
+            ],
+            'memberTheMissingClassOfAnIntersectionThatIsNotReportedMayHave' => [
+                '<?php
+                    class A {}
+                    /**
+                     * @return Missing&A
+                     * @psalm-suppress UndefinedDocblockClass
+                     */
+                    function b() { throw new Exception(); }
+                    /** @psalm-suppress UndefinedDocblockClass, UndefinedClass, MixedArgument */
+                    function f(): void {
+                        $o = b();
+                        echo $o->m();
+                        echo $o->p;
+                        echo $o::n();
+                        echo $o::C;
+                        echo strlen([]);
+                    }
+                    function g(object $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing && $o instanceof A) {
+                            $o->m();
+                            echo strlen([]);
+                        }
+                    }',
+                ['InvalidArgument 15', 'InvalidArgument 20'],
+            ],
             'closureTheAnalysisStopsInStopsOnlyItself' => [
                 '<?php
                     function f(): void {

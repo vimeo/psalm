@@ -33,6 +33,7 @@ use Psalm\Issue\PossiblyInvalidPropertyFetch;
 use Psalm\Issue\PossiblyNullPropertyFetch;
 use Psalm\Issue\UninitializedProperty;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
@@ -356,7 +357,13 @@ final class InstancePropertyFetchAnalyzer
                 }
 
                 if ($lhs_type_part instanceof TNamedObject) {
-                    $lhs_type_part = ClassLikeAnalyzer::putExistingClassFirst($codebase, $lhs_type_part);
+                    $lhs_type_part = ClassLikeAnalyzer::putExistingClassFirst(
+                        $codebase,
+                        $lhs_type_part,
+                        static fn(ClassLikeStorage $storage): bool
+                            => isset($storage->declaring_property_ids[$prop_name])
+                            || isset($storage->pseudo_property_get_types['$' . $prop_name]),
+                    );
                 }
 
                 $receiver_is_missing = false;

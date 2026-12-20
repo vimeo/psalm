@@ -39,6 +39,7 @@ use Psalm\Issue\UndefinedInterfaceMethod;
 use Psalm\Issue\UndefinedMagicMethod;
 use Psalm\Issue\UndefinedMethod;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallableObject;
@@ -51,6 +52,7 @@ use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function array_keys;
 use function array_map;
@@ -272,7 +274,15 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 );
                 unset($lhs_types[$k]);
             } elseif ($lhs_type_part instanceof TNamedObject) {
-                $lhs_types[$k] = ClassLikeAnalyzer::putExistingClassFirst($codebase, $lhs_type_part);
+                $lhs_types[$k] = ClassLikeAnalyzer::putExistingClassFirst(
+                    $codebase,
+                    $lhs_type_part,
+                    static fn(ClassLikeStorage $storage): bool => $called_method_names === null
+                        || array_all(
+                            $called_method_names,
+                            static fn(string $name): bool => ClassLikeAnalyzer::declaresMethod($storage, $name),
+                        ),
+                );
             }
         }
 
@@ -305,7 +315,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         // one missing class is enough for what the call returns to be unknown
         if ($result->has_missing_class) {
-            if (!$stmt->isFirstClassCallable()) {
+            // the call of a method that exists analysed them
+            if (!$result->existent_method_ids && !$stmt->isFirstClassCallable()) {
                 AtomicMethodCallAnalyzer::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
             }
 
