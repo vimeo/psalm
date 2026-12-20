@@ -17,9 +17,11 @@ use Psalm\Issue\InvalidThrow;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_pop;
 use function strtolower;
 
 /**
@@ -33,10 +35,14 @@ final class ThrowAnalyzer
         Context $context,
     ): bool {
         $context->inside_throw = true;
-        if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context) === false) {
-            $context->has_returned = true;
-            return false;
+        // another part of the expression the throw is in may have stopped it
+        $analysis_was_stopped = $statements_analyzer->analysis_stopped;
+
+        if (!ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context)) {
+            $statements_analyzer->addUnanalyzedExit($stmt->expr, $context);
         }
+
+        $statements_analyzer->analysis_stopped = $analysis_was_stopped;
         $context->inside_throw = false;
         $context->has_returned = true;
 
@@ -73,7 +79,7 @@ final class ThrowAnalyzer
                 $throw_type_candidate = new Union([$throw_type_part]);
 
                 if (!UnionTypeComparator::isContainedBy($codebase, $throw_type_candidate, $exception_type)) {
-                    if (IssueBuffer::accepts(
+                    IssueBuffer::maybeAdd(
                         new InvalidThrow(
                             'Cannot throw ' . $throw_type_part
                                 . ' as it does not extend Exception or implement Throwable',
@@ -81,15 +87,33 @@ final class ThrowAnalyzer
                             (string) $throw_type_part,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
-                    )) {
-                        return false;
-                    }
+                    );
                 } elseif (!$context->isSuppressingExceptions($statements_analyzer)) {
                     $codelocation = new CodeLocation($file_analyzer, $stmt);
                     $hash = $codelocation->getHash();
-                    foreach ($throw_type->getAtomicTypes() as $throw_atomic_type) {
-                        if ($throw_atomic_type instanceof TNamedObject) {
+                    $throw_atomic_types = [[$throw_type_part, []]];
+
+                    // a value of a template type is thrown as what its bound is
+                    while (($throw_atomic = array_pop($throw_atomic_types)) !== null) {
+                        [$throw_atomic_type, $templates] = $throw_atomic;
+
+                        if ($throw_atomic_type instanceof TTemplateParam) {
+                            $templates[] = [$throw_atomic_type->param_name, $throw_atomic_type->defining_class];
+
+                            foreach ($throw_atomic_type->as->getAtomicTypes() as $bound_atomic_type) {
+                                $throw_atomic_types[] = [$bound_atomic_type, $templates];
+                            }
+                        } elseif ($throw_atomic_type instanceof TNamedObject) {
                             $context->possibly_thrown_exceptions[$throw_atomic_type->value][$hash] = $codelocation;
+
+                            foreach ($templates as [$template_name, $defining_entity]) {
+                                $statements_analyzer->markThrownAsTemplate(
+                                    $hash,
+                                    $throw_atomic_type->value,
+                                    $template_name,
+                                    $defining_entity,
+                                );
+                            }
                         }
                     }
                 }

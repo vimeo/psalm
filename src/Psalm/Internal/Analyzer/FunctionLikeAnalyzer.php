@@ -44,8 +44,10 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
+use Psalm\Internal\PhpVisitor\SharedVariableVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\LoopScope;
+use Psalm\Internal\Scope\PendingReturn;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -123,6 +125,7 @@ use function explode;
 use function hash;
 use function implode;
 use function in_array;
+use function is_int;
 use function is_string;
 use function krsort;
 use function ltrim;
@@ -150,6 +153,9 @@ use const SORT_NUMERIC;
  */
 abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 {
+    /** Whether the analysis stopped before the end of the body */
+    public bool $analysis_stopped = false;
+
     use HasSuppressedIssues;
 
     private const MAGIC_METHODS_WITH_REQUIRED_PARAMS = [
@@ -748,10 +754,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         : $enclosing_type;
                 }
 
-                IssueBuffer::startRecording();
+                $edits_before = IssueBuffer::startDiscardedRecording();
                 $statements_analyzer->analyze([$virtual_while], $ref_context);
-                IssueBuffer::clearRecordingLevel();
-                IssueBuffer::stopRecording();
+                IssueBuffer::stopDiscardedRecording($edits_before);
             }
 
             // the analysis of the body below records the bounds of these passes again, with the types they found
@@ -939,7 +944,35 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $statements_analyzer->cli_instance_guard = $function_stmts[0] ?? null;
         }
 
-        $analysis_stopped = $statements_analyzer->analyze($function_stmts, $context, $global_context) === false;
+        $statements_analyzer->analyze($function_stmts, $context, $global_context);
+        $this->analysis_stopped = $statements_analyzer->analysis_stopped;
+
+        if ($this->analysis_stopped) {
+            if ($context->constructor_exits !== null) {
+                $context->constructor_exits->analysis_stopped = true;
+            }
+
+            // nor is what it writes known
+            foreach ($byref_vars as $var_id => $_) {
+                $byref_vars[$var_id] = Type::getMixed();
+                $context->vars_in_scope[$var_id] = Type::getMixed();
+            }
+        }
+
+        if ($statements_analyzer->hasUnanalyzedCode()) {
+            // the code that wasn't analysed may need them, those of its class included
+            $used_suppressions = [];
+
+            foreach ($docblock_suppressed_issues + $this->getSuppressedIssues() as $offset => $_) {
+                if (is_int($offset)) {
+                    $used_suppressions[$offset] = true;
+                }
+            }
+
+            IssueBuffer::addUsedSuppressions([
+                $storage->location->file_path ?? $this->getFilePath() => $used_suppressions,
+            ]);
+        }
 
         if ($cli_instance_guard !== null) {
             CliOutput::checkInstanceGuard($statements_analyzer, $cli_instance_guard);
@@ -1136,7 +1169,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         );
 
         // a method without a body (abstract, interface) assigns nothing to its by-reference parameters
-        if ($final_actions !== [ScopeAnalyzer::ACTION_END] && $this->function->getStmts() !== null) {
+        if ($final_actions !== [ScopeAnalyzer::ACTION_END]
+            && $this->function->getStmts() !== null
+            && !$this->analysis_stopped
+        ) {
             $this->examineParamTypes($statements_analyzer, $context, $codebase);
             $this->examineUnsetProperties($statements_analyzer, $context);
         }
@@ -1186,7 +1222,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $function_stmts,
                 $statements_analyzer,
                 $closure_declared_return_type,
-                $this->source->getFQCLN(),
+                $context->self ?? $this->source->getFQCLN(),
                 $storage->return_type_location,
                 $context->has_returned,
                 $global_context && ($global_context->inside_call || $global_context->inside_return),
@@ -1322,6 +1358,34 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     }
                 }
 
+                // what the body returns comes from the variables captured by reference as they are here, which a
+                // call may find changed: every other consumer of the type gets the declared type
+                $body_return_type = null;
+
+                if ($this instanceof ClosureAnalyzer
+                    && $byref_vars
+                    && $storage->return_type
+                    && !$storage->has_yield
+                    && $closure_atomic->return_type
+                    && $new_closure_return_type !== $closure_atomic->return_type
+                    && $this->function instanceof PhpParser\Node\Expr\Closure
+                    && SharedVariableVisitor::readsAny($this->function, $byref_vars)
+                ) {
+                    $body_return_type = $new_closure_return_type;
+                    $new_closure_return_type = CallableTemplates::atOwnBounds(
+                        $codebase,
+                        $closure_atomic->return_type,
+                        $storage,
+                    );
+
+                    // the flow of the returned value stays with the type consumers see
+                    if ($body_return_type !== null && $body_return_type->parent_nodes !== []) {
+                        $new_closure_return_type = $new_closure_return_type->setParentNodes(
+                            $body_return_type->parent_nodes,
+                        );
+                    }
+                }
+
                 // a closure is a fresh object: its enclosing scope may call it freely
                 $statements_analyzer->node_data->setType(
                     $this->function,
@@ -1337,6 +1401,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             $closure_atomic->byref_use_scopes,
                             $byref_use_types,
                             $byref_use_creation_types,
+                            body_return_type: $body_return_type,
                         ), $storage),
                     ], ['reference_free' => true]),
                 );
@@ -1352,7 +1417,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $storage,
                 $appearing_class_storage,
                 $context,
-                $analysis_stopped,
             );
         }
 
@@ -1449,8 +1513,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $fix_missing_throws = $codebase->alter_code
             && isset($project_analyzer->getIssuesToFix()['MissingThrowsDocblock']);
         $missing_throws_docblock_errors = [];
+        $class_storage = $context->self !== null
+            ? $codebase->classlike_storage_provider->get($context->self)
+            : null;
         foreach ($statements_analyzer->getUncaughtThrows($context) as $possibly_thrown_exception => $codelocations) {
             $is_expected = false;
+            $declaring_templates = [];
 
             foreach ($storage->throws as $expected_exception => $_) {
                 if ($expected_exception === $possibly_thrown_exception
@@ -1462,9 +1530,61 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         )
                     )
                 ) {
+                    // `@throws E` covers what is thrown as an `E`, not any class of its bound
+                    $expected_templates = [
+                        ...($storage->throw_templates[$expected_exception] ?? []),
+                        ...($storage->inherited_throw_templates[$expected_exception] ?? []),
+                    ];
+
+                    if ($expected_templates !== []) {
+                        $declaring_templates = [...$declaring_templates, ...$expected_templates];
+
+                        // a template of a parent class bound by `@extends Base<X>` is what `X` is
+                        $inherited_templates = $storage->inherited_throw_templates[$expected_exception] ?? [];
+
+                        foreach ($inherited_templates as [$template_name, $defining_entity]) {
+                            $bound_type = $class_storage->template_extended_params[$defining_entity][$template_name]
+                                ?? null;
+
+                            foreach ($bound_type?->getAtomicTypes() ?? [] as $bound_atomic) {
+                                if ($bound_atomic instanceof TTemplateParam) {
+                                    $declaring_templates[] = [$bound_atomic->param_name, $bound_atomic->defining_class];
+                                } elseif ($bound_atomic instanceof TNamedObject
+                                    && ($bound_atomic->value === $possibly_thrown_exception
+                                        || $codebase->classExtendsOrImplements(
+                                            $possibly_thrown_exception,
+                                            $bound_atomic->value,
+                                        )
+                                        || $codebase->interfaceExtends(
+                                            $possibly_thrown_exception,
+                                            $bound_atomic->value,
+                                        ))
+                                ) {
+                                    $is_expected = true;
+                                    break 3;
+                                }
+                            }
+                        }
+
+                        continue;
+                    }
+
                     $is_expected = true;
                     break;
                 }
+            }
+
+            if (!$is_expected && $declaring_templates !== []) {
+                $codelocations = array_filter(
+                    $codelocations,
+                    static fn(CodeLocation $codelocation): bool
+                        => !$statements_analyzer->isThrownAsTemplate(
+                            $codelocation->getHash(),
+                            $possibly_thrown_exception,
+                            $declaring_templates,
+                        ),
+                );
+                $is_expected = $codelocations === [];
             }
 
             if (!$is_expected) {
@@ -1657,11 +1777,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         FunctionLikeStorage $storage,
         ?ClassLikeStorage $class_storage,
         Context $context,
-        bool $analysis_stopped,
     ): void {
         // after `eval`, `extract` or an include the uses of the params are unknown, as they are when the analysis
         // stopped (at a missing class) before it saw them all
-        $unused_params = $context->check_variables && !$analysis_stopped
+        $unused_params = $context->check_variables && !$this->analysis_stopped
             ? $this->detectUnusedParameters($statements_analyzer, $storage, $context)
             : [];
 
@@ -3344,13 +3463,19 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         Union $inferred_return_type,
         bool $docblock_only = false,
     ): void {
+        $codebase = $project_analyzer->getCodebase();
+        $inferred_return_type = TemplateInferredTypeReplacer::getWritableType($inferred_return_type, $codebase);
+
+        if ($inferred_return_type === null) {
+            return;
+        }
+
         $manipulator = FunctionDocblockManipulator::getForFunction(
             $project_analyzer,
             $this->source->getFilePath(),
             $this->function,
         );
 
-        $codebase = $project_analyzer->getCodebase();
         $is_final = true;
         $fqcln = $this->source->getFQCLN();
 
@@ -3393,28 +3518,62 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Adds return types for the given function
+     * Adds return types for the given function. A finally block runs before the function-like is left: what it
+     * changes is added to these variables once it was analyzed.
      *
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props
      */
     public function addReturnTypes(Context $context): void
     {
+        if ($context->finally_scope !== null) {
+            $context->finally_scope->returns[] = new PendingReturn(
+                $this,
+                null,
+                $context->vars_in_scope,
+                $context->vars_possibly_in_scope,
+            );
+
+            return;
+        }
+
+        $this->addReturnVars($context->vars_in_scope, $context->vars_possibly_in_scope);
+    }
+
+    /**
+     * The variables at the returns of an earlier analysis of the body are not those of the next one: it may follow
+     * calls the earlier one did not
+     *
+     * @psalm-external-mutation-free
+     */
+    public function forgetReturnVars(): void
+    {
+        $this->return_vars_in_scope = [];
+        $this->return_vars_possibly_in_scope = [];
+    }
+
+    /**
+     * @param array<string, Union> $vars_in_scope
+     * @param array<string, bool> $vars_possibly_in_scope
+     * @psalm-external-mutation-free
+     */
+    public function addReturnVars(array $vars_in_scope, array $vars_possibly_in_scope): void
+    {
         if ($this->return_vars_in_scope !== null) {
             $this->return_vars_in_scope = TypeAnalyzer::combineKeyedTypes(
-                $context->vars_in_scope,
+                $vars_in_scope,
                 $this->return_vars_in_scope,
             );
         } else {
-            $this->return_vars_in_scope = $context->vars_in_scope;
+            $this->return_vars_in_scope = $vars_in_scope;
         }
 
         if ($this->return_vars_possibly_in_scope !== null) {
             $this->return_vars_possibly_in_scope = [
-                ...$context->vars_possibly_in_scope,
+                ...$vars_possibly_in_scope,
                 ...$this->return_vars_possibly_in_scope,
             ];
         } else {
-            $this->return_vars_possibly_in_scope = $context->vars_possibly_in_scope;
+            $this->return_vars_possibly_in_scope = $vars_possibly_in_scope;
         }
     }
 
@@ -4007,17 +4166,19 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         self::$no_effects_hashes = [];
     }
 
-    public function getLocalReturnType(Union $storage_return_type, bool $final = false): Union
+    public function getLocalReturnType(Union $storage_return_type, bool $final = false, ?string $self = null): Union
     {
         if ($this->local_return_type) {
             return $this->local_return_type;
         }
 
+        $self ??= $this->getFQCLN();
+
         $this->local_return_type = TypeExpander::expandUnion(
             $this->codebase,
             $storage_return_type,
-            $this->getFQCLN(),
-            $this->getFQCLN(),
+            $self,
+            $self,
             $this->getParentFQCLN(),
             true,
             true,
@@ -4149,7 +4310,17 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         }
                     }
 
-                    $context->vars_in_scope['$this'] = $if_this_is_type->setProperties($props);
+                    // still the late static `$this`, narrowed
+                    $this_types = [];
+                    foreach ($if_this_is_type->getAtomicTypes() as $this_type) {
+                        $this_types[] = $this_type instanceof TNamedObject
+                            ? $this_type->setIsStatic(!$storage->final, true)
+                            : $this_type;
+                    }
+
+                    $context->vars_in_scope['$this'] = $if_this_is_type
+                        ->setTypes($this_types)
+                        ->setProperties($props);
                 } else {
                     $context->vars_in_scope['$this'] = new Union([$this_object_type], $props);
                 }
