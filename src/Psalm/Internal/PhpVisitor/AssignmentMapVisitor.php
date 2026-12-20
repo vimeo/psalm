@@ -457,7 +457,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
      * condition
      *
      * @param list<PhpParser\Node\Expr> $exprs
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function areLeaves(array $exprs): bool
     {
