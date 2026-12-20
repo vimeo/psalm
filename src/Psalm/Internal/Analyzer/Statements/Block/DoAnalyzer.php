@@ -41,13 +41,13 @@ final class DoAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Do_ $stmt,
         Context $context,
-    ): ?bool {
+    ): void {
         $vars_possibly_in_scope_before_loop = $context->vars_possibly_in_scope;
         $do_context = clone $context;
         $do_context->break_types[] = 'loop';
         $do_context->inside_loop = true;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($codebase->alter_code && $do_context->branch_point === null) {
             $do_context->branch_point = (int) $stmt->getAttribute('startFilePos');
@@ -71,7 +71,7 @@ final class DoAnalyzer
         IssueBuffer::startCollectingRaisedIssues();
 
         try {
-            $loop_result = LoopAnalyzer::analyze(
+            LoopAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt->stmts,
                 WhileAnalyzer::getAndExpressions($stmt->cond),
@@ -95,10 +95,6 @@ final class DoAnalyzer
             $loop_issues,
             $loop_raised_issue_keys,
         );
-
-        if ($loop_result === false) {
-            return false;
-        }
 
         // because it's a do {} while, inner loop vars belong to the main context
         if (!$inner_loop_context) {
@@ -180,7 +176,7 @@ final class DoAnalyzer
                     $statements_analyzer,
                     [],
                     true,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->cond),
+                    new CodeLocation($statements_analyzer, $stmt->cond),
                 );
         }
 
@@ -259,8 +255,6 @@ final class DoAnalyzer
         if ($context->collect_exceptions) {
             $context->mergeExceptions($inner_loop_context);
         }
-
-        return null;
     }
 
     /**

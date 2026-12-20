@@ -60,7 +60,7 @@ final class TryAnalyzer
         $catch_actions = [];
         $all_catches_leave = true;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         /** @var int $i */
         foreach ($stmt->catches as $i => $catch) {
@@ -210,7 +210,7 @@ final class TryAnalyzer
                 $try_context->finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
                     $try_context->finally_scope->vars_in_scope[$var_id] ?? null,
                     $type,
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                 );
             }
         }
@@ -419,7 +419,7 @@ final class TryAnalyzer
                     ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                         $statements_analyzer,
                         $fq_catch_class,
-                        new CodeLocation($statements_analyzer->getSource(), $catch_type, $context->include_location),
+                        new CodeLocation($statements_analyzer, $catch_type, $context->include_location),
                         $context,
                         $statements_analyzer->getSuppressedIssues(),
                         new ClassLikeNameOptions(true, context: $context),
@@ -437,7 +437,7 @@ final class TryAnalyzer
                     IssueBuffer::maybeAdd(
                         new InvalidCatch(
                             'Class/interface ' . $fq_catch_class . ' cannot be caught',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                             $fq_catch_class,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -505,7 +505,7 @@ final class TryAnalyzer
 
                 $catch_context->vars_possibly_in_scope[$catch_var_id] = true;
 
-                $location = new CodeLocation($statements_analyzer->getSource(), $catch->var);
+                $location = new CodeLocation($statements_analyzer, $catch->var);
 
                 if (!$statements_analyzer->hasVariable($catch_var_id)) {
                     $statements_analyzer->registerVariable(
@@ -552,7 +552,7 @@ final class TryAnalyzer
                     // same method elsewhere reaches through their shared node.
                     $taint_flow_graph->addSource(
                         DataFlowNode::getForAssignment($catch_var_id, $location)->setTaints(
-                            $statements_analyzer->getCodebase()->getInputTaints(),
+                            $statements_analyzer->codebase->getInputTaints(),
                         ),
                     );
                 }
@@ -683,7 +683,7 @@ final class TryAnalyzer
 
             if ($try_context->finally_scope) {
                 foreach ($catch_context->vars_in_scope as $var_id => $type) {
-                    $try_context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->getCodebase());
+                    $try_context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->codebase);
                 }
             }
         }
@@ -884,10 +884,10 @@ final class TryAnalyzer
                 if (!($stmt instanceof PhpParser\Node\Stmt\Expression
                     && $stmt->expr instanceof PhpParser\Node\Expr\Throw_)
                 ) {
-                    self::addTypeToCatches($context, $var_id, $type, $statements_analyzer->getCodebase());
+                    self::addTypeToCatches($context, $var_id, $type, $statements_analyzer->codebase);
                 }
 
-                self::addTypeToFinally($context, $var_id, $type, $statements_analyzer->getCodebase());
+                self::addTypeToFinally($context, $var_id, $type, $statements_analyzer->codebase);
             }
         }
     }

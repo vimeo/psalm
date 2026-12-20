@@ -85,7 +85,7 @@ final class NegatedAssertionReconciler extends Reconciler
 
         $existing_var_type = ClosedInheritanceToUnion::map(
             $existing_var_type,
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
         );
 
         if ($assertion instanceof DoesNotHaveArrayValue) {
@@ -159,7 +159,7 @@ final class NegatedAssertionReconciler extends Reconciler
         $existing_var_type = $existing_var_type->getBuilder();
 
         $simple_negated_type = SimpleNegatedAssertionReconciler::reconcile(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             $assertion,
             $existing_var_type->freeze(),
             $key,
@@ -243,7 +243,7 @@ final class NegatedAssertionReconciler extends Reconciler
             }
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$is_equality
             && $assertion_type instanceof TNamedObject
@@ -277,7 +277,7 @@ final class NegatedAssertionReconciler extends Reconciler
             // do nothing
         } elseif ($assertion instanceof IsClassNotEqual) {
             // an object of a final class is of exactly that class: one whose class isn't that one is not of it
-            $codebase = $statements_analyzer->getCodebase();
+            $codebase = $statements_analyzer->codebase;
 
             if ($codebase->classlike_storage_provider->has($assertion->type)
                 && $codebase->classlike_storage_provider->get($assertion->type)->final
@@ -458,7 +458,7 @@ final class NegatedAssertionReconciler extends Reconciler
             if ($key
                 && $code_location
                 && !UnionTypeComparator::canExpressionTypesBeIdentical(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                     $existing_var_type,
                     $assertion_type,
                 )
@@ -528,7 +528,7 @@ final class NegatedAssertionReconciler extends Reconciler
         bool $inside_loop,
     ): Union {
         $is_redundant = SimpleAssertionReconciler::getTypeInArray(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             $existing_var_type,
             $assertion->type,
         ) === null;
@@ -666,7 +666,7 @@ final class NegatedAssertionReconciler extends Reconciler
                     $did_match_literal_type = true;
 
                     // PHP compares two numeric strings by their numbers: `"1" == "01"`
-                    $php_version_id = $statements_analyzer->getCodebase()->analysis_php_version_id;
+                    $php_version_id = $statements_analyzer->codebase->analysis_php_version_id;
 
                     if ($assertion instanceof IsNotLooselyEqual
                         && AssertionReconciler::isNumericString($assertion_type->value, $php_version_id)
@@ -684,7 +684,7 @@ final class NegatedAssertionReconciler extends Reconciler
 
                     if ($existing_var_type->removeType($assertion_type->getKey())
                         || UnionTypeComparator::canExpressionTypesBeIdentical(
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                             $existing_var_type->freeze(),
                             new Union([$assertion_type]),
                         )
@@ -750,7 +750,7 @@ final class NegatedAssertionReconciler extends Reconciler
                 if ($atomic_type::class === TNamedObject::class
                     && $atomic_type->value === $fq_enum_name
                 ) {
-                    $codebase = $statements_analyzer->getCodebase();
+                    $codebase = $statements_analyzer->codebase;
 
                     $enum_storage = $codebase->classlike_storage_provider->get($fq_enum_name);
 
@@ -819,15 +819,15 @@ final class NegatedAssertionReconciler extends Reconciler
                         && (!($atomic_type instanceof TLiteralInt
                                 || $atomic_type instanceof TLiteralString
                                 || $atomic_type instanceof TLiteralFloat)
-                            || $statements_analyzer->getCodebase()->analysis_php_version_id < 80_000
+                            || $statements_analyzer->codebase->analysis_php_version_id < 80_000
                             || AssertionReconciler::isLooselyEqualScalar(
                                 $atomic_type->value,
                                 $assertion_type->value,
-                                $statements_analyzer->getCodebase()->analysis_php_version_id,
+                                $statements_analyzer->codebase->analysis_php_version_id,
                             )))
                     || ($assertion_type instanceof TLiteralString
                         && SimpleAssertionReconciler::canBeStringableObject(
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                             $atomic_type,
                         ))
                 ) {
@@ -862,7 +862,7 @@ final class NegatedAssertionReconciler extends Reconciler
                     || !($statements_analyzer->getSource()->getSource() instanceof TraitAnalyzer))
             ) {
                 if (!UnionTypeComparator::canExpressionTypesBeIdentical(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                     $existing_var_type,
                     new Union([$scalar_var_type]),
                 )) {

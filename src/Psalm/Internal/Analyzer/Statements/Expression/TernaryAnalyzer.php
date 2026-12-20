@@ -13,6 +13,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\IfScope;
@@ -65,7 +66,7 @@ final class TernaryAnalyzer
         PhpParser\Node\Expr\Ternary $stmt,
         Context $context,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $if_scope = new IfScope();
 
@@ -132,7 +133,7 @@ final class TernaryAnalyzer
         if ($reconcilable_if_types) {
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_if_types,
-                $active_if_types,
+                AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
                 $if_context->vars_in_scope,
                 $if_context->references_in_scope,
                 $changed_var_ids,
@@ -140,7 +141,7 @@ final class TernaryAnalyzer
                 $statements_analyzer,
                 $statements_analyzer->getTemplateTypeMap() ?: [],
                 $if_context->inside_loop,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->cond),
+                new CodeLocation($statements_analyzer, $stmt->cond),
             );
 
             if ($changed_var_ids) {
@@ -200,7 +201,7 @@ final class TernaryAnalyzer
                 $statements_analyzer,
                 $statements_analyzer->getTemplateTypeMap() ?: [],
                 $t_else_context->inside_loop,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->else),
+                new CodeLocation($statements_analyzer, $stmt->else),
             );
 
             $t_else_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
@@ -549,7 +550,7 @@ final class TernaryAnalyzer
             return false;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $outer_type = $outer_context->vars_in_scope[$var_id];
         $branch_type = $branch_context->vars_in_scope[$var_id];
 
@@ -626,7 +627,7 @@ final class TernaryAnalyzer
                 $statements_analyzer,
                 $context->inside_loop,
                 [],
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer->getSuppressedIssues(),
             );
 

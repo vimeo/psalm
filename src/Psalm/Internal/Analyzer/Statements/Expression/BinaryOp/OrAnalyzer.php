@@ -603,7 +603,7 @@ final class OrAnalyzer
             $statements_analyzer,
             [],
             $inside_loop,
-            new CodeLocation($statements_analyzer->getSource(), $stmt->left),
+            new CodeLocation($statements_analyzer, $stmt->left),
             $negated,
         );
 
