@@ -662,6 +662,7 @@ final class PreloaderList {
         \Psalm\Internal\Analyzer\ScopeAnalyzer::class,
         \Psalm\Internal\Analyzer\SourceAnalyzer::class,
         \Psalm\Internal\Analyzer\StatementsAnalyzer::class,
+        \Psalm\Internal\Analyzer\Statements\Block\BranchWrites::class,
         \Psalm\Internal\Analyzer\Statements\Block\DoAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Block\ForAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer::class,
