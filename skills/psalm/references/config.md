@@ -20,6 +20,11 @@ Paths in `<projectFiles>`, `<extraFiles>`, `<ignoreFiles>` and an issue handler'
 A class Psalm can't find (`UndefinedClass` for code that exists) is usually outside both: check the Composer
 autoloader (`composer dump-autoload`) or add the directory to `<extraFiles>`.
 
+`UnanalyzedCode` means that Psalm stopped at the issue reported just before it, often the `UndefinedClass` of a
+dependency that isn't installed: nothing is checked from there to the end of the function, or only to the end of the
+statement when the message says so (a `return`, a `throw` or the last statement). Fix that issue, then run Psalm again,
+as the code that wasn't checked may have issues of its own.
+
 ## Extensions
 
 Code using a function or class of an extension `composer.json` doesn't declare is
@@ -88,6 +93,7 @@ replaces the default issue message. Calls Psalm cannot resolve to a declared met
 | `runTaintAnalysis` | `true` | `SECURITY` findings |
 | `phpVersion` | from `composer.json` | target PHP version; `--php-version` overrides it |
 | `ensureOverrideAttribute` | `true` | `MissingOverrideAttribute` for overriding methods without `#[\Override]` |
+| `reportMissingIterableValueType` | `false` | `MissingIterableValueType` for `array` or `iterable` without a value type |
 | `maxShapedArraySize` | `100` | most keys of an array shape built from an array literal, `array_fill()` with literal arguments or a `count()` check on a list; past it, the remaining items get the generic type. Also the most keys of a shape `array_merge()` / `array_replace()` return when they add no item under a new int key |
 | `maxDisjointShapes` | `8` | most array shapes a union keeps apart, so that a check of a tag key narrows it to one; past it, the shapes combine into one whose keys hold the types of all of them |
 | `hoistConstants` | `false` | constants count as defined from the start of their file: no `UndefinedConstant` for a use before the `const` |
