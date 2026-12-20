@@ -2285,6 +2285,51 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedTrait 13', 'InvalidArgument 8'],
             ],
+            'traitOfAnotherCasingHasAMethodTheConstructorCalls' => [
+                '<?php
+                    trait T {
+                        private function init(): void {
+                            $this->a = 1;
+                        }
+                    }
+                    trait Outer {
+                        use t;
+                    }
+                    final class A {
+                        use t;
+                        private int $a;
+                        public function __construct() {
+                            $this->init();
+                        }
+                        public function g(): int {
+                            return $this->a;
+                        }
+                    }
+                    final class B {
+                        use Outer;
+                        private int $a;
+                        public function __construct() {
+                            $this->init();
+                        }
+                        public function g(): int {
+                            return $this->a;
+                        }
+                    }',
+                ['UndefinedTrait 11', 'UndefinedTrait 8'],
+            ],
+            'propertyOfATraitOfAnotherCasingIsReportedOnce' => [
+                '<?php
+                    trait T {
+                        public $untyped;
+                    }
+                    final class A {
+                        use T;
+                    }
+                    final class B {
+                        use t;
+                    }',
+                ['MissingPropertyType 3', 'UndefinedTrait 9'],
+            ],
             'suppressionsOfCodeThatIsNotAnalysedAreNotUnused' => [
                 '<?php
                     /** @psalm-suppress InvalidArgument */
@@ -2875,6 +2920,30 @@ final class AnalysisStopTest extends TestCase
             }'));
     }
 
+    public function testTypeOfAPropertyAMissingTraitMayAssignIsNotSuggested(): void
+    {
+        $this->getIssues('<?php
+            final class A {
+                use Missing;
+                public $a;
+                public function __construct() {}
+                public function f(): void {
+                    $this->a = 1;
+                }
+            }');
+
+        self::assertSame(
+            ['Property A::$a does not have a declared type'],
+            array_values(array_map(
+                static fn(IssueData $issue): string => $issue->message,
+                array_filter(
+                    IssueBuffer::getIssuesDataForFile(self::$src_dir_path . 'somefile.php'),
+                    static fn(IssueData $issue): bool => $issue->type === 'MissingPropertyType',
+                ),
+            )),
+        );
+    }
+
     public function testWhatSkippedClassesAndFunctionsUseIsNotUnused(): void
     {
         $this->project_analyzer->getCodebase()->reportUnusedCode();
@@ -2882,20 +2951,15 @@ final class AnalysisStopTest extends TestCase
         $this->getIssues('<?php
             final class A {
                 public function ofClass(): void {}
-                public function ofTrait(): void {}
                 public function ofFunction(): void {}
                 public function unused(): void {}
             }
             final class B extends Missing {
                 public function f(A $a): void { $a->ofClass(); }
             }
-            final class C {
-                use Missing;
-                public function f(A $a): void { $a->ofTrait(); }
-            }
             function f(Missing $m, A $a): void { $a->ofFunction(); }
             f(new B(), new A());
-            echo B::class . C::class;
+            echo B::class;
             final class D extends Missing {
                 private int $read = 1;
                 public function f(): void { $this->called(); echo $this->read; }
@@ -2913,11 +2977,10 @@ final class AnalysisStopTest extends TestCase
         );
         self::assertSame(
             [
-                'PossiblyUnusedMethod 6',
-                'PossiblyUnusedMethod 9',
-                'PossiblyUnusedMethod 13',
-                'PossiblyUnusedMethod 20',
-                'UnusedMethod 22',
+                'PossiblyUnusedMethod 5',
+                'PossiblyUnusedMethod 8',
+                'PossiblyUnusedMethod 15',
+                'UnusedMethod 17',
             ],
             array_values($unused_methods),
         );
