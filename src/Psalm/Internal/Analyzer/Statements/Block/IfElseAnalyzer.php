@@ -77,6 +77,7 @@ final class IfElseAnalyzer
      *   throw new Exception -- effects: remove null from the type of x
      *
      * @return null|false
+     * @psalm-suppress ComplexMethod
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
