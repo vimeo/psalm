@@ -3037,20 +3037,23 @@ final class ArgumentAnalyzer
                 )
                 : [];
 
-        if ($method_id && $taint_flow_graph && $called_body_suffix === null) {
-            $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+        $declaring_method_id = $method_id && $taint_flow_graph
+            ? $codebase->methods->getDeclaringMethodId($method_id)
+            : null;
 
-            // the parameters of the body of the method, keyed by the class it is analyzed as one of (see
+        $declaring_storage = null;
+        $cased_body_method_id = null;
+
+        // a magic method has none
+        if ($method_id && $taint_flow_graph && $declaring_method_id) {
+            $declaring_storage = $codebase->methods->getStorage($declaring_method_id);
+            // the parameters of the body of the method are keyed by the class it is analyzed as one of (see
             // FunctionLikeAnalyzer::getBodyMethodId())
-            $cased_body_method_id = $declaring_method_id
-                ? FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $method_id)
-                : null;
+            $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $method_id);
 
-            if ($declaring_method_id
-                && $cased_body_method_id !== null
+            if ($called_body_suffix === null
                 && strtolower($cased_body_method_id) !== strtolower($cased_method_id)
             ) {
-                $declaring_storage = $codebase->methods->getStorage($declaring_method_id);
                 // the body of the method analyzed for the class of the object, if it is (see InheritedMethodTaints)
                 $body_suffix = InheritedMethodTaints::getBodySuffix(
                     $statements_analyzer,
@@ -3084,15 +3087,9 @@ final class ArgumentAnalyzer
         $graph->addNode($method_node);
 
         if ($taint_flow_graph && $function_storage) {
-            $callable_param_method_id = $cased_method_id;
-            $callable_param_storage = $function_storage;
-
-            // keyed as the body of the method keys its callable parameters (a magic method has none)
-            $declaring_method_id = $method_id ? $codebase->methods->getDeclaringMethodId($method_id) : null;
-            if ($method_id && $declaring_method_id) {
-                $callable_param_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $method_id);
-                $callable_param_storage = $codebase->methods->getStorage($declaring_method_id);
-            }
+            // keyed as the body of the method keys its callable parameters
+            $callable_param_method_id = $cased_body_method_id ?? $cased_method_id;
+            $callable_param_storage = $declaring_storage ?? $function_storage;
 
             $callable_param_offset = DataFlowNode::getParameterOffset(
                 $callable_param_storage,
