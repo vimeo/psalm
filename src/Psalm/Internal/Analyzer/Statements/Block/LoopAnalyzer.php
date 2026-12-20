@@ -3471,19 +3471,25 @@ final class LoopAnalyzer
     /**
      * null if the type holds arrays of any depth (`array<array-key, mixed>`)
      *
-     * @param array<string, true>|null $keys only the arrays under these keys
-     * @psalm-pure
+     * @param array<string, true>|null $keys only the arrays under these keys; a shape holding none is no level
+     * @psalm-capabilities read-props|write-this-props
      */
     private static function getArrayDepth(Union $type, ?array $keys = null): ?int
     {
         $values = self::getArrayValues($type);
         $depth = $values === [] ? 0 : 1;
 
-        foreach ($values as $key => $value) {
-            if ($keys !== null && !isset($keys[$key])) {
-                continue;
-            }
+        if ($keys !== null) {
+            $values = array_intersect_key($values, $keys);
 
+            if ($values === []
+                && !array_any($type->getAtomicTypes(), static fn(Atomic $atomic): bool => $atomic instanceof TArray)
+            ) {
+                $depth = 0;
+            }
+        }
+
+        foreach ($values as $value) {
             if ($value->isMixed()) {
                 return null;
             }
@@ -3504,7 +3510,7 @@ final class LoopAnalyzer
      * The values of the arrays of the type, by key: `k` and the key of a shape, `*` for the other keys
      *
      * @return array<string, Union>
-     * @psalm-pure
+     * @psalm-capabilities read-props|write-this-props
      */
     private static function getArrayValues(Union $type): array
     {
@@ -3513,14 +3519,14 @@ final class LoopAnalyzer
         foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TKeyedArray) {
                 foreach ($atomic->properties as $key => $value) {
-                    $values['k' . $key] = $value;
+                    $values['k' . $key] = Type::combineUnionTypes($values['k' . $key] ?? null, $value);
                 }
 
                 if ($atomic->fallback_params !== null) {
-                    $values['*'] = $atomic->fallback_params[1];
+                    $values['*'] = Type::combineUnionTypes($values['*'] ?? null, $atomic->fallback_params[1]);
                 }
             } elseif ($atomic instanceof TArray) {
-                $values['*'] = $atomic->type_params[1];
+                $values['*'] = Type::combineUnionTypes($values['*'] ?? null, $atomic->type_params[1]);
             }
         }
 
@@ -3533,7 +3539,7 @@ final class LoopAnalyzer
      *
      * @param array<string, true> $path_keys
      * @return array<string, true>
-     * @psalm-pure
+     * @psalm-capabilities read-props|write-this-props
      */
     private static function getNestingKeys(Union $whole_start, Union $start, Union $end, array $path_keys): array
     {
@@ -3656,7 +3662,6 @@ final class LoopAnalyzer
                 || $upper_shape->fallback_params !== null
                 || array_intersect_key($growing_keys, self::getArrayValues(new Union([$upper_shape])))
                     !== $nesting_keys
-                || ($shape->is_list && count($upper_shape->properties) !== count($properties))
             ) {
                 continue;
             }
