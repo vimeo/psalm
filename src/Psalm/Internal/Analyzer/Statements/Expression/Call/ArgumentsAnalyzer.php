@@ -232,7 +232,7 @@ final class ArgumentsAnalyzer
     ): void {
         AssignmentAnalyzer::checkGlobalsWrite($statements_analyzer, $arg_value, null);
 
-        if ($statements_analyzer->getCodebase()->analysis_php_version_id >= 8_01_00
+        if ($statements_analyzer->codebase->analysis_php_version_id >= 8_01_00
             && AssignmentAnalyzer::isGlobals($arg_value)
             && !isset(self::PREFER_REF_FUNCTIONS[strtolower((string) $method_id)])
         ) {
@@ -240,7 +240,7 @@ final class ArgumentsAnalyzer
                 new InvalidPassByReference(
                     'Parameter ' . ($argument_offset + 1) . ($method_id !== null ? ' of ' . $method_id : '')
                         . ' is passed by reference, which $GLOBALS can\'t be since PHP 8.1',
-                    new CodeLocation($statements_analyzer->getSource(), $arg_value),
+                    new CodeLocation($statements_analyzer, $arg_value),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -545,7 +545,7 @@ final class ArgumentsAnalyzer
             if ($function_params === null) {
                 if ($arg->value instanceof PhpParser\Node\Expr\Array_ && $statements_analyzer->taint_flow_graph) {
                     NosqlEqualityOperand::markArgument(
-                        $statements_analyzer->getCodebase(),
+                        $statements_analyzer->codebase,
                         $method_id,
                         null,
                         null,
@@ -569,7 +569,7 @@ final class ArgumentsAnalyzer
             // the operands of the `$eq` of the fields of a MongoDB filter literal
             if ($arg->value instanceof PhpParser\Node\Expr\Array_ && $statements_analyzer->taint_flow_graph) {
                 NosqlEqualityOperand::markArgument(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                     $method_id,
                     $function_params,
                     $param,
@@ -714,7 +714,7 @@ final class ArgumentsAnalyzer
                 && null !== $param->type
                 && !$arg->unpack
             ) {
-                $codebase = $statements_analyzer->getCodebase();
+                $codebase = $statements_analyzer->codebase;
 
                 TemplateStandinTypeReplacer::fillTemplateResult(
                     $param->type,
@@ -754,7 +754,7 @@ final class ArgumentsAnalyzer
         Context $context,
         ?TemplateResult &$template_result,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $template_types = ['ArrayValue' . $argument_offset => [$method_id => Type::getMixed()]];
 
@@ -836,7 +836,7 @@ final class ArgumentsAnalyzer
     private static function getUnpackedShape(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Arg $arg): array
     {
         $unpacked_atomic = self::getSealedUnpackedShape(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             $statements_analyzer->node_data->getType($arg->value),
         );
 
@@ -1014,7 +1014,7 @@ final class ArgumentsAnalyzer
                 $argument_offset,
                 $template_result,
             ),
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             $with_mixed,
         ));
     }
@@ -1115,7 +1115,7 @@ final class ArgumentsAnalyzer
             }
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $arg_bounds = new TemplateResult($template_types, []);
 
         ksort($earlier_args);
@@ -1393,7 +1393,7 @@ final class ArgumentsAnalyzer
             return [];
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $key_types = self::getItemKeyTypes($statements_analyzer, $context, $expr);
         $array_types = self::getArrayTypesAccepting(
             $statements_analyzer,
@@ -1441,7 +1441,7 @@ final class ArgumentsAnalyzer
         Context $context,
         PhpParser\Node\Expr\Array_ $array,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $offsets = new ArrayCreationInfo();
         $key_types = [];
 
@@ -1488,7 +1488,7 @@ final class ArgumentsAnalyzer
         }
 
         $type = SimpleTypeInferer::infer(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             new NodeDataProvider(),
             $expr,
             $statements_analyzer->getAliases(),
@@ -1552,7 +1552,7 @@ final class ArgumentsAnalyzer
             return $array_types;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $accepting = $array_types;
         $seen_keys = [];
 
@@ -1750,7 +1750,7 @@ final class ArgumentsAnalyzer
             return $template_result;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $constructed_class = $template_result->constructed_class;
         // the params are those of the class declaring the constructor, with the templates of that class
         $constructed_storage = $codebase->classlike_storage_provider->get($constructed_class);
@@ -1880,7 +1880,7 @@ final class ArgumentsAnalyzer
             TemplateStandinTypeReplacer::replace(
                 $param->type,
                 $result,
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
                 $statements_analyzer,
                 $input_type,
                 $offset,
@@ -1935,7 +1935,7 @@ final class ArgumentsAnalyzer
             }
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $callable = CallableTemplates::withInferredBounds($codebase, $callable, $template_result);
         $names = CallableTemplates::getScopeNames($codebase, $statements_analyzer);
 
@@ -2041,7 +2041,7 @@ final class ArgumentsAnalyzer
             && ($array_type = $statements_analyzer->node_data->getType($args[0]->value))
             && ($element_types = ArrayFunctionArgumentsAnalyzer::getArrayWalkElementTypes(
                 $array_type,
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
                 $method_id === 'array_walk_recursive',
             ))
         ) {
@@ -2088,7 +2088,7 @@ final class ArgumentsAnalyzer
                 $compared_param = $compare_callable->params[0]->setType(Type::combineUnionTypes(
                     $compare_callable->params[0]->type,
                     $compare_callable->params[1]->type,
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                 ));
 
                 return new Union([new TCallable([$compared_param, $compared_param])]);
@@ -2129,7 +2129,7 @@ final class ArgumentsAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $static_class_type = $template_result->static_class_type;
         $expand_static = static fn(Union $type, string|TNamedObject|null $static_type, bool $final): Union =>
@@ -2377,7 +2377,7 @@ final class ArgumentsAnalyzer
         Union $untyped_replaced_type,
         Union $typed_replaced_type,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $closure_id = strtolower($statements_analyzer->getFilePath())
             . ':' . $closure->getLine()
@@ -2647,7 +2647,7 @@ final class ArgumentsAnalyzer
         int $param_offset,
         FunctionLikeParameter $param_storage,
     ): ?Union {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $element_type = null;
 
         foreach ($args as $i => $arg) {
@@ -2906,7 +2906,7 @@ final class ArgumentsAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $self_fq_class_name = $context->self;
         $static_fq_class_name = null;
@@ -3004,18 +3004,19 @@ final class ArgumentsAnalyzer
         Context $context,
         bool $static_is_called_class = false,
     ): void {
-        $in_call_map = $method_id ? InternalCallMapHandler::inCallMap((string) $method_id) : false;
+        $method_id_string = (string) $method_id;
+        $in_call_map = $method_id ? InternalCallMapHandler::inCallMap($method_id_string) : false;
 
         $variadic_collects_named_args = !$in_call_map
-            || isset(self::NATIVE_VARIADICS_WITH_NAMED_ARGS[strtolower((string) $method_id)]);
+            || isset(self::NATIVE_VARIADICS_WITH_NAMED_ARGS[strtolower($method_id_string)]);
 
-        $cased_method_id = (string) $method_id;
+        $cased_method_id = $method_id_string;
 
         $is_variadic = false;
 
         $fq_class_name = null;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $specialize_taint = !$function_storage || TaintFlowGraph::isCallSpecialized(
             $statements_analyzer->getTaintFlowGraphWithSuppressed(),
@@ -3070,7 +3071,7 @@ final class ArgumentsAnalyzer
         if ($method_id instanceof MethodIdentifier) {
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
-            if ($declaring_method_id && (string)$declaring_method_id !== (string)$method_id) {
+            if ($declaring_method_id && (string)$declaring_method_id !== $method_id_string) {
                 $self_fq_class_name = $declaring_method_id->fq_class_name;
                 $class_storage = $codebase->classlike_storage_provider->get($self_fq_class_name);
             }
@@ -3264,7 +3265,7 @@ final class ArgumentsAnalyzer
                     new InvalidNamedArgument(
                         'Cannot use positional argument after named argument',
                         new CodeLocation($statements_analyzer, $arg),
-                        (string)$method_id,
+                        $method_id_string,
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -3341,7 +3342,7 @@ final class ArgumentsAnalyzer
                                             new InvalidNamedArgument(
                                                 'Cannot use positional argument after named argument',
                                                 new CodeLocation($statements_analyzer, $arg),
-                                                (string)$method_id,
+                                                $method_id_string,
                                             ),
                                             $statements_analyzer->getSuppressedIssues(),
                                         );
@@ -3388,7 +3389,7 @@ final class ArgumentsAnalyzer
                                                     'Parameter $' . $key_type->value . ' has already been used in '
                                                     . ($cased_method_id ?: $method_id),
                                                     new CodeLocation($statements_analyzer, $arg),
-                                                    (string)$method_id,
+                                                    $method_id_string,
                                                 ),
                                                 $statements_analyzer->getSuppressedIssues(),
                                             );
@@ -3412,7 +3413,7 @@ final class ArgumentsAnalyzer
                                         'Parameter $' . $key_type->value . ' does not exist on function '
                                             . ($cased_method_id ?: $method_id),
                                         new CodeLocation($statements_analyzer, $arg),
-                                        (string)$method_id,
+                                        $method_id_string,
                                     ),
                                     $statements_analyzer->getSuppressedIssues(),
                                 );
@@ -3440,7 +3441,7 @@ final class ArgumentsAnalyzer
                                         'Parameter $' . $arg->name->name . ' has already been used in '
                                             . ($cased_method_id ?: $method_id),
                                         new CodeLocation($statements_analyzer, $arg->name),
-                                        (string) $method_id,
+                                        $method_id_string,
                                     ),
                                     $statements_analyzer->getSuppressedIssues(),
                                 );
@@ -3469,7 +3470,7 @@ final class ArgumentsAnalyzer
                             'Parameter $' . $arg->name->name . ' does not exist on function '
                             . ($cased_method_id ?: $method_id),
                             new CodeLocation($statements_analyzer, $arg->name),
-                            (string) $method_id,
+                            $method_id_string,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -3502,7 +3503,7 @@ final class ArgumentsAnalyzer
                 if (self::handlePossiblyMatchingByRefParam(
                     $statements_analyzer,
                     $codebase,
-                    (string) $method_id,
+                    $method_id_string,
                     $cased_method_id,
                     $last_param,
                     $function_params,
@@ -3621,7 +3622,7 @@ final class ArgumentsAnalyzer
             self::handlePossiblyMatchingByRefParam(
                 $statements_analyzer,
                 $codebase,
-                (string) $method_id,
+                $method_id_string,
                 $cased_method_id,
                 $last_param,
                 $function_params,
@@ -3855,7 +3856,7 @@ final class ArgumentsAnalyzer
         ?string $self_fq_class_name,
         ?string $static_fq_class_name,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($args as $argument_offset => $arg) {
             if ($arg->unpack || !isset($arg_function_params[$argument_offset])) {
@@ -4074,7 +4075,7 @@ final class ArgumentsAnalyzer
                         . ($arg->value instanceof VirtualPipeValue
                             ? ' is passed by reference, but the pipe operator passes its left-hand side by value'
                             : ' expects a variable'),
-                    new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                    new CodeLocation($statements_analyzer, $arg->value),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -4267,7 +4268,7 @@ final class ArgumentsAnalyzer
                 && ($source_taints = InternalTaintSourceMap::getTaints(
                     $method_id,
                     $source_param,
-                    $statements_analyzer->getCodebase()->getInputTaints(),
+                    $statements_analyzer->codebase->getInputTaints(),
                 )) !== 0
             ) {
                 $by_ref_out_type = InternalTaintSourceMap::addSource(
@@ -4716,7 +4717,7 @@ final class ArgumentsAnalyzer
                         new PossiblyUndefinedVariable(
                             'Variable ' . $var_id
                                 . ' must be defined prior to use within an unknown function or method',
-                            new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                            new CodeLocation($statements_analyzer, $arg->value),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -4851,7 +4852,7 @@ final class ArgumentsAnalyzer
         string $property_id,
         string $prop_name,
     ): ?ClassLikeStorage {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $declaring_property_class = (string) $codebase->properties->getDeclaringClassForProperty(
             $property_id,
             true,
@@ -5855,7 +5856,7 @@ final class ArgumentsAnalyzer
         }
 
         $formats = ConcatAnalyzer::getLiteralValues($format_type);
-        $input_taints = $statements_analyzer->getCodebase()->getInputTaints();
+        $input_taints = $statements_analyzer->codebase->getInputTaints();
 
         if ($function_id === 'printf') {
             return FunctionCallReturnTypeFetcher::getTaintsRemovedBySprintfFormats($formats, $args, $input_taints);

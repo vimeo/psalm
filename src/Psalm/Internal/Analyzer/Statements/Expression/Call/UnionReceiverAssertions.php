@@ -281,7 +281,7 @@ final class UnionReceiverAssertions
 
         foreach ($this->closures as $closure) {
             try {
-                $closure_storage = $statements_analyzer->getCodebase()->getClosureStorage(
+                $closure_storage = $statements_analyzer->codebase->getClosureStorage(
                     $file_path,
                     strtolower($file_path)
                         . ':' . $closure->getLine()

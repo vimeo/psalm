@@ -130,7 +130,7 @@ final class ExpressionAnalyzer
             return true;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $event_dispatcher = $codebase->config->eventDispatcher;
 
         if ($event_dispatcher->before_expression_checks !== []
@@ -257,7 +257,7 @@ final class ExpressionAnalyzer
     ): void {
         $type = $statements_analyzer->node_data->getType($stmt);
         $atomic = $type !== null && $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $method_id = null;
         $separator = $atomic instanceof TLiteralString ? strpos($atomic->value, '::') : false;
@@ -299,7 +299,7 @@ final class ExpressionAnalyzer
             $codebase->methodExists(
                 $method_id,
                 $context->calling_method_id,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer,
                 $statements_analyzer->getFilePath(),
                 true,
@@ -488,7 +488,7 @@ final class ExpressionAnalyzer
         }
 
         if (($stmt instanceof PhpParser\Node\Expr\MethodCall || $stmt instanceof PhpParser\Node\Expr\NullsafeMethodCall)
-            && $statements_analyzer->getCodebase()->analysis_php_version_id >= 8_00_00
+            && $statements_analyzer->codebase->analysis_php_version_id >= 8_00_00
             && ($short_circuited = NullsafeAnalyzer::analyzeShortCircuitedCall($statements_analyzer, $stmt, $context))
                 !== null
         ) {
@@ -500,7 +500,7 @@ final class ExpressionAnalyzer
             || $stmt instanceof PartialApplication
         ) {
             // the method runs when the closure made of it is called
-            $code_use_graph = $statements_analyzer->getCodebase()->code_use_graph;
+            $code_use_graph = $statements_analyzer->codebase->code_use_graph;
             $code_use_graph->enterEscapingCode();
             try {
                 return match (true) {
@@ -690,7 +690,7 @@ final class ExpressionAnalyzer
                 IssueBuffer::maybeAdd(
                     new UnsupportedReferenceUsage(
                         "This reference cannot be analyzed by Psalm",
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -775,7 +775,7 @@ final class ExpressionAnalyzer
             return YieldFromAnalyzer::analyze($statements_analyzer, $stmt, $context);
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $analysis_php_version_id = $codebase->analysis_php_version_id;
 
         if ($stmt instanceof PhpParser\Node\Expr\Match_ && $analysis_php_version_id >= 8_00_00) {
@@ -808,7 +808,7 @@ final class ExpressionAnalyzer
             new UnrecognizedExpression(
                 'Psalm does not understand ' . $stmt::class . ' for PHP ' .
                 $codebase->getMajorAnalysisPhpVersion() . '.' . $codebase->getMinorAnalysisPhpVersion(),
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
             ),
             $statements_analyzer->getSuppressedIssues(),
         );
@@ -853,7 +853,7 @@ final class ExpressionAnalyzer
         array $suppressed,
         PhpParser\Node $node,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $new_issues = [];
 
         foreach ($suppressed as $offset => $suppress_entry) {

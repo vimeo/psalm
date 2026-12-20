@@ -906,8 +906,6 @@
       <code><![CDATA[$stmt->dim->name]]></code>
       <code><![CDATA[$stmt->dim->name]]></code>
       <code><![CDATA[$stmt->dim->name]]></code>
-      <code><![CDATA[$stmt->name]]></code>
-      <code><![CDATA[$stmt->name]]></code>
     </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$lhs_var_name]]></code>

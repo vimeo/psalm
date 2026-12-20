@@ -265,7 +265,7 @@ final class ElseIfAnalyzer
                 $statements_analyzer->getTemplateTypeMap() ?: [],
                 $elseif_context->inside_loop,
                 new CodeLocation(
-                    $statements_analyzer->getSource(),
+                    $statements_analyzer,
                     $elseif->cond instanceof PhpParser\Node\Expr\BooleanNot
                         ? $elseif->cond->expr
                         : $elseif->cond,
@@ -397,7 +397,7 @@ final class ElseIfAnalyzer
                         $statements_analyzer,
                         $statements_analyzer->getTemplateTypeMap() ?: [],
                         $elseif_context->inside_loop,
-                        new CodeLocation($statements_analyzer->getSource(), $elseif, $outer_context->include_location),
+                        new CodeLocation($statements_analyzer, $elseif, $outer_context->include_location),
                     );
             }
         }

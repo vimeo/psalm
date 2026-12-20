@@ -84,7 +84,7 @@ final class IfElseAnalyzer
         PhpParser\Node\Stmt\If_ $stmt,
         Context $context,
     ): ?bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $if_scope = new IfScope();
 
@@ -190,7 +190,7 @@ final class IfElseAnalyzer
                     $context->inside_loop,
                     $context->check_variables
                         ? new CodeLocation(
-                            $statements_analyzer->getSource(),
+                            $statements_analyzer,
                             $stmt->cond instanceof PhpParser\Node\Expr\BooleanNot
                                 ? $stmt->cond->expr
                                 : $stmt->cond,
@@ -612,7 +612,7 @@ final class IfElseAnalyzer
             $var_id,
             $stmt,
         );
-        $combined_type = Type::combineUnionTypes($type_before, $branch_type, $statements_analyzer->getCodebase());
+        $combined_type = Type::combineUnionTypes($type_before, $branch_type, $statements_analyzer->codebase);
 
         if (!$combined_type->equals($type_before, true, false)
             && !self::isOfTheSameClasses($type_before, $combined_type)
@@ -1116,7 +1116,7 @@ final class IfElseAnalyzer
         IfScope $if_scope,
         PhpParser\Node\Stmt\If_|PhpParser\Node\Stmt\ElseIf_|PhpParser\Node\Stmt\Else_ $block,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $if_scope->references_rebound_in_blocks
             += $outer_context->mergeConstraintsOfReferencesReboundIn($block_context, $block->stmts, $codebase);
