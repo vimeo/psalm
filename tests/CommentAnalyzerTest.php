@@ -112,10 +112,11 @@ final class CommentAnalyzerTest extends BaseTestCase
         $this->assertSame('Some Description', $comment_docblock[0]->description);
     }
 
-    public function testInvalidDocblockVarTypeKeepsTheParseError(): void
+    #[DataProvider('providerInvalidDocblockVarType')]
+    public function testInvalidDocblockVarTypeKeepsTheParseError(string $type): void
     {
         $doc = '/**
- * @var array<string $foo
+ * @var ' . $type . ' $foo
  */
 ';
         $php_parser_doc = new Doc($doc);
@@ -126,6 +127,15 @@ final class CommentAnalyzerTest extends BaseTestCase
         } catch (DocblockParseException $e) {
             $this->assertInstanceOf(TypeParseTreeException::class, $e->getPrevious());
         }
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function providerInvalidDocblockVarType(): iterable
+    {
+        yield 'tokenizer' => ['int|\\'];
+        yield 'parser' => ['array<string'];
     }
 
     /**
