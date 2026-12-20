@@ -162,10 +162,7 @@ final class CallMapGenerationTest extends TestCase
             chmod($commands . '/docker', 0755);
             chmod($commands . '/curl', 0755);
 
-            foreach ([
-                '7.1' => ['grpc-1.84.0: pecl@1.84.0', 'grpc-1.84.0'],
-                '7.3' => ['grpc: pecl@9.8.7', 'grpc'],
-            ] as $version => [$resolved, $extension]) {
+            foreach (['7.0' => '1.52.1', '7.1' => '1.84.0', '7.2' => '1.80.0', '7.3' => '9.8.7'] as $version => $grpc) {
                 $process = new Process(
                     [PHP_BINARY, dirname(__DIR__, 2) . '/bin/stubs/build_docker.php', '--dockerfile', $version],
                     null,
@@ -177,10 +174,7 @@ final class CallMapGenerationTest extends TestCase
 
                 $layers = explode('ARG CACHEBUST', $process->getOutput());
                 self::assertCount(2, $layers);
-                self::assertStringContainsString(
-                    "RUN echo \"$resolved\" && \\\n    install-php-extensions $extension\n",
-                    $layers[0],
-                );
+                self::assertStringContainsString("\nRUN install-php-extensions grpc-$grpc\n", $layers[0]);
                 self::assertStringContainsString('install-php-extensions igbinary memcached soap ', $layers[1]);
                 self::assertStringNotContainsString('grpc', $layers[1]);
             }
