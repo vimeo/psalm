@@ -313,6 +313,27 @@ final class AnalysisStopTest extends TestCase
                     'UnusedVariable 2',
                 ],
             ],
+            'variableReadInAClosureWhoseAnalysisStoppedIsNotUnused' => [
+                '<?php
+                    function f(int $i): void {
+                        $a = 1;
+                        $g = function () use ($a, $i): void {
+                            $b = 2;
+                            switch ($i) {
+                                case 1:
+                                    Missing::go();
+                                    echo $a, $b;
+                            }
+                        };
+                        $g();
+                    }
+                    function h(): void {
+                        $c = 1;
+                        $g = fn(): int => Missing::go() + $c;
+                        echo $g();
+                    }',
+                ['UndefinedClass 8', 'UndefinedClass 16'],
+            ],
             'variableOnlyModifiedIsUnused' => [
                 '<?php
                     function f(int $i): void {
