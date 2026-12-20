@@ -2462,7 +2462,7 @@ final class AssertionFinder
     /**
      * Whether the expression is the literal `true` or `false` (either if `$value` is null)
      *
-     * @psalm-pure
+     * @psalm-mutation-free
      */
     public static function isBoolLiteral(PhpParser\Node\Expr $expr, ?bool $value = null): bool
     {
@@ -2522,6 +2522,7 @@ final class AssertionFinder
      * value is known to be it, unless the comparison has a literal bool on its other side
      *
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @psalm-capabilities read-props
      */
     private static function getBoolPosition(
         PhpParser\Node\Expr\BinaryOp $conditional,
@@ -2553,6 +2554,7 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @psalm-capabilities read-props
      */
     public static function hasFalseVariable(
         PhpParser\Node\Expr\BinaryOp $conditional,
@@ -2563,6 +2565,7 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @psalm-capabilities read-props
      */
     public static function hasTrueVariable(
         PhpParser\Node\Expr\BinaryOp $conditional,
