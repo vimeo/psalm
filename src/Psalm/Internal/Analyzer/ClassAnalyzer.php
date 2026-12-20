@@ -473,6 +473,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $this->fq_class_name,
             $this->parent_fq_class_name,
             true,
+            true,
         );
 
         // the constructor has to be analysed again when what such a closure uses changes: only analysing the closure as
@@ -1049,6 +1050,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     /**
      * @param bool $check_declarations whether to report the issues of the declarations of the properties too: the
      *                                 analysis of the class does it once, a closure in it only takes their types
+     * @param bool $has_this false for a static closure, which only takes the static properties
      */
     public static function addContextProperties(
         StatementsSource $statements_source,
@@ -1057,6 +1059,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $fq_class_name,
         ?string $parent_fq_class_name,
         bool $check_declarations,
+        bool $has_this,
     ): void {
         $codebase = $statements_source->getCodebase();
 
@@ -1073,6 +1076,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $property_class_storage = $codebase->classlike_storage_provider->get($property_class_name);
 
             $property_storage = $property_class_storage->properties[$property_name];
+
+            if (!$has_this && !$property_storage->is_static) {
+                continue;
+            }
 
             if ($check_declarations) {
                 if ($property_class_storage->isPure() && $property_storage->location) {

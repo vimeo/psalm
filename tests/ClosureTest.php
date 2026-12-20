@@ -3564,6 +3564,60 @@ final class ClosureTest extends TestCase
                         use Clones;
                     }',
             ],
+            'propertiesInAStaticClosure' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class P {
+                        /** @var T */
+                        public $templated;
+                        /** @param T $templated */
+                        public function __construct($templated) { $this->templated = $templated; }
+                    }
+
+                    /** @extends P<int> */
+                    final class A extends P {
+                        public static int $count = 0;
+                        public ?string $name = null;
+
+                        public function f(): void {
+                            $this->name = "a";
+
+                            (static function (): void {
+                                $count = self::$count;
+                                /** @psalm-check-type-exact $count = int */
+                                $name = $this->name;
+                                /** @psalm-check-type-exact $name = string|null */
+                                $templated = $this->templated;
+                                /** @psalm-check-type-exact $templated = int */
+
+                                (function (): void {
+                                    $name = $this->name;
+                                    /** @psalm-check-type-exact $name = string|null */
+                                })();
+                            })();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScope'],
+            ],
+            'propertiesInAClosureOfAStaticMethod' => [
+                'code' => '<?php
+                    final class A {
+                        public ?string $name = null;
+
+                        /** @return Closure():?string */
+                        public static function getter(): Closure {
+                            return function (): ?string {
+                                $name = $this->name;
+                                /** @psalm-check-type-exact $name = string|null */
+
+                                return $name;
+                            };
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScope'],
+            ],
             'closureWithStaticReturnInATrait' => [
                 'code' => '<?php
                     trait Chains {
