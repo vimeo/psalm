@@ -2387,7 +2387,6 @@ final class Config
                 && ($is_class || Path::isBasePath($base_dir, $directory))
             ) {
                 $plugin_files = [];
-                /** @var RecursiveDirectoryIterator */
                 $iterator = new RecursiveIteratorIterator(
                     new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS),
                     RecursiveIteratorIterator::LEAVES_ONLY,
