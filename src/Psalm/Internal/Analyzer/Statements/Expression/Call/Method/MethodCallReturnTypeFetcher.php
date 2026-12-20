@@ -48,6 +48,7 @@ use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use RuntimeException;
 use Throwable;
@@ -1078,6 +1079,17 @@ final class MethodCallReturnTypeFetcher
                 ]);
 
                 if ($var_id !== null && $var_node !== null) {
+                    // `($x = new A())->m()` doesn't read `$x`, so its later reads are what use the assignment
+                    if ($var_expr instanceof PhpParser\Node\Expr\Assign
+                        || $var_expr instanceof PhpParser\Node\Expr\AssignRef
+                    ) {
+                        $graph->addNode($var_node);
+
+                        foreach ($receiver_type->parent_nodes as $parent_node) {
+                            $graph->addPath($parent_node, $var_node, '=', 0, TaintKind::ALL);
+                        }
+                    }
+
                     $context->vars_in_scope[$var_id] = $receiver_type->setParentNodes(
                         [$var_node->id => $var_node],
                     );
