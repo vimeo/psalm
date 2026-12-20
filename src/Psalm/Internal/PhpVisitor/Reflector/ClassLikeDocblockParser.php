@@ -305,6 +305,26 @@ final class ClassLikeDocblockParser
             // the class's other templates, for its parameter types
             $param_template_map = $purity_template_map + array_fill_keys(array_column($info->templates, 0), true);
 
+            // the names of the class's type aliases, declared (`Row = …`) or imported (`Row from A [as Alias]`)
+            $type_alias_names = [];
+
+            foreach ([
+                ...$parsed_docblock->tags['psalm-type'] ?? [],
+                ...$parsed_docblock->tags['phpstan-type'] ?? [],
+            ] as $type_alias_entry) {
+                if (preg_match('/^\s*([a-zA-Z_]\w*)/', $type_alias_entry, $type_alias_matches)) {
+                    $type_alias_names[$type_alias_matches[1]] = true;
+                }
+            }
+
+            foreach ($info->imported_types as ['parts' => $parts]) {
+                $type_alias_name = ($parts[3] ?? null) === 'as' ? $parts[4] ?? null : $parts[0] ?? null;
+
+                if ($type_alias_name !== null && $type_alias_name !== '') {
+                    $type_alias_names[$type_alias_name] = true;
+                }
+            }
+
             $comment_lines = explode("\n", $comment->getText());
 
             foreach ($parsed_docblock->combined_tags['method'] as $offset => $method_entry) {
@@ -322,6 +342,7 @@ final class ClassLikeDocblockParser
                     $offset,
                     $purity_template_map,
                     $param_template_map,
+                    $type_alias_names,
                 );
 
                 $method_node->setAttribute(
