@@ -604,7 +604,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         // the value may fit the property of another of the classes the object can be of
         foreach ($mismatch_reporters as $mismatch_reporter) {
-            $mismatch_reporter->reportDeferredMismatch($has_valid_assignment_value_type);
+            $mismatch_reporter->reportMismatch($has_valid_assignment_value_type);
         }
     }
 
