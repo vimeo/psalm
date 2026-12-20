@@ -1700,15 +1700,7 @@ final class LoopAnalyzer
                 $while_true,
             );
 
-            // a variable defined on every way out of the loop (`while (true)` left by breaks) is assigned by it, as
-            // by a statement of the code around it (a try counts on that)
-            foreach ($context->vars_in_scope as $var_id => $type) {
-                if (!$type->possibly_undefined
-                    && (!isset($entry_vars_in_scope[$var_id]) || $entry_vars_in_scope[$var_id]->possibly_undefined)
-                ) {
-                    $context->assigned_var_ids[$var_id] ??= (int) $stmt->getAttribute('startFilePos');
-                }
-            }
+            self::addVarsDefinedByTheLoop($context, $entry_vars_in_scope, $stmt);
         } elseif ($pre_context) {
             $context->vars_possibly_in_scope = $pre_context->vars_possibly_in_scope;
         }
@@ -1734,6 +1726,26 @@ final class LoopAnalyzer
         if ($context->collect_exceptions) {
             $context->mergeExceptions($for_context);
             $context->mergeExceptions($inner_loop_context);
+        }
+    }
+
+    /**
+     * A variable defined on every way out of the loop (`while (true)` left by breaks, a foreach always entered) is
+     * assigned by it, as by a statement of the code around it (a try counts on that)
+     *
+     * @param array<string, Union> $entry_vars_in_scope
+     */
+    public static function addVarsDefinedByTheLoop(
+        Context $context,
+        array $entry_vars_in_scope,
+        PhpParser\Node\Stmt $stmt,
+    ): void {
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            if (!$type->possibly_undefined
+                && (!isset($entry_vars_in_scope[$var_id]) || $entry_vars_in_scope[$var_id]->possibly_undefined)
+            ) {
+                $context->assigned_var_ids[$var_id] ??= (int) $stmt->getAttribute('startFilePos');
+            }
         }
     }
 
