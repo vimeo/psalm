@@ -145,6 +145,111 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 6', 'UndefinedClass 15'],
             ],
+            'referenceOnlyWrittenAfterAStopIsNotUnused' => [
+                '<?php
+                    function f(int &$p): void {
+                        try {
+                            echo random_int(1, 2);
+                        } catch (Exception $e) {
+                            Missing::go();
+                            $p = 5;
+                        }
+                    }
+                    /** @param array<string, int> $p */
+                    function g(array &$p): void {
+                        $x = &$p["k"];
+                        try {
+                            echo random_int(1, 2);
+                        } catch (Exception $e) {
+                            Missing::go();
+                            $x = 5;
+                        }
+                    }
+                    function h(): void {
+                        global $g;
+                        try {
+                            echo random_int(1, 2);
+                        } catch (Exception $e) {
+                            Missing::go();
+                            $g = 5;
+                        }
+                    }',
+                ['UndefinedClass 6', 'UndefinedClass 16', 'UndefinedClass 25'],
+            ],
+            'codeAfterAStopThatReadsEveryVariable' => [
+                '<?php
+                    function f(int $i): void {
+                        $a = 1;
+                        switch ($i) {
+                            case 1:
+                                Missing::go();
+                                include "a.php";
+                        }
+                    }
+                    function g(int $i): void {
+                        $a = 1;
+                        switch ($i) {
+                            case 1:
+                                Missing::go();
+                                var_dump(get_defined_vars());
+                        }
+                    }
+                    function h(int $i): void {
+                        $a = 1;
+                        switch ($i) {
+                            case 1:
+                                Missing::go();
+                                eval("echo \$a;");
+                        }
+                    }
+                    function j(int $i): void {
+                        $a = 1;
+                        $n = "a";
+                        switch ($i) {
+                            case 1:
+                                Missing::go();
+                                echo $$n;
+                        }
+                    }',
+                ['UndefinedClass 6', 'UndefinedClass 14', 'UndefinedClass 22', 'UndefinedClass 31'],
+            ],
+            'variableReadAfterTheBlockThatStoppedIsNotUnused' => [
+                '<?php
+                    function f(int $i): void {
+                        $a = 1;
+                        switch ($i) {
+                            case 1:
+                                $a = 2;
+                                Missing::go();
+                            case 2:
+                                echo $a;
+                        }
+                    }
+                    function g(int $i, bool $q): void {
+                        $a = 1;
+                        switch ($i) {
+                            case 1:
+                                if ($q) {
+                                    $a = 2;
+                                    Missing::go();
+                                }
+                        }
+                        echo $a;
+                    }
+                    function h(bool $q): void {
+                        $a = 1;
+                        try {
+                            echo random_int(1, 2);
+                        } catch (Exception $e) {
+                            if ($q) {
+                                $a = 2;
+                                Missing::go();
+                            }
+                        }
+                        echo $a;
+                    }',
+                ['UndefinedClass 7', 'UndefinedClass 18', 'UndefinedClass 30'],
+            ],
             'whatAReturnOfAMissingClassReadsIsNotUnused' => [
                 '<?php
                     function f(int $p, bool $b): array {
@@ -168,8 +273,16 @@ final class AnalysisStopTest extends TestCase
                                 $written = 3;
                         }
                         $alsoNever = 4;
+                        [$destructured] = [5];
                     }',
-                ['UndefinedClass 7', 'UnusedVariable 3', 'UnusedVariable 4', 'UnusedVariable 10', 'UnusedParam 2'],
+                [
+                    'UndefinedClass 7',
+                    'UnusedVariable 3',
+                    'UnusedVariable 4',
+                    'UnusedVariable 10',
+                    'UnusedVariable 11',
+                    'UnusedParam 2',
+                ],
             ],
             'variableThatAReturnOfAMissingClassDoesNotReadIsUnused' => [
                 '<?php

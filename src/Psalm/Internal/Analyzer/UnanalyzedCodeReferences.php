@@ -13,6 +13,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\ClassLikeStorage;
 
+use function array_pop;
 use function count;
 use function explode;
 use function in_array;
@@ -35,66 +36,107 @@ final class UnanalyzedCodeReferences
     private const PREFIX = '?';
 
     /**
-     * The variables that the code reads are used
+     * The values that the variables have where the analysis stops are used if the function reads these variables: the
+     * code that reads them may be after the stop, or after the block that stopped
      *
-     * @param list<PhpParser\Node> $nodes
+     * @param array<PhpParser\Node> $nodes the code of the function
      */
     public static function addVariables(VariableUseGraph $graph, array $nodes, Context $context): void
     {
-        $assigned_nodes = self::getAssignedNodes($nodes);
-        $node_finder = new PhpParser\NodeFinder();
-        $read_nodes = $node_finder->findInstanceOf($nodes, Expr\Variable::class);
+        $written_nodes = self::getWrittenNodes($nodes);
 
-        if ($node_finder->findFirst($nodes, self::readsVariablesByName(...)) !== null) {
-            $strings = $node_finder->findInstanceOf($nodes, PhpParser\Node\Scalar\String_::class);
-            $read_nodes = [...$read_nodes, ...$strings];
-        }
+        foreach ((new PhpParser\NodeFinder())->find($nodes, self::mayReadVariables(...)) as $node) {
+            if ($node instanceof Expr\Variable && is_string($node->name)) {
+                $var_id = '$' . $node->name;
 
-        foreach ($read_nodes as $node) {
-            $name = $node instanceof Expr\Variable ? $node->name : $node->value;
+                // what is written to a reference is read elsewhere
+                if (!isset($written_nodes[spl_object_id($node)])
+                    || isset($context->references_in_scope[$var_id])
+                    || isset($context->references_to_external_scope[$var_id])
+                    || isset($context->referenced_globals[$var_id])
+                ) {
+                    self::addVariable($graph, $var_id, $context);
+                }
 
-            if (!is_string($name) || isset($assigned_nodes[spl_object_id($node)])) {
                 continue;
             }
 
-            foreach ($context->vars_in_scope['$' . $name]->parent_nodes ?? [] as $parent_node) {
-                $graph->addPath(
-                    $parent_node,
-                    DataFlowNode::getForVariableUse(),
-                    'variable-use',
-                );
+            $function_name = $node instanceof Expr\FuncCall && $node->name instanceof PhpParser\Node\Name
+                ? strtolower($node->name->getLast())
+                : null;
+
+            if ($node instanceof Expr\FuncCall && $function_name === 'compact') {
+                foreach ((new PhpParser\NodeFinder())->findInstanceOf(
+                    $node->args,
+                    PhpParser\Node\Scalar\String_::class,
+                ) as $string) {
+                    self::addVariable($graph, '$' . $string->value, $context);
+                }
+            } elseif (!$node instanceof Expr\FuncCall || $function_name === 'get_defined_vars') {
+                foreach ($context->vars_in_scope as $var_id => $_) {
+                    self::addVariable($graph, $var_id, $context);
+                }
             }
         }
     }
 
+    private static function addVariable(VariableUseGraph $graph, string $var_id, Context $context): void
+    {
+        foreach ($context->vars_in_scope[$var_id]->parent_nodes ?? [] as $parent_node) {
+            $graph->addPath($parent_node, DataFlowNode::getForVariableUse(), 'variable-use');
+        }
+    }
+
     /**
-     * The variables and properties that an assignment writes, and doesn't read, by object id
+     * @psalm-pure
+     */
+    private static function mayReadVariables(PhpParser\Node $node): bool
+    {
+        return $node instanceof Expr\Variable
+            || $node instanceof Expr\FuncCall
+            || $node instanceof Expr\Include_
+            || $node instanceof Expr\Eval_;
+    }
+
+    /**
+     * The variables and properties that the code writes, and doesn't read, by object id
      *
      * @param array<PhpParser\Node> $nodes
      * @return array<int, true>
      */
-    private static function getAssignedNodes(array $nodes): array
+    private static function getWrittenNodes(array $nodes): array
     {
-        $assigned_nodes = [];
+        $node_finder = new PhpParser\NodeFinder();
+        $targets = [];
 
-        foreach ((new PhpParser\NodeFinder())->findInstanceOf($nodes, Expr\Assign::class) as $assignment) {
-            $assigned_nodes[spl_object_id($assignment->var)] = true;
+        foreach ($node_finder->findInstanceOf($nodes, Expr\Assign::class) as $assignment) {
+            $targets[] = $assignment->var;
         }
 
-        return $assigned_nodes;
-    }
+        foreach ($node_finder->findInstanceOf($nodes, PhpParser\Node\Stmt\Foreach_::class) as $foreach) {
+            $targets[] = $foreach->keyVar;
+            $targets[] = $foreach->valueVar;
+        }
 
-    /**
-     * Whether the node is `$$name` or `compact('name')`
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function readsVariablesByName(PhpParser\Node $node): bool
-    {
-        return ($node instanceof Expr\Variable && !is_string($node->name))
-            || ($node instanceof Expr\FuncCall
-                && $node->name instanceof PhpParser\Node\Name
-                && strtolower($node->name->getLast()) === 'compact');
+        foreach ($node_finder->findInstanceOf($nodes, PhpParser\Node\Stmt\Catch_::class) as $catch) {
+            $targets[] = $catch->var;
+        }
+
+        $written_nodes = [];
+
+        while ($targets) {
+            $target = array_pop($targets);
+
+            if ($target instanceof Expr\List_ || $target instanceof Expr\Array_) {
+                foreach ($target->items as $item) {
+                    $targets[] = $item?->value;
+                }
+            } elseif ($target !== null) {
+                $written_nodes[spl_object_id($target)] = true;
+            }
+        }
+
+        return $written_nodes;
     }
 
     /**
@@ -106,7 +148,7 @@ final class UnanalyzedCodeReferences
         $aliases = $statements_analyzer->getAliases();
         $caller = $context->calling_method_id ?? $statements_analyzer->getFileName();
 
-        $assigned_nodes = self::getAssignedNodes($nodes);
+        $written_nodes = self::getWrittenNodes($nodes);
 
         foreach ((new PhpParser\NodeFinder())->find($nodes, self::isReference(...)) as $node) {
             $member = null;
@@ -142,7 +184,7 @@ final class UnanalyzedCodeReferences
                 $member = $node->name->toLowerString();
             } elseif (self::isPropertyFetch($node)
                 && $node->name instanceof PhpParser\Node\Identifier
-                && !isset($assigned_nodes[spl_object_id($node)])
+                && !isset($written_nodes[spl_object_id($node)])
             ) {
                 $member = '$' . $node->name->name;
             }
@@ -306,7 +348,6 @@ final class UnanalyzedCodeReferences
 
     /**
      * @param string $member a method name in lower case, or a property name with its `$`
-     * @param ClassLikeAnalyzer::VISIBILITY_* $visibility
      * @psalm-capabilities read-props
      */
     public static function mayUse(
