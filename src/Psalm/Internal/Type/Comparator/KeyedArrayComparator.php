@@ -1092,11 +1092,17 @@ final class KeyedArrayComparator
         $inferred_lower_bounds = [];
 
         if ($input_type_part instanceof TGenericObject) {
+            $offset = 0;
+
             foreach ($storage->template_types ?? [] as $template_name => $templates) {
-                foreach (array_keys($templates) as $offset => $defining_at) {
-                    $inferred_lower_bounds[$template_name][$defining_at] =
-                        $input_type_part->type_params[$offset];
+                if (isset($input_type_part->type_params[$offset])) {
+                    foreach (array_keys($templates) as $defining_at) {
+                        $inferred_lower_bounds[$template_name][$defining_at] =
+                            $input_type_part->type_params[$offset];
+                    }
                 }
+
+                $offset++;
             }
         }
 
