@@ -11,6 +11,7 @@ use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
@@ -571,7 +572,7 @@ final class TernaryAnalyzer
         return $branch !== null
             && !isset($condition_assigned_var_ids[$var_id])
             && IfAnalyzer::isNarrowedMixed($codebase, $branch_type, $outer_type)
-            && !IfAnalyzer::mayAssignAsAWhole([new VirtualExpression($branch)], $var_id, $statements_analyzer);
+            && !(new BranchWrites([new VirtualExpression($branch)], $statements_analyzer))->mayAssignAsAWhole($var_id);
     }
 
     /**
