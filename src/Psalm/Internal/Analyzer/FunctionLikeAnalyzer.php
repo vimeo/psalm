@@ -941,7 +941,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $statements_analyzer->cli_instance_guard = $function_stmts[0] ?? null;
         }
 
-        $statements_analyzer->analyze($function_stmts, $context, $global_context);
+        $analysis_stopped = $statements_analyzer->analyze($function_stmts, $context, $global_context) === false;
 
         if ($statements_analyzer->hasUnanalyzedCode()) {
             // the code that wasn't analysed may need them, those of its class included
@@ -1398,7 +1398,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $storage,
                 $appearing_class_storage,
                 $context,
-                $statements_analyzer->analysis_stopped,
+                $analysis_stopped,
             );
         }
 
