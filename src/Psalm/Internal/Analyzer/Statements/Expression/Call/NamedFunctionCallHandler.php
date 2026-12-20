@@ -269,7 +269,7 @@ final class NamedFunctionCallHandler
         }
 
         if ($function_id === 'class_alias') {
-            $alias_name = self::getClassNameOfArgument($args[1] ?? null);
+            $alias_name = isset($args[1]) ? AssertionFinder::getLiteralClassName($args[1]->value) : null;
             $alias_name_parts = explode('\\', (string) $alias_name);
             $alias_message = PhpDeprecations::getClassLikeNameMessage('an alias', array_pop($alias_name_parts), false);
 
@@ -1075,7 +1075,7 @@ final class NamedFunctionCallHandler
         string $function_id,
         Context $context,
     ): void {
-        $class_name = self::getClassNameOfArgument($args[0] ?? null);
+        $class_name = isset($args[0]) ? AssertionFinder::getLiteralClassName($args[0]->value) : null;
 
         if ($class_name === null) {
             return;
@@ -1106,30 +1106,6 @@ final class NamedFunctionCallHandler
         if (!$exists) {
             $context->addPhantomClass(strtolower($class_name));
         }
-    }
-
-    /**
-     * The class an argument names: a string literal, or `Foo::class`
-     */
-    private static function getClassNameOfArgument(?PhpParser\Node\Arg $arg): ?string
-    {
-        if ($arg === null) {
-            return null;
-        }
-
-        if ($arg->value instanceof PhpParser\Node\Scalar\String_) {
-            return ltrim($arg->value->value, '\\');
-        }
-
-        if ($arg->value instanceof PhpParser\Node\Expr\ClassConstFetch
-            && $arg->value->class instanceof PhpParser\Node\Name
-            && $arg->value->name instanceof PhpParser\Node\Identifier
-            && $arg->value->name->toLowerString() === 'class'
-        ) {
-            return (string) $arg->value->class->getAttribute('resolvedName');
-        }
-
-        return null;
     }
 
     /**

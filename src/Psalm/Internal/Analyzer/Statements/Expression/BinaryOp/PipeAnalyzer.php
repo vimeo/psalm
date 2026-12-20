@@ -189,21 +189,13 @@ final class PipeAnalyzer
         Expr $value,
         array $attributes,
     ): Expr {
-        $has_placeholder = false;
-
-        foreach ($raw_args as $raw_arg) {
-            $has_placeholder = $has_placeholder || $raw_arg instanceof ArgPlaceholder;
-        }
-
         $args = [];
 
         foreach ($raw_args as $raw_arg) {
             if ($raw_arg instanceof ArgPlaceholder) {
                 $args[] = new VirtualArg($value, false, false, $raw_arg->getAttributes(), $raw_arg->name);
             } elseif ($raw_arg instanceof VariadicPlaceholder) {
-                if (!$has_placeholder) {
-                    $args[] = new VirtualArg($value, false, false, $raw_arg->getAttributes());
-                }
+                $args[] = new VirtualArg($value, false, false, $raw_arg->getAttributes());
             } else {
                 $args[] = $raw_arg;
             }

@@ -3024,6 +3024,20 @@ final class ClassLikeStringTest extends TestCase
                     }',
                 'error_message' => 'UndefinedClass',
             ],
+            'negatedClassExistsOfAFullyQualifiedStringDoesNotAllowTheClassOnTheRightOfAnAnd' => [
+                'code' => '<?php
+                    function check(): bool {
+                        return !class_exists("\\\\Missing") && Missing::foo();
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
+            'classExistsOfAFullyQualifiedStringDoesNotAllowTheClassOnTheRightOfAnOr' => [
+                'code' => '<?php
+                    function check(): bool {
+                        return class_exists("\\\\Missing") || Missing::foo();
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
             'classExistsInAnOrOnTheLeftOfAnAndDoesNotAllowTheClassOnTheRight' => [
                 'code' => '<?php
                     function check(): bool {
