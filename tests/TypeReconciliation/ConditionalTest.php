@@ -2187,37 +2187,45 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedReturnStatement'],
             ],
-            'mixedItemOfShapeCheckedInIfWritingAnotherItemStaysMixed' => [
+            'mixedItemUnderAnIntKeyOfShapeCheckedInIfStaysMixed' => [
                 'code' => '<?php
-                    /** @param array<string, mixed> $c */
-                    function f(array $c, mixed $m): array {
-                        $c["i"] = $m;
-                        if (is_string($c["i"])) {
-                            $c["j"] = "a";
+                    /** @param array{5: mixed, 7: int} $c */
+                    function f(array $c): array {
+                        if (is_string($c[5])) {
+                            echo $c[7];
                         }
-                        return $c["i"];
+                        return $c[5];
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['MixedReturnStatement', 'MixedAssignment'],
-                'php_version' => '8.0',
+                'ignored_issues' => ['MixedReturnStatement'],
             ],
-            'itemOfShapeWrittenInConditionOrByReferenceKeepsTheWrittenType' => [
+            'shapeReplacedWhereItsMixedItemIsNotAnInstanceKeepsTheNarrowedItem' => [
                 'code' => '<?php
-                    /** @param array{i: float} $c */
-                    function condition(array $c): void {
-                        if (rand(0, 1) && ($c["i"] = 5)) {
-                            echo 1;
+                    interface A {
+                        public function x(): int;
+                    }
+                    final class B implements A {
+                        public function x(): int {
+                            return 1;
                         }
-                        /** @psalm-check-type-exact $c = array{i: 5|float} */;
                     }
 
-                    /** @param array{i: float} $c */
-                    function reference(array $c): void {
-                        $r = &$c["i"];
-                        if (rand(0, 1)) {
-                            $r = 5;
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): int {
+                        if (!$c["i"] instanceof A) {
+                            $c = ["i" => new B()];
                         }
-                        /** @psalm-check-type-exact $c = array{i: 5|float} */;
+                        return $c["i"]->x();
+                    }',
+            ],
+            'itemOfOneOfTheShapesKeepsItsTypeAfterAnIfCheckingTheShape' => [
+                'code' => '<?php
+                    /** @param array{tag: "a", i: mixed}|array{tag: "b", i: string} $c */
+                    function f(array $c): string {
+                        if ($c["tag"] === "b") {
+                            echo 1;
+                        }
+                        return $c["tag"] === "b" ? $c["i"] : "";
                     }',
             ],
             'mixedArgumentTakesTheExpandedNativeParamType' => [
@@ -11629,6 +11637,59 @@ final class ConditionalTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
                 'error_levels' => ['MixedReturnStatement'],
+            ],
+            'mixedItemOfShapeWrittenInIfConditionKeepsTheWrittenType' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        if (rand(0, 1) && ($c["i"] = 5)) {
+                            echo 1;
+                        }
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement', 'MixedAssignment'],
+            ],
+            'mixedItemOfShapeWrittenInElseifConditionKeepsTheWrittenType' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        if (rand(0, 1)) {
+                            echo 1;
+                        } elseif (rand(0, 1) && ($c["i"] = 5)) {
+                            echo 2;
+                        }
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement', 'MixedAssignment'],
+            ],
+            'mixedItemOfShapeWrittenUnderAVariableKeyInIfKeepsTheWrittenType' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        $k = "i";
+                        if (rand(0, 1)) {
+                            $c[$k] = 5;
+                        }
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement', 'MixedAssignment'],
+            ],
+            'mixedItemOfShapeWrittenByAForeachByReferenceInIfKeepsTheWrittenType' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        if (rand(0, 1)) {
+                            foreach ($c as &$v) {
+                                $v = 5;
+                            }
+                        }
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement', 'MixedAssignment'],
             ],
             'mixedOffsetAssignedAsAWholeInIfStaysUnioned' => [
                 'code' => '<?php

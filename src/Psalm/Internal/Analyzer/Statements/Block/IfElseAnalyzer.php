@@ -422,6 +422,13 @@ final class IfElseAnalyzer
                     if (!$type->failed_reconciliation
                         && !isset($if_scope->updated_vars[$var_id])
                     ) {
+                        $type = IfAnalyzer::widenCheckedMixedItems(
+                            $statements_analyzer,
+                            $type,
+                            $context->vars_in_scope[$var_id],
+                            $var_id,
+                            $stmt,
+                        );
                         $combined_type = Type::combineUnionTypes(
                             $context->vars_in_scope[$var_id],
                             $type,
