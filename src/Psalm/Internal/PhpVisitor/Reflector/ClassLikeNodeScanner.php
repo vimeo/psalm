@@ -1630,7 +1630,7 @@ final class ClassLikeNodeScanner
             if ($atomic_type instanceof TNamedObject
                 && !isset($related_classes[strtolower($atomic_type->value)])
                 && !isset($related_classes[
-                    strtolower($this->codebase->classlikes->getUnAliasedName($atomic_type->value))
+                    $this->codebase->classlikes->getUnAliasedNameLc($atomic_type->value)
                 ])
             ) {
                 $storage->docblock_issues[] = new InvalidDocblock(

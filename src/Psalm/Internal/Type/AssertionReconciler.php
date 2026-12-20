@@ -4766,7 +4766,7 @@ final class AssertionReconciler extends Reconciler
         }
 
         $class_name = $codebase->classlikes->getUnAliasedName($type->value);
-        if (strtolower($class_name) !== strtolower($codebase->classlikes->getUnAliasedName($class->value))) {
+        if (strtolower($class_name) !== $codebase->classlikes->getUnAliasedNameLc($class->value)) {
             return false;
         }
 
