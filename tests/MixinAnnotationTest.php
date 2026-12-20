@@ -1810,6 +1810,62 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticMixinAssertionIsLimitedToItsUnionTargetInConstructor' => [
+                'code' => '<?php
+                    final class Asserter
+                    {
+                        /** @psalm-assert string $value */
+                        public function check(mixed $value): void {}
+                    }
+
+                    /** @mixin Asserter */
+                    final class HostA
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    final class Checker
+                    {
+                        public function check(mixed $value): void {}
+                    }
+
+                    /** @mixin Checker */
+                    final class HostB
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @return class-string<HostA>|class-string<HostB> */
+                    function getHost(): string
+                    {
+                        return rand(0, 1) ? HostA::class : HostB::class;
+                    }
+
+                    final class Sub
+                    {
+                        public int $prop;
+
+                        public function __construct()
+                        {
+                            $class = getHost();
+                            $value = rand(0, 1) ? 1 : "a";
+                            $class::check($value);
+                            /** @psalm-check-type-exact $value = \'a\'|1 */
+                            $this->prop = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'neverStaticMixinLeavesReturningUnionTargetReachable' => [
                 'code' => '<?php
                     final class Stopper

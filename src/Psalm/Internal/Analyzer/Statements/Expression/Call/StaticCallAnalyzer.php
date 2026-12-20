@@ -515,7 +515,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $target_count = count($lhs_type_parts) * count($method_names);
 
         $union_receiver_assertions = UnionReceiverAssertions::startCall($stmt, $context, $target_count);
-        $targets_vars = CallTargetsVars::startCall($context, $target_count);
+        $targets_vars = CallTargetsVars::startCall($context, $target_count, static: true);
         $had_returned = $context->has_returned;
         $all_targets_exited = true;
         $found_any_target = false;
