@@ -37,12 +37,15 @@ final class ThrowAnalyzer
         $context->inside_throw = true;
         // another part of the expression the throw is in may have stopped it
         $analysis_was_stopped = $statements_analyzer->analysis_stopped;
+        $outer_stopping_expr = $statements_analyzer->stopping_expr;
+        $statements_analyzer->stopping_expr = null;
 
         if (!ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context)) {
             $statements_analyzer->addUnanalyzedExit($stmt->expr, $context);
         }
 
         $statements_analyzer->analysis_stopped = $analysis_was_stopped;
+        $statements_analyzer->stopping_expr = $outer_stopping_expr;
         $context->inside_throw = false;
         $context->has_returned = true;
 

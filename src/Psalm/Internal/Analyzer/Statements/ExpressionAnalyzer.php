@@ -182,6 +182,7 @@ final class ExpressionAnalyzer
         // a part of the expression may have stopped it, whether or not what analyses the expression looks at that
         if ($handled === false || ($statements_analyzer->analysis_stopped && !$analysis_was_stopped)) {
             $statements_analyzer->analysis_stopped = true;
+            $statements_analyzer->stopping_expr ??= $stmt;
 
             return false;
         }

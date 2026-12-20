@@ -1243,7 +1243,7 @@ final class AnalysisStopTest extends TestCase
                         $g = fn(): int => Missing::go() + $c;
                         echo $g();
                     }',
-                ['UndefinedClass 8', 'UnanalyzedCode 9', 'UndefinedClass 16'],
+                ['UndefinedClass 8', 'UnanalyzedCode 9', 'UndefinedClass 16', 'UnanalyzedCode 16'],
             ],
             'variableOnlyModifiedIsUnused' => [
                 '<?php
@@ -1296,7 +1296,7 @@ final class AnalysisStopTest extends TestCase
                         }
                         return [];
                     }',
-                ['UndefinedClass 6'],
+                ['UndefinedClass 6', 'UnanalyzedCode 6'],
             ],
             'whatAThrowOfAMissingClassReadsIsNotUnused' => [
                 '<?php
@@ -1304,7 +1304,7 @@ final class AnalysisStopTest extends TestCase
                         $a = 2;
                         throw Missing::make()->run($a, $p);
                     }',
-                ['UndefinedClass 4'],
+                ['UndefinedClass 4', 'UnanalyzedCode 4'],
             ],
             'propertySetAfterTheAnalysisStoppedIsNotUninitialized' => [
                 '<?php
@@ -1996,6 +1996,111 @@ final class AnalysisStopTest extends TestCase
                         Missing::make();
                     }',
                 ['UndefinedClass 4'],
+            ],
+            'restOfTheLastStatementThatStopsIsReported' => [
+                '<?php
+                    function echo_(string $a): void {
+                        echo Missing::A, $a;
+                    }
+                    function concat(string $a): void {
+                        echo "a" . Missing::make() . "b" . $a;
+                    }
+                    function arguments(string $a): void {
+                        Missing::make()->go($a);
+                    }
+                    function match_(int $i, string $a): void {
+                        echo match ($i) { 1 => Missing::A, default => $a };
+                    }
+                    function nested(bool $b, string $a): void {
+                        if ($b) {
+                            echo Missing::A, $a;
+                        }
+                    }',
+                [
+                    'UndefinedClass 3', 'UnanalyzedCode 3',
+                    'UndefinedClass 6', 'UnanalyzedCode 6',
+                    'UndefinedClass 9', 'UnanalyzedCode 9',
+                    'UndefinedClass 12', 'UnanalyzedCode 12',
+                    'UndefinedClass 16', 'UnanalyzedCode 16',
+                ],
+            ],
+            'restOfAReturnOrAThrowThatStopsIsReported' => [
+                '<?php
+                    function return_(bool $b, string $a): string {
+                        if ($b) {
+                            return Missing::make() . $a;
+                        }
+                        return strlen([]) . "";
+                    }
+                    function throw_(string $a): void {
+                        throw Missing::make(1)->go($a);
+                    }
+                    function arrow(): Closure {
+                        return fn(string $a) => Missing::make() . $a;
+                    }',
+                [
+                    'UndefinedClass 4', 'UnanalyzedCode 4', 'InvalidArgument 6',
+                    'UndefinedClass 9', 'UnanalyzedCode 9',
+                    'UndefinedClass 12', 'UnanalyzedCode 12', 'MissingClosureReturnType 12',
+                ],
+            ],
+            'restOfTheStatementIsNotReportedTwice' => [
+                '<?php
+                    function f(string $a): void {
+                        echo Missing::A, $a;
+                        echo 1;
+                    }
+                    function g(bool $b, string $a): void {
+                        if ($b) {
+                            echo Missing::A, $a;
+                        }
+                        echo 1;
+                    }',
+                [
+                    'UndefinedClass 3', 'UnanalyzedCode 4',
+                    'UndefinedClass 8', 'UnanalyzedCode 10',
+                ],
+            ],
+            'nothingLeftInTheLastStatementIsNotReported' => [
+                '<?php
+                    function f(string $a, object $o): void {
+                        echo $a, Missing::A, 1, "b" . PHP_EOL, [1, 2];
+                    }
+                    function g(string $a): void {
+                        $b = [];
+                        $b[Missing::A] = $a;
+                    }
+                    function i(): void {
+                        foreach (Missing::make() as $k => $v) {
+                        }
+                    }
+                    function j(string $a): void {
+                        Missing::make($a);
+                    }',
+                ['UndefinedClass 3', 'UndefinedClass 7', 'UndefinedClass 10', 'UndefinedClass 14'],
+            ],
+            'restOfTheStatementIsSuppressedWhereItIsReported' => [
+                '<?php
+                    function f(bool $b, string $a): void {
+                        if ($b) {
+                            /** @psalm-suppress UnanalyzedCode */
+                            echo Missing::A, $a;
+                        }
+                    }
+                    function g(string $a): string {
+                        /** @psalm-suppress UnanalyzedCode */
+                        return Missing::make() . $a;
+                    }',
+                ['UndefinedClass 5', 'UndefinedClass 10'],
+            ],
+            'restOfTheLastStatementOfALoopIsReported' => [
+                '<?php
+                    function f(array $l, string $a): void {
+                        foreach ($l as $_) {
+                            echo Missing::A, $a;
+                        }
+                    }',
+                ['UndefinedClass 4', 'UnanalyzedCode 4'],
             ],
         ];
     }

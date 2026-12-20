@@ -97,6 +97,7 @@ use function count;
 use function explode;
 use function fwrite;
 use function in_array;
+use function is_array;
 use function is_string;
 use function preg_match;
 use function preg_replace;
@@ -224,6 +225,15 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     /** The innermost of them the analysis is now stopped at */
     public ?PhpParser\Node $stopping_node = null;
+
+    /** The innermost expression the analysis stopped at */
+    public ?PhpParser\Node\Expr $stopping_expr = null;
+
+    /** The first expression of the statement the analysis stopped at that isn't analysed */
+    private ?PhpParser\Node\Expr $unanalyzed_expr = null;
+
+    /** @var array<int, string> what the statements around it suppress */
+    private array $unanalyzed_expr_suppressions = [];
 
     /** @var list<PhpParser\Node\Stmt> the statement the analysis stopped at and the ones after it */
     public array $unanalyzed_statements = [];
@@ -481,6 +491,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         $this->analysis_stopped = true;
                         $this->unanalyzed_statements = array_slice($stmts, $offset);
                         $this->addUnanalyzedCode($this->unanalyzed_statements, $context);
+                        $this->unanalyzed_expr ??= $this->findUnanalyzedExpr($stmt);
+                        $this->unanalyzed_expr_suppressions += self::getDocblockSuppressions($stmt);
                         $this->reportUnanalyzedCode(
                             self::getFirstStatementAfter($stmt, $this->last_stmt_start),
                             $context,
@@ -521,6 +533,14 @@ final class StatementsAnalyzer extends SourceAnalyzer
             if ($this->depth === 0) {
                 $this->outer_mixed_assignments = [];
 
+                if ($this->analysis_stopped && !$this->unanalyzed_code_is_reported) {
+                    $this->reportUnanalyzedExpr(
+                        $this->unanalyzed_expr,
+                        $this->unanalyzed_expr_suppressions,
+                        $context,
+                    );
+                }
+
                 if ($this->unanalyzed_code !== []
                     && $this->codebase->find_unused_code
                     && !$context->collect_initializations
@@ -554,6 +574,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
     {
         $this->analysis_stopped = false;
         $this->addUnanalyzedCode([$expr], $context);
+        $this->reportUnanalyzedExpr($this->findUnanalyzedExpr($expr), [], $context);
+        $this->stopping_expr = null;
     }
 
     /**
@@ -573,6 +595,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
     {
         $this->analysis_stopped = false;
         $this->stopping_node = null;
+        $this->stopping_expr = null;
+        $this->unanalyzed_expr = null;
+        $this->unanalyzed_expr_suppressions = [];
         $this->unanalyzed_code_is_reported = false;
     }
 
@@ -643,6 +668,84 @@ final class StatementsAnalyzer extends SourceAnalyzer
             ),
             $this->getSuppressedIssues() + self::getDocblockSuppressions($stmt),
         );
+    }
+
+    /**
+     * @param array<int, string> $suppressed_issues
+     */
+    private function reportUnanalyzedExpr(
+        ?PhpParser\Node\Expr $expr,
+        array $suppressed_issues,
+        Context $context,
+    ): void {
+        if ($expr === null || $context->collect_initializations) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new UnanalyzedCode(
+                'The code from here to the end of the statement is not analyzed, as it may depend on a value that the'
+                    . ' issue reported before it leaves unknown',
+                new CodeLocation($this->source, $expr),
+            ),
+            $this->getSuppressedIssues() + $suppressed_issues,
+        );
+    }
+
+    /**
+     * The first expression of a node that is after the one the analysis stopped at, and that isn't analysed
+     */
+    private function findUnanalyzedExpr(PhpParser\Node $node): ?PhpParser\Node\Expr
+    {
+        if ($this->stopping_expr === null) {
+            return null;
+        }
+
+        foreach ($node->getSubNodeNames() as $name) {
+            // foreach assigns these, it doesn't read them
+            if ($node instanceof PhpParser\Node\Stmt\Foreach_ && ($name === 'keyVar' || $name === 'valueVar')) {
+                continue;
+            }
+
+            /** @var mixed $sub_nodes */
+            $sub_nodes = $node->$name;
+
+            foreach (is_array($sub_nodes) ? $sub_nodes : [$sub_nodes] as $sub_node) {
+                if (!$sub_node instanceof PhpParser\Node
+                    || ($sub_node instanceof PhpParser\Node\Stmt
+                        && !$sub_node instanceof PhpParser\Node\Stmt\ElseIf_
+                        && !$sub_node instanceof PhpParser\Node\Stmt\Case_)
+                ) {
+                    continue;
+                }
+
+                if ($sub_node instanceof PhpParser\Node\Expr
+                    && $sub_node->getStartFilePos() > $this->stopping_expr->getEndFilePos()
+                ) {
+                    if ($this->node_data->getType($sub_node) !== null) {
+                        continue;
+                    }
+
+                    // a constant value needs no analysis
+                    if (!$sub_node instanceof PhpParser\Node\Scalar
+                        && !$sub_node instanceof PhpParser\Node\Expr\ConstFetch
+                        && !$sub_node instanceof PhpParser\Node\Expr\ClassConstFetch
+                        && !$sub_node instanceof PhpParser\Node\Expr\Array_
+                        && !$sub_node instanceof PhpParser\Node\Expr\BinaryOp
+                    ) {
+                        return $sub_node;
+                    }
+                }
+
+                if ($sub_node !== $this->stopping_expr
+                    && ($unanalyzed_expr = $this->findUnanalyzedExpr($sub_node)) !== null
+                ) {
+                    return $unanalyzed_expr;
+                }
+            }
+        }
+
+        return null;
     }
 
     /**
