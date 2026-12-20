@@ -1437,6 +1437,50 @@ final class ComparisonAssertionTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'assignedNullsafeFetchComparedWithACallThatEmptiesTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class A {
+                        public ?int $p = 1;
+
+                        public function foo(): void {}
+                    }
+
+                    function clear(?A &$a): int {
+                        $a = null;
+                        return 1;
+                    }
+
+                    function f(?A $a): void {
+                        if (($x = $a?->p) === clear($a)) {
+                            $a->foo();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeFetchComparedWithACallThatEmptiesTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class A {
+                        public ?int $p = 1;
+
+                        public function foo(): void {}
+                    }
+
+                    function clear(?A &$a): int {
+                        $a = null;
+                        return 1;
+                    }
+
+                    function f(?A $a): void {
+                        if ($a?->p === clear($a)) {
+                            $a->foo();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'assignedNullsafeCallReplacingTheRootOfTheReceiverDoesNotNarrowTheNewValue' => [
                 'code' => '<?php
                     final class A {
