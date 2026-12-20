@@ -197,11 +197,7 @@ final class CallableTypeComparator
                 }
 
                 if (!$container_param) {
-                    if ($input_param->is_variadic) {
-                        break;
-                    }
-
-                    if ($input_param->is_optional) {
+                    if ($input_param->is_variadic || $input_param->is_optional) {
                         break;
                     }
 
@@ -415,14 +411,6 @@ final class CallableTypeComparator
         // position here, so `callable(`_0):_` against `callable(Item):_`
         // records `_0 <: Item`, which is exactly the constraint the value
         // imposes. No post-hoc flip is needed.
-        if (!$atomic_comparison_result) {
-            return UnionTypeComparator::isContainedBy(
-                $codebase,
-                $container_param_type,
-                $input_param_type,
-            );
-        }
-
         return UnionTypeComparator::isContainedBy(
             $codebase,
             $container_param_type,
@@ -1395,6 +1383,30 @@ final class CallableTypeComparator
     }
 
     /**
+     * The class named by a template's bound, when the bound is a single object or class-string
+     *
+     * @psalm-pure
+     */
+    private static function getTemplateBoundClassName(TTemplateParam $template): ?string
+    {
+        if (!$template->as->isSingleAtomic()) {
+            return null;
+        }
+
+        $bound = $template->as->getSingleAtomic();
+
+        if ($bound instanceof TNamedObject) {
+            return $bound->value;
+        }
+
+        if ($bound instanceof TClassString) {
+            return $bound->as;
+        }
+
+        return null;
+    }
+
+    /**
      * @return null|'not-callable'|MethodIdentifier
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
@@ -1433,22 +1445,13 @@ final class CallableTypeComparator
                             $calling_method_id ?: $file_name,
                         );
                     } elseif ($lhs_atomic_type instanceof TTemplateParam) {
-                        $lhs_template_type = $lhs_atomic_type->as;
-                        if ($lhs_template_type->isSingleAtomic()) {
-                            $lhs_template_atomic_type = $lhs_template_type->getSingleAtomic();
-                            $member_id = null;
-                            if ($lhs_template_atomic_type instanceof TNamedObject) {
-                                $member_id = $lhs_template_atomic_type->value;
-                            } elseif ($lhs_template_atomic_type instanceof TClassString) {
-                                $member_id = $lhs_template_atomic_type->as;
-                            }
+                        $member_id = self::getTemplateBoundClassName($lhs_atomic_type);
 
-                            if ($member_id) {
-                                $codebase->analyzer->addMixedMemberName(
-                                    strtolower($member_id) . '::',
-                                    $calling_method_id ?: $file_name,
-                                );
-                            }
+                        if ($member_id) {
+                            $codebase->analyzer->addMixedMemberName(
+                                strtolower($member_id) . '::',
+                                $calling_method_id ?: $file_name,
+                            );
                         }
                     }
                 }
@@ -1496,15 +1499,7 @@ final class CallableTypeComparator
                         }
                     }
                 } elseif ($lhs_atomic_type instanceof TTemplateParam) {
-                    $lhs_template_type = $lhs_atomic_type->as;
-                    if ($lhs_template_type->isSingleAtomic()) {
-                        $lhs_template_atomic_type = $lhs_template_type->getSingleAtomic();
-                        if ($lhs_template_atomic_type instanceof TNamedObject) {
-                            $class_name = $lhs_template_atomic_type->value;
-                        } elseif ($lhs_template_atomic_type instanceof TClassString) {
-                            $class_name = $lhs_template_atomic_type->as;
-                        }
-                    }
+                    $class_name = self::getTemplateBoundClassName($lhs_atomic_type);
 
                     if ($codebase
                         && ($class_name === null || !self::classHasMethod($codebase, $class_name, $method_name))
