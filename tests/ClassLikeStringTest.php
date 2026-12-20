@@ -1002,6 +1002,66 @@ final class ClassLikeStringTest extends TestCase
                         return (!class_exists(First::class) || !class_exists(Second::class)) || First::foo();
                     }',
             ],
+            'classExistsGuardsAPropertyWrittenAfterItWasRead' => [
+                'code' => '<?php
+                    class A {}
+                    function f(object $o): int {
+                        if (class_exists(Missing::class) && $o instanceof Missing && $o->p === "a") {
+                            $o->p = 2;
+                            return $o->p;
+                        }
+                        return 0;
+                    }
+                    function g(A $o): int {
+                        if (class_exists(Missing::class) && $o instanceof Missing && $o->p === "a") {
+                            $o->p = 2;
+                            return $o->p;
+                        }
+                        return 0;
+                    }
+                    function h(Countable $o): int {
+                        if (class_exists(Missing::class) && $o instanceof Missing && $o->p === "a") {
+                            $o->p = 2;
+                            return $o->p;
+                        }
+                        return 0;
+                    }',
+            ],
+            'classExistsGuardsThePropertyOfAnInterfaceAndAClass' => [
+                'code' => '<?php
+                    interface I {}
+                    class A {}
+                    function f(I $o): void {
+                        if (class_exists(Missing::class) && $o instanceof A && $o instanceof Missing) {
+                            if ($o->p) { echo 1; }
+                            $o->q = 2;
+                        }
+                    }',
+            ],
+            'classExistsGuardsThePropertyOfAClassWithMagicMethods' => [
+                'code' => '<?php
+                    class A {
+                        public function __get(string $n): string { return $n; }
+                        /** @param mixed $v */
+                        public function __set(string $n, $v): void { echo $n; }
+                    }
+                    function f(A $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            if ($o->p) { echo 1; }
+                            $o->q = 2;
+                        }
+                    }',
+            ],
+            'classExistsKeepsTheTypeOfAPropertyAnotherClassDeclares' => [
+                'code' => '<?php
+                    class A { public int $p = 1; }
+                    function f(object $o): int {
+                        if (class_exists(Missing::class) && $o instanceof Missing && $o instanceof A) {
+                            return $o->p;
+                        }
+                        return 0;
+                    }',
+            ],
             'classExistsGuardsTheReadOfAProperty' => [
                 'code' => '<?php
                     function f(object $o): void {
@@ -2919,6 +2979,52 @@ final class ClassLikeStringTest extends TestCase
                         return (class_exists(Missing::class) || class_exists(Other::class)) && Missing::foo();
                     }',
                 'error_message' => 'UndefinedClass',
+            ],
+            'classExistsDoesNotGuardThePropertyAnotherClassDeclares' => [
+                'code' => '<?php
+                    class A { public int $p = 1; }
+                    function f(object $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing && $o instanceof A) {
+                            $o->p = "a";
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'classExistsDoesNotGuardThePropertyOfTheOtherTypeOfAUnion' => [
+                'code' => '<?php
+                    /** @param Countable|int $o */
+                    function f($o): void {
+                        if (class_exists(Missing::class) && ($o instanceof Missing || is_int($o))) {
+                            if ($o->p) { echo 1; }
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch',
+            ],
+            'classExistsDoesNotGuardAPseudoPropertyOfAClassThatAllowsDynamicProperties' => [
+                'code' => '<?php
+                    /** @property int $p */
+                    #[AllowDynamicProperties]
+                    class A {}
+                    function f(A $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            $o->p = "a";
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'classExistsDoesNotGuardAPseudoPropertyOfAClassWithAMagicSetter' => [
+                'code' => '<?php
+                    /** @property int $p */
+                    class A {
+                        /** @param mixed $v */
+                        public function __set(string $n, $v): void { echo $n; }
+                    }
+                    function f(A $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            $o->p = "a";
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
             ],
             'classExistsOfAnotherClassDoesNotGuardTheReadOfAProperty' => [
                 'code' => '<?php

@@ -234,7 +234,9 @@ final class AtomicPropertyFetchAnalyzer
             );
 
             if (!$class_exists && !$interface_exists) {
-                $has_valid_fetch_type = $has_valid_fetch_type || $context->isPhantomClass($lhs_type_part->value);
+                $has_valid_fetch_type = $has_valid_fetch_type
+                    || $context->isPhantomClass($lhs_type_part->value)
+                    || PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types);
 
                 return;
             }
@@ -1733,6 +1735,18 @@ final class AtomicPropertyFetchAnalyzer
                 ? null
                 : self::findInterfaceWithPropertyHook($codebase, $lhs_type_part, $prop_name, false);
 
+            // the class `class_exists()` found may have the property
+            if ($hook_interface === null
+                && !$intersects_with_shape_property
+                && self::findMixinWithProperty($codebase, $lhs_type_part, $prop_name) === null
+                && PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types)
+            ) {
+                $interface_exists = false;
+                self::setTypeOfPhantomClassProperty($statements_analyzer, $stmt);
+
+                return;
+            }
+
             if ($hook_interface === null && $first_class_type !== null) {
                 $lhs_type_part = $first_class_type;
                 $fq_class_name = $first_class_type->value;
@@ -1759,14 +1773,6 @@ final class AtomicPropertyFetchAnalyzer
                     return;
                 }
 
-                // the class `class_exists()` found may have the property
-                if (PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types)) {
-                    $interface_exists = false;
-                    self::setTypeOfPhantomClassProperty($statements_analyzer, $stmt);
-
-                    return;
-                }
-
                 // isset() and ?? only test whether the property is there, one that property_exists() found is
                 if (!$context->inside_isset && !$property_was_found && IssueBuffer::accepts(
                     new NoInterfaceProperties(
@@ -1786,11 +1792,23 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         if (!$class_exists && !$interface_exists) {
-            if ($context->isPhantomClass($lhs_type_part->value)) {
-                self::setTypeOfPhantomClassProperty($statements_analyzer, $stmt);
-            } else {
+            if (!$context->isPhantomClass($lhs_type_part->value)) {
                 PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, false);
+
+                return;
             }
+
+            $declaring_class = self::findClassWithProperty($codebase, $intersection_types, $prop_name);
+
+            if ($declaring_class === null) {
+                self::setTypeOfPhantomClassProperty($statements_analyzer, $stmt);
+
+                return;
+            }
+
+            $lhs_type_part = $declaring_class;
+            $fq_class_name = $declaring_class->value;
+            $class_exists = true;
         }
     }
 
