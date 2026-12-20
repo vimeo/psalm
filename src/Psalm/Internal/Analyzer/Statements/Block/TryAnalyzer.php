@@ -1126,6 +1126,7 @@ final class TryAnalyzer
         Codebase $codebase,
     ): void {
         $assigned_first = self::getVarsAssignedFirst($catch->stmts);
+        $vars_at_exit = [];
 
         foreach ($catch_context->vars_in_scope as $var_id => $type) {
             if (isset($assigned_first[$var_id])) {
@@ -1136,8 +1137,10 @@ final class TryAnalyzer
                 $type = $type->setPossiblyUndefined(true, true);
             }
 
-            $finally_scope->addVarAtExit($var_id, $type, $codebase);
+            $vars_at_exit[$var_id] = $type;
         }
+
+        $finally_scope->addVarsAtExit($vars_at_exit, $codebase);
     }
 
     /**
