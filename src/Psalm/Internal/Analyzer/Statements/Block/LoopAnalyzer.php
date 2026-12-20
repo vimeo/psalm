@@ -128,7 +128,7 @@ final class LoopAnalyzer
 
         ConstFetchAnalyzer::declareLoopConstants($statements_analyzer, $loop_context, $loop_nodes);
 
-        $assignment_mapper = new AssignmentMapVisitor($loop_context->self);
+        $assignment_mapper = new AssignmentMapVisitor($loop_context->self, collects_feeding_var_ids: true);
         $traverser->addVisitor($assignment_mapper);
 
         $traverser->traverse($loop_nodes);
