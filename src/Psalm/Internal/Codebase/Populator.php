@@ -672,6 +672,17 @@ final class Populator
                     }
                 }
 
+                // what the callbacks it passes to a call write
+                foreach ($callee_storage->param_property_mutations['this'] ?? [] as $name => $writes_property) {
+                    $existing = $method_storage->param_property_mutations['this'][$name] ?? null;
+                    $merged = $writes_property || $existing === true;
+
+                    if ($existing !== $merged) {
+                        $method_storage->param_property_mutations['this'][$name] = $merged;
+                        $changed = true;
+                    }
+                }
+
                 // the calls it passes `$this` to, but for a method of a parameter: the caller has other parameters. A
                 // method of a property of `$this` is one of the caller's
                 foreach ($callee_storage->param_calls as $param_call) {
