@@ -377,10 +377,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $codebase = $this->codebase;
         $project_analyzer = $this->getProjectAnalyzer();
 
+        $docblock_suppressed_issues = $storage->docblock_suppressed_issues;
+
         IssueBuffer::addUnusedDocblockSuppressions(
             $codebase,
             $storage->location !== null ? $storage->location->file_path : $this->getFilePath(),
-            $storage->docblock_suppressed_issues,
+            $docblock_suppressed_issues,
         );
 
         if ($storage->stmt_location !== null) {
