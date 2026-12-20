@@ -2199,6 +2199,20 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedReturnStatement'],
             ],
+            'mixedItemOfShapeNoLongerReferencedCheckedInIfStaysMixed' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c, int $o): array {
+                        $r = &$c["i"];
+                        $r = &$o;
+                        if (is_string($c["i"])) {
+                            echo $r;
+                        }
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
             'shapeReplacedWhereItsMixedItemIsNotAnInstanceKeepsTheNarrowedItem' => [
                 'code' => '<?php
                     interface A {

@@ -794,7 +794,7 @@ final class IfAnalyzer
                     );
                 } elseif (!isset($context->references_in_scope[$item_id])
                     // the statement may write it through a reference to it
-                    && !isset($context->referenced_counts[$item_id])
+                    && ($context->referenced_counts[$item_id] ?? 0) === 0
                     && !self::mayAssignAsAWhole([$stmt], $item_id, $statements_analyzer, true, true)
                 ) {
                     $properties[$key] = $outer_item_type->setParentNodes($item_type->parent_nodes);
