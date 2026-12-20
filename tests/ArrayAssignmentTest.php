@@ -1913,6 +1913,51 @@ final class ArrayAssignmentTest extends TestCase
                     '$c===' => 'array{x: 2, y: 1}',
                 ],
             ],
+            'offsetAssignedToAnOptionalItemMakesItsOtherOffsetsOptional' => [
+                'code' => '<?php
+                    /** @param array{a?: array{t: int}} $x */
+                    function f(array $x): void {
+                        $x["a"]["y"] = 2;
+
+                        /** @psalm-check-type-exact $x = array{a: array{t?: int, y: 2}} */;
+                    }
+
+                    /** @param array{a?: array{t: int}} $x */
+                    function g(array $x): void {
+                        $x["a"]["b"]["y"] = 2;
+
+                        /** @psalm-check-type-exact $x = array{a: array{b: array{y: 2}, t?: int}} */;
+                    }
+
+                    /** @param array{a: array{t: int}} $x */
+                    function h(array $x): void {
+                        $x["a"]["y"] = 2;
+
+                        /** @psalm-check-type-exact $x = array{a: array{t: int, y: 2}} */;
+                    }
+
+                    function i(): void {
+                        $a = [1 => ["flags" => [1], "options" => []]];
+                        if (rand(0, 1)) {
+                            $a[2] = ["flags" => [], "options" => []];
+                        }
+                        foreach ($a as $k => $d) {
+                            $a[$k]["flags"] = array_merge($d["flags"], [3]);
+                        }
+
+                        /** @psalm-check-type-exact $a = array{1: array{flags: non-empty-list<1|3>, options: array<never, never>}, 2: array{flags: non-empty-list<1|3>, options: array<never, never>}} */;
+                    }
+
+                    $items = [];
+                    try {
+                        $items["a"]["b"]["t"] = random_int(0, 9);
+                    } catch (Exception $_) {
+                    }
+                    $items["a"]["b"]["y"] = 2;',
+                'assertions' => [
+                    '$items===' => 'array{a: array{b: array{t?: int<0, 9>, y: 2}}}',
+                ],
+            ],
             'offsetZeroAssignedToANullableListKeepsItAList' => [
                 'code' => '<?php
                     /** @return list<int>|null */
@@ -8296,6 +8341,16 @@ final class ArrayAssignmentTest extends TestCase
 
                         foreach ($t["a"] as $_) {
                         }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'otherOffsetOfAnOptionalItemWrittenUnderAnotherOffsetIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array{a?: array{t: int}} $x */
+                    function f(array $x): int {
+                        $x["a"]["y"] = 2;
+
+                        return $x["a"]["t"];
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
