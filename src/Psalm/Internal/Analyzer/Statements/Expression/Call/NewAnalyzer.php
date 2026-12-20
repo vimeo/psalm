@@ -1006,20 +1006,8 @@ final class NewAnalyzer extends CallAnalyzer
                 );
             }
 
-            $generic_param_types = null;
-            $self_out_candidate = null;
-
             if ($storage->template_types) {
-                $generic_param_types = self::getGenericParamTypes(
-                    $statements_analyzer,
-                    $stmt,
-                    $storage,
-                    $template_result,
-                    $fq_class_name,
-                    $method_storage,
-                );
-
-                $self_out_candidate = self::getSelfOutType(
+                self::setGenericType(
                     $statements_analyzer,
                     $stmt,
                     $storage,
@@ -1028,19 +1016,6 @@ final class NewAnalyzer extends CallAnalyzer
                     $method_storage,
                     $declaring_method_id,
                     $method_id,
-                    $template_result,
-                    $generic_param_types,
-                );
-            }
-
-            // XXX: what if we need both?
-            if ($generic_param_types !== null && $generic_param_types !== [] && !$self_out_candidate) {
-                self::setGenericType(
-                    $statements_analyzer,
-                    $stmt,
-                    $storage,
-                    new TGenericObject($fq_class_name, $generic_param_types, false, $from_static),
-                    $method_storage,
                     $template_result,
                 );
             }
@@ -2480,7 +2455,7 @@ final class NewAnalyzer extends CallAnalyzer
      * A `mixed` argument binds the template to `mixed`, which no later bound can narrow, while a type variable would
      * hide the template from reads (`class-string<T>` returns, `self<T&X>` assertions, the constraint clamp on later
      * calls): the plain parameter is kept, as for an explicit `Foo<mixed>`. So is that of a template only the
-     * constructor names, see setGenericType().
+     * constructor names, see getInferredProjections().
      *
      * @param non-empty-array<string, Union> $base_type the constraint of the template, by its class
      * @param array<string, true> $unconstrainable_templates
@@ -2701,19 +2676,67 @@ final class NewAnalyzer extends CallAnalyzer
         return $generic_param_types;
     }
 
-    /**
-     * Sets the type of the `new`, with the type arguments that stay open to widening without a type variable marked as
-     * inferred: nothing can constrain the template later, and the constructor arguments only gave values for it.
-     */
     private static function setGenericType(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\New_ $stmt,
         ClassLikeStorage $storage,
-        TGenericObject $type,
+        string $fq_class_name,
+        bool $from_static,
         ?MethodStorage $method_storage,
+        ?MethodIdentifier $declaring_method_id,
+        MethodIdentifier $method_id,
         TemplateResult $template_result,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $generic_param_types = self::getGenericParamTypes(
+            $statements_analyzer,
+            $stmt,
+            $storage,
+            $template_result,
+            $fq_class_name,
+            $method_storage,
+        );
+
+        $self_out_candidate = self::getSelfOutType(
+            $statements_analyzer,
+            $stmt,
+            $storage,
+            $fq_class_name,
+            $from_static,
+            $method_storage,
+            $declaring_method_id,
+            $method_id,
+            $template_result,
+            $generic_param_types,
+        );
+
+        // XXX: what if we need both?
+        if ($generic_param_types !== [] && !$self_out_candidate) {
+            $type = new TGenericObject($fq_class_name, $generic_param_types, false, $from_static);
+
+            $statements_analyzer->node_data->setType($stmt, new Union([$type->setProjections(
+                self::getInferredProjections(
+                    $statements_analyzer->getCodebase(),
+                    $storage,
+                    $method_storage,
+                    $template_result,
+                ),
+            )]));
+        }
+    }
+
+    /**
+     * The type arguments of a new object that stay open to widening without a type variable: nothing can constrain the
+     * template later, and the constructor arguments only gave values for it.
+     *
+     * @return array<int, TypeArgumentProjection>
+     * @psalm-capabilities read-props
+     */
+    private static function getInferredProjections(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        ?MethodStorage $method_storage,
+        TemplateResult $template_result,
+    ): array {
         $unconstrainable_templates = self::getUnconstrainableTemplates($codebase, $storage);
         $projections = [];
 
@@ -2745,7 +2768,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
         }
 
-        $statements_analyzer->node_data->setType($stmt, new Union([$type->setProjections($projections)]));
+        return $projections;
     }
 
     /**

@@ -2189,6 +2189,72 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'newObjectGivenForATemplateIsKnownByWhatTheCallBindsItTo' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /** @var Box<T> */
+                        private readonly Box $box;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->box = new Box($value);
+                        }
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+
+                        /**
+                         * @template U
+                         * @param self<U> $holder
+                         * @param U $value
+                         */
+                        public static function fill(self $holder, mixed $value): void {
+                            $holder->box()->value = $value;
+                        }
+                    }
+
+                    /** @return non-empty-string */
+                    function name(): string {
+                        return "a";
+                    }
+
+                    /**
+                     * @template T
+                     * @param Holder<T>|null $holder
+                     * @param T $value
+                     */
+                    function fill(?Holder $holder, mixed $value): void {
+                        if ($holder) {
+                            $holder->box()->value = $value;
+                        }
+                    }
+
+                    /** @var string $other */
+                    $other = "";
+
+                    $first = new Holder(name());
+                    fill($first, $other);
+                    $named = new Holder(name());
+                    fill(value: $other, holder: $named);
+                    $static = new Holder(name());
+                    Holder::fill($static, $other);',
+                'assertions' => [
+                    '$first===' => 'Holder<string>',
+                    '$named===' => 'Holder<string>',
+                    '$static===' => 'Holder<string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'newObjectWidenedAsAParentOfItsSecondTemplateKeepsTheFirst' => [
                 'code' => '<?php
                     /** @template T */
@@ -4246,7 +4312,11 @@ final class TypeVariableTest extends TestCase
                     /** @param Setting<object> $setting */
                     function save(Setting $setting): void {}
 
-                    save(setting(new Dog()));',
+                    /** @param Setting<Animal> $setting */
+                    function saveAnimal(Setting $setting): void {}
+
+                    save(setting(new Dog()));
+                    saveAnimal(setting(new Dog()));',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -7004,6 +7074,62 @@ final class TypeVariableTest extends TestCase
                         register($holder);
                         clear($holder);
                     }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectGivenForATemplateIsNotWidenedByTheNextCall' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /** @var Box<T> */
+                        private readonly Box $box;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->box = new Box($value);
+                        }
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+
+                        /**
+                         * @template U
+                         * @param self<U> $holder
+                         * @param U $value
+                         */
+                        public static function fill(self $holder, mixed $value): void {
+                            $holder->box()->value = $value;
+                        }
+                    }
+
+                    /** @return non-empty-string */
+                    function name(): string {
+                        return "a";
+                    }
+
+                    /**
+                     * @template T
+                     * @param Holder<T> $holder
+                     */
+                    function register(Holder $holder): void {}
+
+                    /** @param Holder<string> $holder */
+                    function clear(Holder $holder): void {
+                        $holder->box()->value = "";
+                    }
+
+                    $holder = new Holder(name());
+                    register($holder);
+                    clear($holder);',
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
