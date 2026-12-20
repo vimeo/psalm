@@ -10018,6 +10018,12 @@ final class ArrayFunctionCallTest extends TestCase
                     array_filter(["a" => 5, "b" => 12, "c" => null], "abs", ARRAY_FILTER_USE_KEY);',
                 'error_message' => 'InvalidArgument',
             ],
+            'arrayFilterKeyCallbackOfAConstant' => [
+                'code' => '<?php
+                    const ARR = ["a" => 5, "b" => 12];
+                    array_filter(ARR, "abs", ARRAY_FILTER_USE_KEY);',
+                'error_message' => 'InvalidArgument',
+            ],
             'arrayFilterBothCallback' => [
                 'code' => '<?php
                     /**

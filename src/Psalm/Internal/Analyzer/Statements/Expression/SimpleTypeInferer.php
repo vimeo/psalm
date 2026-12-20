@@ -84,6 +84,26 @@ final class SimpleTypeInferer
     }
 
     /**
+     * The type of an argument that is not analysed yet, as in a params provider (#8905): what
+     * {@see self::inferWithConstFallback()} gives or, if none, the type in scope of the variable it is
+     */
+    public static function inferArgType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        ?Context $context,
+    ): ?Union {
+        $type = self::inferWithConstFallback($statements_analyzer, $stmt, $context);
+
+        if ($type !== null || $context === null) {
+            return $type;
+        }
+
+        $var_id = ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer);
+
+        return $var_id !== null ? $context->vars_in_scope[$var_id] ?? null : null;
+    }
+
+    /**
      * @param   ?array<string, ClassConstantStorage> $existing_class_constants
      */
     public static function infer(

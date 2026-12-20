@@ -8,6 +8,7 @@ use Override;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
+use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -46,6 +47,21 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
      * The value of `SORT_LOCALE_STRING`, which is deprecated since PHP 8.6: reading it would emit a deprecation.
      */
     private const SORT_LOCALE_STRING = 5;
+
+    private const SORT_ORDERS = [
+        SORT_ASC,
+        SORT_DESC,
+    ];
+
+    private const SORT_FLAGS = [
+        SORT_REGULAR,
+        SORT_NUMERIC,
+        SORT_STRING,
+        self::SORT_LOCALE_STRING,
+        SORT_NATURAL,
+        SORT_STRING|SORT_FLAG_CASE,
+        SORT_NATURAL|SORT_FLAG_CASE,
+    ];
 
     /**
      * @return array<lowercase-string>
@@ -208,119 +224,52 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
             }
 
             if ($param_type->allIntLiterals()) {
-                $sort_order = [
-                    SORT_ASC,
-                    SORT_DESC,
-                ];
-
-                $sort_flags = [
-                    SORT_REGULAR,
-                    SORT_NUMERIC,
-                    SORT_STRING,
-                    self::SORT_LOCALE_STRING,
-                    SORT_NATURAL,
-                    SORT_STRING|SORT_FLAG_CASE,
-                    SORT_NATURAL|SORT_FLAG_CASE,
-                ];
-
-                $sort_param = false;
+                $has_sort_order = false;
+                $has_sort_flags = false;
                 foreach ($param_type->getLiteralInts() as $atomic) {
-                    if (in_array($atomic->value, $sort_order, true)) {
-                        if ($sort_param === 'sort_order_flags') {
-                            continue;
-                        }
-
-                        if ($sort_param === 'sort_order') {
-                            continue;
-                        }
-
-                        if ($sort_param === 'sort_flags') {
-                            $sort_param = 'sort_order_flags';
-                            continue;
-                        }
-
-                        $sort_param = 'sort_order';
-
-                        continue;
-                    }
-
-                    if (in_array($atomic->value, $sort_flags, true)) {
-                        if ($sort_param === 'sort_order_flags') {
-                            continue;
-                        }
-
-                        if ($sort_param === 'sort_flags') {
-                            continue;
-                        }
-
-                        if ($sort_param === 'sort_order') {
-                            $sort_param = 'sort_order_flags';
-                            continue;
-                        }
-
-                        $sort_param = 'sort_flags';
-
-                        continue;
-                    }
-
-                    if ($code_location) {
-                        IssueBuffer::maybeAdd(
-                            new InvalidArgument(
-                                'Argument ' . ( $key + 1 )
-                                . ' of array_multisort sort order/flag contains an invalid value of ' . $atomic->value,
-                                $code_location,
-                                'array_multisort',
-                            ),
-                            $statements_source->getSuppressedIssues(),
+                    if (in_array($atomic->value, self::SORT_ORDERS, true)) {
+                        $has_sort_order = true;
+                    } elseif (in_array($atomic->value, self::SORT_FLAGS, true)) {
+                        $has_sort_flags = true;
+                    } else {
+                        self::report(
+                            $statements_source,
+                            $code_location,
+                            'Argument ' . ( $key + 1 )
+                            . ' of array_multisort sort order/flag contains an invalid value of ' . $atomic->value,
                         );
                     }
                 }
 
-                if ($sort_param === false) {
+                if (!$has_sort_order && !$has_sort_flags) {
                     return null;
                 }
 
-                if (($sort_param === 'sort_order' || $sort_param === 'sort_order_flags')
-                    && $previous_param !== 'array') {
-                    if ($code_location) {
-                        IssueBuffer::maybeAdd(
-                            new InvalidArgument(
-                                'Argument ' . ( $key + 1 )
-                                . ' of array_multisort contains sort order flags'
-                                . ' and can only be used after an array parameter',
-                                $code_location,
-                                'array_multisort',
-                            ),
-                            $statements_source->getSuppressedIssues(),
-                        );
-                    }
+                if ($has_sort_order && $previous_param !== 'array') {
+                    self::report(
+                        $statements_source,
+                        $code_location,
+                        'Argument ' . ( $key + 1 )
+                        . ' of array_multisort contains sort order flags'
+                        . ' and can only be used after an array parameter',
+                    );
 
                     return null;
                 }
 
-                if ($sort_param === 'sort_flags' && $previous_param !== 'array' && $previous_param !== 'sort_order') {
-                    if ($code_location) {
-                        IssueBuffer::maybeAdd(
-                            new InvalidArgument(
-                                'Argument ' . ( $key + 1 )
-                                . ' of array_multisort are sort flags'
-                                . ' and cannot be used after a parameter with sort flags',
-                                $code_location,
-                                'array_multisort',
-                            ),
-                            $statements_source->getSuppressedIssues(),
-                        );
-                    }
+                if (!$has_sort_order && $previous_param !== 'array' && $previous_param !== 'sort_order') {
+                    self::report(
+                        $statements_source,
+                        $code_location,
+                        'Argument ' . ( $key + 1 )
+                        . ' of array_multisort are sort flags'
+                        . ' and cannot be used after a parameter with sort flags',
+                    );
 
                     return null;
                 }
 
-                if ($sort_param === 'sort_order_flags') {
-                    $previous_param = 'sort_order';
-                } else {
-                    $previous_param = $sort_param;
-                }
-
+                $previous_param = $has_sort_order ? 'sort_order' : 'sort_flags';
                 $params[] = new FunctionLikeParameter(
                     'array' . ($last_array_index + 1) . '_' . $previous_param,
                     false,
@@ -348,32 +297,37 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
             );
         }
 
-        if ($code_location) {
-            if ($last_by_ref_index === - 1) {
-                IssueBuffer::maybeAdd(
-                    new InvalidArgument(
-                        'At least 1 array argument of array_multisort must be a variable,'
-                        . ' since the sorting happens by reference and otherwise this function call does nothing',
-                        $code_location,
-                        'array_multisort',
-                    ),
-                    $statements_source->getSuppressedIssues(),
-                );
-            } elseif ($first_non_ref_index_after_by_ref > $last_by_ref_index) {
-                IssueBuffer::maybeAdd(
-                    new InvalidArgument(
-                        'All arguments of array_multisort after argument ' . $first_non_ref_index_after_by_ref
-                        . ', which are after the last by reference passed array argument and its flags,'
-                        . ' are redundant and can be removed, since the sorting happens by reference',
-                        $code_location,
-                        'array_multisort',
-                    ),
-                    $statements_source->getSuppressedIssues(),
-                );
-            }
+        if ($last_by_ref_index === - 1) {
+            self::report(
+                $statements_source,
+                $code_location,
+                'At least 1 array argument of array_multisort must be a variable,'
+                . ' since the sorting happens by reference and otherwise this function call does nothing',
+            );
+        } elseif ($first_non_ref_index_after_by_ref > $last_by_ref_index) {
+            self::report(
+                $statements_source,
+                $code_location,
+                'All arguments of array_multisort after argument ' . $first_non_ref_index_after_by_ref
+                . ', which are after the last by reference passed array argument and its flags,'
+                . ' are redundant and can be removed, since the sorting happens by reference',
+            );
         }
 
         return $params;
+    }
+
+    private static function report(
+        StatementsAnalyzer $statements_source,
+        ?CodeLocation $code_location,
+        string $message,
+    ): void {
+        if ($code_location) {
+            IssueBuffer::maybeAdd(
+                new InvalidArgument($message, $code_location, 'array_multisort'),
+                $statements_source->getSuppressedIssues(),
+            );
+        }
     }
 
     /**
@@ -402,20 +356,13 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
                 $first_array_type !== null,
                 $first_array_type ?? Type::getArray(),
                 Type::getArray(),
-                null,
-                null,
-                false,
+                is_optional: false,
             ),
             new FunctionLikeParameter(
                 'rest',
                 false,
                 new Union([Type::getArrayAtomic(), new TInt()]),
-                null,
-                null,
-                null,
-                true,
-                false,
-                true,
+                is_variadic: true,
             ),
         ];
     }
