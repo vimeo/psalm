@@ -13320,6 +13320,11 @@ final class TaintTest extends TestCase
                     $b = json_decode(json_encode($a, JSON_THROW_ON_ERROR), true);
                     echo (string) $b["other"];',
             ],
+            'dontTaintANumberUnpackedFromInput' => [
+                'code' => '<?php // --taint-analysis
+                    $values = unpack("Nlength", (string) $_GET["data"]);
+                    echo $values === false ? 0 : $values["length"];',
+            ],
             'dontTaintTheOtherItemsDestructuredFromAnUnshapedArray' => [
                 'code' => '<?php // --taint-analysis
                     function getComment(): array {
@@ -21669,6 +21674,15 @@ final class TaintTest extends TestCase
                     function run(string $c): void {}
 
                     run(pack("H*", strtoupper(bin2hex((string) $_GET["a"]))));',
+                'error_message' => 'TaintedShell',
+            ],
+            'textUnpacked' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink shell $c */
+                    function run(string $c): void {}
+
+                    $values = unpack("a*text", (string) $_GET["a"]);
+                    run($values === false ? "" : $values["text"]);',
                 'error_message' => 'TaintedShell',
             ],
             'hexTextDecodedInAnotherFunction' => [

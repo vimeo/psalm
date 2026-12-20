@@ -237,7 +237,6 @@ final class NodeTable
      */
     private static function flags(string $row): int
     {
-        /** @var array{1: int} $values */
         $values = unpack('C', $row);
 
         return $values[1];
@@ -248,7 +247,6 @@ final class NodeTable
      */
     private static function int32(string $row, int $offset): int
     {
-        /** @var array{1: int} $values */
         $values = unpack('l', $row, $offset);
 
         return $values[1];
@@ -259,7 +257,6 @@ final class NodeTable
      */
     private static function uint32(string $row, int $offset): int
     {
-        /** @var array{1: int} $values */
         $values = unpack('V', $row, $offset);
 
         return $values[1];
@@ -288,7 +285,6 @@ final class NodeTable
             return 0;
         }
 
-        /** @var array{1: int} $values */
         $values = unpack('q', $row, strlen($row) - 8);
 
         return $values[1];
