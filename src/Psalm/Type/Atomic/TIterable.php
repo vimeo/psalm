@@ -78,10 +78,10 @@ final class TIterable extends Atomic
      * @internal
      * @psalm-pure
      */
-    public static function withoutTypeParams(bool $from_docblock): self
+    public static function withoutTypeParams(): self
     {
         $iterable = new self();
-        $iterable->type_params = [Type::getMixed(), new Union([TMixed::omitted($from_docblock)])];
+        $iterable->type_params = [Type::getMixed(), new Union([TMixed::omitted(false)])];
 
         return $iterable;
     }

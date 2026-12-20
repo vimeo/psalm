@@ -7,6 +7,7 @@ namespace Psalm\Internal\TypeVisitor;
 use Override;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
+use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Issue\MissingIterableValueType;
 use Psalm\Issue\MissingTypeArguments;
@@ -35,21 +36,15 @@ use function implode;
  */
 final class MissingTypeArgumentsChecker extends TypeVisitor
 {
-    /**
-     * @param string $subject what has the type, for the messages
-     * @param array<string> $suppressed_issues
-     * @psalm-mutation-free
-     */
-    private function __construct(
-        private readonly Codebase $codebase,
-        private readonly string $subject,
-        private readonly CodeLocation $code_location,
-        private readonly array $suppressed_issues,
-    ) {
-    }
+    /** @var list<TNamedObject> */
+    private array $objects_without_arguments = [];
+
+    /** @var list<string> */
+    private array $iterables_without_value_type = [];
 
     /**
      * @param Union $type the type as declared: expanding it gives the classes their omitted arguments
+     * @param string $subject what has the type, for the messages
      * @param array<string> $suppressed_issues
      */
     public static function check(
@@ -63,7 +58,38 @@ final class MissingTypeArgumentsChecker extends TypeVisitor
             return;
         }
 
-        (new self($codebase, $subject, $code_location, $suppressed_issues))->traverse($type);
+        $checker = new self();
+        $checker->traverse($type);
+
+        foreach ($checker->objects_without_arguments as $object) {
+            $storage = $codebase->classlikes->getStorageFor($object->value);
+            $required_param_count = $storage?->getRequiredTemplateParamCount() ?? 0;
+
+            if ($storage === null || $required_param_count === 0) {
+                continue;
+            }
+
+            $template_names = array_slice(array_keys($storage->template_types ?? []), 0, $required_param_count);
+
+            IssueBuffer::maybeAdd(
+                new MissingTypeArguments(
+                    'The type of ' . $subject . ' names ' . $storage->name . ' without its type arguments: '
+                        . $storage->name . '<' . implode(', ', $template_names) . '>',
+                    $code_location,
+                ),
+                $suppressed_issues,
+            );
+        }
+
+        foreach ($checker->iterables_without_value_type as $iterable) {
+            IssueBuffer::maybeAdd(
+                new MissingIterableValueType(
+                    'The type of ' . $subject . ' does not say what the ' . $iterable . ' holds',
+                    $code_location,
+                ),
+                $suppressed_issues,
+            );
+        }
     }
 
     #[Override]
@@ -82,6 +108,13 @@ final class MissingTypeArgumentsChecker extends TypeVisitor
         }
 
         if ($type instanceof TGenericObject) {
+            $type_args = PurityArguments::split($type->type_params)[0];
+
+            // `Coll[pure]`, and `Iterator[pure]`, whose key and value types the parser fills in
+            if ($type_args === [] || (isset($type_args[1]) && self::isOmitted($type_args[1]))) {
+                $this->objects_without_arguments[] = $type;
+            }
+
             foreach ($type->type_params as $i => $type_param) {
                 // what a `*` holds is the bound of its template
                 if ($type->getProjection($i) !== TypeArgumentProjection::Star) {
@@ -97,55 +130,30 @@ final class MissingTypeArgumentsChecker extends TypeVisitor
         }
 
         if ($type instanceof TNamedObject) {
-            $this->checkNamedObject($type);
+            if (!$type->is_static) {
+                $this->objects_without_arguments[] = $type;
+            }
         } elseif ($type instanceof TIterable || $type instanceof TArray) {
-            $this->checkValueType($type->type_params[1], $type->value);
-        } elseif ($type instanceof TKeyedArray && $type->fallback_params !== null) {
-            $this->checkValueType($type->fallback_params[1], $type->is_list ? 'list' : 'array');
+            if (self::isOmitted($type->type_params[1])) {
+                $this->iterables_without_value_type[] = $type->value;
+            }
+        } elseif ($type instanceof TKeyedArray
+            && $type->fallback_params !== null
+            && self::isOmitted($type->fallback_params[1])
+        ) {
+            $this->iterables_without_value_type[] = $type->is_list ? 'list' : 'array';
         }
 
         return null;
     }
 
-    private function checkNamedObject(TNamedObject $type): void
-    {
-        if ($type->is_static) {
-            return;
-        }
-
-        $storage = $this->codebase->classlikes->getStorageFor($type->value);
-        $required_param_count = $storage?->getRequiredTemplateParamCount() ?? 0;
-
-        if ($storage === null || $required_param_count === 0) {
-            return;
-        }
-
-        $template_names = array_slice(array_keys($storage->template_types ?? []), 0, $required_param_count);
-
-        IssueBuffer::maybeAdd(
-            new MissingTypeArguments(
-                'The type of ' . $this->subject . ' names ' . $storage->name . ' without its type arguments: '
-                    . $storage->name . '<' . implode(', ', $template_names) . '>',
-                $this->code_location,
-            ),
-            $this->suppressed_issues,
-        );
-    }
-
-    private function checkValueType(Union $value_type, string $iterable): void
+    /**
+     * @psalm-mutation-free
+     */
+    private static function isOmitted(Union $value_type): bool
     {
         $value = $value_type->isSingleAtomic() ? $value_type->getSingleAtomic() : null;
 
-        if (!$value instanceof TMixed || !$value->is_omitted) {
-            return;
-        }
-
-        IssueBuffer::maybeAdd(
-            new MissingIterableValueType(
-                'The type of ' . $this->subject . ' does not say what the ' . $iterable . ' holds',
-                $this->code_location,
-            ),
-            $this->suppressed_issues,
-        );
+        return $value instanceof TMixed && $value->is_omitted;
     }
 }

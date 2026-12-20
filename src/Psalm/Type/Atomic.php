@@ -252,7 +252,7 @@ abstract class Atomic implements TypeNode, Stringable
 
             case 'iterable':
                 if ($analysis_php_version_id === null || $analysis_php_version_id >= 7_01_00) {
-                    return TIterable::withoutTypeParams($from_docblock);
+                    return TIterable::withoutTypeParams();
                 }
 
                 break;
