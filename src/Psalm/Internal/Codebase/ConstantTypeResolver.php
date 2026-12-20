@@ -10,6 +10,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArrayOffsetFetch;
@@ -179,7 +180,7 @@ final class ConstantTypeResolver
     /**
      * A concat is a string whatever its operands are, also ones the resolver can't tell
      */
-    private static function resolveConcat(Atomic $left, Atomic $right): Atomic
+    private static function resolveConcat(Atomic $left, Atomic $right): TString
     {
         if (($left instanceof TLiteralString || $left instanceof TLiteralFloat || $left instanceof TLiteralInt)
             && ($right instanceof TLiteralString || $right instanceof TLiteralFloat || $right instanceof TLiteralInt)
@@ -636,12 +637,15 @@ final class ConstantTypeResolver
         }
 
         // the branch taken is unknown: resolve both to report cycles in either
-        if ($c->if) {
-            self::resolveUnion($classlikes, $c->if, $statements_analyzer, $visited_constant_ids);
-        }
-        self::resolveUnion($classlikes, $c->else, $statements_analyzer, $visited_constant_ids);
+        $if = $c->if
+            ? self::resolveUnion($classlikes, $c->if, $statements_analyzer, $visited_constant_ids)
+            // a short ternary holds the condition where it is truthy
+            : SimpleTypeInferer::getTruthyPart(
+                self::resolveUnion($classlikes, $c->cond, $statements_analyzer, $visited_constant_ids),
+            );
+        $else = self::resolveUnion($classlikes, $c->else, $statements_analyzer, $visited_constant_ids);
 
-        return Type::getMixed();
+        return $if === null ? $else : Type::combineUnionTypes($if, $else);
     }
 
     /**
