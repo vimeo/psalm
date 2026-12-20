@@ -1113,33 +1113,44 @@ class Reconciler
                     }
                 }
 
+                // checks of the offset's value, which narrow what a read of it gives as they do after the isset()
+                // (`isset($a["k"]) && is_string($a["k"])`)
+                $value_checks = array_values(array_filter(
+                    $new_type_parts,
+                    static fn(array $assertions): bool => !array_any(
+                        $assertions,
+                        static fn(Assertion $assertion): bool => $assertion instanceof IsIsset
+                            || $assertion instanceof IsEqualIsset
+                            || $assertion instanceof ArrayKeyExists
+                            || $assertion instanceof HasStringArrayAccess,
+                    ),
+                ));
+
+                $offset_type = null;
+
                 if ($offset_is_asserted_alone
                     && $has_isset
                     && !$has_inverted_isset
                     && !$has_inverted_key_exists
                     && !$has_empty
-                    && $object_offset_type !== null
-                    && !$has_unknown_object_offset
                     && !$result_type->possibly_undefined
-                    && !$result_type->hasMixed()
-                    && !$object_offset_type->hasTemplate()
                 ) {
-                    $existing_types[$key] = Type::combineUnionTypes($result_type, $object_offset_type, $codebase);
+                    if ($has_unknown_object_offset) {
+                        // a read of the offset gives what offsetGet() gives, which isn't known
+                        if ($value_checks === []) {
+                            $offset_type = Type::getMixed();
+                        }
+                    } elseif ($object_offset_type !== null
+                        && !$result_type->hasMixed()
+                    ) {
+                        $offset_type = Type::combineUnionTypes($result_type, $object_offset_type, $codebase);
+                    }
+                }
+
+                if ($offset_type !== null) {
+                    $existing_types[$key] = $offset_type;
                 } else {
                     unset($existing_types[$key]);
-
-                    // isset() leaves the offset untracked: a check of its value narrows what a read of it gives, as
-                    // it does after the isset() (`isset($a["k"]) && is_string($a["k"])`)
-                    $value_checks = array_values(array_filter(
-                        $new_type_parts,
-                        static fn(array $assertions): bool => !array_any(
-                            $assertions,
-                            static fn(Assertion $assertion): bool => $assertion instanceof IsIsset
-                                || $assertion instanceof IsEqualIsset
-                                || $assertion instanceof ArrayKeyExists
-                                || $assertion instanceof HasStringArrayAccess,
-                        ),
-                    ));
 
                     if ($value_checks !== [] && count($value_checks) < count($new_type_parts)) {
                         [$existing_types, $existing_references] = self::reconcileKeyedTypes(
