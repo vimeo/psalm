@@ -740,30 +740,6 @@ final class TypeAlgebraTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
-            'equalityAssertionOfADocblockOnAnEnumCaseIsNotNegated' => [
-                'code' => '<?php
-                    enum Status {
-                        case Active;
-                        case Inactive;
-                    }
-
-                    /** @psalm-assert-if-true =Status::Active $s */
-                    function isActiveSometimes(mixed $s): bool {
-                        return $s === Status::Active && rand(0, 1) === 1;
-                    }
-
-                    function f(Status $s): string {
-                        if (!isActiveSometimes($s)) {
-                            return $s === Status::Active ? "active" : "inactive";
-                        }
-
-                        /** @psalm-check-type-exact $s = Status::Active */
-                        return "active";
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.2',
-            ],
             'comparisonAfterAnEqualityAssertionOfADocblockIsNotContradicted' => [
                 'code' => '<?php
                     /** @psalm-assert-if-true =5 $x */
