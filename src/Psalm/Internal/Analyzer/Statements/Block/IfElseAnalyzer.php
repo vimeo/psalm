@@ -323,6 +323,12 @@ final class IfElseAnalyzer
             );
         }
 
+        // what follows only runs once the condition of every elseif has been evaluated to false
+        if ($stmt->elseifs && self::everyBranchLeaves($if_scope)) {
+            $context->phantom_files += $else_context->phantom_files;
+            $context->negated_phantom_files += $else_context->negated_phantom_files;
+        }
+
         if ($context->loop_scope) {
             $context->loop_scope->final_actions = array_unique(
                 array_merge(
