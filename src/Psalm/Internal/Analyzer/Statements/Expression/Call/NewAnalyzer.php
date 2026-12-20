@@ -40,6 +40,7 @@ use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
+use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
@@ -71,7 +72,6 @@ use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
-use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
@@ -87,6 +87,7 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_key_first;
 use function array_keys;
 use function array_map;
@@ -1040,6 +1041,12 @@ final class NewAnalyzer extends CallAnalyzer
                     false,
                     $from_static,
                 );
+
+                if ($method_storage) {
+                    $result_atomic_type = $result_atomic_type->setProjections(
+                        self::getInferredProjections($codebase, $storage, $method_storage, $template_result),
+                    );
+                }
 
                 $statements_analyzer->node_data->setType(
                     $stmt,
@@ -2261,20 +2268,6 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
-     * @psalm-pure
-     */
-    private static function isIntRange(Union $type): bool
-    {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TIntRange) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /**
      * Returns the set of class templates with no public channel that can constrain
      * them: a template named anywhere in a public non-constructor method parameter
      * or a public writable property type is one that later code can still
@@ -2495,9 +2488,8 @@ final class NewAnalyzer extends CallAnalyzer
      *
      * A `mixed` argument binds the template to `mixed`, which no later bound can narrow, while a type variable would
      * hide the template from reads (`class-string<T>` returns, `self<T&X>` assertions, the constraint clamp on later
-     * calls): the plain parameter is kept, as for an explicit `Foo<mixed>`. A template only the constructor names is
-     * pinned eagerly, unless the argument bound it to an int range, which is what the keys of an array are inferred as:
-     * it stays open, as `int` is accepted where the keys of `['a', 'b']` are asked for.
+     * calls): the plain parameter is kept, as for an explicit `Foo<mixed>`. So is that of a template only the
+     * constructor names, see getInferredProjections().
      *
      * @param non-empty-array<string, Union> $base_type the constraint of the template, by its class
      * @param array<string, true> $unconstrainable_templates
@@ -2518,9 +2510,7 @@ final class NewAnalyzer extends CallAnalyzer
         array $lower_bounds,
         ?TemplateBound $upper_bound,
     ): Union {
-        if ($generic_param_type->hasMixed()
-            || (isset($unconstrainable_templates[$template_name]) && !self::isIntRange($generic_param_type))
-        ) {
+        if ($generic_param_type->hasMixed() || isset($unconstrainable_templates[$template_name])) {
             return $generic_param_type;
         }
 
@@ -2718,6 +2708,52 @@ final class NewAnalyzer extends CallAnalyzer
         }
 
         return $generic_param_types;
+    }
+
+    /**
+     * The type arguments of the new object that stay open to widening without a type variable: nothing can constrain
+     * the template later, and the constructor arguments only gave values for it.
+     *
+     * @return array<int, TypeArgumentProjection>
+     */
+    private static function getInferredProjections(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        MethodStorage $method_storage,
+        TemplateResult $template_result,
+    ): array {
+        $unconstrainable_templates = self::getUnconstrainableTemplates($codebase, $storage);
+        $projections = [];
+
+        foreach (array_keys($storage->template_types ?? []) as $offset => $template_name) {
+            $lower_bounds = array_merge(...self::getTemplateBounds(
+                $storage->name,
+                $template_name,
+                $storage->template_extended_params,
+                $template_result->lower_bounds,
+            ));
+
+            if ($lower_bounds !== []
+                && isset($unconstrainable_templates[$template_name])
+                && !isset($storage->purity_templates[$template_name])
+                && $storage->getTemplateVariance($offset) === TemplateVariance::Invariant
+                && array_all($lower_bounds, static fn(TemplateBound $bound): bool => $bound->isFromValue())
+                && self::getTemplateBounds(
+                    $storage->name,
+                    $template_name,
+                    $storage->template_extended_params,
+                    $template_result->upper_bounds,
+                ) === []
+                && !self::isTemplateBoundThroughClassString(
+                    $method_storage->params,
+                    self::getTemplatesGivenTo($storage->name, $template_name, $storage->template_extended_params),
+                )
+            ) {
+                $projections[$offset] = TypeArgumentProjection::Inferred;
+            }
+        }
+
+        return $projections;
     }
 
     /**

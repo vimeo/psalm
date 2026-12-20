@@ -66,6 +66,7 @@ final class GenericTypeComparator
         $input_star_offsets = [];
         $container_type_params_contravariant = null;
         $input_unbound_offsets = [];
+        $input_inferred_offsets = [];
 
         $input_type_params = TemplateStandinTypeReplacer::getMappedGenericTypeParams(
             $codebase,
@@ -75,6 +76,7 @@ final class GenericTypeComparator
             $input_star_offsets,
             $container_type_params_contravariant,
             $input_unbound_offsets,
+            $input_inferred_offsets,
         );
 
         $atomic_comparison_result_type_params = null;
@@ -336,6 +338,13 @@ final class GenericTypeComparator
                                 && $input_param->isStaticObject()
                             ) {
                                 // do nothing
+                            } elseif (isset($input_inferred_offsets[$i])) {
+                                // as for a literal, a mutable object is then known by the container's argument
+                                if ($atomic_comparison_result_type_params !== null
+                                    && !self::isMutationFree($codebase, $input_type_part)
+                                ) {
+                                    $atomic_comparison_result_type_params[$i] = $container_param;
+                                }
                             } else {
                                 $all_types_contain = false;
 

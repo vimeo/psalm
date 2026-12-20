@@ -1981,6 +1981,180 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'newObjectThatNothingCanConstrainIsWidenedToTheDeclaredType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    /** @param non-empty-string $locale */
+                    function saveLocale(string $locale): string {
+                        return save(new Setting($locale));
+                    }
+
+                    /**
+                     * @param positive-int $port
+                     * @return Setting<int>
+                     */
+                    function port(int $port): Setting {
+                        $setting = new Setting($port);
+
+                        return $setting;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectThatNothingCanConstrainIsWidenedAsItsInterface' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Value {
+                        /** @return T */
+                        public function get(): mixed;
+                    }
+
+                    /**
+                     * @template T
+                     * @implements Value<T>
+                     */
+                    final class Fixed implements Value {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        public function get(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Value<string> $value */
+                    function save(Value $value): string {
+                        return $value->get();
+                    }
+
+                    /** @param non-empty-string $locale */
+                    function saveLocale(string $locale): string {
+                        return save(new Fixed($locale));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectWithAnInheritedConstructorThatNothingCanConstrainIsWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Setting {
+                        /** @param T $value */
+                        public function __construct(protected readonly mixed $value) {}
+                    }
+
+                    /**
+                     * @template TValue
+                     * @extends Setting<TValue>
+                     */
+                    final class Named extends Setting {}
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): void {}
+
+                    /** @param Named<string> $setting */
+                    function saveNamed(Named $setting): void {}
+
+                    /** @param non-empty-string $locale */
+                    function saveLocale(string $locale): void {
+                        save(new Named($locale));
+                        saveNamed(new Named($locale));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'eitherOfTwoNewObjectsThatNothingCanConstrainIsWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    /**
+                     * @param non-empty-string $locale
+                     * @param non-empty-string $fallback
+                     */
+                    function saveLocale(string $locale, string $fallback, bool $known): string {
+                        $setting = $known ? new Setting($locale) : new Setting($fallback);
+
+                        return save($setting);
+                    }
+
+                    /**
+                     * @param non-empty-string $locale
+                     * @param numeric-string $number
+                     * @return list<Setting<string>>
+                     */
+                    function settings(string $locale, string $number): array {
+                        return [new Setting($locale), new Setting($number)];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newImmutableObjectKeepsItsTypeArgumentAfterACallTakingAWiderOne' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-immutable
+                     */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(public readonly mixed $value) {}
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): void {}
+
+                    /** @param Setting<array-key> $setting */
+                    function saveKey(Setting $setting): void {}
+
+                    /** @param Setting<non-empty-string> $setting */
+                    function saveNonEmpty(Setting $setting): void {}
+
+                    /** @return non-empty-string */
+                    function locale(): string {
+                        return "fr";
+                    }
+
+                    $setting = new Setting(locale());
+                    save($setting);
+                    saveKey($setting);
+                    saveNonEmpty($setting);',
+                'assertions' => [
+                    '$setting===' => 'Setting<non-empty-string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'earlierInvariantArgumentPinStaysSilent' => [
                 'code' => '<?php
                     /** @template T */
@@ -3855,6 +4029,51 @@ final class TypeVariableTest extends TestCase
                     '$fromStatic===' => '1',
                     '$fromCallMap===' => '1|false',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultThatNothingCanConstrainIsWidenedToTheDeclaredType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->value;
+                        }
+
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return Setting<R>
+                         */
+                        public static function of(mixed $value): Setting {
+                            return new Setting($value);
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Setting<R>
+                     */
+                    function setting(mixed $value): Setting {
+                        return new Setting($value);
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    /** @param non-empty-string $locale */
+                    function saveLocale(string $locale): void {
+                        save(Setting::of($locale));
+                        save(setting($locale));
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
@@ -6360,6 +6579,212 @@ final class TypeVariableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'newObjectThatNothingCanConstrainOfAnotherTypeArgument' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    function saveDebug(bool $debug): string {
+                        return save(new Setting($debug));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'declaredObjectThatNothingCanConstrainIsNotWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    /** @param Setting<non-empty-string> $setting */
+                    function saveLocale(Setting $setting): string {
+                        return save($setting);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectOrADeclaredOneThatNothingCanConstrainIsNotWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    /**
+                     * @param Setting<non-empty-string> $setting
+                     * @param non-empty-string $locale
+                     */
+                    function saveLocale(Setting $setting, string $locale, bool $known): string {
+                        return save($known ? $setting : new Setting($locale));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'declaredObjectOrANewOneThatNothingCanConstrainIsNotWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    /**
+                     * @param Setting<non-empty-string> $setting
+                     * @param non-empty-string $locale
+                     */
+                    function saveLocale(Setting $setting, string $locale, bool $known): string {
+                        return save($known ? new Setting($locale) : $setting);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectGivenAnInvariantArgumentIsNotWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Editor {
+                        /** @param Box<T> $box */
+                        public function __construct(private readonly Box $box) {}
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+                    }
+
+                    /** @param Editor<string> $editor */
+                    function clear(Editor $editor): void {
+                        $editor->box()->value = "";
+                    }
+
+                    /** @param Box<non-empty-string> $box */
+                    function clearBox(Box $box): void {
+                        clear(new Editor($box));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectGivenACallbackTakingTheTemplateIsNotWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Handler {
+                        /**
+                         * @param T $value
+                         * @param Closure(T): void $callback
+                         */
+                        public function __construct(private readonly mixed $value, private readonly Closure $callback) {}
+
+                        /** @return Closure(T): void */
+                        public function callback(): Closure {
+                            return $this->callback;
+                        }
+                    }
+
+                    /** @param Handler<string> $handler */
+                    function handle(Handler $handler): void {
+                        ($handler->callback())("");
+                    }
+
+                    /**
+                     * @param non-empty-string $value
+                     * @param Closure(non-empty-string): void $callback
+                     */
+                    function handleNonEmpty(string $value, Closure $callback): void {
+                        handle(new Handler($value, $callback));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectWidenedByACallIsNotNarrowedByTheNextOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    /** @param Setting<non-empty-string> $setting */
+                    function saveNonEmpty(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    /** @param non-empty-string $locale */
+                    function saveLocale(string $locale): void {
+                        $setting = new Setting($locale);
+                        save($setting);
+                        saveNonEmpty($setting);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'constructorBoundWideningBeyondConstraint' => [
                 'code' => '<?php
                     /**
@@ -6793,6 +7218,34 @@ final class TypeVariableTest extends TestCase
                         takesString($g());
                     }',
                 'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultThatNothingCanConstrainIsNotWidenedPastTheConstraintOfTheCall' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+                    }
+
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /**
+                     * @template R of Animal
+                     * @param R $value
+                     * @return Setting<R>
+                     */
+                    function setting(Animal $value): Setting {
+                        return new Setting($value);
+                    }
+
+                    /** @param Setting<object> $setting */
+                    function save(Setting $setting): void {}
+
+                    save(setting(new Dog()));',
+                'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
