@@ -5710,6 +5710,20 @@ final class IssetTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'issetOfAnOffsetUnderACallOfAnEmptyArrayIsNeverTrue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function getKey(): string {
+                        return strtoupper("a");
+                    }
+
+                    $items = [];
+                    if (isset($items[getKey()])) {
+                        echo count($items);
+                    }
+                    PHP,
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:16',
+            ],
             'comparisonOfACoalesceOfAnItemThatIsAlwaysSetWithADefaultItCannotBeIsRedundant' => [
                 'code' => '<?php
                     /** @param array{k: int} $a */
