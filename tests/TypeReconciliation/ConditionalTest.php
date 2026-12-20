@@ -2218,12 +2218,12 @@ final class ConditionalTest extends TestCase
                         return $c["i"]->x();
                     }',
             ],
-            'itemOfOneOfTheShapesKeepsItsTypeAfterAnIfCheckingTheShape' => [
+            'itemOfOneOfTheShapesKeepsItsTypeAfterABranchCheckingTheShape' => [
                 'code' => '<?php
                     /** @param array{tag: "a", i: mixed}|array{tag: "b", i: string} $c */
                     function f(array $c): string {
-                        if ($c["tag"] === "b") {
-                            echo 1;
+                        if (rand(0, 1)) {
+                            assert($c["tag"] === "b");
                         }
                         return $c["tag"] === "b" ? $c["i"] : "";
                     }',
@@ -11690,6 +11690,40 @@ final class ConditionalTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
                 'error_levels' => ['MixedReturnStatement', 'MixedAssignment'],
+            ],
+            'mixedItemOfShapeWrittenThroughAReferenceToItInIfKeepsTheWrittenType' => [
+                'code' => '<?php
+                    /**
+                     * @param array{i: mixed} $c
+                     * @return array{i: array}
+                     */
+                    function f(array $c): array {
+                        $r = &$c["i"];
+                        if (rand(0, 1)) {
+                            $r = 5;
+                        }
+                        return $c;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => ['MoreSpecificReturnType'],
+                'php_version' => '8.0',
+            ],
+            'mixedItemOfShapeBoundToAVariableWrittenInIfKeepsTheWrittenType' => [
+                'code' => '<?php
+                    /**
+                     * @param array{i: mixed} $c
+                     * @return array{i: array}
+                     */
+                    function f(array $c, mixed $r): array {
+                        $c["i"] = &$r;
+                        if (rand(0, 1)) {
+                            $r = 5;
+                        }
+                        return $c;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => ['MoreSpecificReturnType'],
+                'php_version' => '8.0',
             ],
             'mixedOffsetAssignedAsAWholeInIfStaysUnioned' => [
                 'code' => '<?php

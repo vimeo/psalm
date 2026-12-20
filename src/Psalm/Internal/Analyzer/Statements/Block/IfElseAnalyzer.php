@@ -599,6 +599,7 @@ final class IfElseAnalyzer
         $type_before = $context->vars_in_scope[$var_id];
         $branch_type = IfAnalyzer::widenCheckedMixedItems(
             $statements_analyzer,
+            $context,
             $branch_type,
             $type_before,
             $var_id,

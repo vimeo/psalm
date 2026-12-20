@@ -746,6 +746,7 @@ final class IfAnalyzer
      */
     public static function widenCheckedMixedItems(
         StatementsAnalyzer $statements_analyzer,
+        Context $context,
         Union $branch_type,
         Union $outer_type,
         string $var_id,
@@ -785,12 +786,17 @@ final class IfAnalyzer
                 if (!self::isNarrowedMixed($statements_analyzer->getCodebase(), $item_type, $outer_item_type)) {
                     $properties[$key] = self::widenCheckedMixedItems(
                         $statements_analyzer,
+                        $context,
                         $item_type,
                         $outer_item_type,
                         $item_id,
                         $stmt,
                     );
-                } elseif (!self::mayAssignAsAWhole([$stmt], $item_id, $statements_analyzer, true, true)) {
+                } elseif (!isset($context->references_in_scope[$item_id])
+                    // the statement may write it through a reference to it
+                    && !isset($context->referenced_counts[$item_id])
+                    && !self::mayAssignAsAWhole([$stmt], $item_id, $statements_analyzer, true, true)
+                ) {
                     $properties[$key] = $outer_item_type->setParentNodes($item_type->parent_nodes);
                 }
             }
