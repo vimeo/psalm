@@ -277,6 +277,11 @@ final class ReturnTypeAnalyzer
             );
         }
 
+        // what the code that wasn't analysed returns or yields isn't known
+        if ($return_type && $function_like_analyzer->analysis_stopped) {
+            return null;
+        }
+
         $inferred_yield_types = [];
 
         $inferred_return_type_parts = ReturnTypeCollector::getReturnTypes(

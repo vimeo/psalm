@@ -23,7 +23,9 @@ use Psalm\Issue\DuplicateArrayKey;
 use Psalm\Issue\InvalidArrayOffset;
 use Psalm\Issue\InvalidOperand;
 use Psalm\Issue\MixedArrayOffset;
+use Psalm\Issue\PossiblyInvalidArrayOffset;
 use Psalm\Issue\PossiblyInvalidOperand;
+use Psalm\Issue\PossiblyNullArrayOffset;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type;
@@ -44,6 +46,7 @@ use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonDecimalIntString;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -225,6 +228,46 @@ final class ArrayAnalyzer
         if ($item_key_type) {
             $has_bad_types = false;
             $good_types = [];
+            $is_valid_key = static fn(Atomic $atomic_key_type): bool => $atomic_key_type instanceof TString
+                || $atomic_key_type instanceof TInt
+                || $atomic_key_type instanceof TArrayKey
+                || $atomic_key_type instanceof TTemplateParam
+                || $atomic_key_type instanceof TTemplateKeyOf
+                || (
+                    $atomic_key_type instanceof TObjectWithProperties
+                    && isset($atomic_key_type->methods['__tostring'])
+                );
+
+            // a key that is valid in a part of its type is reported as a possible mistake, as in a write to an
+            // offset; the key of an item with no valid part is an error, whatever the other items have
+            foreach ($array_creation_info->written_item_key_types as $written_key_type) {
+                $item_has_valid_key = array_any(
+                    $written_key_type->getAtomicTypes(),
+                    static fn(Atomic $atomic_key_type): bool => $is_valid_key($atomic_key_type)
+                        || $atomic_key_type instanceof TNumeric,
+                );
+
+                foreach ($written_key_type->getAtomicTypes() as $atomic_key_type) {
+                    if ($atomic_key_type instanceof TMixed
+                        || $atomic_key_type instanceof TTypeVariable
+                        || $is_valid_key($atomic_key_type)
+                    ) {
+                        continue;
+                    }
+
+                    $message = 'Cannot create offset of type ' . $written_key_type->getId() . ', expecting array-key';
+                    $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+
+                    IssueBuffer::maybeAdd(
+                        !$item_has_valid_key
+                            ? new InvalidArrayOffset($message, $location)
+                            : ($atomic_key_type instanceof TNull
+                                ? new PossiblyNullArrayOffset($message, $location)
+                                : new PossiblyInvalidArrayOffset($message, $location)),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
+            }
 
             foreach ($item_key_type->getAtomicTypes() as $atomic_key_type) {
                 if ($atomic_key_type instanceof TMixed) {
@@ -255,24 +298,7 @@ final class ArrayAnalyzer
                     continue;
                 }
 
-                if (!$atomic_key_type instanceof TString
-                    && !$atomic_key_type instanceof TInt
-                    && !$atomic_key_type instanceof TArrayKey
-                    && !$atomic_key_type instanceof TTemplateParam
-                    && !$atomic_key_type instanceof TTemplateKeyOf
-                    && !(
-                        $atomic_key_type instanceof TObjectWithProperties
-                        && isset($atomic_key_type->methods['__tostring'])
-                    )
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidArrayOffset(
-                            'Cannot create offset of type ' . $item_key_type->getId() . ', expecting array-key',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-
+                if (!$is_valid_key($atomic_key_type)) {
                     $has_bad_types = true;
 
                     if ($atomic_key_type instanceof TNull) {
@@ -1135,6 +1161,7 @@ final class ArrayAnalyzer
         }
 
         $array_creation_info->can_create_objectlike = false;
+        $array_creation_info->written_item_key_types[] = $key_type;
         $array_creation_info->addItemsAtUnknownKeys($key_type, $item_value_type);
     }
 

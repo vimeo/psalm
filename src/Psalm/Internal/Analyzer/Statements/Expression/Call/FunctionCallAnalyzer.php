@@ -12,6 +12,7 @@ use Psalm\Context;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\ExtensionRequirementAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
@@ -464,6 +465,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         $set_inside_conditional = false;
+        $arguments_analyzed = true;
         $was_inside_assert = $context->inside_assert;
 
         if ($function_name instanceof PhpParser\Node\Name
@@ -532,14 +534,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $function_call_info->function_params === null,
                 );
 
-                ArgumentsAnalyzer::analyze(
+                $arguments_analyzed = ArgumentsAnalyzer::analyze(
                     $statements_analyzer,
                     $stmt->getArgs(),
                     $function_call_info->function_params,
                     $function_call_info->function_id,
                     $context,
                     $template_result,
-                );
+                ) !== false;
 
                 if ($function_call_info->arguments_counted) {
                     $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
@@ -589,17 +591,19 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt->getArgs(),
             );
 
-            ArgumentsAnalyzer::checkArgumentsMatch(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                $function_call_info->function_id,
-                $function_call_info->function_params,
-                $function_call_info->function_storage,
-                null,
-                $template_result,
-                $code_location,
-                $context,
-            );
+            if ($arguments_analyzed) {
+                ArgumentsAnalyzer::checkArgumentsMatch(
+                    $statements_analyzer,
+                    $stmt->getArgs(),
+                    $function_call_info->function_id,
+                    $function_call_info->function_params,
+                    $function_call_info->function_storage,
+                    null,
+                    $template_result,
+                    $code_location,
+                    $context,
+                );
+            }
         }
 
         if ($passes_list_references) {
@@ -3076,6 +3080,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     );
                 } elseif ($var_type_part instanceof TNull) {
                     // handled above
+                } elseif ($var_type_part instanceof TNamedObject
+                    && self::mayMissingClassInvoke($statements_analyzer, $context, $function_name, $var_type_part)
+                ) {
+                    $has_valid_function_call_type = true;
+                    $statements_analyzer->analysis_stopped = true;
                 } elseif (!$var_type_part instanceof TNamedObject
                     || ($invoke_member = CallableTypeComparator::getInvokeMember($codebase, $var_type_part)) === null
                     || !$codebase->classlikes->classOrInterfaceOrEnumExists($invoke_member->value, null, $context)
@@ -3130,43 +3139,91 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 && (!self::isOnlyLiteralMethodsOfObjects($stmt_name_type)
                     || $stmt_name_type->containsFromTypeVariable())
             ) {
-                assert($statements_analyzer->data_flow_graph !== null);
-                $arg_location = new CodeLocation($statements_analyzer->getSource(), $function_name);
-
-                $custom_call_sink = DataFlowNode::getForCallableArg(
-                    'dynamic-function-call',
-                    'variable-call',
-                    0,
-                    $arg_location,
-                    TaintKind::INPUT_CALLABLE,
-                );
-
-                $statements_analyzer->taint_flow_graph->addSink($custom_call_sink);
-
-                $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-                $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-                $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
-
-                $taints = $added_taints & ~$removed_taints;
-                if ($taints !== 0) {
-                    $taint_source = $custom_call_sink->setTaints($taints);
-                    $statements_analyzer->taint_flow_graph->addSource($taint_source);
-                }
-
-                foreach ($stmt_name_type->parent_nodes as $parent_node) {
-                    $statements_analyzer->data_flow_graph->addPath(
-                        $parent_node,
-                        $custom_call_sink,
-                        'call',
-                        $added_taints,
-                        $removed_taints,
-                    );
-                }
+                self::taintDynamicCall($statements_analyzer, $context, $stmt, $function_name, $stmt_name_type);
             }
         }
 
         return $function_call_info;
+    }
+
+    /**
+     * Whoever controls the name of the function called runs any function
+     */
+    private static function taintDynamicCall(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Expr $function_name,
+        Union $function_name_type,
+    ): void {
+        if (!$statements_analyzer->taint_flow_graph) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        assert($statements_analyzer->data_flow_graph !== null);
+        $arg_location = new CodeLocation($statements_analyzer->getSource(), $function_name);
+
+        $custom_call_sink = DataFlowNode::getForCallableArg(
+            'dynamic-function-call',
+            'variable-call',
+            0,
+            $arg_location,
+            TaintKind::INPUT_CALLABLE,
+        );
+
+        $statements_analyzer->taint_flow_graph->addSink($custom_call_sink);
+
+        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
+
+        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
+        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+
+        $taints = $added_taints & ~$removed_taints;
+        if ($taints !== 0) {
+            $taint_source = $custom_call_sink->setTaints($taints);
+            $statements_analyzer->taint_flow_graph->addSource($taint_source);
+        }
+
+        foreach ($function_name_type->parent_nodes as $parent_node) {
+            $statements_analyzer->data_flow_graph->addPath(
+                $parent_node,
+                $custom_call_sink,
+                'call',
+                $added_taints,
+                $removed_taints,
+            );
+        }
+    }
+
+    /**
+     * Whether only a class that is missing, which is reported, may have the __invoke() of an object
+     */
+    private static function mayMissingClassInvoke(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $callee,
+        TNamedObject $type,
+    ): bool {
+        if (CallableTypeComparator::getInvokeMember($statements_analyzer->getCodebase(), $type) !== null) {
+            return false;
+        }
+
+        foreach ([$type, ...array_values($type->getIntersectionTypes())] as $part) {
+            if ($part instanceof TNamedObject
+                && ClassLikeAnalyzer::isOfAMissingClass(
+                    $statements_analyzer,
+                    $context,
+                    new CodeLocation($statements_analyzer->getSource(), $callee),
+                    $part,
+                )
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function analyzeInvokeCall(

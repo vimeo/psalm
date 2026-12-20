@@ -478,32 +478,11 @@ final class ReturnAnalyzer
 
                         $statements_analyzer->countMixed($context, true);
 
+                        self::reportMixedReturnStatement($statements_analyzer, $stmt_type, $stmt->expr);
+
                         if ($stmt_type->isMixed()) {
-                            $return_location = new CodeLocation($source, $stmt->expr);
-
-                            IssueBuffer::maybeAdd(
-                                new MixedReturnStatement(
-                                    'Could not infer a return type',
-                                    $return_location,
-                                    TypeMismatchReporter::getOriginLocation(
-                                        $statements_analyzer,
-                                        $stmt_type,
-                                        $return_location,
-                                    ),
-                                ),
-                                $statements_analyzer->getSuppressedIssues(),
-                            );
-
                             return;
                         }
-
-                        IssueBuffer::maybeAdd(
-                            new MixedReturnStatement(
-                                'Possibly-mixed return value',
-                                new CodeLocation($source, $stmt->expr),
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
                     }
 
                     if ($local_return_type->hasUnconstrainedMixed()) {
@@ -591,53 +570,20 @@ final class ReturnAnalyzer
                         new CodeLocation($source, $stmt->expr),
                         $stmt_type,
                         $cased_method_id,
-                        $context->strict_types,
+                        $context,
                     );
 
                     $mismatch_reporter->reportComparison($is_contained_by, $union_comparison_results);
 
-                    if ($union_comparison_results->type_coerced) {
-                        foreach ($local_return_type->getAtomicTypes() as $local_type_part) {
-                            if ($local_type_part instanceof TClassString
-                                && $stmt->expr instanceof PhpParser\Node\Scalar\String_
-                            ) {
-                                if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
-                                    $statements_analyzer,
-                                    $stmt->expr->value,
-                                    new CodeLocation($source, $stmt->expr),
-                                    $context,
-                                    $statements_analyzer->getSuppressedIssues(),
-                                    new ClassLikeNameOptions(true),
-                                ) === false
-                                ) {
-                                    return;
-                                }
-                            } elseif ($local_type_part instanceof TArray
-                                && $stmt->expr instanceof PhpParser\Node\Expr\Array_
-                            ) {
-                                $value_param = $local_type_part->type_params[1];
-
-                                foreach ($value_param->getAtomicTypes() as $local_array_type_part) {
-                                    if ($local_array_type_part instanceof TClassString) {
-                                        foreach ($stmt->expr->items as $item) {
-                                            if ($item->value instanceof PhpParser\Node\Scalar\String_) {
-                                                if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
-                                                    $statements_analyzer,
-                                                    $item->value->value,
-                                                    new CodeLocation($source, $item->value),
-                                                    $context,
-                                                    $statements_analyzer->getSuppressedIssues(),
-                                                    new ClassLikeNameOptions(true),
-                                                ) === false
-                                                ) {
-                                                    return;
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    if ($union_comparison_results->type_coerced
+                        && !self::checkClassStringsOfACoercedReturn(
+                            $statements_analyzer,
+                            $local_return_type,
+                            $stmt->expr,
+                            $context,
+                        )
+                    ) {
+                        return;
                     }
 
                     $mismatch_reporter->reportNullAndFalse();
@@ -657,6 +603,89 @@ final class ReturnAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * Reports a returned value that is mixed, or possibly so
+     */
+    private static function reportMixedReturnStatement(
+        StatementsAnalyzer $statements_analyzer,
+        Union $stmt_type,
+        PhpParser\Node\Expr $expr,
+    ): void {
+        $location = new CodeLocation($statements_analyzer->getSource(), $expr);
+
+        if ($stmt_type->isMixed()) {
+            IssueBuffer::maybeAdd(
+                new MixedReturnStatement(
+                    'Could not infer a return type',
+                    $location,
+                    TypeMismatchReporter::getOriginLocation($statements_analyzer, $stmt_type, $location),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new MixedReturnStatement('Possibly-mixed return value', $location),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
+     * Checks the class names a coerced return of class-strings gives, false if one is not usable
+     */
+    private static function checkClassStringsOfACoercedReturn(
+        StatementsAnalyzer $statements_analyzer,
+        Union $local_return_type,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): bool {
+        foreach ($local_return_type->getAtomicTypes() as $local_type_part) {
+            if ($local_type_part instanceof TClassString
+                && $expr instanceof PhpParser\Node\Scalar\String_
+            ) {
+                if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                    $statements_analyzer,
+                    $expr->value,
+                    new CodeLocation($statements_analyzer->getSource(), $expr),
+                    $context,
+                    $statements_analyzer->getSuppressedIssues(),
+                    new ClassLikeNameOptions(true),
+                ) === false
+                ) {
+                    return false;
+                }
+            } elseif ($local_type_part instanceof TArray
+                && $expr instanceof PhpParser\Node\Expr\Array_
+            ) {
+                $value_param = $local_type_part->type_params[1];
+
+                foreach ($value_param->getAtomicTypes() as $local_array_type_part) {
+                    if ($local_array_type_part instanceof TClassString) {
+                        foreach ($expr->items as $item) {
+                            if ($item->value instanceof PhpParser\Node\Scalar\String_) {
+                                if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                                    $statements_analyzer,
+                                    $item->value->value,
+                                    new CodeLocation($statements_analyzer->getSource(), $item->value),
+                                    $context,
+                                    $statements_analyzer->getSuppressedIssues(),
+                                    new ClassLikeNameOptions(true),
+                                ) === false
+                                ) {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -1254,7 +1283,7 @@ final class ReturnAnalyzer
         }
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context) === false) {
-            $statements_analyzer->addUnanalyzedCode([$expr], $context);
+            $statements_analyzer->addUnanalyzedExit($expr, $context);
             $context->has_returned = true;
 
             return false;
