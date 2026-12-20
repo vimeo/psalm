@@ -107,8 +107,6 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         bool $inside_loop = false,
         ?string $file_path = null,
     ): ?Union {
-        $old_var_type_string = $existing_var_type->getId();
-
         if ($assertion instanceof IsNotIsset) {
             if ($existing_var_type->possibly_undefined) {
                 // a variable that is not set reads as null (and may still be undefined), an offset or a property
@@ -299,7 +297,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 $assertion,
                 $existing_var_type,
                 $inside_loop,
-                $old_var_type_string,
+                $existing_var_type->getId(),
                 $key,
                 $negated,
                 $code_location,
@@ -312,7 +310,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 $assertion,
                 $existing_var_type,
                 $inside_loop,
-                $old_var_type_string,
+                $existing_var_type->getId(),
                 $key,
                 $negated,
                 $code_location,

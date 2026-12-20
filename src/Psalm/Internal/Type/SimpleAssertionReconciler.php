@@ -213,8 +213,6 @@ final class SimpleAssertionReconciler extends Reconciler
             return $existing_var_type;
         }
 
-        $old_var_type_string = $existing_var_type->getId();
-
         // a value of some type within the asserted one is of the asserted type, as any other
         $is_equality = $assertion->hasEquality() && !$assertion instanceof IsType;
 
@@ -261,7 +259,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 $assertion,
                 $existing_var_type,
                 $inside_loop,
-                $old_var_type_string,
+                $existing_var_type->getId(),
                 $key,
                 $negated,
                 $code_location,
@@ -274,7 +272,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 $assertion,
                 $existing_var_type,
                 $inside_loop,
-                $old_var_type_string,
+                $existing_var_type->getId(),
                 $key,
                 $negated,
                 $code_location,
