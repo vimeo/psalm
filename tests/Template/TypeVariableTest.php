@@ -6964,6 +6964,77 @@ final class TypeVariableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'newObjectGivenAnotherNewObjectIsNotWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Editor {
+                        /** @param Box<T> $box */
+                        public function __construct(private readonly Box $box) {}
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+                    }
+
+                    /** @param Editor<string> $editor */
+                    function clear(Editor $editor): void {}
+
+                    /** @param non-empty-string $name */
+                    function clearName(string $name): void {
+                        $box = new Box($name);
+                        clear(new Editor($box));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultGivenANewObjectIsNotWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Editor {
+                        /** @param Box<T> $box */
+                        public function __construct(private readonly Box $box) {}
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+                    }
+
+                    /** @param Editor<string> $editor */
+                    function clear(Editor $editor): void {}
+
+                    /**
+                     * @template R
+                     * @param Box<R> $box
+                     * @return Editor<R>
+                     */
+                    function editor(Box $box): Editor {
+                        return new Editor($box);
+                    }
+
+                    /** @param non-empty-string $name */
+                    function clearName(string $name): void {
+                        $box = new Box($name);
+                        clear(editor($box));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'newObjectGivenACallbackTakingTheTemplateIsNotWidened' => [
                 'code' => '<?php
                     /** @template T */

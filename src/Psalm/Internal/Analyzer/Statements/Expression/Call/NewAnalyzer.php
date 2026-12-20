@@ -44,6 +44,7 @@ use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
+use Psalm\Internal\TypeVisitor\InvariantTemplateFinder;
 use Psalm\Issue\AbstractInstantiation;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InterfaceInstantiation;
@@ -2104,6 +2105,27 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
+     * Whether a parameter names one of the given templates in an invariant argument of an object (`Box<T>`): widening
+     * the template would not reach the type the object is known by.
+     *
+     * @param list<FunctionLikeParameter> $params
+     * @param list<array{string, string}> $templates `[class, template]`, see getTemplatesGivenTo()
+     * @psalm-capabilities read-props
+     */
+    public static function isTemplateBoundThroughObject(Codebase $codebase, array $params, array $templates): bool
+    {
+        $finder = new InvariantTemplateFinder($codebase, $templates);
+
+        foreach ($params as $param) {
+            if ($param->type) {
+                $finder->traverse($param->type);
+            }
+        }
+
+        return $finder->found();
+    }
+
+    /**
      * The type of `new` when the constructor says what it constructs: through `@psalm-this-out`, or
      * through a `@return` naming the class (`Store[pure]<TValue>`), whose class templates are bound
      * to what the plain type of `new` has. A subclass inheriting a constructor with a `@return`, or
@@ -2676,6 +2698,9 @@ final class NewAnalyzer extends CallAnalyzer
         return $generic_param_types;
     }
 
+    /**
+     * Sets the type of the `new` of a generic class, unless its constructor has a `@psalm-self-out` type
+     */
     private static function setGenericType(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\New_ $stmt,
@@ -2738,9 +2763,15 @@ final class NewAnalyzer extends CallAnalyzer
         TemplateResult $template_result,
     ): array {
         $unconstrainable_templates = self::getUnconstrainableTemplates($codebase, $storage);
+        $params = $method_storage->params ?? [];
         $projections = [];
 
         foreach (array_keys($storage->template_types ?? []) as $offset => $template_name) {
+            $templates = self::getTemplatesGivenTo(
+                $storage->name,
+                $template_name,
+                $storage->template_extended_params,
+            );
             $lower_bounds = array_merge(...self::getTemplateBounds(
                 $storage->name,
                 $template_name,
@@ -2759,10 +2790,8 @@ final class NewAnalyzer extends CallAnalyzer
                     $storage->template_extended_params,
                     $template_result->upper_bounds,
                 ) === []
-                && !self::isTemplateBoundThroughClassString(
-                    $method_storage->params ?? [],
-                    self::getTemplatesGivenTo($storage->name, $template_name, $storage->template_extended_params),
-                )
+                && !self::isTemplateBoundThroughClassString($params, $templates)
+                && !self::isTemplateBoundThroughObject($codebase, $params, $templates)
             ) {
                 $projections[$offset] = TypeArgumentProjection::Inferred;
             }
