@@ -4908,6 +4908,74 @@ final class ArrayAccessTest extends TestCase
                     '$x===' => 'list{0: string, 1: string, 2?: string}',
                 ],
             ],
+            'listIsShorterWhenItsCountIsNotTheNumberOfAllItsItems' => [
+                'code' => '<?php
+                    /** @param list{string, int}|list{string, int, bool} $row */
+                    function parse(array $row): string {
+                        if (count($row) === 3) {
+                            return $row[2] ? "yes" : "no";
+                        }
+
+                        return pair($row);
+                    }
+
+                    /** @param list{string, int} $pair */
+                    function pair(array $pair): string {
+                        return $pair[0] . $pair[1];
+                    }',
+            ],
+            'listWithSeveralOptionalItemsIsShorterWhenItsCountIsNotTheNumberOfAllItsItems' => [
+                'code' => '<?php
+                    /** @var list{0: string, 1?: string, 2?: string} $parts */
+                    $parts = [];
+                    if (count($parts) === 3) {
+                        exit;
+                    }
+
+                    $x = $parts;',
+                'assertions' => [
+                    '$x===' => 'list{0: string, 1?: string}',
+                ],
+            ],
+            'listOfOneOptionalItemIsEmptyWhenItsCountIsNotOne' => [
+                'code' => '<?php
+                    /** @var list{0?: string} $parts */
+                    $parts = [];
+                    if (count($parts) === 1) {
+                        exit;
+                    }
+
+                    $x = $parts;',
+                'assertions' => [
+                    '$x===' => 'array<never, never>',
+                ],
+            ],
+            'unsealedListIsNotShorterWhenItsCountIsNotTheNumberOfItsKnownItems' => [
+                'code' => '<?php
+                    /** @var list{0: string, 1?: string, 2?: string, ...<string>} $parts */
+                    $parts = [];
+                    if (count($parts) === 3) {
+                        exit;
+                    }
+
+                    $x = $parts;',
+                'assertions' => [
+                    '$x===' => 'list{0: string, 1?: string, 2?: string, ...<string>}',
+                ],
+            ],
+            'sealedListLosesTheItemsPastItsUpperCount' => [
+                'code' => '<?php
+                    /** @var list{0: string, 1?: int, 2?: bool, 3?: float} $parts */
+                    $parts = [];
+                    if (count($parts) >= 3) {
+                        exit;
+                    }
+
+                    $x = $parts;',
+                'assertions' => [
+                    '$x===' => 'list{0: string, 1?: int}',
+                ],
+            ],
             'listIsNotNarrowedWhenItsCountIsNotAnotherNumber' => [
                 'code' => '<?php
                     /** @var list{0: string, 1?: string, 2?: string} $parts */
