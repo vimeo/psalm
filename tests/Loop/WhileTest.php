@@ -1304,6 +1304,16 @@ final class WhileTest extends TestCase
                         return 0;
                     }',
             ],
+            'whileScalarNestedOnEveryIterationIsWidened' => [
+                'code' => '<?php
+                    function f(int $n): bool {
+                        $f = 1;
+                        while ($n-- > 0) {
+                            $f = [$f];
+                        }
+                        return is_array($f) && is_array($f[0]) && is_array($f[0][0]) && is_array($f[0][0][0]);
+                    }',
+            ],
             'whileTrueIntRangeShiftedInAnArrayOffsetIsWidened' => [
                 'code' => '<?php
                     function f(): int {
