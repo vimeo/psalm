@@ -1641,6 +1641,38 @@ final class ForeachTest extends TestCase
                         /** @psalm-check-type-exact $n4 = array{name: string, next: array<array-key, mixed>|null, odd?: true}|null */;
                     }',
             ],
+            'foreachListNodesOfADifferentSizeThanTheStartNestedPastTheAnalysedDepth' => [
+                'code' => '<?php
+                    /** @param list<string> $xs */
+                    function c(array $xs): string {
+                        $node = [null];
+                        foreach ($xs as $x) {
+                            $node = [$node, $x];
+                        }
+                        $n4 = $node[0][0][0][0] ?? null;
+                        /** @psalm-check-type-exact $n4 = list{0: array<array-key, mixed>|null, 1?: string}|null */;
+                        if ($n4 !== null && isset($n4[1])) {
+                            return $n4[1];
+                        }
+                        return "";
+                    }',
+            ],
+            'foreachNodesStartingFromAUnionOfShapesNestedPastTheAnalysedDepth' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function u(array $names, bool $b): string {
+                        $node = $b ? ["name" => "", "next" => null] : ["next" => ["id" => 1], "id" => 2];
+                        foreach ($names as $name) {
+                            $node = ["name" => $name, "next" => $node];
+                        }
+                        $n4 = $node["next"]["next"]["next"]["next"] ?? null;
+                        /** @psalm-check-type-exact $n4 = array{id?: 1|2, name?: string, next?: array<array-key, mixed>|null}|null */;
+                        if (is_array($n4) && isset($n4["name"]) && $n4["name"] !== "") {
+                            return $n4["name"];
+                        }
+                        return "";
+                    }',
+            ],
             'foreachShapeReplacedByOneOfTheSameDepthIsNotWidened' => [
                 'code' => '<?php
                     /** @param list<string> $a */
