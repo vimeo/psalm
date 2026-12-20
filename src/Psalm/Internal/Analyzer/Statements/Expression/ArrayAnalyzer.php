@@ -12,7 +12,9 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
+use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AtomicParts;
@@ -100,6 +102,7 @@ final class ArrayAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         $array_creation_info = new ArrayCreationInfo();
+        $array_creation_info->is_command = $stmt->hasAttribute(ShellCommandTaints::COMMAND_ATTRIBUTE);
 
         // the array built with each shape kept apart in the arrays unpacked, once one has such shapes
         $shape_creation_infos = null;
@@ -600,6 +603,13 @@ final class ArrayAnalyzer
             $codebase,
         );
 
+        // a command is run with its values in order, so those unpacked come after the items before them
+        $min_int_key = $array_creation_info->is_command
+            && $array_creation_info->int_offset_bounded
+            && $array_creation_info->int_key_seen
+            && $array_creation_info->int_offset < PHP_INT_MAX
+            ? $array_creation_info->int_offset + 1
+            : null;
         $has_items_at_unknown_keys = self::handleUnpackedArray(
             $statements_analyzer,
             $array_creation_info,
@@ -616,6 +626,7 @@ final class ArrayAnalyzer
                 ),
                 $unpacked_array_type->parent_nodes,
                 $has_items_at_unknown_keys,
+                $min_int_key,
             ];
         }
 
@@ -675,6 +686,17 @@ final class ArrayAnalyzer
                     $key_path_suffix = $item_key_value !== null && $item_key_type?->isFromTypeVariable() !== true
                         ? '-\'' . $item_key_value . '\''
                         : ArrayFetchAnalyzer::getKeyPrefixPathSuffix($statements_analyzer, $item->key) ?? '';
+
+                    // without an explicit key, a ranged key comes from the offset after an unpack
+                    if ($key_path_suffix === ''
+                        && $item->key === null
+                        && $array_creation_info->is_command
+                        && $key_type->isSingleAtomic()
+                        && ($single_key_type = $key_type->getSingleAtomic()) instanceof TIntRange
+                        && $single_key_type->min_bound !== null
+                    ) {
+                        $key_path_suffix = '-' . DataFlowGraph::getIntKeyFrom($single_key_type->min_bound);
+                    }
 
                     $new_parent_node = DataFlowNode::getForAssignment(
                         'array' . ($key_path_suffix !== '' ? '[' . substr($key_path_suffix, 1) . ']' : ''),
@@ -1245,7 +1267,12 @@ final class ArrayAnalyzer
             $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
             $type = new Union([$array_type]);
 
-            foreach ($array_creation_info->unpacked_nodes as [$unpacked_node, $unpacked_parent_nodes, $unknown_keys]) {
+            foreach ($array_creation_info->unpacked_nodes as [
+                $unpacked_node,
+                $unpacked_parent_nodes,
+                $unknown_keys,
+                $min_int_key,
+            ]) {
                 $location = $unpacked_node->code_location;
 
                 if (!$location) {
@@ -1276,7 +1303,11 @@ final class ArrayAnalyzer
                         $graph->addPath($unpacked_parent_node, $key_node, 'arraykey-fetch', 0, $removed_taints);
                     }
 
-                    $graph->addPath($value_node, $unpacked_node, 'arrayvalue-assignment');
+                    $assignment_path_type = $min_int_key !== null
+                        ? 'arrayvalue-assignment-' . DataFlowGraph::getIntKeyFrom($min_int_key)
+                        : 'arrayvalue-assignment';
+
+                    $graph->addPath($value_node, $unpacked_node, $assignment_path_type);
                     $graph->addPath($key_node, $unpacked_node, 'arraykey-assignment');
                 } elseif (!$has_item_paths) {
                     continue;
