@@ -94,7 +94,6 @@ use function array_values;
 use function count;
 use function explode;
 use function implode;
-use function reset;
 use function str_ends_with;
 use function strtolower;
 
@@ -605,7 +604,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         // the value may fit the property of another of the classes the object can be of
         foreach ($mismatch_reporters as $mismatch_reporter) {
-            $mismatch_reporter->reportDeferredMismatch($has_valid_assignment_value_type);
+            $mismatch_reporter->reportMismatch($has_valid_assignment_value_type);
         }
     }
 
@@ -2328,18 +2327,11 @@ final class InstancePropertyAssignmentAnalyzer
             );
 
             if (!$class_property_type->hasMixed() && $assignment_value_type->hasMixed()) {
-                $origin_locations = [];
-
-                if ($statements_analyzer->variable_use_graph) {
-                    foreach ($assignment_value_type->parent_nodes as $parent_node) {
-                        $origin_locations = [
-                            ...$origin_locations,
-                            ...$statements_analyzer->variable_use_graph->getOriginLocations($parent_node),
-                        ];
-                    }
-                }
-
-                $origin_location = count($origin_locations) === 1 ? reset($origin_locations) : null;
+                $issue_location = new CodeLocation($statements_analyzer, $stmt);
+                $origin_location = $statements_analyzer->variable_use_graph?->getOriginLocation(
+                    $assignment_value_type,
+                    $issue_location,
+                );
 
                 $message = $var_id
                     ? 'Unable to determine the type that ' . $var_id . ' is being assigned to'
@@ -2352,7 +2344,7 @@ final class InstancePropertyAssignmentAnalyzer
                 IssueBuffer::maybeAdd(
                     new MixedAssignment(
                         $message,
-                        new CodeLocation($statements_analyzer, $stmt),
+                        $issue_location,
                         $origin_location,
                     ),
                     $statements_analyzer->getSuppressedIssues(),
