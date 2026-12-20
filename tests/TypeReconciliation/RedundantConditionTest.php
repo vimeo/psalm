@@ -4922,6 +4922,105 @@ final class RedundantConditionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'propertyThatACopyOfAClosureOfACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        private function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            $mark = fn(int $i): int => $this->mark($i);
+                            $copy = $mark;
+                            $mark = null;
+                            array_map($copy, $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatACallbackReassignedInATryOfACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        private function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            $mark = [$this, "mark"];
+                            try {
+                                if (random_int(0, 1) === 1) {
+                                    $mark = fn(int $i): int => $i + 1;
+                                }
+                            } catch (Exception) {
+                                $mark = fn(int $i): int => $i;
+                            }
+                            array_map($mark, $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertiesTheConstructorSetsStaySetWhenACallbackOfACalledMethodWritesThem' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $sum;
+                        private int $last;
+
+                        /** @param list<int> $list */
+                        public function __construct(array $list) {
+                            $this->sum = 0;
+                            $this->last = 0;
+                            $this->addAll($list);
+                            echo $this->last + $this->sum;
+                        }
+
+                        /** @param list<int> $list */
+                        private function addAll(array $list): void {
+                            array_map([$this, "add"], $list);
+                            array_map(function (int $i): int {
+                                $this->last = $i;
+                                return $i;
+                            }, $list);
+                        }
+
+                        private function add(int $i): int {
+                            $this->sum += $i;
+                            return $this->sum;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
             'propertyOfAHeldObjectThatAClosureOfACalledMethodWrites' => [
                 'code' => '<?php
                     final class State {
