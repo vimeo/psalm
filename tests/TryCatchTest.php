@@ -2671,6 +2671,30 @@ final class TryCatchTest extends TestCase
                         }
                     }',
             ],
+            'finallySeesAVariableEveryBranchOfAnIfInTheCatchOfEveryExceptionDefines' => [
+                'code' => '<?php
+                    function mightThrow(): bool { return true; }
+
+                    function f(bool $b, bool $c): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                            $y = 10;
+                        } catch (Throwable $e) {
+                            if ($b) {
+                                $x = 20;
+                            } elseif ($c) {
+                                $x = 30;
+                            } else {
+                                $x = 40;
+                            }
+                            $y = 20;
+                            mightThrow();
+                        } finally {
+                            echo $x . $y;
+                        }
+                    }',
+            ],
             'finallySeesAVariableAfterABreakOrReturnThatOnlyLeavesALoopOrAClosureInTheTry' => [
                 'code' => '<?php
                     function mightThrow(): void {}
@@ -3877,6 +3901,93 @@ final class TryCatchTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableOnlyOneBranchOfAnIfInTheCatchOfEveryExceptionDefines' => [
+                'code' => '<?php
+                    function mightThrow(): bool { return true; }
+
+                    function f(bool $b, bool $c): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                            $y = 10;
+                        } catch (Throwable $e) {
+                            if ($b) {
+                                $x = 20;
+                            }
+                            mightThrow();
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableABranchOfAnIfInTheCatchOfEveryExceptionMayThrowBeforeDefining' => [
+                'code' => '<?php
+                    function mightThrow(): bool { return true; }
+
+                    function f(bool $b, bool $c): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                            $y = 10;
+                        } catch (Throwable $e) {
+                            if ($b) {
+                                $x = 20;
+                            } else {
+                                mightThrow();
+                                $x = 30;
+                            }
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableAfterAnIfWhoseConditionInTheCatchOfEveryExceptionMayThrow' => [
+                'code' => '<?php
+                    function mightThrow(): bool { return true; }
+
+                    function f(bool $b, bool $c): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                            $y = 10;
+                        } catch (Throwable $e) {
+                            if (mightThrow()) {
+                                $x = 20;
+                            } else {
+                                $x = 30;
+                            }
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableTheCatchOfEveryExceptionDefinesAfterAnIfThatMayThrow' => [
+                'code' => '<?php
+                    function mightThrow(): bool { return true; }
+
+                    function f(bool $b, bool $c): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                            $y = 10;
+                        } catch (Throwable $e) {
+                            if ($b) {
+                                $x = 20;
+                                mightThrow();
+                            } else {
+                                $x = 30;
+                            }
+                            $y = 20;
+                        } finally {
+                            echo $x;
+                            echo $y;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:34',
             ],
             'finallySeesAVariableACatchOfEveryExceptionDoesNotDefine' => [
                 'code' => '<?php

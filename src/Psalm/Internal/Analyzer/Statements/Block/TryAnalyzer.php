@@ -1238,12 +1238,14 @@ final class TryAnalyzer
      * The variables the statements assign before anything that can throw
      *
      * @param array<PhpParser\Node\Stmt> $stmts
+     * @param-out bool $none_throws whether none of the statements can throw
      * @return array<string, true>
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-refs
      */
-    private static function getVarsAssignedFirst(array $stmts): array
+    private static function getVarsAssignedFirst(array $stmts, ?bool &$none_throws = null): array
     {
         $assigned_var_ids = [];
+        $none_throws = false;
 
         while (($stmt = array_shift($stmts)) !== null) {
             if ($stmt instanceof PhpParser\Node\Stmt\Nop) {
@@ -1253,6 +1255,39 @@ final class TryAnalyzer
             // the statements of a block run in place
             if ($stmt instanceof PhpParser\Node\Stmt\Block) {
                 $stmts = [...$stmt->stmts, ...$stmts];
+                continue;
+            }
+
+            // what every branch assigns first, when no condition can throw
+            if ($stmt instanceof PhpParser\Node\Stmt\If_) {
+                $branches = [$stmt->stmts];
+                $conds = [$stmt->cond];
+
+                foreach ($stmt->elseifs as $elseif) {
+                    $branches[] = $elseif->stmts;
+                    $conds[] = $elseif->cond;
+                }
+
+                if (!array_all($conds, self::cannotThrow(...))) {
+                    break;
+                }
+
+                $every_branch_var_ids = self::getVarsAssignedFirst($stmt->else->stmts ?? [], $no_branch_throws);
+
+                foreach ($branches as $branch) {
+                    $every_branch_var_ids = array_intersect_key(
+                        $every_branch_var_ids,
+                        self::getVarsAssignedFirst($branch, $branch_none_throws),
+                    );
+                    $no_branch_throws = $no_branch_throws && $branch_none_throws;
+                }
+
+                $assigned_var_ids += $every_branch_var_ids;
+
+                if (!$no_branch_throws) {
+                    break;
+                }
+
                 continue;
             }
 
@@ -1267,6 +1302,8 @@ final class TryAnalyzer
 
             $assigned_var_ids['$' . $stmt->expr->var->name] = true;
         }
+
+        $none_throws = $stmt === null;
 
         return $assigned_var_ids;
     }
