@@ -40,6 +40,9 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
 
 use function array_fill_keys;
+use function array_filter;
+use function array_flip;
+use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
 use function in_array;
@@ -205,28 +208,37 @@ final class CliOutput
     }
 
     /**
-     * The private methods that only run from the command line: those the code use graph only reaches through the
-     * methods known to only run from it. Any other code, a call with a dynamic name in it included, can't reach them.
+     * The methods of $method_ids that only run from the command line: private methods the code use graph only reaches
+     * through the methods known to only run from it. Any other code, a call with a dynamic name in it included, can't
+     * reach them.
      *
+     * @param array<string, true> $method_ids
      * @return array<lowercase-string, true> the method ids
      */
-    public static function getCliOnlyMethods(Codebase $codebase): array
+    public static function getCliOnlyMethods(Codebase $codebase, array $method_ids): array
     {
         [$cli_only, $private] = self::getMethodNodes($codebase);
 
-        if ($cli_only === [] || $private === []) {
+        $private_methods = array_filter($private);
+        if ($cli_only === [] || array_intersect_key(array_flip($private_methods), $method_ids) === []) {
             return [];
         }
 
         $methods = [];
+        // a call with a dynamic name only matters to the walk when it may call a private method: any other method is
+        // an entry point of its own
         $reached = $codebase->code_use_graph->getOnlyReachableThrough(
             $cli_only,
             static fn(string $node_id): bool => !array_key_exists($node_id, $private),
-            $codebase->classlikes->getPotentialDynamicMethodCalls($codebase->analyzer->getMixedMemberNames()),
+            $codebase->classlikes->getPotentialDynamicMethodCalls(
+                $codebase->analyzer->getMixedMemberNames(),
+                $private_methods,
+            ),
         );
         foreach ($reached as $node_id => $_) {
-            if (isset($private[$node_id])) {
-                $methods[$private[$node_id]] = true;
+            $method_id = $private[$node_id] ?? null;
+            if ($method_id !== null && isset($method_ids[$method_id])) {
+                $methods[$method_id] = true;
             }
         }
 
