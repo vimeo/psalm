@@ -707,7 +707,7 @@ final class DiagnosticTest extends AsyncTestCase
             "\nabstract class Base { public function show(): void {} }",
             "\nabstract class Controller extends Base {}",
             "\nfunction f(Controller \$controller): void { \$controller->show(); }",
-            ['MissingDependency'],
+            ['MissingDependency', 'UnanalyzedCode'],
         ];
     }
 
@@ -937,7 +937,7 @@ final class DiagnosticTest extends AsyncTestCase
                 "\nclass_alias(Base::class, 'BaseAlias');",
                 "\nabstract class Controller extends BaseAlias {}",
                 "\nfunction f(Controller \$controller): void { \$controller->show(); }",
-                ['MissingDependency'],
+                ['MissingDependency', 'UnanalyzedCode'],
             ],
         ];
 

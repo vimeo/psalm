@@ -2628,6 +2628,19 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
             ],
+            'aFreshStdClassMayBeWritten' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function make(): stdClass {
+                        $o = new stdClass();
+                        $o->a = 1;
+                        $alias = $o;
+                        $alias->b = 2;
+                        $o->inner = new stdClass();
+                        $o->inner->c = 3;
+                        return $o;
+                    }',
+            ],
             'freshObjectsMayBeWrittenOutsideOfClasses' => [
                 'code' => '<?php
                     /** @psalm-external-mutation-free */
@@ -6002,6 +6015,15 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'aStdClassPassedInCannotBeWrittenInAMutationFreeFunction' => [
+                'code' => '<?php
+                    /** @psalm-mutation-free */
+                    function fill(stdClass $o): stdClass {
+                        $o->a = 1;
+                        return $o;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - The context is read-props but property assignment requires write-props',
             ],
             'functionWithoutWriteCachesCannotWriteProperties' => [
                 'code' => '<?php

@@ -32,7 +32,7 @@ final class EchoAnalyzer
             false,
         );
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($stmt->exprs as $i => $expr) {
             $context->inside_call = true;
@@ -52,7 +52,7 @@ final class EchoAnalyzer
                     $statements_analyzer->taint_flow_graph,
                     'echo',
                     $i,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 );
             }
 
@@ -64,7 +64,7 @@ final class EchoAnalyzer
                 'echo',
                 null,
                 $i,
-                new CodeLocation($statements_analyzer->getSource(), $expr),
+                new CodeLocation($statements_analyzer, $expr),
                 $expr,
                 $context,
                 null,

@@ -6554,6 +6554,36 @@ final class CallableTest extends TestCase
                         use HasConditions;
                     }',
             ],
+            'closureWrittenInATraitIsAcceptedForAClosureOfStatic' => [
+                'code' => '<?php
+                    trait Filters {
+                        public function run(): void {
+                            $this->where(function (self $typed): void {});
+                            $this->where(function ($untyped): void {
+                                $untyped->run();
+                            });
+                            $this->where(fn (self $arrow): int => 1);
+                        }
+
+                        /** @param Closure(static): mixed $column */
+                        public function where(Closure $column): void {
+                            $column($this);
+                        }
+                    }
+
+                    final class One {
+                        use Filters;
+                    }
+
+                    class Two {
+                        use Filters;
+                    }
+
+                    final class Three extends Two {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'finalClassForwardsItsCallableOfListOfStaticParamFromATrait' => [
                 'code' => '<?php
                     trait Visits {
@@ -9348,6 +9378,28 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'Method QueryBuilder::extra does not exist',
                 'error_levels' => ['InvalidArgument'],
+            ],
+            'closureWrittenInATraitWithAnUnrelatedParamIsRejectedForAClosureOfStatic' => [
+                'code' => '<?php
+                    final class Other {}
+
+                    trait Filters {
+                        public function run(): void {
+                            $this->where(function (Other $other): void {});
+                        }
+
+                        /** @param Closure(static): mixed $column */
+                        public function where(Closure $column): void {
+                            $column($this);
+                        }
+                    }
+
+                    final class One {
+                        use Filters;
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:42 - Argument 1 of One::where expects Closure[impure](One):mixed, but Closure[pure](Other):void provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'nonPublicCallbackOfANativeFunctionWrittenInAnotherCaseFromAnotherClass' => [
                 'code' => '<?php

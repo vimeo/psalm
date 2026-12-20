@@ -130,7 +130,7 @@ final class ContinueAnalyzer
 
             if ($context->finally_scope) {
                 foreach ($context->vars_in_scope as $var_id => $type) {
-                    $context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->getCodebase());
+                    $context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->codebase);
                 }
             }
         }

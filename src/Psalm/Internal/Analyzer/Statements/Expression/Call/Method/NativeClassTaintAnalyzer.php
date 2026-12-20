@@ -65,7 +65,7 @@ final class NativeClassTaintAnalyzer
 
         OutputStreamTaintAnalyzer::taintMethodWrite($statements_analyzer, $stmt, (string) $method_id, $args);
 
-        $flow = self::getObjectFlow($statements_analyzer->getCodebase(), $method_id);
+        $flow = self::getObjectFlow($statements_analyzer->codebase, $method_id);
 
         if ($flow === null) {
             return $return_type;
@@ -155,7 +155,7 @@ final class NativeClassTaintAnalyzer
 
         $fetch_node = DataFlowNode::getForAssignment(
             $class_storage->name . ' property',
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            new CodeLocation($statements_analyzer, $stmt),
         );
         $graph->addNode($fetch_node);
 
@@ -383,7 +383,7 @@ final class NativeClassTaintAnalyzer
         PhpParser\Node\Expr $object_expr,
         Context $context,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$object_expr instanceof PhpParser\Node\Expr\PropertyFetch
             && !$object_expr instanceof PhpParser\Node\Expr\StaticPropertyFetch

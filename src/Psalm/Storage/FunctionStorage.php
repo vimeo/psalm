@@ -23,6 +23,13 @@ final class FunctionStorage extends FunctionLikeStorage
     public array $captured_vars = [];
 
     /**
+     * Of a closure: the class-like it is written in
+     *
+     * @internal
+     */
+    public ?string $defining_fqcln = null;
+
+    /**
      * How what the function returns starts, for the names of the keyed stores (see StringStartScanner)
      *
      * @internal

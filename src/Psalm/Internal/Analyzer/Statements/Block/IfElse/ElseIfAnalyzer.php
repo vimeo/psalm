@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
@@ -255,7 +256,7 @@ final class ElseIfAnalyzer
 
             [$elseif_context->vars_in_scope, $elseif_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_elseif_types,
-                $active_elseif_types,
+                AndAnalyzer::removeAssertionsCheckedByTheAnd($elseif->cond, $active_elseif_types),
                 $elseif_context->vars_in_scope,
                 $elseif_context->references_in_scope,
                 $newly_reconciled_var_ids,
@@ -264,7 +265,7 @@ final class ElseIfAnalyzer
                 $statements_analyzer->getTemplateTypeMap() ?: [],
                 $elseif_context->inside_loop,
                 new CodeLocation(
-                    $statements_analyzer->getSource(),
+                    $statements_analyzer,
                     $elseif->cond instanceof PhpParser\Node\Expr\BooleanNot
                         ? $elseif->cond->expr
                         : $elseif->cond,
@@ -396,7 +397,7 @@ final class ElseIfAnalyzer
                         $statements_analyzer,
                         $statements_analyzer->getTemplateTypeMap() ?: [],
                         $elseif_context->inside_loop,
-                        new CodeLocation($statements_analyzer->getSource(), $elseif, $outer_context->include_location),
+                        new CodeLocation($statements_analyzer, $elseif, $outer_context->include_location),
                     );
             }
         }

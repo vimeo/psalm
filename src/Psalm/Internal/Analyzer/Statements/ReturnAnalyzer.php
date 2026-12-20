@@ -62,6 +62,7 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
@@ -143,7 +144,7 @@ final class ReturnAnalyzer
 
         $source = $statements_analyzer->getSource();
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($doc_comment && ($parsed_docblock = $statements_analyzer->getParsedDocblock())) {
             $file_storage_provider = $codebase->file_storage_provider;
@@ -156,7 +157,7 @@ final class ReturnAnalyzer
                 $var_comments = $codebase->config->disable_var_parsing
                     ? []
                     : CommentAnalyzer::arrayToDocblocks(
-                        $statements_analyzer->getCodebase(),
+                        $statements_analyzer->codebase,
                         $doc_comment,
                         $parsed_docblock,
                         $statements_analyzer->getSource(),
@@ -283,7 +284,7 @@ final class ReturnAnalyzer
 
         if ($context->finally_scope) {
             foreach ($context->vars_in_scope as $var_id => $type) {
-                $context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->getCodebase());
+                $context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->codebase);
             }
         }
 
@@ -305,29 +306,8 @@ final class ReturnAnalyzer
 
             $storage = $source->getFunctionLikeStorage($statements_analyzer);
 
-            if ($storage->signature_return_type
-                && $storage->signature_return_type->by_ref
-                && $stmt->expr !== null
-                && !($stmt->expr instanceof PhpParser\Node\Expr\Variable
-                    || (($stmt->expr instanceof PhpParser\Node\Expr\PropertyFetch
-                            || $stmt->expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
-                            || $stmt->expr instanceof PhpParser\Node\Expr\ArrayDimFetch)
-                        && !self::isNullsafeChain($stmt->expr))
-                    // the result of a call keeps being a reference if the function returns one
-                    || (($stmt->expr instanceof PhpParser\Node\Expr\FuncCall
-                            || $stmt->expr instanceof PhpParser\Node\Expr\MethodCall
-                            || $stmt->expr instanceof PhpParser\Node\Expr\StaticCall)
-                        && !self::isNullsafeChain($stmt->expr)
-                        && $statements_analyzer->node_data->getType($stmt->expr)?->by_ref)
-                )
-            ) {
-                IssueBuffer::maybeAdd(
-                    new NonVariableReferenceReturn(
-                        'Only variable references should be returned by reference',
-                        new CodeLocation($source, $stmt->expr),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
+            if ($storage->signature_return_type?->by_ref && $stmt->expr !== null) {
+                self::checkReferenceReturned($statements_analyzer, $stmt->expr);
             }
 
             $cased_method_id = $source->getCorrectlyCasedMethodId();
@@ -613,7 +593,7 @@ final class ReturnAnalyzer
         Union $stmt_type,
         PhpParser\Node\Expr $expr,
     ): void {
-        $location = new CodeLocation($statements_analyzer->getSource(), $expr);
+        $location = new CodeLocation($statements_analyzer, $expr);
 
         if ($stmt_type->isMixed()) {
             IssueBuffer::maybeAdd(
@@ -650,7 +630,7 @@ final class ReturnAnalyzer
                 if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                     $statements_analyzer,
                     $expr->value,
-                    new CodeLocation($statements_analyzer->getSource(), $expr),
+                    new CodeLocation($statements_analyzer, $expr),
                     $context,
                     $statements_analyzer->getSuppressedIssues(),
                     new ClassLikeNameOptions(true),
@@ -670,7 +650,7 @@ final class ReturnAnalyzer
                                 if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                                     $statements_analyzer,
                                     $item->value->value,
-                                    new CodeLocation($statements_analyzer->getSource(), $item->value),
+                                    new CodeLocation($statements_analyzer, $item->value),
                                     $context,
                                     $statements_analyzer->getSuppressedIssues(),
                                     new ClassLikeNameOptions(true),
@@ -718,7 +698,7 @@ final class ReturnAnalyzer
             new InvalidReturnStatement(
                 $cased_method_id . ' declares @psalm-return-fresh, but this may return an object that something else '
                     . 'holds',
-                new CodeLocation($statements_analyzer->getSource(), $expr),
+                new CodeLocation($statements_analyzer, $expr),
             ),
             $statements_analyzer->getSuppressedIssues(),
         );
@@ -742,7 +722,7 @@ final class ReturnAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         FunctionLikeAnalyzer::taintByRefParamsOut($codebase, $context);
 
@@ -823,7 +803,7 @@ final class ReturnAnalyzer
             return null;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $return_types = [];
 
         if (!self::collectGeneratorReturnTypes($codebase, $declared_type, $return_types) || !$return_types) {
@@ -833,7 +813,7 @@ final class ReturnAnalyzer
                         'The value returned by the generator ' . $cased_method_id
                             . ' can\'t be read through its declared return type \''
                             . $declared_type->getId() . '\', which has no Generator',
-                        new CodeLocation($statements_analyzer->getSource(), $expr),
+                        new CodeLocation($statements_analyzer, $expr),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -956,7 +936,7 @@ final class ReturnAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $method_id = MethodIdentifier::wrap($cased_method_id);
         $declared_type = self::mustReturnThis($codebase, $storage, $method_id)
             ? '$this'
@@ -968,7 +948,7 @@ final class ReturnAnalyzer
                 new InvalidReturnStatement(
                     'The declared return type \'' . $declared_type . '\' for ' . $cased_method_id
                         . ' requires returning $this, but this may return another object',
-                    new CodeLocation($statements_analyzer->getSource(), $expr),
+                    new CodeLocation($statements_analyzer, $expr),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1008,7 +988,7 @@ final class ReturnAnalyzer
         MethodStorage $storage,
         MethodIdentifier $method_id,
     ): ?string {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $declaring_storage = self::findThisMemberStorage($codebase, $storage, $method_id);
 
         if ($declaring_storage?->return_type === null) {
@@ -1042,7 +1022,7 @@ final class ReturnAnalyzer
         MethodStorage $storage,
         MethodIdentifier $method_id,
     ): ?string {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach (self::getConditionalThisStorages($codebase, $storage, $method_id) as $declaring_storage) {
             if ($declaring_storage->conditional_this_return_type !== null
@@ -1182,7 +1162,7 @@ final class ReturnAnalyzer
 
         return $type !== null && array_any(
             TypeExpander::expandUnion(
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
                 $type,
                 null,
                 null,
@@ -1195,7 +1175,7 @@ final class ReturnAnalyzer
                     && $atomic instanceof TNamedObject
                     && ($atomic->is_static || $atomic->value === $class))
                 && !UnionTypeComparator::isContainedBy(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                     new Union([$atomic]),
                     $other_members,
                 ),
@@ -1224,7 +1204,7 @@ final class ReturnAnalyzer
 
         $statements_analyzer->taint_flow_graph->addNode($method_node);
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $event = new AddRemoveTaintsEvent($stmt->expr, $context, $statements_analyzer, $codebase);
 
@@ -1353,14 +1333,14 @@ final class ReturnAnalyzer
         foreach ($closure_storage->params as $key => $param) {
             $parent_param = $parent_callable_return_type->params[$key] ?? null;
             $param->type = self::inferInnerClosureTypeFromParent(
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
                 $param->type,
                 $parent_param->type ?? null,
             );
         }
 
         $closure_storage->return_type = self::inferInnerClosureTypeFromParent(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             $closure_storage->return_type,
             $parent_callable_return_type->return_type,
         );
@@ -1384,6 +1364,84 @@ final class ReturnAnalyzer
             return $parent_return_type;
         }
         return $return_type;
+    }
+
+    private static function checkReferenceReturned(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+    ): void {
+        if (!self::isReferenceable($statements_analyzer, $expr)) {
+            IssueBuffer::maybeAdd(
+                new NonVariableReferenceReturn(
+                    'Only variable references should be returned by reference',
+                    new CodeLocation($statements_analyzer, $expr),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
+
+    /**
+     * Whether a function that returns by reference returns a reference to what the expression gives
+     */
+    private static function isReferenceable(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): bool
+    {
+        if ($expr instanceof PhpParser\Node\Expr\Variable) {
+            return true;
+        }
+
+        if (self::isNullsafeChain($expr)) {
+            return false;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\PropertyFetch
+            || $expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
+        ) {
+            return true;
+        }
+
+        // the result of a call keeps being a reference if the function returns one
+        if ($expr instanceof PhpParser\Node\Expr\FuncCall
+            || $expr instanceof PhpParser\Node\Expr\MethodCall
+            || $expr instanceof PhpParser\Node\Expr\StaticCall
+        ) {
+            return (bool) $statements_analyzer->node_data->getType($expr)?->by_ref;
+        }
+
+        if (!$expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            return false;
+        }
+
+        // the item of what a call returns is one too, while that of a constant or a literal array is a temporary
+        if (!$expr->var instanceof PhpParser\Node\Expr\CallLike
+            && !self::isReferenceable($statements_analyzer, $expr->var)
+        ) {
+            return false;
+        }
+
+        $codebase = $statements_analyzer->codebase;
+
+        foreach ($statements_analyzer->node_data->getType($expr->var)?->getAtomicTypes() ?? [] as $atomic_type) {
+            // no reference points to a character of a string
+            if ($atomic_type instanceof TString) {
+                return false;
+            }
+
+            // an object of a class of the code gives a reference to an item only through an offsetGet() that returns
+            // one, while the native ArrayObject gives one itself
+            if ($atomic_type instanceof TNamedObject
+                && $codebase->classlikes->classImplements($atomic_type->value, 'ArrayAccess')
+                && ($offset_get_id = $codebase->methods->getDeclaringMethodId(
+                    new MethodIdentifier($atomic_type->value, 'offsetget'),
+                ))
+                && $codebase->classlike_storage_provider->get($offset_get_id->fq_class_name)->user_defined
+                && !$codebase->methods->getMethodReturnsByRef($offset_get_id)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

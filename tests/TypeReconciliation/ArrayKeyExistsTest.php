@@ -987,6 +987,26 @@ final class ArrayKeyExistsTest extends TestCase
                         }
                     }',
             ],
+            'arrayKeyExistsOfACallMakesTheArrayNonEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function getKey(): string {
+                        return strtoupper("a");
+                    }
+                    /** @return array<string, int> */
+                    function getItems(): array {
+                        return [];
+                    }
+
+                    $items = getItems();
+                    $set = array_key_exists(getKey(), $items) ? $items : null;
+                    $not_set = array_key_exists(getKey(), $items) ? null : $items;
+                    PHP,
+                'assertions' => [
+                    '$set===' => 'non-empty-array<string, int>|null',
+                    '$not_set===' => 'array<string, int>|null',
+                ],
+            ],
             'arrayKeyExistsRemovesNullFromANestedArrayAndAPropertyArray' => [
                 'code' => '<?php
                     /**
