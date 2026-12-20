@@ -2200,8 +2200,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
                 $fake_constructor_attributes = [
                     'startLine' => $class->extends->getLine(),
-                    'startFilePos' => $class->extends->getAttribute('startFilePos'),
-                    'endFilePos' => $class->extends->getAttribute('endFilePos'),
+                    'startFilePos' => (int) $class->extends->getAttribute('startFilePos'),
+                    'endFilePos' => (int) $class->extends->getAttribute('endFilePos'),
                 ];
 
                 $fake_call_attributes = $fake_constructor_attributes

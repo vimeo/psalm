@@ -549,9 +549,7 @@ final class WrittenCode
             return null;
         }
 
-        /** @var mixed $resolved_name */
-        $resolved_name = $call->name->getAttribute('resolvedName');
-        $function_id = strtolower(is_string($resolved_name) ? $resolved_name : $call->name->toString());
+        $function_id = strtolower($call->name->getAttribute('resolvedName') ?? $call->name->toString());
 
         return $this->isBuiltinFunction($function_id) && $this->getDeclaredFunction($call) === null
             ? $function_id
@@ -567,7 +565,6 @@ final class WrittenCode
             return null;
         }
 
-        /** @var mixed $resolved_name */
         $resolved_name = $call->name->getAttribute('resolvedName');
         /** @var mixed $namespaced_name */
         $namespaced_name = $call->name->getAttribute('namespacedName');
@@ -926,15 +923,11 @@ final class WrittenCode
                 : null;
         }
 
-        /** @var mixed $resolved_name */
-        $resolved_name = $name->getAttribute('resolvedName');
-
-        return is_string($resolved_name) ? $resolved_name : $name->toString();
+        return $name->getAttribute('resolvedName') ?? $name->toString();
     }
 
     private function getGlobalConstant(Node\Name $name): ?WrittenExpr
     {
-        /** @var mixed $resolved_name */
         $resolved_name = $name->getAttribute('resolvedName');
         /** @var mixed $namespaced_name */
         $namespaced_name = $name->getAttribute('namespacedName');

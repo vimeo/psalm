@@ -1152,7 +1152,6 @@ final class ExpressionScanner
                 && $first_arg->name instanceof PhpParser\Node\Identifier
                 && strtolower($first_arg->name->name) === 'class'
             ) {
-                /** @var string */
                 $first_arg_value = $first_arg->class->getAttribute('resolvedName');
             } else {
                 $first_arg_value = null;
@@ -1165,7 +1164,6 @@ final class ExpressionScanner
                 && $second_arg->name instanceof PhpParser\Node\Identifier
                 && strtolower($second_arg->name->name) === 'class'
             ) {
-                /** @var string */
                 $second_arg_value = $second_arg->class->getAttribute('resolvedName');
             } else {
                 $second_arg_value = null;

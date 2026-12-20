@@ -67,8 +67,7 @@ final class PhpStormMetaScanner
                     && $array_item->key->class instanceof PhpParser\Node\Name\FullyQualified
                     && $array_item->key->name instanceof PhpParser\Node\Identifier
                 ) {
-                    /** @var string|null $resolved_name */
-                    $resolved_name =  $array_item->key->class->getAttribute('resolvedName');
+                    $resolved_name = $array_item->key->class->getAttribute('resolvedName');
                     if (!$resolved_name) {
                         continue;
                     }
