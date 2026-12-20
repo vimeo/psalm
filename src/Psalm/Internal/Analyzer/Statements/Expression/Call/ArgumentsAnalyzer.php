@@ -1975,6 +1975,99 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * The callable whose parameters type those of a closure argument: for some functions of arrays, it takes what the
+     * arrays given to the call hold
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     */
+    private static function getCallableTypeOfClosureArg(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        ?string $method_id,
+        TemplateResult $template_result,
+        int $argument_offset,
+        PhpParser\Node\Arg $arg,
+        Union $param_type,
+    ): Union {
+        if (($argument_offset === 1 && in_array($method_id, self::ARRAY_FILTERLIKE, true) && count($args) === 2)
+            || ($argument_offset === 0 && $method_id === 'array_map' && count($args) >= 2)
+        ) {
+            $function_like_params = [];
+
+            if ($method_id === 'array_map') {
+                foreach ($template_result->lower_bounds as $template_name => $_) {
+                    $function_like_params[] = self::getTemplatedCallableParam($template_name, $method_id);
+                }
+
+                $function_like_params = array_reverse($function_like_params);
+            } else {
+                // the callback receives the value, then the key (except for array_filter without a mode)
+                foreach (['ArrayValue0', 'ArrayKey0'] as $template_name) {
+                    if (!isset($template_result->lower_bounds[$template_name])) {
+                        break;
+                    }
+
+                    $function_like_params[] = self::getTemplatedCallableParam($template_name, $method_id);
+                }
+            }
+
+            return new Union([
+                new TCallable(
+                    $function_like_params,
+                ),
+            ]);
+        }
+
+        if ($argument_offset === 1
+            && ($method_id === 'array_walk' || $method_id === 'array_walk_recursive')
+            && isset($args[0])
+            && !$args[0]->unpack
+            && $args[0]->name === null
+            && ($array_type = $statements_analyzer->node_data->getType($args[0]->value))
+            && ($element_types = ArrayFunctionArgumentsAnalyzer::getArrayWalkElementTypes(
+                $array_type,
+                $statements_analyzer->getCodebase(),
+                $method_id === 'array_walk_recursive',
+            ))
+        ) {
+            // the callback receives the value, then the key; a value it takes by reference may be given any type
+            $callback_params = $arg->value instanceof PhpParser\Node\FunctionLike ? $arg->value->getParams() : [];
+            $by_ref_value = isset($callback_params[0]) && $callback_params[0]->byRef;
+            $value_type = $by_ref_value ? Type::getMixed() : $element_types[1];
+
+            $element_params = [
+                new FunctionLikeParameter('value', $by_ref_value, $value_type, $value_type),
+                new FunctionLikeParameter('key', false, $element_types[0], $element_types[0]),
+            ];
+
+            // a variadic parameter also takes the extra argument: give no type from it on
+            foreach ($callback_params as $offset => $callback_param) {
+                if ($callback_param->variadic) {
+                    $element_params = array_slice($element_params, 0, $offset);
+                    break;
+                }
+            }
+
+            return $element_params ? new Union([new TCallable($element_params)]) : $param_type;
+        }
+
+        $function_id = strtolower((string) $method_id);
+
+        if (in_array($function_id, self::ARRAY_USER_COMPARE, true)) {
+            $compare_callable = ArrayFunctionArgumentsAnalyzer::getUserCompareCallable(
+                $statements_analyzer,
+                $function_id,
+                $args,
+                $argument_offset,
+            );
+
+            return $compare_callable !== null ? new Union([$compare_callable]) : $param_type;
+        }
+
+        return $param_type;
+    }
+
+    /**
      * @param   array<int, PhpParser\Node\Arg>  $args
      * @param   array<int, FunctionLikeParameter> $function_params
      */
@@ -2009,76 +2102,15 @@ final class ArgumentsAnalyzer
         $expand_static = static fn(Union $type, string|TNamedObject|null $static_type, bool $final): Union =>
             $static_type !== null ? TypeExpander::expandStatic($codebase, $type, $static_type, $final) : $type;
 
-        if (($argument_offset === 1 && in_array($method_id, self::ARRAY_FILTERLIKE, true) && count($args) === 2)
-            || ($argument_offset === 0 && $method_id === 'array_map' && count($args) >= 2)
-        ) {
-            $function_like_params = [];
-
-            if ($method_id === 'array_map') {
-                foreach ($template_result->lower_bounds as $template_name => $_) {
-                    $function_like_params[] = self::getTemplatedCallableParam($template_name, $method_id);
-                }
-
-                $function_like_params = array_reverse($function_like_params);
-            } else {
-                // the callback receives the value, then the key (except for array_filter without a mode)
-                foreach (['ArrayValue0', 'ArrayKey0'] as $template_name) {
-                    if (!isset($template_result->lower_bounds[$template_name])) {
-                        break;
-                    }
-
-                    $function_like_params[] = self::getTemplatedCallableParam($template_name, $method_id);
-                }
-            }
-
-            $replaced_type = new Union([
-                new TCallable(
-                    $function_like_params,
-                ),
-            ]);
-        } elseif ($argument_offset === 1
-            && ($method_id === 'array_walk' || $method_id === 'array_walk_recursive')
-            && isset($args[0])
-            && !$args[0]->unpack
-            && $args[0]->name === null
-            && ($array_type = $statements_analyzer->node_data->getType($args[0]->value))
-            && ($element_types = ArrayFunctionArgumentsAnalyzer::getArrayWalkElementTypes(
-                $array_type,
-                $codebase,
-                $method_id === 'array_walk_recursive',
-            ))
-        ) {
-            // the callback receives the value, then the key; a value it takes by reference may be given any type
-            $callback_params = $arg->value instanceof PhpParser\Node\FunctionLike ? $arg->value->getParams() : [];
-            $by_ref_value = isset($callback_params[0]) && $callback_params[0]->byRef;
-            $value_type = $by_ref_value ? Type::getMixed() : $element_types[1];
-
-            $element_params = [
-                new FunctionLikeParameter('value', $by_ref_value, $value_type, $value_type),
-                new FunctionLikeParameter('key', false, $element_types[0], $element_types[0]),
-            ];
-
-            // a variadic parameter also takes the extra argument: give no type from it on
-            foreach ($callback_params as $offset => $callback_param) {
-                if ($callback_param->variadic) {
-                    $element_params = array_slice($element_params, 0, $offset);
-                    break;
-                }
-            }
-
-            $replaced_type = $element_params ? new Union([new TCallable($element_params)]) : $param->type;
-        } elseif (in_array($method_id, self::ARRAY_USER_COMPARE, true)
-            && ($compare_callable = ArrayFunctionArgumentsAnalyzer::getUserCompareCallable(
-                $statements_analyzer,
-                $method_id,
-                $args,
-                $argument_offset,
-            ))
-        ) {
-            $replaced_type = new Union([$compare_callable]);
-        } else {
-            $replaced_type = $param->type;
-        }
+        $replaced_type = self::getCallableTypeOfClosureArg(
+            $statements_analyzer,
+            $args,
+            $method_id,
+            $template_result,
+            $argument_offset,
+            $arg,
+            $param->type,
+        );
 
         // the callable of an imported type alias is what types the closure's params
         if (array_any($replaced_type->getAtomicTypes(), static fn(Atomic $part): bool => $part instanceof TTypeAlias)) {
@@ -2988,10 +3020,10 @@ final class ArgumentsAnalyzer
             InsecureCallAnalyzer::analyze($statements_analyzer, $method_id, $args, $function_params, $code_location);
         }
 
-        if (is_string($method_id) && in_array($method_id, self::ARRAY_USER_COMPARE, true)) {
+        if (is_string($method_id) && in_array(strtolower($method_id), self::ARRAY_USER_COMPARE, true)) {
             $function_params = ArrayFunctionArgumentsAnalyzer::acceptUserCompareCallables(
                 $statements_analyzer,
-                $method_id,
+                strtolower($method_id),
                 $args,
                 $function_params,
             );

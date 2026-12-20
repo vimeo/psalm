@@ -1736,9 +1736,9 @@ final class ArrayFunctionArgumentsAnalyzer
     }
 
     /**
-     * The key and value types array_walk() passes to its callback, or, for array_walk_recursive(), the keys and the
-     * values of the entries that are not arrays, at any depth. Null when the callback is never called, or when some
-     * value may hold arrays that can't be resolved.
+     * The key and value types a callback called with each entry of the array takes, or, when recursive as
+     * array_walk_recursive(), the keys and the values of the entries that are not arrays, at any depth. Null when the
+     * callback is never called, or when some value may hold arrays that can't be resolved.
      *
      * @return array{Union, Union}|null
      */
@@ -1757,8 +1757,10 @@ final class ArrayFunctionArgumentsAnalyzer
     }
 
     /**
-     * The callback at this offset as a function of ArgumentsAnalyzer::ARRAY_USER_COMPARE calls it: both parameters take
-     * the values, or the keys, of any of the arrays. Null when they are not known.
+     * The callback at this offset as a function of ArgumentsAnalyzer::ARRAY_USER_COMPARE calls it, or null when what
+     * the arrays hold is not known. Both parameters take the values, or the keys, of any of the arrays, as PHP sorts
+     * each array with the callback. The functions matching the entries by key don't sort the values: they pass a value
+     * of the first array, then one of another array.
      *
      * @param array<int, PhpParser\Node\Arg> $args
      */
@@ -1779,7 +1781,8 @@ final class ArrayFunctionArgumentsAnalyzer
         // the key callback comes last
         $is_key_callback = $compares_keys && $argument_offset === count($args) - 1;
         $codebase = $statements_analyzer->getCodebase();
-        $compared_type = null;
+        $first_type = null;
+        $other_type = null;
 
         for ($i = 0; $i < $array_count; ++$i) {
             $array_type = !isset($args[$i]) || $args[$i]->unpack || $args[$i]->name !== null
@@ -1791,20 +1794,31 @@ final class ArrayFunctionArgumentsAnalyzer
                 return null;
             }
 
-            $compared_type = Type::combineUnionTypes(
-                $compared_type,
-                $element_types[$is_key_callback ? 0 : 1],
-                $codebase,
-            );
+            $element_type = $element_types[$is_key_callback ? 0 : 1];
+
+            if ($i === 0) {
+                $first_type = $element_type;
+            } else {
+                $other_type = Type::combineUnionTypes($other_type, $element_type, $codebase);
+            }
         }
 
-        if ($compared_type === null || $compared_type->isNever()) {
+        if ($first_type === null || $other_type === null) {
             return null;
         }
 
-        $compared_param = new FunctionLikeParameter('compared', false, $compared_type, is_optional: false);
+        if ($is_key_callback || !str_ends_with($method_id, 'assoc')) {
+            $first_type = $other_type = Type::combineUnionTypes($first_type, $other_type, $codebase);
+        }
 
-        return new TCallable([$compared_param, $compared_param], Type::getInt());
+        if ($first_type->isNever() || $other_type->isNever()) {
+            return null;
+        }
+
+        return new TCallable([
+            new FunctionLikeParameter('a', false, $first_type, is_optional: false),
+            new FunctionLikeParameter('b', false, $other_type, is_optional: false),
+        ], Type::getInt());
     }
 
     /**

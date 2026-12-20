@@ -3661,6 +3661,31 @@ final class ArrayFunctionCallTest extends TestCase
                         fn($a, $b) => $a - $b,
                     );',
             ],
+            'uArrayAssocCallbackGetsAValueOfTheFirstArrayThenOneOfTheOthers' => [
+                'code' => '<?php
+                    final class Tag {
+                        public function __construct(public string $name) {}
+                    }
+
+                    /**
+                     * @param array<string, Tag> $tags
+                     * @param array<string, string> $names
+                     * @param array<string, int> $ids
+                     */
+                    function f(array $tags, array $names, array $ids): void {
+                        array_udiff_assoc($tags, $names, $ids, function ($a, $b): int {
+                            /** @psalm-check-type-exact $a = Tag */
+                            /** @psalm-check-type-exact $b = int|string */
+                            return $a->name <=> (string) $b;
+                        });
+                        array_uintersect_assoc($tags, $names, fn($a, $b) => $a->name <=> $b);
+                        array_udiff_uassoc($tags, $names, fn($a, $b) => $a->name <=> $b, "strcmp");
+                        array_uintersect_uassoc($tags, $names, fn($a, $b) => $a->name <=> $b, "strcmp");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'uArrayKeyCallbackGetsTheKeysOfTheArrays' => [
                 'code' => '<?php
                     /** @return array<non-empty-string, float> */
@@ -3687,6 +3712,8 @@ final class ArrayFunctionCallTest extends TestCase
                     function f(callable $values, callable $keys): void {
                         array_udiff(names(), names(), $values);
                         array_diff_ukey(names(), names(), $keys);
+                        Array_Diff_Ukey(names(), names(), $keys);
+                        Array_Diff_Ukey(names(), names(), fn($a, $b) => $a - $b);
                         array_udiff_uassoc(names(), names(), $values, $keys);
                     }',
             ],
