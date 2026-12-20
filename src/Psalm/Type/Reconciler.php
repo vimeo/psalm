@@ -2611,6 +2611,19 @@ class Reconciler
                             }
 
                             continue;
+                        } elseif ($existing_key_type_part instanceof TNamedObject
+                            && !$has_empty
+                            && $existing_key_type_part->hasArrayAccessInterface($codebase)
+                            && ($declared_offset_type = ArrayFetchAnalyzer::getDeclaredOffsetGetType(
+                                $codebase,
+                                $existing_key_type_part,
+                                $statements_analyzer,
+                            )) !== null
+                            && !$declared_offset_type->hasMixed()
+                        ) {
+                            // a check of the offset's value narrows what offsetGet() is declared to return; empty() is
+                            // also true when offsetExists() is false, which says nothing of what offsetGet() gives
+                            $new_base_type_candidate = $declared_offset_type;
                         } elseif (!$existing_key_type_part instanceof TKeyedArray) {
                             return Type::getMixed();
                         } elseif (str_starts_with($lookup_key, '$')
