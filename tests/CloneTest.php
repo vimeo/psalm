@@ -47,6 +47,22 @@ final class CloneTest extends TestCase
                         }
                     }',
             ],
+            'cloneProtectedMethodDeclaredInCommonParent' => [
+                'code' => '<?php
+                    class A {
+                        protected function __clone() {}
+                    }
+
+                    class B extends A {
+                        protected function __clone() {}
+                    }
+
+                    class C extends A {
+                        public function copy(B $b): B {
+                            return clone $b;
+                        }
+                    }',
+            ],
             'cloneWithPropertiesPreservesType' => [
                 'code' => '<?php
                     class Foo {

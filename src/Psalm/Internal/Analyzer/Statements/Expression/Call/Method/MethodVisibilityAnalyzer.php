@@ -37,7 +37,6 @@ final class MethodVisibilityAnalyzer
     ): ?bool {
         $codebase = $source->getCodebase();
         $codebase_methods = $codebase->methods;
-        $codebase_classlikes = $codebase->classlikes;
 
         $fq_classlike_name = $method_id->fq_class_name;
         $method_name = $method_id->method_name;
@@ -87,7 +86,13 @@ final class MethodVisibilityAnalyzer
             throw new UnexpectedValueException('$declaring_method_id not expected to be null here');
         }
 
-        $message = self::getInaccessibleMethodMessage($method_id, $declaring_method_id, $context, $source, $with_pseudo);
+        $message = self::getInaccessibleMethodMessage(
+            $method_id,
+            $declaring_method_id,
+            $context,
+            $source,
+            $with_pseudo,
+        );
 
         if ($message !== null
             && IssueBuffer::acceptsOrRecords(new InaccessibleMethod($message, $code_location), $suppressed_issues)
@@ -178,7 +183,7 @@ final class MethodVisibilityAnalyzer
                     array_pop($overridden_method_ids);
                 }
                 if (empty($overridden_method_ids)) {
-                    // We prefer appearing method id over declaring method id because declaring method id could be a trait
+                    // the appearing method id, not the declaring one, which could be a trait
                     $oldest_ancestor_declaring_method_id = $appearing_method_id;
                 } else {
                     // Oldest ancestor is at end of array
