@@ -26,5 +26,7 @@ class Base
 {
     protected string $name;
 
+    private string $secret;
+
     public function __construct() {}
 }

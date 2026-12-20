@@ -3033,6 +3033,27 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testPropertyShadowingAPrivateOneOfStubbedParentIsNotInitialized(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('MissingConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36');
+
+        $this->analyzeUserOfStubbedLibrary(
+            '<?php
+                namespace App;
+
+                final class Child extends \Vendor\Base {
+                    private string $secret;
+
+                    public function secret(): string {
+                        return $this->secret;
+                    }
+                }
+
+                echo (new Child())->secret();',
+        );
+    }
+
     public function testParamOfStubbedTraitConstructorIsNotUnused(): void
     {
         $this->analyzeUserOfStubbedLibrary(
@@ -3132,8 +3153,12 @@ final class StubTest extends DeferredAnalyzerTestCase
                 class Base {
                     protected string $name;
 
+                    private string $secret;
+
                     public function __construct() {
                         $this->name = "x";
+                        $this->secret = "y";
+                        echo $this->secret;
                     }
                 }',
         );
