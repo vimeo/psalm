@@ -934,28 +934,18 @@ final class MethodCallReturnTypeFetcher
 
         $is_declaring = (string) $body_method_id === (string) $method_id;
 
-        $var_id = null;
-        $specialize_call = false;
-        $receiver_parent_nodes = [];
-
         // only taint analysis follows the receiver: the variable-use graph doesn't need it
-        if ($taint_flow_graph) {
-            $var_id = ExpressionIdentifier::getExtendedVarId(
-                $var_expr,
-                null,
-                $statements_analyzer,
-            );
+        $var_id = $taint_flow_graph
+            ? ExpressionIdentifier::getExtendedVarId($var_expr, null, $statements_analyzer)
+            : null;
 
-            $specialize_call = TaintFlowGraph::isCallSpecialized(
-                $taint_flow_graph,
-                $codebase,
-                $method_storage,
-                $node_location,
-            );
+        $specialize_call = $taint_flow_graph
+            && TaintFlowGraph::isCallSpecialized($taint_flow_graph, $codebase, $method_storage, $node_location);
 
-            // what the object holds before the call, which a specialized call may replace in the context below
-            $receiver_parent_nodes = self::getReceiverParentNodes($statements_analyzer, $var_expr, $context);
-        }
+        // what the object holds before the call, which a specialized call may replace in the context below
+        $receiver_parent_nodes = $taint_flow_graph
+            ? self::getReceiverParentNodes($statements_analyzer, $var_expr, $context)
+            : [];
 
         if ($specialize_call && $taint_flow_graph) {
             // the receiver is only tracked through calls explicitly specialized: see FunctionLikeAnalyzer
