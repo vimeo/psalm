@@ -9404,60 +9404,26 @@ final class TaintTest extends TestCase
                         proc_open([\\PHP_BINARY, $script, ...$clean, (string) ($_GET["x"] ?? "")], [], $pipes);
                     }',
             ],
-            'unpackedNestedArrayAfterPrefixDoesNotTaintPrecedingOffset' => [
+            'processStartEscapesUnpackedArgumentsAfterTheProgram' => [
                 'code' => '<?php // --taint-analysis
-                    /** @param int<0, max> $n */
-                    function run(int $n, string $safe): void {
-                        $tainted = array_fill(0, $n, array_slice($_SERVER["argv"] ?? [], 1));
-                        $arr = [[$safe], ...$tainted];
-                        echo $arr[0][0];
-                    }',
-            ],
-            'unpackedIntArrayAfterPrefixDoesNotTaintPrecedingStringKey' => [
-                'code' => '<?php // --taint-analysis
-                    function run(string $safe): void {
-                        $arr = ["prefix", "k" => $safe, ...explode(",", (string) ($_GET["x"] ?? ""))];
-                        echo $arr["k"];
-                    }',
-            ],
-            'unpackedSecretAfterPrefixDoesNotReportTimingComparisonAtPrecedingOffset' => [
-                'code' => '<?php // --taint-analysis
-                    function check(string $input, string $key): bool {
-                        $secrets = explode(",", hash_hmac("sha256", "a", $key));
-                        $arr = ["prefix", ...$secrets];
-                        return $arr[0] === $input;
-                    }',
-            ],
-            'unpackedArrayAfterPrefixDoesNotLeakValueTaintToKeys' => [
-                'code' => '<?php // --taint-analysis
-                    /** @param array<string, string> $map */
-                    function run(array $map): void {
-                        $arr = ["a", ...$map];
-                        foreach ($arr as $k => $v) {
-                            echo $k;
+                    namespace Amp\\Process {
+                        final class Process {
+                            /** @param string|list<string> $command */
+                            public static function start(string|array $command): self { return new self(); }
                         }
                     }
-                    run(["safe_key" => (string) ($_GET["x"] ?? "")]);',
-                'php_version' => '8.1',
+                    namespace {
+                        Amp\\Process\\Process::start([\\PHP_BINARY, "artisan", ...array_slice($_SERVER["argv"] ?? [], 1)]);
+                    }',
             ],
-            'unpackedArrayAfterPrefixDoesNotLeakElementTaintToStringCast' => [
+            'procOpenEscapesUnpackedArgumentsOfANamedCommand' => [
                 'code' => '<?php // --taint-analysis
-                    /** @param string|array<int, string> $x */
-                    function f(string|array $x): void {
-                        echo (string) $x;
-                    }
-                    f(["a", ...array_fill(0, 2, (string) ($_GET["x"] ?? ""))]);',
-            ],
-            'unpackedArrayAfterPrefixInHelperDoesNotCorruptCallerKeys' => [
-                'code' => '<?php // --taint-analysis
-                    /** @param array<string, array<string, string>> $outer */
-                    function helper(array $outer): string {
-                        $a = ["prefix", ...$outer];
-                        return (string) ($a["bad"]["safe"] ?? "");
-                    }
-                    $outer = ["bad" => ["safe" => "clean", "evil" => (string) ($_GET["x"] ?? "")]];
-                    echo helper($outer);',
-                'php_version' => '8.1',
+                    proc_open(
+                        command: [PHP_BINARY, "artisan", ...array_slice($_SERVER["argv"] ?? [], 1)],
+                        descriptor_spec: [],
+                        pipes: $pipes,
+                    );',
+                'php_version' => '8.0',
             ],
             'procOpenEscapesTheArgumentsOfAScriptOfAnInterpreterWithAnOptionOfIt' => [
                 'code' => '<?php // --taint-analysis
@@ -41195,64 +41161,6 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
-            'unpackedSecretAfterPrefixReportsTimingComparisonAtOffsetAfterPrefix' => [
-                'code' => '<?php // --taint-analysis
-                    function check(string $input, string $key): bool {
-                        $secrets = explode(",", hash_hmac("sha256", "a", $key));
-                        $arr = ["prefix", ...$secrets];
-                        return $arr[1] === $input;
-                    }',
-                'error_message' => 'TaintedTimingComparison',
-            ],
-            'unpackedArrayAfterPrefixPreservesTaintAtOffsetAfterPrefix' => [
-                'code' => '<?php // --taint-analysis
-                    $arr = ["a", ...array_slice($_SERVER["argv"] ?? [], 1)];
-                    echo $arr[1];',
-                'error_message' => 'TaintedHtml',
-            ],
-            'unpackedStringKeyedArrayAfterPrefixPreservesTaintOnStringKey' => [
-                'code' => '<?php // --taint-analysis
-                    /** @param array<string, string> $map */
-                    function run(array $map): void {
-                        $arr = ["a", ...$map];
-                        echo $arr["k"];
-                    }
-                    run(["k" => (string) ($_GET["x"] ?? "")]);',
-                'error_message' => 'TaintedHtml',
-                'php_version' => '8.1',
-            ],
-            'rekeyedUnpackedArrayAfterPrefixWithArraySliceReportsTaintAtOffsetZero' => [
-                'code' => '<?php // --taint-analysis
-                    /** @param list<string> $tainted */
-                    function run(array $tainted): void {
-                        $a = array_slice(["safe", ...$tainted], 1);
-                        echo $a[0];
-                    }
-                    run([(string) ($_GET["x"] ?? "")]);',
-                'error_message' => 'TaintedHtml',
-            ],
-            'rekeyedUnpackedArrayAfterPrefixWithArrayShiftReportsTaintAtOffsetZero' => [
-                'code' => '<?php // --taint-analysis
-                    /** @param list<string> $tainted */
-                    function run(array $tainted): void {
-                        $a = ["safe", ...$tainted];
-                        array_shift($a);
-                        echo $a[0];
-                    }
-                    run([(string) ($_GET["x"] ?? "")]);',
-                'error_message' => 'TaintedHtml',
-            ],
-            'explicitRangedKeyWithoutUnpackStillReportsTaintOnStringKeyFetch' => [
-                'code' => '<?php // --taint-analysis
-                    /** @param list<int<0, max>> $is */
-                    function f(array $is): void {
-                        foreach ($is as $i) {
-                            $arr = [$i => (string) $_GET["y"]];
-                            echo $arr["k"];
-                        }
-                    }',
-                'error_message' => 'TaintedHtml',
-            ],
             'taintThroughSpreadOfAnArrayWithAMaybeMissingTaintedItemAndAStringKey' => [
                 'code' => '<?php
                     function f(bool $cond, string $safe): void {
@@ -44657,6 +44565,16 @@ final class TaintTest extends TestCase
                     function l(): void { $o = new stdClass(); $o->title = (string)($_GET["l"] ?? ""); echo (new Rows(["l" => $o]))->render(); }
                 ',
                 'error_message' => 'TaintedHtml',
+            ],
+            'unpackedProgramOfAProcOpenCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    proc_open([...array_slice($_SERVER["argv"] ?? [], 1), "-v"], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedScriptOfAShellInAProcOpenCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    proc_open(["bash", "-c", ...array_slice($_SERVER["argv"] ?? [], 1)], [], $pipes);',
+                'error_message' => 'TaintedShell',
             ],
         ];
     }

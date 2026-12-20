@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
+use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AtomicParts;
@@ -101,6 +102,7 @@ final class ArrayAnalyzer
         $codebase = $statements_analyzer->getCodebase();
 
         $array_creation_info = new ArrayCreationInfo();
+        $array_creation_info->is_command = $stmt->hasAttribute(ShellCommandTaints::COMMAND_ATTRIBUTE);
 
         // the array built with each shape kept apart in the arrays unpacked, once one has such shapes
         $shape_creation_infos = null;
@@ -601,15 +603,13 @@ final class ArrayAnalyzer
             $codebase,
         );
 
-        $min_int_key = $array_creation_info->int_offset_bounded
+        // a command is run with its values in order, so those unpacked come after the items before them
+        $min_int_key = $array_creation_info->is_command
+            && $array_creation_info->int_offset_bounded
             && $array_creation_info->int_key_seen
             && $array_creation_info->int_offset < PHP_INT_MAX
             ? $array_creation_info->int_offset + 1
             : null;
-        $may_have_string_keys = $min_int_key !== null
-            && $statements_analyzer->data_flow_graph !== null
-            && self::unpackedArrayMayHaveStringKeys($unpacked_array_type);
-
         $has_items_at_unknown_keys = self::handleUnpackedArray(
             $statements_analyzer,
             $array_creation_info,
@@ -627,7 +627,6 @@ final class ArrayAnalyzer
                 $unpacked_array_type->parent_nodes,
                 $has_items_at_unknown_keys,
                 $min_int_key,
-                $may_have_string_keys,
             ];
         }
 
@@ -691,6 +690,7 @@ final class ArrayAnalyzer
                     // without an explicit key, a ranged key comes from the offset after an unpack
                     if ($key_path_suffix === ''
                         && $item->key === null
+                        && $array_creation_info->is_command
                         && $key_type->isSingleAtomic()
                         && ($single_key_type = $key_type->getSingleAtomic()) instanceof TIntRange
                         && $single_key_type->min_bound !== null
@@ -1272,7 +1272,6 @@ final class ArrayAnalyzer
                 $unpacked_parent_nodes,
                 $unknown_keys,
                 $min_int_key,
-                $may_have_string_keys,
             ]) {
                 $location = $unpacked_node->code_location;
 
@@ -1305,9 +1304,7 @@ final class ArrayAnalyzer
                     }
 
                     $assignment_path_type = $min_int_key !== null
-                        ? 'arrayvalue-assignment-' . ($may_have_string_keys
-                            ? DataFlowGraph::getNonIntOrIntKeyFrom($min_int_key)
-                            : DataFlowGraph::getIntKeyFrom($min_int_key))
+                        ? 'arrayvalue-assignment-' . DataFlowGraph::getIntKeyFrom($min_int_key)
                         : 'arrayvalue-assignment';
 
                     $graph->addPath($value_node, $unpacked_node, $assignment_path_type);
@@ -1322,41 +1319,6 @@ final class ArrayAnalyzer
         }
 
         return new Union([$array_type], ['parent_nodes' => $parent_nodes]);
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function unpackedArrayMayHaveStringKeys(Union $unpacked_array_type): bool
-    {
-        foreach ($unpacked_array_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TKeyedArray) {
-                if ($atomic_type->is_list) {
-                    continue;
-                }
-
-                foreach ($atomic_type->properties as $key => $_) {
-                    if (is_string($key)) {
-                        return true;
-                    }
-                }
-
-                if ($atomic_type->fallback_params !== null
-                    && !$atomic_type->fallback_params[0]->isInt()
-                    && !$atomic_type->fallback_params[0]->isNever()
-                ) {
-                    return true;
-                }
-            } elseif ($atomic_type instanceof TArray) {
-                if (!$atomic_type->type_params[0]->isInt() && !$atomic_type->type_params[0]->isNever()) {
-                    return true;
-                }
-            } else {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static function handleUnpackedArray(
