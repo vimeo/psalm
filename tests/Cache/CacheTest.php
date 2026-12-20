@@ -2589,22 +2589,18 @@ final class CacheTest extends TestCase
             ],
         ];
 
-        yield 'methodOfAClassThatWasSkippedByAChangeOfAnotherMethodIsAnalysedAgain' => [
+        yield 'methodOfAClassThatWasSkippedByAChangeOfItsParentIsAnalysedAgain' => [
             [
                 [
                     'files' => [
                         'src/B.php' => <<<'PHP'
                             <?php
-                            abstract class Par {
-                                abstract public function a(): void;
-                            }
-                            final class B extends Par {
+                            final class B extends A {
                                 public function g(): void {
                                     echo strlen([]);
                                 }
-                                #[Override]
-                                public function a(): void {}
                             }
+                            abstract class A {}
                             PHP,
                     ],
                     'issues' => ['src/B.php' => $invalid_argument],
@@ -2613,21 +2609,20 @@ final class CacheTest extends TestCase
                     'files' => [
                         'src/B.php' => <<<'PHP'
                             <?php
-                            abstract class Par {
-                                abstract public function a(): void;
-                            }
-                            final class B extends Par {
+                            final class B extends A {
                                 public function g(): void {
                                     echo strlen([]);
                                 }
                             }
+                            abstract class A extends Missing {}
                             PHP,
                     ],
                     'issues' => [
                         'src/B.php' => [
-                            'UnimplementedAbstractMethod: Method a is not defined on class B, defined abstract in Par',
-                            'UnanalyzedCode: The code from here to the end of the class is not analyzed, as it does not'
-                                . ' implement an abstract method',
+                            'MissingDependency: A depends on class or interface missing that does not exist',
+                            'UnanalyzedCode: The code from here to the end of the class is not analyzed, as a class or'
+                                . ' an interface it inherits from does not exist',
+                            'UndefinedClass: Class, interface or enum named Missing does not exist',
                         ],
                     ],
                 ],
@@ -2635,16 +2630,12 @@ final class CacheTest extends TestCase
                     'files' => [
                         'src/B.php' => <<<'PHP'
                             <?php
-                            abstract class Par {
-                                abstract public function a(): void;
-                            }
-                            final class B extends Par {
+                            final class B extends A {
                                 public function g(): void {
                                     echo strlen([]);
                                 }
-                                #[Override]
-                                public function a(): void {}
                             }
+                            abstract class A {}
                             PHP,
                     ],
                     'issues' => ['src/B.php' => $invalid_argument],
