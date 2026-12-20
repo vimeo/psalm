@@ -3609,19 +3609,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $assigned = array_pop($keys) ?? '';
             $fetched = substr($path_type, strlen('arrayvalue-fetch'));
 
-            if ($assigned !== '' && $fetched !== '' && $fetched[0] === '-' && $assigned !== $fetched) {
-                $assigned_key = $assigned[0] === '-' ? substr($assigned, 1) : '';
-                $fetched_key = substr($fetched, 1);
-
-                return ($assigned_key !== ''
-                    && (DataFlowGraph::isBoundedIntKey($assigned_key)
-                        || DataFlowGraph::isBoundedIntKey($fetched_key))
-                    && DataFlowGraph::keysMayBeEqual($assigned_key, $fetched_key))
-                    ? $keys
-                    : null;
-            }
-
-            return $keys;
+            return $assigned !== '' && $fetched !== '' && $fetched[0] === '-' && $assigned !== $fetched ? null : $keys;
         }
 
         return str_starts_with($path_type, 'arraykey-') || str_starts_with($path_type, 'property-') ? null : $keys;
