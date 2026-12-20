@@ -69,7 +69,7 @@ final class SimpleTypeInferer
         ?Context $context,
     ): ?Union {
         $type = self::infer(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             $statements_analyzer->node_data,
             $stmt,
             $statements_analyzer->getAliases(),

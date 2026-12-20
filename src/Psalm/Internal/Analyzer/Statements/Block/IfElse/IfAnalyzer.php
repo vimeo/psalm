@@ -130,7 +130,7 @@ final class IfAnalyzer
                 $if_context->inside_loop,
                 $outer_context->check_variables
                     ? new CodeLocation(
-                        $statements_analyzer->getSource(),
+                        $statements_analyzer,
                         $stmt->cond instanceof PhpParser\Node\Expr\BooleanNot
                             ? $stmt->cond->expr
                             : $stmt->cond,
@@ -164,7 +164,7 @@ final class IfAnalyzer
 
         $old_if_context = clone $if_context;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $assigned_var_ids = $if_context->assigned_var_ids;
         $possibly_assigned_var_ids = $if_context->possibly_assigned_var_ids;
@@ -385,7 +385,7 @@ final class IfAnalyzer
         array $types_before,
         array $cond_referenced_var_ids,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $branch_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
             $branch_context->clauses,
@@ -564,7 +564,7 @@ final class IfAnalyzer
         array $branch_nodes = [],
         bool $detach_references = true,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $if_scope->addBranchReachingTheEnd($if_context);
 
@@ -783,7 +783,7 @@ final class IfAnalyzer
                     ? $var_id . '[' . (is_int($key) ? $key : ExpressionIdentifier::quoteOffset($key)) . ']'
                     : $var_id . '->' . $key;
 
-                if (!self::isNarrowedMixed($statements_analyzer->getCodebase(), $item_type, $outer_item_type)) {
+                if (!self::isNarrowedMixed($statements_analyzer->codebase, $item_type, $outer_item_type)) {
                     $properties[$key] = self::widenCheckedMixedItems(
                         $statements_analyzer,
                         $context,

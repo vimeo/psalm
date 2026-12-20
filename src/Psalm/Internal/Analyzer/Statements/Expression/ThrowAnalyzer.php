@@ -53,13 +53,13 @@ final class ThrowAnalyzer
         $thrown_type = $statements_analyzer->node_data->getType($stmt->expr);
 
         // an exception a catch of a closure may not take ends the call like a return (see ReturnAnalyzer)
-        if (!self::addThrowToTries($statements_analyzer->getCodebase(), $context, $thrown_type)) {
+        if (!self::addThrowToTries($statements_analyzer->codebase, $context, $thrown_type)) {
             ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
         }
 
         if ($context->finally_scope) {
             foreach ($context->vars_in_scope as $var_id => $type) {
-                $context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->getCodebase());
+                $context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->codebase);
             }
         }
 
@@ -70,7 +70,7 @@ final class ThrowAnalyzer
             $exception_type = new Union([new TNamedObject('Exception'), new TNamedObject('Throwable')]);
 
             $file_analyzer = $statements_analyzer->getFileAnalyzer();
-            $codebase = $statements_analyzer->getCodebase();
+            $codebase = $statements_analyzer->codebase;
 
             foreach ($throw_type->getAtomicTypes() as $throw_type_part) {
                 // a class that does not exist is reported where it is named, and may well be a Throwable

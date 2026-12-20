@@ -2811,6 +2811,60 @@ final class TaintTest extends TestCase
         );
     }
 
+    public function testAVariableAssignedInTheReceiverOfASpecializedCallIsUsedByItsLaterReads(): void
+    {
+        $this->trackUnusedVariables();
+        $this->project_analyzer->getCodebase()->reportUnusedVariables();
+        Config::getInstance()->setCustomErrorLevel('UnusedVariable', Config::REPORT_ERROR);
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @psalm-immutable */
+            final class Box {
+                public function __construct(public string $v) {}
+
+                public function isEmpty(): bool {
+                    return $this->v === "";
+                }
+            }
+
+            function used(string $s): void {
+                if (!($a = new Box($s))->isEmpty()) {
+                    echo $a->v;
+                }
+            }
+
+            function unused(): void {
+                if (!($b = new Box(""))->isEmpty()) {
+                    echo "x";
+                }
+            }
+
+            used((string) $_GET["x"]);
+        ');
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertEqualsCanonicalizing(
+            [
+                [13, 'TaintedHtml'],
+                [13, 'TaintedTextWithQuotes'],
+                [18, 'UnusedVariable'],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'UnusedVariable'
+                        || !in_array($issue->type, self::IGNORE, true),
+                )),
+            ),
+        );
+    }
+
     #[DataProvider('providerTrackUnusedVariables')]
     public function testATaintSourceOnAPropertyIsNoSourceOfItsReadsThroughGet(bool $track_unused_variables): void
     {
@@ -9486,6 +9540,40 @@ final class TaintTest extends TestCase
             'procOpenEscapesTheArgumentsOfAScriptOfPhpBinary' => [
                 'code' => '<?php // --taint-analysis
                     proc_open([PHP_BINARY, "artisan", "-r", (string) $_GET["input"]], [], $pipes);',
+            ],
+            'procOpenEscapesUnpackedArgumentsAfterPhpBinary' => [
+                'code' => '<?php // --taint-analysis
+                    function run(string $script): void {
+                        proc_open([\\PHP_BINARY, $script, ...array_slice($_SERVER["argv"] ?? [], 1)], [], $pipes);
+                    }',
+            ],
+            'procOpenEscapesAppendedTaintedArgumentAfterUnpackedArray' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param list<string> $clean */
+                    function run(string $script, array $clean): void {
+                        proc_open([\\PHP_BINARY, $script, ...$clean, (string) ($_GET["x"] ?? "")], [], $pipes);
+                    }',
+            ],
+            'processStartEscapesUnpackedArgumentsAfterTheProgram' => [
+                'code' => '<?php // --taint-analysis
+                    namespace Amp\\Process {
+                        final class Process {
+                            /** @param string|list<string> $command */
+                            public static function start(string|array $command): self { return new self(); }
+                        }
+                    }
+                    namespace {
+                        Amp\\Process\\Process::start([\\PHP_BINARY, "artisan", ...array_slice($_SERVER["argv"] ?? [], 1)]);
+                    }',
+            ],
+            'procOpenEscapesUnpackedArgumentsOfANamedCommand' => [
+                'code' => '<?php // --taint-analysis
+                    proc_open(
+                        command: [PHP_BINARY, "artisan", ...array_slice($_SERVER["argv"] ?? [], 1)],
+                        descriptor_spec: [],
+                        pipes: $pipes,
+                    );',
+                'php_version' => '8.0',
             ],
             'procOpenEscapesTheArgumentsOfAScriptOfAnInterpreterWithAnOptionOfIt' => [
                 'code' => '<?php // --taint-analysis
@@ -45039,6 +45127,16 @@ final class TaintTest extends TestCase
                     function l(): void { $o = new stdClass(); $o->title = (string)($_GET["l"] ?? ""); echo (new Rows(["l" => $o]))->render(); }
                 ',
                 'error_message' => 'TaintedHtml',
+            ],
+            'unpackedProgramOfAProcOpenCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    proc_open([...array_slice($_SERVER["argv"] ?? [], 1), "-v"], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedScriptOfAShellInAProcOpenCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    proc_open(["bash", "-c", ...array_slice($_SERVER["argv"] ?? [], 1)], [], $pipes);',
+                'error_message' => 'TaintedShell',
             ],
         ];
     }

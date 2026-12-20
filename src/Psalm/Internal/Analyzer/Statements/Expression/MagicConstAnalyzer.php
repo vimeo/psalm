@@ -41,14 +41,14 @@ final class MagicConstAnalyzer
                 IssueBuffer::maybeAdd(
                     new UndefinedConstant(
                         'Cannot get __class__ outside a class',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
 
                 $statements_analyzer->node_data->setType($stmt, Type::getClassString());
             } else {
-                $codebase = $statements_analyzer->getCodebase();
+                $codebase = $statements_analyzer->codebase;
 
                 if ($codebase->alter_code) {
                     $codebase->classlikes->handleClassLikeReferenceInMigration(
@@ -68,7 +68,7 @@ final class MagicConstAnalyzer
                 IssueBuffer::maybeAdd(
                     new UndefinedConstant(
                         'Cannot get __namespace__ outside a namespace',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );

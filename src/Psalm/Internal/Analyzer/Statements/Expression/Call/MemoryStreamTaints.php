@@ -59,7 +59,7 @@ final class MemoryStreamTaints
             return $stmt_type;
         }
 
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $location = new CodeLocation($statements_analyzer, $stmt);
 
         if (!isset(self::WRITERS[$function_id])) {
             if ($function_id === 'tmpfile' || self::opensMemory($statements_analyzer, $args[0] ?? null)) {
@@ -131,7 +131,7 @@ final class MemoryStreamTaints
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($statements_analyzer->node_data->getType($stream->var)?->getAtomicTypes() ?? [] as $atomic) {
             if (!$atomic instanceof TNamedObject) {

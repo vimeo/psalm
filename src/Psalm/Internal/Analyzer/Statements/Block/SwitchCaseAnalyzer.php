@@ -258,7 +258,7 @@ final class SwitchCaseAnalyzer
                 IssueBuffer::maybeAdd(
                     new RedundantCondition(
                         'Case ' . $label_atomic_type->getId() . ' repeats a case that falls through to it',
-                        new CodeLocation($statements_analyzer->getSource(), $case->cond),
+                        new CodeLocation($statements_analyzer, $case->cond),
                         'case ' . $label_atomic_type->getId(),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -753,7 +753,7 @@ final class SwitchCaseAnalyzer
         PhpParser\Node\Expr $case_equality_expr,
         Context $context,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $expr_id = spl_object_id($case_equality_expr);
 
         try {
@@ -839,7 +839,7 @@ final class SwitchCaseAnalyzer
                 [],
                 $case_context->inside_loop,
                 new CodeLocation(
-                    $statements_analyzer->getSource(),
+                    $statements_analyzer,
                     $case->cond ?? $case,
                     $context->include_location,
                 ),
@@ -1140,7 +1140,7 @@ final class SwitchCaseAnalyzer
             && AssertionFinder::isLooseComparisonStrict(
                 $switch_condition_type,
                 $case_cond_type,
-                $statements_analyzer->getCodebase()->analysis_php_version_id,
+                $statements_analyzer->codebase->analysis_php_version_id,
             );
 
         if (!$is_identical && $switch_condition_type && $case_cond_type) {
@@ -1312,7 +1312,7 @@ final class SwitchCaseAnalyzer
         $context->mergeConstraintsOfReferencesReboundIn(
             $case_context,
             $case_stmts,
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
         );
         $context->keepReferencesPossiblyBoundIn($case_context);
         $switch_scope->keepReleasedReferences($case_context->released_references);
@@ -1325,7 +1325,7 @@ final class SwitchCaseAnalyzer
             IssueBuffer::maybeAdd(
                 new ParadoxicalCondition(
                     'All possible case statements have been met, default is impossible here',
-                    new CodeLocation($statements_analyzer->getSource(), $case),
+                    new CodeLocation($statements_analyzer, $case),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1337,7 +1337,7 @@ final class SwitchCaseAnalyzer
                 if (IssueBuffer::accepts(
                     new ContinueOutsideLoop(
                         'Continue called when not in loop',
-                        new CodeLocation($statements_analyzer->getSource(), $case),
+                        new CodeLocation($statements_analyzer, $case),
                     ),
                 )) {
                     return false;
@@ -1790,7 +1790,7 @@ final class SwitchCaseAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Case_ $case,
     ): void {
-        $contents = $statements_analyzer->getCodebase()->getFileContents($statements_analyzer->getFilePath());
+        $contents = $statements_analyzer->codebase->getFileContents($statements_analyzer->getFilePath());
         $after = $case->cond !== null
             ? (int) $case->cond->getAttribute('endFilePos') + 1
             : (int) $case->getAttribute('startFilePos') + strlen('default');

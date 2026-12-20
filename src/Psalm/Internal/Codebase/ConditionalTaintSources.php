@@ -42,7 +42,7 @@ final class ConditionalTaintSources
         Union $type,
         ?MethodIdentifier $method_id = null,
     ): Union {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($storage->conditional_taint_sources !== []) {
             $source_storages = [$storage];
