@@ -1411,7 +1411,7 @@ final class Methods
         try {
             $class_storage = $this->classlike_storage_provider->get($method_id->fq_class_name);
         } catch (InvalidArgumentException $e) {
-            throw new UnexpectedValueException($e->getMessage());
+            throw new UnexpectedValueException($e->getMessage(), 0, $e);
         }
 
         $method_name = $method_id->method_name;

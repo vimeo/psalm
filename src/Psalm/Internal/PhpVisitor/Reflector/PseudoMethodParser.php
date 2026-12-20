@@ -309,6 +309,8 @@ final class PseudoMethodParser
                 } catch (Exception $e) {
                     throw new DocblockParseException(
                         'Badly-formatted @method string ' . $method_entry . ' - ' . $e->getMessage(),
+                        0,
+                        $e,
                     );
                 }
 
@@ -335,8 +337,8 @@ final class PseudoMethodParser
                 $php_string,
                 $codebase->analysis_php_version_id,
             );
-        } catch (Exception) {
-            throw new DocblockParseException('Badly-formatted @method string ' . $method_entry);
+        } catch (Exception $e) {
+            throw new DocblockParseException('Badly-formatted @method string ' . $method_entry, 0, $e);
         }
 
         if (!$statements
