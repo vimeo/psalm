@@ -395,7 +395,7 @@ final class ExpressionIdentifier
             }
 
             if ($stmt->name instanceof PhpParser\Node\Identifier) {
-                return $object_id . '->' . $stmt->name;
+                return $object_id . '->' . $stmt->name->name;
             }
 
             $stmt_name_type = $source instanceof StatementsAnalyzer
@@ -439,7 +439,7 @@ final class ExpressionIdentifier
                     $resolved_name = $this_class_name;
                 }
 
-                return $resolved_name . '::' . $stmt->name;
+                return $resolved_name . '::' . $stmt->name->name;
             }
         }
 

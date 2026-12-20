@@ -558,7 +558,7 @@ final class NullsafeAnalyzer
         ) {
             $issue = new RedundantNullsafeOperator(
                 'The nullsafe operator is redundant: isset(), empty() and ?? already give null for a null receiver',
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
             );
             // the links of a chain start at the same place
             $issue->dupe_key = (string) $stmt->getEndFilePos();

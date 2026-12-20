@@ -32,7 +32,7 @@ final class EvalAnalyzer
         ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context);
         $context->inside_call = $was_inside_call;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $expr_type = $statements_analyzer->node_data->getType($stmt->expr);
 
@@ -41,7 +41,7 @@ final class EvalAnalyzer
                 && $expr_type->parent_nodes
                 && !$codebase->config->suppressesIssueType($statements_analyzer->getSuppressedIssues(), 'TaintedInput')
             ) {
-                $arg_location = new CodeLocation($statements_analyzer->getSource(), $stmt->expr);
+                $arg_location = new CodeLocation($statements_analyzer, $stmt->expr);
 
                 $eval_param_sink = DataFlowNode::getForCallableArg(
                     'builtin',
@@ -53,7 +53,7 @@ final class EvalAnalyzer
 
                 $statements_analyzer->taint_flow_graph->addSink($eval_param_sink);
 
-                $codebase = $statements_analyzer->getCodebase();
+                $codebase = $statements_analyzer->codebase;
                 $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
 
                 $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);

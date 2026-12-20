@@ -53,7 +53,7 @@ final class ReturnTypeVariables
         Union $return_type,
         TemplateResult $template_result,
     ): Union {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $atomic_types = [];
         $opened = false;
 
@@ -163,7 +163,7 @@ final class ReturnTypeVariables
             }
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $inferred_type = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($bounds, $codebase);
 
         if ($inferred_type->hasMixed() || $inferred_type->isNever()) {
@@ -232,7 +232,7 @@ final class ReturnTypeVariables
         FunctionLikeStorage|MethodIdentifier $callee,
     ): array {
         return $callee instanceof MethodIdentifier
-            ? $statements_analyzer->getCodebase()->methods->getMethodParams($callee, $statements_analyzer)
+            ? $statements_analyzer->codebase->methods->getMethodParams($callee, $statements_analyzer)
             : $callee->params;
     }
 
@@ -243,7 +243,7 @@ final class ReturnTypeVariables
         TTemplateParam $template,
         TemplateResult $template_result,
     ): Union {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $args = self::getArgs($stmt);
         $params = self::getParams($statements_analyzer, $callee);
         $bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class];
@@ -293,7 +293,7 @@ final class ReturnTypeVariables
         TTemplateParam $template,
         TemplateResult $template_result,
     ): ?TemplateBound {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $template_result = clone $template_result;
         $template_result->upper_bounds = [];
 
