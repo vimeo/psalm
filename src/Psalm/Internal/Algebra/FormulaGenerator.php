@@ -6,7 +6,6 @@ namespace Psalm\Internal\Algebra;
 
 use Override;
 use PhpParser;
-use PhpParser\NodeFinder;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Exception\ComplicatedExpressionException;
@@ -1992,18 +1991,6 @@ final class FormulaGenerator
             return $ternary->else;
         }
 
-        // the condition is expanded with and without its negation, so each ternary in it (`!($a ? $b : $c)`,
-        // `($a ? $b : $c) && $d`) doubles the work
-        if (count((new NodeFinder())->find(
-            $ternary->cond,
-            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Ternary
-                || $node instanceof PhpParser\Node\Expr\Match_,
-        )) > self::MAX_TERNARIES_IN_AN_EXPANDED_CONDITION) {
-            Perf\Collector::cap('formula.expanded_ternary.too_many_ternaries_in_condition');
-
-            return null;
-        }
-
         $attributes = $conditional->getAttributes();
         $negated_cond = new VirtualBooleanNot($ternary->cond, $ternary->cond->getAttributes());
         $if_result = self::getConstantResult($ternary->if);
@@ -2023,11 +2010,69 @@ final class FormulaGenerator
             }
         }
 
+        // the condition is expanded with and without its negation, so each ternary in it (`!($a ? $b : $c)`,
+        // `($a ? $b : $c) && $d`) doubles the work
+        if (self::countExpandedTernaries($ternary->cond) > self::MAX_TERNARIES_IN_AN_EXPANDED_CONDITION) {
+            Perf\Collector::cap('formula.expanded_ternary.too_many_ternaries_in_condition');
+
+            return null;
+        }
+
         return new VirtualBooleanOr(
             new VirtualBooleanAnd($ternary->cond, $ternary->if, $attributes),
             new VirtualBooleanAnd($negated_cond, $ternary->else, $attributes),
             $attributes,
         );
+    }
+
+    /**
+     * The ternaries and `match (true)` expressions the expansion of a condition reaches: one in a call argument or a
+     * closure is analysed on its own
+     */
+    private static function countExpandedTernaries(PhpParser\Node\Expr $expr): int
+    {
+        if ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
+            return self::countExpandedTernaries($expr->expr);
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalXor
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Equal
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
+        ) {
+            return self::countExpandedTernaries($expr->left) + self::countExpandedTernaries($expr->right);
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\Ternary) {
+            return 1
+                + self::countExpandedTernaries($expr->cond)
+                + ($expr->if === null ? 0 : self::countExpandedTernaries($expr->if))
+                + self::countExpandedTernaries($expr->else);
+        }
+
+        if (!$expr instanceof PhpParser\Node\Expr\Match_
+            || !$expr->cond instanceof PhpParser\Node\Expr\ConstFetch
+            || $expr->cond->name->toLowerString() !== 'true'
+        ) {
+            return 0;
+        }
+
+        $count = 1;
+
+        foreach ($expr->arms as $arm) {
+            foreach ($arm->conds ?? [] as $cond) {
+                $count += self::countExpandedTernaries($cond);
+            }
+
+            $count += self::countExpandedTernaries($arm->body);
+        }
+
+        return $count;
     }
 
     /**
