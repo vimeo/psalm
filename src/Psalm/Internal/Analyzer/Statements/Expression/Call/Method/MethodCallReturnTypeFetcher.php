@@ -1186,7 +1186,7 @@ final class MethodCallReturnTypeFetcher
         // `@psalm-flow ($this) -> $callback()`: the callables given to the method get the object it is called on
         if ($method_storage->callable_param_argument_this_sources !== []) {
             $receiver_node = DataFlowNode::getForCallReceiver(
-                FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $method_id),
+                $cased_body_method_id,
                 $specialize_call ? $node_location : null,
             );
             $taint_flow_graph->addNode($receiver_node);

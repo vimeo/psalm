@@ -1979,7 +1979,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     ): MethodIdentifier {
         $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
 
-        // not a method of a trait
+        // the method appears in the class declaring it, as any method but one of a trait, or is not known
         if ($appearing_method_id === null
             || $appearing_method_id->fq_class_name === $declaring_method_id->fq_class_name
         ) {
