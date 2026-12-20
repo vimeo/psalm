@@ -3248,6 +3248,28 @@ final class ArgTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'overwriteUnpackedPositionalWithANameOfTheSameArray' => [
+                'code' => '<?php
+                    function book(string $title, int $pages = 0): string {
+                        return "$title ($pages)";
+                    }
+
+                    echo book(...["Dune", 3, "pages" => 4]);',
+                'error_message' => 'Parameter $pages has already been used in book',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overwriteUnpackedPositionalWithANamedArgument' => [
+                'code' => '<?php
+                    function book(string $title, int $pages = 0): string {
+                        return "$title ($pages)";
+                    }
+
+                    echo book(...["Dune", 3], pages: 4);',
+                'error_message' => 'Parameter $pages has already been used in book',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'variadicArgumentIsNotList' => [
                 'code' => '<?php
                     /** @psalm-return list<int> */

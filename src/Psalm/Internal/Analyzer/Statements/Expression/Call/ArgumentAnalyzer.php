@@ -380,7 +380,7 @@ final class ArgumentAnalyzer
      * The integer key of the value an unpacked shape passes at a position, null if it passes none there or if the
      * position of its values is not known
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getKeyAtPosition(TKeyedArray $array, int $searched_position): ?int
     {
@@ -1285,6 +1285,10 @@ final class ArgumentAnalyzer
             }
         }
 
+        if ($properties === []) {
+            return $array;
+        }
+
         $required_count = 0;
         $optional_before_required = false;
 
@@ -1296,7 +1300,7 @@ final class ArgumentAnalyzer
         }
 
         if (!$optional_before_required) {
-            return TKeyedArray::make($properties + $named_properties, null, null, $named_properties === []);
+            return TKeyedArray::make([...$properties, ...$named_properties], null, null, $named_properties === []);
         }
 
         $positional_properties = $properties;
@@ -1320,7 +1324,12 @@ final class ArgumentAnalyzer
             );
         }
 
-        return TKeyedArray::make($positional_properties + $named_properties, null, null, $named_properties === []);
+        return TKeyedArray::make(
+            [...$positional_properties, ...$named_properties],
+            null,
+            null,
+            $named_properties === [],
+        );
     }
 
     /**
