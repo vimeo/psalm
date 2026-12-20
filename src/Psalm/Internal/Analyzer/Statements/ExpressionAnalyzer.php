@@ -862,21 +862,7 @@ final class ExpressionAnalyzer
             }
         }
 
-        if ($codebase->track_unused_suppressions
-            && (
-                count($new_issues) === 1 // UnusedPsalmSuppress by itself should be marked as unused
-                || !$codebase->config->suppressesIssueType($new_issues, 'UnusedPsalmSuppress')
-            )
-        ) {
-            foreach ($new_issues as $offset => $issue_type) {
-                IssueBuffer::addUnusedSuppression(
-                    $statements_analyzer->getFilePath(),
-                    $offset,
-                    $issue_type,
-                    $codebase->taint_flow_graph !== null,
-                );
-            }
-        }
+        IssueBuffer::addUnusedDocblockSuppressions($codebase, $statements_analyzer->getFilePath(), $new_issues);
 
         $codebase->taint_flow_graph?->addSuppressions(
             $new_issues,

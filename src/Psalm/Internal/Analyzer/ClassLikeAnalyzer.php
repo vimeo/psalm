@@ -164,23 +164,11 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             );
         }
 
-        if (!$codebase->track_unused_suppressions || $suppressed_issues === []) {
-            return;
-        }
-
-        // a lone UnusedPsalmSuppress should still be reported as unused
-        if (count($suppressed_issues) > 1
-            && $codebase->config->suppressesIssueType($suppressed_issues, 'UnusedPsalmSuppress')
-        ) {
-            return;
-        }
-
-        $file_path = $storage->location !== null ? $storage->location->file_path : $file_path;
-        $taint_analysis = $codebase->taint_flow_graph !== null;
-
-        foreach ($suppressed_issues as $offset => $issue_type) {
-            IssueBuffer::addUnusedSuppression($file_path, $offset, $issue_type, $taint_analysis);
-        }
+        IssueBuffer::addUnusedDocblockSuppressions(
+            $codebase,
+            $storage->location !== null ? $storage->location->file_path : $file_path,
+            $suppressed_issues,
+        );
     }
 
     /**

@@ -305,7 +305,7 @@ final class ConstantFlags
                 : null;
         }
 
-        $function = $source->getFunctionNode();
+        $function = $source->getFunctionLikeNode();
 
         foreach ($function->getParams() as $param) {
             if ($param->var instanceof Variable && $param->var->name === $name) {
