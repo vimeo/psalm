@@ -3004,12 +3004,13 @@ final class ArgumentsAnalyzer
         Context $context,
         bool $static_is_called_class = false,
     ): void {
-        $in_call_map = $method_id ? InternalCallMapHandler::inCallMap((string) $method_id) : false;
+        $method_id_string = (string) $method_id;
+        $in_call_map = $method_id ? InternalCallMapHandler::inCallMap($method_id_string) : false;
 
         $variadic_collects_named_args = !$in_call_map
-            || isset(self::NATIVE_VARIADICS_WITH_NAMED_ARGS[strtolower((string) $method_id)]);
+            || isset(self::NATIVE_VARIADICS_WITH_NAMED_ARGS[strtolower($method_id_string)]);
 
-        $cased_method_id = (string) $method_id;
+        $cased_method_id = $method_id_string;
 
         $is_variadic = false;
 
@@ -3070,7 +3071,7 @@ final class ArgumentsAnalyzer
         if ($method_id instanceof MethodIdentifier) {
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
-            if ($declaring_method_id && (string)$declaring_method_id !== (string)$method_id) {
+            if ($declaring_method_id && (string)$declaring_method_id !== $method_id_string) {
                 $self_fq_class_name = $declaring_method_id->fq_class_name;
                 $class_storage = $codebase->classlike_storage_provider->get($self_fq_class_name);
             }
@@ -3264,7 +3265,7 @@ final class ArgumentsAnalyzer
                     new InvalidNamedArgument(
                         'Cannot use positional argument after named argument',
                         new CodeLocation($statements_analyzer, $arg),
-                        (string)$method_id,
+                        $method_id_string,
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -3341,7 +3342,7 @@ final class ArgumentsAnalyzer
                                             new InvalidNamedArgument(
                                                 'Cannot use positional argument after named argument',
                                                 new CodeLocation($statements_analyzer, $arg),
-                                                (string)$method_id,
+                                                $method_id_string,
                                             ),
                                             $statements_analyzer->getSuppressedIssues(),
                                         );
@@ -3388,7 +3389,7 @@ final class ArgumentsAnalyzer
                                                     'Parameter $' . $key_type->value . ' has already been used in '
                                                     . ($cased_method_id ?: $method_id),
                                                     new CodeLocation($statements_analyzer, $arg),
-                                                    (string)$method_id,
+                                                    $method_id_string,
                                                 ),
                                                 $statements_analyzer->getSuppressedIssues(),
                                             );
@@ -3412,7 +3413,7 @@ final class ArgumentsAnalyzer
                                         'Parameter $' . $key_type->value . ' does not exist on function '
                                             . ($cased_method_id ?: $method_id),
                                         new CodeLocation($statements_analyzer, $arg),
-                                        (string)$method_id,
+                                        $method_id_string,
                                     ),
                                     $statements_analyzer->getSuppressedIssues(),
                                 );
@@ -3440,7 +3441,7 @@ final class ArgumentsAnalyzer
                                         'Parameter $' . $arg->name->name . ' has already been used in '
                                             . ($cased_method_id ?: $method_id),
                                         new CodeLocation($statements_analyzer, $arg->name),
-                                        (string) $method_id,
+                                        $method_id_string,
                                     ),
                                     $statements_analyzer->getSuppressedIssues(),
                                 );
@@ -3469,7 +3470,7 @@ final class ArgumentsAnalyzer
                             'Parameter $' . $arg->name->name . ' does not exist on function '
                             . ($cased_method_id ?: $method_id),
                             new CodeLocation($statements_analyzer, $arg->name),
-                            (string) $method_id,
+                            $method_id_string,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -3502,7 +3503,7 @@ final class ArgumentsAnalyzer
                 if (self::handlePossiblyMatchingByRefParam(
                     $statements_analyzer,
                     $codebase,
-                    (string) $method_id,
+                    $method_id_string,
                     $cased_method_id,
                     $last_param,
                     $function_params,
@@ -3621,7 +3622,7 @@ final class ArgumentsAnalyzer
             self::handlePossiblyMatchingByRefParam(
                 $statements_analyzer,
                 $codebase,
-                (string) $method_id,
+                $method_id_string,
                 $cased_method_id,
                 $last_param,
                 $function_params,

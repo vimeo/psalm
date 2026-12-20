@@ -188,7 +188,7 @@ abstract class DataFlowGraph
         int $removed_taints = 0,
         int $restored_taints = 0,
     ): Path {
-        $key = $type . "\0" . $length . "\0" . $added_taints . "\0" . $removed_taints . "\0" . $restored_taints;
+        $key = "$type\0$length\0$added_taints\0$removed_taints\0$restored_taints";
 
         $path = $this->paths[$key] ?? null;
 
