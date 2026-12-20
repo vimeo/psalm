@@ -659,8 +659,9 @@ final class ArrayAnalyzer
                         ? '-\'' . $item_key_value . '\''
                         : ArrayFetchAnalyzer::getKeyPrefixPathSuffix($statements_analyzer, $item->key) ?? '';
 
+                    // without an explicit key, a ranged key comes from the offset after an unpack
                     if ($key_path_suffix === ''
-                        && $item_key_type?->isFromTypeVariable() !== true
+                        && $item->key === null
                         && $key_type->isSingleAtomic()
                         && ($single_key_type = $key_type->getSingleAtomic()) instanceof TIntRange
                         && $single_key_type->min_bound !== null

@@ -41027,6 +41027,17 @@ final class TaintTest extends TestCase
                     run([(string) ($_GET["x"] ?? "")]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'explicitRangedKeyWithoutUnpackStillReportsTaintOnStringKeyFetch' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param list<int<0, max>> $is */
+                    function f(array $is): void {
+                        foreach ($is as $i) {
+                            $arr = [$i => (string) $_GET["y"]];
+                            echo $arr["k"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintThroughSpreadOfAnArrayWithAMaybeMissingTaintedItemAndAStringKey' => [
                 'code' => '<?php
                     function f(bool $cond, string $safe): void {
