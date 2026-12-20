@@ -1936,6 +1936,7 @@ final class FormulaGenerator
      * (`f() === false`, also `switch (true) { case !f(): }`)
      *
      * @return array{PhpParser\Node\Expr, bool}|null
+     * @psalm-capabilities read-props
      */
     private static function getComparedBool(PhpParser\Node\Expr $conditional, FileSource $source): ?array
     {
@@ -2108,6 +2109,7 @@ final class FormulaGenerator
 
     /**
      * Whether a literal is truthy, null for any other expression
+     * @psalm-capabilities read-props
      */
     private static function getConstantResult(PhpParser\Node\Expr $expr): ?bool
     {
@@ -2944,11 +2946,17 @@ final class FormulaGenerator
         return $expr;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function isNullLiteral(PhpParser\Node\Expr $expr): bool
     {
         return $expr instanceof PhpParser\Node\Expr\ConstFetch && $expr->name->toLowerString() === 'null';
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     public static function isFalsyLiteral(PhpParser\Node\Expr $expr): bool
     {
         return ($expr instanceof PhpParser\Node\Expr\ConstFetch
