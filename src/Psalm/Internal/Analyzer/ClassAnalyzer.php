@@ -118,6 +118,7 @@ use Psalm\Type\Union;
 use ReflectionClass;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_key_first;
@@ -541,6 +542,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $analyze_trait_use();
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
+                if (!$storage->is_enum
+                    && array_any(
+                        $stmt->props,
+                        static fn(PhpParser\Node\PropertyItem $prop): bool => $prop->default !== null,
+                    )
+                ) {
+                    $member_stmts[] = $stmt;
+                }
+
                 foreach ($stmt->props as $prop) {
                     if ($storage->is_enum) {
                         IssueBuffer::maybeAdd(new NoEnumProperties(
@@ -549,9 +559,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             $fq_class_name,
                         ));
                         continue;
-                    }
-                    if ($prop->default) {
-                        $member_stmts[] = $stmt;
                     }
 
                     if ($codebase->alter_code) {
@@ -2241,7 +2248,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             && !$constructor_analyzer->body_skipped
             && !$has_untyped_property
             && self::constructorInitializesFirst(
-                $constructor_analyzer->getFunctionNode(),
+                $constructor_analyzer->getFunctionLikeNode(),
                 $uninitialized_property_names,
                 $storage,
                 $fq_class_name,
@@ -2268,30 +2275,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             // method pass does (@see FunctionLikeAnalyzer::getFunctionInformation),
             // otherwise a templated class reads its own properties through the
             // templates' bounds instead of the templates themselves
-            if ($storage->template_types !== null && $storage->template_types !== []) {
-                $template_params = [];
-
-                foreach ($storage->template_types as $param_name => $template_map) {
-                    $template_params[] = new Union([
-                        new TTemplateParam(
-                            $param_name,
-                            reset($template_map),
-                            array_keys($template_map)[0],
-                        ),
-                    ]);
-                }
-
-                $this_atomic_object_type = new TGenericObject(
-                    $fq_class_name,
-                    $template_params,
-                    false,
-                    true,
-                );
-            } else {
-                $this_atomic_object_type = new TNamedObject($fq_class_name, true);
-            }
-
-            $method_context->vars_in_scope['$this'] = new Union([$this_atomic_object_type]);
+            $method_context->vars_in_scope['$this'] = new Union([
+                self::getThisObjectType($storage, $fq_class_name, true),
+            ]);
             $method_context->vars_possibly_in_scope['$this'] = true;
             $method_context->calling_method_id = strtolower($fq_class_name) . '::__construct';
 
@@ -2303,7 +2289,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             $constructor_source = $constructor_analyzer->getSource();
             if ($constructor_source instanceof TraitAnalyzer) {
-                $constructor_node = $constructor_analyzer->getFunctionNode();
+                $constructor_node = $constructor_analyzer->getFunctionLikeNode();
                 ClosureAnalyzer::resetInferredParamTypesInRange(
                     $codebase,
                     $constructor_source->getFilePath(),
@@ -3286,6 +3272,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     public static function getThisObjectType(
         ClassLikeStorage $class_storage,
         string $original_fq_classlike_name,
+        bool $is_static = false,
     ): TNamedObject {
         if ($class_storage->template_types) {
             $template_params = [];
@@ -3305,10 +3292,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             return new TGenericObject(
                 $original_fq_classlike_name,
                 $template_params,
+                false,
+                $is_static,
             );
         }
 
-        return new TNamedObject($original_fq_classlike_name);
+        return new TNamedObject($original_fq_classlike_name, $is_static);
     }
 
     /**

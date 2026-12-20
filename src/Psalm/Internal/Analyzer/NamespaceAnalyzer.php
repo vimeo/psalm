@@ -51,6 +51,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
         $this->file_path = $source->getFilePath();
         $this->file_name = $source->getFileName();
         $this->namespace_name = $this->namespace->name ? $this->namespace->name->toString() : '';
+        $this->refreshAliases();
     }
 
     public function collectAnalyzableInformation(bool $analyze_statements): void
