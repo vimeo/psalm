@@ -899,9 +899,9 @@ final class ArrayAssignmentTest extends TestCase
                     $byId = [];
                     $byId[$n->id] = 1;',
                 'assertions' => [
-                    '$byId===' => 'non-empty-array<array-key, 1>',
+                    '$byId===' => "array{'': 1}",
                 ],
-                'ignored_issues' => ['NullPropertyFetch', 'MixedArrayOffset'],
+                'ignored_issues' => ['NullPropertyFetch', 'NullArrayOffset'],
                 'php_version' => '8.1',
             ],
             'writeUnderAnExistingOffsetOfAListKeepsItNonEmpty' => [

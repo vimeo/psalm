@@ -78,9 +78,10 @@ final class AnalysisStopTest extends TestCase
                     function f(): Generator {
                         $n = null;
                         $x = yield from $n;
+                        echo strlen([]);
                         return $x;
                     }',
-                ['NullIterator 4'],
+                ['NullIterator 4', 'InvalidArgument 5'],
             ],
             'foreachOverNullDoesNotStop' => [
                 '<?php
@@ -134,6 +135,30 @@ final class AnalysisStopTest extends TestCase
                 ['TypeDoesNotContainType 3', 'MixedPropertyFetch 4', 'InvalidArgument 5'],
             ],
         ];
+    }
+
+    public function testOnlyTheThrowablePartsOfAThrownUnionNeedAThrowsTag(): void
+    {
+        $this->testConfig->check_for_throws_docblock = true;
+
+        self::assertSame(['InvalidThrow 9', 'InvalidThrow 17'], $this->getIssues('<?php
+                    /**
+                     * @param stdClass|RuntimeException $v
+                     *
+                     * @throws RuntimeException
+                     */
+                    function f($v): void {
+                        echo 1;
+                        throw $v;
+                    }
+                    /**
+                     * @param RuntimeException|stdClass $v
+                     *
+                     * @throws RuntimeException
+                     */
+                    function g($v): void {
+                        throw $v;
+                    }'));
     }
 
     /**
