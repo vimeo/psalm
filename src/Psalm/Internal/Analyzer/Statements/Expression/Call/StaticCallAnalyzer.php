@@ -342,6 +342,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
         );
 
         if ($has_missing_class) {
+            // the class of an object exists when the code runs, unlike one the code names
+            if (!$args_analyzed && !$stmt->class instanceof PhpParser\Node\Name && !$stmt->isFirstClassCallable()) {
+                ArgumentsAnalyzer::analyze($statements_analyzer, $stmt->getArgs(), null, null, $context);
+            }
+
             return false;
         }
 

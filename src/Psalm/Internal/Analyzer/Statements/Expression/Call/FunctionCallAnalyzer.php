@@ -13,7 +13,6 @@ use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
-use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\ExtensionRequirementAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
@@ -3082,7 +3081,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 } elseif ($var_type_part instanceof TNull) {
                     // handled above
                 } elseif ($var_type_part instanceof TNamedObject
-                    && self::isOfAMissingClass($statements_analyzer, $context, $function_name, $var_type_part)
+                    && self::mayMissingClassInvoke($statements_analyzer, $context, $function_name, $var_type_part)
                 ) {
                     $has_valid_function_call_type = true;
                     $statements_analyzer->analysis_stopped = true;
@@ -3199,26 +3198,32 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     }
 
     /**
-     * Whether the class of an object called as a function is missing, which is reported
+     * Whether only a class that is missing, which is reported, may have the __invoke() of an object
      */
-    private static function isOfAMissingClass(
+    private static function mayMissingClassInvoke(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         PhpParser\Node\Expr $callee,
         TNamedObject $type,
     ): bool {
-        return !$context->isPhantomClass($type->value)
-            && ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
-                $statements_analyzer,
-                $type->value,
-                new CodeLocation($statements_analyzer->getSource(), $callee),
-                $context,
-                $statements_analyzer->getSuppressedIssues(),
-                new ClassLikeNameOptions(
-                    from_docblock: $type->from_docblock,
-                    context: $context,
-                ),
-            ) === false;
+        if (CallableTypeComparator::getInvokeMember($statements_analyzer->getCodebase(), $type) !== null) {
+            return false;
+        }
+
+        foreach ([$type, ...array_values($type->getIntersectionTypes())] as $part) {
+            if ($part instanceof TNamedObject
+                && ClassLikeAnalyzer::isOfAMissingClass(
+                    $statements_analyzer,
+                    $context,
+                    new CodeLocation($statements_analyzer->getSource(), $callee),
+                    $part,
+                )
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function analyzeInvokeCall(

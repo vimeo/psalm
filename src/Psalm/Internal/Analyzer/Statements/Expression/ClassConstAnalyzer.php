@@ -1639,6 +1639,10 @@ final class ClassConstAnalyzer
         $lhs_classes = [];
 
         foreach ($lhs_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TNamedObject) {
+                $atomic_type = ClassLikeAnalyzer::putExistingClassFirst($codebase, $atomic_type);
+            }
+
             if ($atomic_type instanceof TNamedObject || $atomic_type instanceof TLiteralClassString) {
                 $lhs_classes[] = [
                     $atomic_type->value,

@@ -355,6 +355,10 @@ final class InstancePropertyFetchAnalyzer
                     continue;
                 }
 
+                if ($lhs_type_part instanceof TNamedObject) {
+                    $lhs_type_part = ClassLikeAnalyzer::putExistingClassFirst($codebase, $lhs_type_part);
+                }
+
                 $receiver_is_missing = false;
 
                 AtomicPropertyFetchAnalyzer::analyze(
@@ -381,7 +385,7 @@ final class InstancePropertyFetchAnalyzer
         $stmt_type = $statements_analyzer->node_data->getType($stmt);
 
         // one missing class is enough for what the property holds to be unknown
-        if ($has_missing_class && !$in_assignment && !$context->inside_isset) {
+        if ($has_missing_class && !$in_assignment && !$context->inside_isset && !$context->inside_unset) {
             return false;
         }
 

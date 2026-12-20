@@ -9,7 +9,6 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
-use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
@@ -88,7 +87,7 @@ final class CloneAnalyzer
                 $stmt_expr_type,
             );
 
-            if (self::isOfAMissingClass($statements_analyzer, $context, $location, $stmt_expr_type)) {
+            if (self::mayBeOfAMissingClass($statements_analyzer, $context, $location, $stmt_expr_type)) {
                 return false;
             }
 
@@ -225,7 +224,7 @@ final class CloneAnalyzer
             : null;
 
         if ($object_type !== null
-            && self::isOfAMissingClass($statements_analyzer, $context, $location, $object_type)
+            && self::mayBeOfAMissingClass($statements_analyzer, $context, $location, $object_type)
         ) {
             return false;
         }
@@ -253,7 +252,7 @@ final class CloneAnalyzer
     /**
      * Whether a class the object may be of is missing, which is reported
      */
-    private static function isOfAMissingClass(
+    private static function mayBeOfAMissingClass(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         CodeLocation $location,
@@ -261,19 +260,12 @@ final class CloneAnalyzer
     ): bool {
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TNamedObject
-                && !$context->isPhantomClass($atomic_type->value)
-                && ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                && ClassLikeAnalyzer::isOfAMissingClass(
                     $statements_analyzer,
-                    $atomic_type->value,
-                    $location,
                     $context,
-                    $statements_analyzer->getSuppressedIssues(),
-                    new ClassLikeNameOptions(
-                        true,
-                        from_docblock: $atomic_type->from_docblock,
-                        context: $context,
-                    ),
-                ) === false
+                    $location,
+                    ClassLikeAnalyzer::putExistingClassFirst($statements_analyzer->getCodebase(), $atomic_type),
+                )
             ) {
                 return true;
             }
@@ -313,6 +305,8 @@ final class CloneAnalyzer
             } elseif ($clone_type_part instanceof TObject) {
                 $possibly_valid = true;
             } elseif ($clone_type_part instanceof TNamedObject) {
+                $clone_type_part = ClassLikeAnalyzer::putExistingClassFirst($codebase, $clone_type_part);
+
                 if (!$codebase->classlikes->classOrInterfaceExists($clone_type_part->value, $location, $context)) {
                     $invalid_clones[] = $clone_type_part->getId();
                 } else {

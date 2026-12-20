@@ -10,6 +10,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Algebra\FormulaGenerator;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalysisResult;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalyzer;
@@ -270,6 +271,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
                     $lhs_type_part->else_type->getAtomicTypes(),
                 );
                 unset($lhs_types[$k]);
+            } elseif ($lhs_type_part instanceof TNamedObject) {
+                $lhs_types[$k] = ClassLikeAnalyzer::putExistingClassFirst($codebase, $lhs_type_part);
             }
         }
 
@@ -302,6 +305,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         // one missing class is enough for what the call returns to be unknown
         if ($result->has_missing_class) {
+            if (!$stmt->isFirstClassCallable()) {
+                AtomicMethodCallAnalyzer::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
+            }
+
             return false;
         }
 
