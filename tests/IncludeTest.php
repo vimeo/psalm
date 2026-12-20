@@ -2080,7 +2080,7 @@ final class IncludeTest extends TestCase
         ');
 
         $this->assertSame(
-            ['file1.php: UndefinedDocblockClass@3'],
+            ['file1.php: UndefinedDocblockClass@3', 'file1.php: UnanalyzedCode@4'],
             $this->analyzeFilesInOrder(['file1.php', 'file2.php']),
         );
     }

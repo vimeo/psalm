@@ -20,7 +20,10 @@ use Psalm\Plugin\EventHandler\Event\AfterStatementAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeStatementAnalysisEvent;
 
+use function array_filter;
 use function array_map;
+use function array_values;
+use function str_starts_with;
 
 /**
  * The analysis of a scope stops where the rest of it depends on a value Psalm knows nothing about, as that of a class that
@@ -32,9 +35,9 @@ final class AnalysisStopTest extends TestCase
      * @param list<string> $expected_issues
      */
     #[DataProvider('providerCode')]
-    public function testWhereTheAnalysisStops(string $code, array $expected_issues): void
+    public function testWhereTheAnalysisStops(string $code, array $expected_issues, string $php_version = '8.0'): void
     {
-        self::assertSame($expected_issues, $this->getIssues($code));
+        self::assertSame($expected_issues, $this->getIssues($code, $php_version));
     }
 
     /**
@@ -2072,6 +2075,102 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 8'],
             ],
+            'classWithAParentAndAnInterfaceTheCodeCheckedIsNotReported' => [
+                '<?php
+                    if (!class_exists(\Missing\P::class) || !interface_exists(\Missing\I::class)) {
+                        return;
+                    }
+                    final class A extends \Missing\P {
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }
+                    final class B implements \Missing\I {
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }',
+                [],
+            ],
+            'enumWithAMissingInterfaceIsNotAnalysed' => [
+                '<?php
+                    enum A implements Missing {
+                        case B;
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 2', 'UnanalyzedCode 3'],
+                '8.1',
+            ],
+            'anonymousClassWithAMissingParentIsNotAnalysed' => [
+                '<?php
+                    $a = new class extends Missing {
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    };
+                    echo get_class($a);',
+                ['UndefinedClass 2', 'UnanalyzedCode 3', 'MissingDependency 2', 'UnanalyzedCode 7'],
+            ],
+            'propertyBeforeAMissingTraitIsNotAnalysed' => [
+                '<?php
+                    final class A {
+                        public int $a = "a";
+                        use Missing;
+                    }',
+                ['UndefinedTrait 4', 'UnanalyzedCode 3'],
+            ],
+            'traitUsedWithAMissingTraitIsNotAnalysed' => [
+                '<?php
+                    trait T {
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }
+                    final class A {
+                        use Missing, T;
+                    }',
+                ['UndefinedTrait 8', 'UnanalyzedCode 8'],
+            ],
+            'traitWithAMissingTraitIsNotAnalysedAfterIt' => [
+                '<?php
+                    trait T {
+                        use Missing;
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }
+                    final class A {
+                        use T;
+                    }',
+                ['UndefinedTrait 3', 'UnanalyzedCode 9'],
+            ],
+            'classWithATraitOfAnotherCasingIsNotAnalysedAfterIt' => [
+                '<?php
+                    trait T {}
+                    final class A {
+                        use t;
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedTrait 4', 'UnanalyzedCode 5'],
+            ],
+            'suppressionsOfCodeThatIsNotAnalysedAreNotUnused' => [
+                '<?php
+                    /** @psalm-suppress InvalidArgument */
+                    function f(Missing $m): void {
+                        echo strlen([]);
+                    }
+                    /** @psalm-suppress InvalidArgument */
+                    final class A extends Missing {
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 3', 'UnanalyzedCode 4', 'UndefinedClass 7', 'UnanalyzedCode 8'],
+            ],
             'functionWithAMissingClassInItsSignatureIsNotAnalysed' => [
                 '<?php
                     function f(Missing $m): void {
@@ -2646,6 +2745,56 @@ final class AnalysisStopTest extends TestCase
                 echo strlen([]);
                 echo strlen([]);
             }'));
+    }
+
+    public function testWhatSkippedClassesAndFunctionsUseIsNotUnused(): void
+    {
+        $this->project_analyzer->getCodebase()->reportUnusedCode();
+
+        $this->getIssues('<?php
+            final class A {
+                public function ofClass(): void {}
+                public function ofTrait(): void {}
+                public function ofFunction(): void {}
+                public function unused(): void {}
+            }
+            final class B extends Missing {
+                public function f(A $a): void { $a->ofClass(); }
+            }
+            final class C {
+                use Missing;
+                public function f(A $a): void { $a->ofTrait(); }
+            }
+            function f(Missing $m, A $a): void { $a->ofFunction(); }
+            f(new B(), new A());
+            echo B::class . C::class;');
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $unused_methods = array_filter(
+            $this->getReportedIssues(),
+            static fn(string $issue): bool => str_starts_with($issue, 'PossiblyUnusedMethod'),
+        );
+        self::assertSame(
+            ['PossiblyUnusedMethod 6', 'PossiblyUnusedMethod 9', 'PossiblyUnusedMethod 13'],
+            array_values($unused_methods),
+        );
+    }
+
+    public function testTheBaselineEntryOfASkippedClassDoesNotDependOnItsBody(): void
+    {
+        $this->getIssues('<?php
+            final class A extends Missing {
+                public function f(): void {
+                    echo strlen([]);
+                }
+            }');
+        $selected_texts = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile(self::$src_dir_path . 'somefile.php') as $issue) {
+            $selected_texts[$issue->type] = $issue->selected_text;
+        }
+
+        self::assertSame('public function f(): void {', $selected_texts['UnanalyzedCode'] ?? null);
     }
 
     public function testAnExpressionAPluginDoesNotWantAnalysedIsNotReported(): void
