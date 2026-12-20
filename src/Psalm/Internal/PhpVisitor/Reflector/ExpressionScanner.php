@@ -214,6 +214,7 @@ final class ExpressionScanner
 
     /**
      * The constant $expr checks is defined with defined('X')
+     *
      * @psalm-capabilities read-props
      */
     private static function getDefinedConstantName(PhpParser\Node\Expr $expr): ?string

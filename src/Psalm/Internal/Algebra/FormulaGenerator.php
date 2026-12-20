@@ -2109,6 +2109,7 @@ final class FormulaGenerator
 
     /**
      * Whether a literal is truthy, null for any other expression
+     *
      * @psalm-capabilities read-props
      */
     private static function getConstantResult(PhpParser\Node\Expr $expr): ?bool
