@@ -193,9 +193,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
     /**
      * The closures and calls of callables (see ExpressionScanner::getCallables()) assigned to the local variables of
-     * each function-like being scanned, by its depth
+     * each function-like being scanned, by its depth, the name of the variable and their object id
      *
-     * @var array<int, array<string, list<Expr>>>
+     * @var array<int, array<string, array<int, Expr>>>
      */
     private array $callables_of_variables = [];
 
@@ -731,11 +731,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         foreach (ExpressionScanner::getCallbacks($node, $this->aliases) as $callback) {
-            $callables = $callback instanceof Expr\Variable
-                ? $this->getCallablesOfVariable($callback)
-                : [$callback];
-
-            foreach ($callables as $callable) {
+            foreach ($this->getAssignedCallables($callback) as $callable) {
                 $this->recordCallback($callable);
             }
         }
@@ -758,6 +754,11 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         $depth = count($this->functionlike_node_scanners);
+        $callables = [];
+
+        foreach (ExpressionScanner::getCallables($assignment->expr) as $callable) {
+            $callables = [...$callables, ...$this->getAssignedCallables($callable)];
+        }
 
         if ($node !== $assignment) {
             if ($this->conditional_depth !== ($this->functionlike_conditional_depths[$depth] ?? null)) {
@@ -767,21 +768,24 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             unset($this->callables_of_variables[$depth][$assignment->var->name]);
         }
 
-        foreach (ExpressionScanner::getCallables($assignment->expr) as $callable) {
-            if (!$callable instanceof Expr\Variable) {
-                $this->callables_of_variables[$depth][$assignment->var->name][] = $callable;
-            }
+        foreach ($callables as $callable) {
+            $this->callables_of_variables[$depth][$assignment->var->name][spl_object_id($callable)] = $callable;
         }
     }
 
     /**
-     * The closures and callables assigned to a variable of the function-like being scanned, or to the one it captures
+     * The closures and callables assigned to a variable of the function-like being scanned, or to the one it captures;
+     * any other expression itself
      *
-     * @return list<Expr>
+     * @return array<int, Expr>
      * @psalm-mutation-free
      */
-    private function getCallablesOfVariable(Expr\Variable $variable): array
+    private function getAssignedCallables(Expr $variable): array
     {
+        if (!$variable instanceof Expr\Variable) {
+            return [$variable];
+        }
+
         if (!is_string($variable->name)) {
             return [];
         }
