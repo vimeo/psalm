@@ -858,18 +858,16 @@ final class AtomicTypeComparator
         }
 
         if ($input_type_part instanceof TTemplateParam) {
-            if ($input_type_part->extra_types) {
-                foreach ($input_type_part->extra_types as $extra_type) {
-                    if (self::isContainedBy(
-                        $codebase,
-                        $extra_type,
-                        $container_type_part,
-                        $allow_interface_equality,
-                        $allow_float_int_equality,
-                        $atomic_comparison_result?->stopRecordingReasons(),
-                    )) {
-                        return true;
-                    }
+            foreach ($input_type_part->extra_types as $extra_type) {
+                if (self::isContainedBy(
+                    $codebase,
+                    $extra_type,
+                    $container_type_part,
+                    $allow_interface_equality,
+                    $allow_float_int_equality,
+                    $atomic_comparison_result?->stopRecordingReasons(),
+                )) {
+                    return true;
                 }
             }
 

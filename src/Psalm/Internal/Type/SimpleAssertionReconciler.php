@@ -3521,20 +3521,18 @@ final class SimpleAssertionReconciler extends Reconciler
         if ($existing_var_type->hasInt()) {
             $existing_range_types = $existing_var_type->getRangeInts();
 
-            if ($existing_range_types) {
-                foreach ($existing_range_types as $int_key => $literal_type) {
-                    if ($literal_type->contains(0)) {
-                        unset($types[$int_key]);
-                        if ($literal_type->min_bound === null || $literal_type->min_bound <= -1) {
-                            $types []= new TIntRange($literal_type->min_bound, -1);
-                        }
-                        if ($literal_type->max_bound === null || $literal_type->max_bound >= 1) {
-                            $types []= new TIntRange(
-                                1,
-                                $literal_type->max_bound,
-                                dependent_list_key: $literal_type->dependent_list_key,
-                            );
-                        }
+            foreach ($existing_range_types as $int_key => $literal_type) {
+                if ($literal_type->contains(0)) {
+                    unset($types[$int_key]);
+                    if ($literal_type->min_bound === null || $literal_type->min_bound <= -1) {
+                        $types []= new TIntRange($literal_type->min_bound, -1);
+                    }
+                    if ($literal_type->max_bound === null || $literal_type->max_bound >= 1) {
+                        $types []= new TIntRange(
+                            1,
+                            $literal_type->max_bound,
+                            dependent_list_key: $literal_type->dependent_list_key,
+                        );
                     }
                 }
             }

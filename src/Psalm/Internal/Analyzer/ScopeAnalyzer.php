@@ -100,7 +100,7 @@ final class ScopeAnalyzer
         bool $return_is_exit = true,
         bool $skip_impossible_else = false,
     ): array {
-        if (empty($stmts)) {
+        if ($stmts === []) {
             return [self::ACTION_NONE];
         }
 
@@ -218,24 +218,22 @@ final class ScopeAnalyzer
 
                 $all_elseif_actions = [];
 
-                if ($stmt->elseifs) {
-                    foreach ($stmt->elseifs as $elseif) {
-                        $elseif_control_actions = self::getControlActions(
-                            $elseif->stmts,
-                            $nodes,
-                            $break_types,
-                            $return_is_exit,
-                            $skip_impossible_else,
+                foreach ($stmt->elseifs as $elseif) {
+                    $elseif_control_actions = self::getControlActions(
+                        $elseif->stmts,
+                        $nodes,
+                        $break_types,
+                        $return_is_exit,
+                        $skip_impossible_else,
+                    );
+
+                    $all_leave = $all_leave
+                        && !array_any(
+                            $elseif_control_actions,
+                            static fn(string $action): bool => $action === self::ACTION_NONE,
                         );
 
-                        $all_leave = $all_leave
-                            && !array_any(
-                                $elseif_control_actions,
-                                static fn(string $action): bool => $action === self::ACTION_NONE,
-                            );
-
-                        $all_elseif_actions = [...$elseif_control_actions, ...$all_elseif_actions];
-                    }
+                    $all_elseif_actions = [...$elseif_control_actions, ...$all_elseif_actions];
                 }
 
                 if ($all_leave) {
@@ -536,7 +534,7 @@ final class ScopeAnalyzer
      */
     public static function onlyThrowsOrExits(NodeTypeProvider $type_provider, array $stmts): bool
     {
-        if (empty($stmts)) {
+        if ($stmts === []) {
             return false;
         }
 

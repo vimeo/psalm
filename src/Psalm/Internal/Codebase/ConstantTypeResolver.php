@@ -688,7 +688,7 @@ final class ConstantTypeResolver
             return new TEnumCase($value::class, $value->name);
         }
         if (is_array($value)) {
-            if (empty($value)) {
+            if ($value === []) {
                 return Type::getEmptyArrayAtomic();
             }
 

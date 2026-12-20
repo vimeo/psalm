@@ -158,7 +158,7 @@ final class CustomTraverser extends NodeTraverser
             }
         }
 
-        if (!empty($doNodes)) {
+        if ($doNodes !== []) {
             while ([$i, $replace] = array_pop($doNodes)) {
                 array_splice($nodes, $i, 1, $replace);
             }
