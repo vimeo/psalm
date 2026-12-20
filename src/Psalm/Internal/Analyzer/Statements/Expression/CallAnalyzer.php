@@ -55,7 +55,6 @@ use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Node\VirtualName;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterMethodCallAnalysisEvent;
 use Psalm\StatementsSource;
 use Psalm\Storage\Assertion;
@@ -1191,58 +1190,57 @@ abstract class CallAnalyzer
                 && $declaring_class_storage !== $calling_class_storage
                 && $calling_class_storage->template_extended_params
             ) {
-                foreach ($calling_class_storage->template_extended_params as $class_name => $type_map) {
-                    foreach ($type_map as $template_name => $type) {
-                        if ($class_name === $declaring_class_storage->name) {
-                            $output_type = null;
+                $extended_params = $calling_class_storage->template_extended_params[$declaring_class_storage->name]
+                    ?? [];
 
-                            foreach ($type->getAtomicTypes() as $atomic_type) {
-                                if ($atomic_type instanceof TTemplateParam) {
-                                    $output_type_candidate = self::getGenericParamForOffset(
-                                        $atomic_type->defining_class,
-                                        $atomic_type->param_name,
-                                        $calling_class_storage->template_extended_params,
-                                        $class_template_params + $template_types,
-                                    );
-                                } else {
-                                    // the templates of the calling class in it are what the receiver bound them to, or
-                                    // else what they stand for
-                                    $output_type_candidate = new Union([$atomic_type]);
-                                    $receiver_result = new TemplateResult([], []);
+                foreach ($extended_params as $template_name => $type) {
+                    $output_type = null;
 
-                                    foreach ($output_type_candidate->getTemplateTypes() as $template_type) {
-                                        $receiver_result->lower_bounds[$template_type->param_name]
-                                            [$template_type->defining_class] = [new TemplateBound(
-                                                self::getGenericParamForOffset(
-                                                    $template_type->defining_class,
-                                                    $template_type->param_name,
-                                                    $calling_class_storage->template_extended_params,
-                                                    $class_template_params + $template_types
-                                                        + [$template_type->param_name => [
-                                                            $template_type->defining_class => $template_type->as,
-                                                        ]],
-                                                ),
-                                            )];
-                                    }
+                    foreach ($type->getAtomicTypes() as $atomic_type) {
+                        if ($atomic_type instanceof TTemplateParam) {
+                            $output_type_candidate = self::getGenericParamForOffset(
+                                $atomic_type->defining_class,
+                                $atomic_type->param_name,
+                                $calling_class_storage->template_extended_params,
+                                $class_template_params + $template_types,
+                            );
+                        } else {
+                            // the templates of the calling class in it are what the receiver bound them to, or
+                            // else what they stand for
+                            $output_type_candidate = new Union([$atomic_type]);
+                            $receiver_result = new TemplateResult([], []);
 
-                                    if ($receiver_result->lower_bounds !== []) {
-                                        $output_type_candidate = TemplateInferredTypeReplacer::replace(
-                                            $output_type_candidate,
-                                            $receiver_result,
-                                            $codebase,
-                                        );
-                                    }
-                                }
-
-                                $output_type = Type::combineUnionTypes(
-                                    $output_type_candidate,
-                                    $output_type,
-                                );
+                            foreach ($output_type_candidate->getTemplateTypes() as $template_type) {
+                                $receiver_result->lower_bounds[$template_type->param_name]
+                                    [$template_type->defining_class] = [new TemplateBound(
+                                        self::getGenericParamForOffset(
+                                            $template_type->defining_class,
+                                            $template_type->param_name,
+                                            $calling_class_storage->template_extended_params,
+                                            $class_template_params + $template_types
+                                                + [$template_type->param_name => [
+                                                    $template_type->defining_class => $template_type->as,
+                                                ]],
+                                        ),
+                                    )];
                             }
 
-                            $template_types[$template_name][$declaring_class_storage->name] = $output_type;
+                            if ($receiver_result->lower_bounds !== []) {
+                                $output_type_candidate = TemplateInferredTypeReplacer::replace(
+                                    $output_type_candidate,
+                                    $receiver_result,
+                                    $codebase,
+                                );
+                            }
                         }
+
+                        $output_type = Type::combineUnionTypes(
+                            $output_type_candidate,
+                            $output_type,
+                        );
                     }
+
+                    $template_types[$template_name][$declaring_class_storage->name] = $output_type;
                 }
             } elseif ($declaring_class_storage->template_types) {
                 foreach ($declaring_class_storage->template_types as $template_name => $type_map) {
@@ -3276,42 +3274,29 @@ abstract class CallAnalyzer
         PhpParser\Node\Expr $name,
         Context $context,
     ): void {
-        $taint_flow_graph = $statements_analyzer->taint_flow_graph;
         $name_type = $statements_analyzer->node_data->getType($name);
-        $codebase = $statements_analyzer->codebase;
 
-        if (!$taint_flow_graph
+        if (!$statements_analyzer->taint_flow_graph
             || $name_type === null
             || $name_type->parent_nodes === []
             || !self::canBeMethodName($name_type)
-            || $codebase->config->suppressesIssueType($statements_analyzer->getSuppressedIssues(), 'TaintedInput')
         ) {
             return;
         }
 
-        $sink = DataFlowNode::getForCallableArg(
-            'dynamic-method-call',
-            'variable-method-call',
-            0,
-            new CodeLocation($statements_analyzer, $name),
-            TaintKind::INPUT_CALLABLE,
+        $statements_analyzer->addValueSink(
+            $stmt,
+            $context,
+            $name_type,
+            DataFlowNode::getForCallableArg(
+                'dynamic-method-call',
+                'variable-method-call',
+                0,
+                new CodeLocation($statements_analyzer, $name),
+                TaintKind::INPUT_CALLABLE,
+            ),
+            'call',
         );
-
-        $taint_flow_graph->addSink($sink);
-
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
-
-        $taints = $added_taints & ~$removed_taints;
-        if ($taints !== 0) {
-            $taint_flow_graph->addSource($sink->setTaints($taints));
-        }
-
-        foreach ($name_type->parent_nodes as $parent_node) {
-            $taint_flow_graph->addPath($parent_node, $sink, 'call', $added_taints, $removed_taints);
-        }
     }
 
     /**
