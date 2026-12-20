@@ -672,7 +672,7 @@ final class IssueBuffer
             }
         }
 
-        if (empty($filtered_issues)) {
+        if ($filtered_issues === []) {
             unset(self::$issues_data[$file_path]);
         } else {
             self::$issues_data[$file_path] = $filtered_issues;

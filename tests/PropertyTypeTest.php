@@ -1301,7 +1301,7 @@ final class PropertyTypeTest extends TestCase
 
         sort($issues);
 
-        self::assertSame(['InvalidScalarArgument:11', 'UndefinedClass:9'], $issues);
+        self::assertSame(['InvalidScalarArgument:11', 'UnanalyzedCode:10', 'UndefinedClass:9'], $issues);
     }
 
     /**
@@ -3805,6 +3805,171 @@ final class PropertyTypeTest extends TestCase
                             }
                         }
                     }',
+            ],
+            'propertyPassedByReferenceToAMethodOfAnotherOrANewObjectIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Helper {
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    final class Queue {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        public function __construct(private Helper $h) {}
+
+                        private function viaProperty(): void {
+                            $this->h->clear($this->q);
+                        }
+
+                        private function viaNew(): void {
+                            (new Helper())->clear($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaProperty();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+
+                            if ($this->q !== []) {
+                                $this->viaNew();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyPassedByReferenceToAMethodOfANewObjectOfTheClassIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    final class Queue extends Base {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        private function viaSelf(): void {
+                            (new self())->clear($this->q);
+                        }
+
+                        private function viaStatic(): void {
+                            (new static())->clear($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaSelf();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+
+                            if ($this->q !== []) {
+                                $this->viaStatic();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }
+
+                    class Box {
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    final class Crate extends Box {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        private function viaParent(): void {
+                            (new parent())->clear($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaParent();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyPassedByReferenceToAMethodOfAnInheritedNullablePropertyIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    interface Clearer {
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void;
+                    }
+
+                    final class Helper implements Clearer {
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    abstract class Base {
+                        protected ?Clearer $h = null;
+                    }
+
+                    final class Queue extends Base {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        private function viaProperty(): void {
+                            $this->h?->clear($this->q);
+                        }
+
+                        private function outer(): void {
+                            $this->viaProperty();
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaProperty();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+
+                            if ($this->q !== []) {
+                                $this->outer();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'staticPropertyAssignedByAMethodTheCalledMethodCallsIsForgottenAfterTheCall' => [
                 'code' => '<?php
@@ -12134,6 +12299,40 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'NullableReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'propertyPassedByValueToAMethodOfAnotherObjectIsKeptAfterTheCall' => [
+                'code' => '<?php
+                    final class Helper {
+                        /** @param list<string> $items */
+                        public function count(array $items): int {
+                            return count($items);
+                        }
+                    }
+
+                    final class Queue {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        public function __construct(private Helper $h) {}
+
+                        private function viaProperty(): void {
+                            $this->h->count($this->q);
+                            (new Helper())->count($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaProperty();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:24:38 - Type non-empty-list<string> for $this->q is never falsy',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'staticPropertyItemWrittenThenAssignedThroughAReferenceByAMethodIsForgottenAfterTheCall' => [
                 'code' => '<?php

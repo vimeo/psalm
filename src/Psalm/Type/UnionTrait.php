@@ -913,7 +913,7 @@ trait UnionTrait
         }
 
         foreach ($this->types as $type) {
-            if ($type instanceof TTemplateParam && $type->as->isNullable()) {
+            if ($type instanceof TTemplateParam && $type->canBeNull()) {
                 return true;
             }
         }
@@ -931,7 +931,7 @@ trait UnionTrait
         }
 
         foreach ($this->types as $type) {
-            if ($type instanceof TTemplateParam && $type->as->isFalsable()) {
+            if ($type instanceof TTemplateParam && $type->canBeFalse()) {
                 return true;
             }
         }
@@ -1209,6 +1209,20 @@ trait UnionTrait
         return isset($this->types['mixed'])
             && $this->types['mixed']::class === TMixed::class
             && !$this->types['mixed']->from_loop_isset
+            && count($this->types) === 1;
+    }
+
+    /**
+     * Whether the type is the `mixed` of a value known to be a number
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isMixedNumber(): bool
+    {
+        return isset($this->types['mixed'])
+            && $this->types['mixed'] instanceof TMixed
+            && $this->types['mixed']->is_number
             && count($this->types) === 1;
     }
 

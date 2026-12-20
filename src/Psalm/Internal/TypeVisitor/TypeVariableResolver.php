@@ -223,11 +223,13 @@ final class TypeVariableResolver extends MutableTypeVisitor
         $keyed_types = [];
 
         foreach ($atomic_types as $atomic_type) {
-            if (isset($keyed_types[$atomic_type->getKey()])) {
+            $key = $atomic_type->getKey();
+
+            if (isset($keyed_types[$key])) {
                 return TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes();
             }
 
-            $keyed_types[$atomic_type->getKey()] = $atomic_type;
+            $keyed_types[$key] = $atomic_type;
         }
 
         return $keyed_types;
