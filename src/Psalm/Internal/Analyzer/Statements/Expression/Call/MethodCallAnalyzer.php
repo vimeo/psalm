@@ -214,7 +214,13 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         UnusedAssignmentRemover::markCall($statements_analyzer, $context, $stmt, $result->may_have_effect);
 
-        MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType($codebase, $context, $result);
+        MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType(
+            $statements_analyzer,
+            $stmt,
+            $codebase,
+            $context,
+            $result,
+        );
 
         AttributesAnalyzer::analyzeGetAttributesCall($statements_analyzer, $result, $stmt);
 
