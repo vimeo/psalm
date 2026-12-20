@@ -33,6 +33,24 @@ function foo(string $a): string {
 }
 ```
 
+A class whose parent, interface or trait doesn't exist isn't analyzed, even if the issue about it is suppressed, nor is a
+function with a class that doesn't exist in its signature:
+
+```php
+<?php
+
+/** @psalm-suppress UndefinedClass */
+class A extends Missing {
+    public function foo(): void { // UnanalyzedCode
+        echo strlen([]); // not analyzed
+    }
+}
+
+function bar(Missing $a): void { // UndefinedClass
+    echo strlen([]); // UnanalyzedCode
+}
+```
+
 ## How to fix
 
 Fix the issue reported just before: the class often comes from a dependency that isn't installed, or that Psalm doesn't load.

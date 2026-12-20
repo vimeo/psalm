@@ -894,6 +894,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         if (!$check_stmts && !$context->collect_initializations) {
             $this->body_skipped = true;
 
+            StatementsAnalyzer::reportSkippedStatements(
+                $this,
+                $function_stmts,
+                'function',
+                'a type of its signature is not valid',
+                $storage->suppressed_issues + $this->getSuppressedIssues(),
+            );
+
             // the body is not analysed, so its uses of the params are unknown
             if ($storage instanceof MethodStorage
                 && $this instanceof MethodAnalyzer

@@ -1975,6 +1975,155 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 2', 'UnanalyzedCode 3', 'InvalidArgument 5', 'InvalidArgument 8'],
             ],
+            'classWithAMissingParentIsNotAnalysed' => [
+                '<?php
+                    final class A extends Missing {
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 2', 'UnanalyzedCode 3'],
+            ],
+            'classWithAMissingParentThatIsSuppressedIsNotAnalysed' => [
+                '<?php
+                    /** @psalm-suppress UndefinedClass */
+                    final class A extends Missing {
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }',
+                ['UnanalyzedCode 4'],
+            ],
+            'classWithAMissingInterfaceIsNotAnalysed' => [
+                '<?php
+                    final class A implements Missing {
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 2', 'UnanalyzedCode 3'],
+            ],
+            'classWithAMissingAncestorIsNotAnalysed' => [
+                '<?php
+                    abstract class A extends Missing {}
+                    final class B extends A {
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 2', 'MissingDependency 3', 'UnanalyzedCode 4'],
+            ],
+            'classWithoutAnAbstractMethodIsNotAnalysed' => [
+                '<?php
+                    abstract class A {
+                        abstract public function f(): void;
+                    }
+                    final class B extends A {
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }',
+                ['UnimplementedAbstractMethod 5', 'UnanalyzedCode 6'],
+            ],
+            'classWithAMissingTraitIsNotAnalysedAfterIt' => [
+                '<?php
+                    final class A {
+                        public function f(): void {
+                            echo strlen([]);
+                        }
+                        use Missing;
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }',
+                ['InvalidArgument 4', 'UndefinedTrait 6', 'UnanalyzedCode 7'],
+            ],
+            'classWithAMissingTraitThatIsSuppressedIsNotAnalysed' => [
+                '<?php
+                    /** @psalm-suppress UndefinedTrait */
+                    final class A {
+                        use Missing;
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }',
+                ['UnanalyzedCode 5'],
+            ],
+            'classWithAMissingParentAndNoMemberHasNothingToReport' => [
+                '<?php
+                    final class A extends Missing {
+                        // nothing
+                    }',
+                ['UndefinedClass 2'],
+            ],
+            'unanalyzedClassIsSuppressedOnTheClassOrTheMember' => [
+                '<?php
+                    /** @psalm-suppress UndefinedClass, UnanalyzedCode */
+                    final class A extends Missing {
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }
+                    final class B extends Missing {
+                        /** @psalm-suppress UnanalyzedCode */
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 8'],
+            ],
+            'functionWithAMissingClassInItsSignatureIsNotAnalysed' => [
+                '<?php
+                    function f(Missing $m): void {
+                        echo strlen([]);
+                    }',
+                ['UndefinedClass 2', 'UnanalyzedCode 3'],
+            ],
+            'functionWithAMissingClassInItsDocblockIsNotAnalysed' => [
+                '<?php
+                    /** @param Missing $m */
+                    function f(object $m): void {
+                        echo strlen([]);
+                    }',
+                ['UndefinedDocblockClass 2', 'UnanalyzedCode 4'],
+            ],
+            'functionWithAMissingClassThatIsSuppressedIsAnalysed' => [
+                '<?php
+                    /** @psalm-suppress UndefinedClass */
+                    function f(Missing $m): void {
+                        echo strlen([]);
+                    }',
+                ['InvalidArgument 4', 'UnusedParam 3'],
+            ],
+            'closureWithAMissingClassInItsSignatureIsNotAnalysed' => [
+                '<?php
+                    $f = function (Missing $m): void {
+                        echo strlen([]);
+                    };
+                    $g = fn(Missing $m): int => strlen([]);
+                    echo strlen([]);',
+                ['UndefinedClass 2', 'UnanalyzedCode 3', 'UndefinedClass 5', 'UnanalyzedCode 5', 'InvalidArgument 6', 'UnusedVariable 2', 'UnusedVariable 5'],
+            ],
+            'methodWithAMissingClassInItsSignatureDoesNotStopTheOthers' => [
+                '<?php
+                    final class A {
+                        public function f(Missing $m): void {
+                            echo strlen([]);
+                        }
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedClass 3', 'UnanalyzedCode 4', 'InvalidArgument 7'],
+            ],
+            'functionWithAMissingClassInItsSignatureAndNoBodyHasNothingToReport' => [
+                '<?php
+                    interface I {
+                        public function f(Missing $m): void;
+                    }
+                    function f(Missing $m): void {}',
+                ['UndefinedClass 5', 'UndefinedClass 3'],
+            ],
             'conditionalFunctionsDeclaredAfterAStopAreAnalysed' => [
                 '<?php
                     $app = Missing::make();

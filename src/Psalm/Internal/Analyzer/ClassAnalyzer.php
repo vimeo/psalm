@@ -448,15 +448,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $codebase,
             $fq_class_name,
             $storage,
-        ) === false) {
-            return;
-        }
+        ) === false || $storage->invalid_dependencies) {
+            $this->reportSkippedMembers($class->stmts, 'a class or an interface it inherits from does not exist');
 
-        if ($storage->invalid_dependencies) {
             return;
         }
 
         if (!$this->checkUnimplementedAbstractMethods($class_context)) {
+            $this->reportSkippedMembers($class->stmts, 'it does not implement an abstract method');
+
             return;
         }
 
@@ -490,7 +490,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         $constructor_analyzer = null;
         $member_stmts = [];
 
-        foreach ($class->stmts as $stmt) {
+        foreach ($class->stmts as $offset => $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
                 $method_analyzer = $this->analyzeClassMethod(
                     $stmt,
@@ -527,6 +527,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     ? $codebase->taint_flow_graph->analyzeTraitBody($analyze_trait_use)
                     : $analyze_trait_use()) === false
                 ) {
+                    $this->reportSkippedMembers(
+                        array_slice($class->stmts, $offset + 1),
+                        'a trait it uses does not exist',
+                    );
+
                     return;
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
@@ -3327,6 +3332,20 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $overridden_method_ids,
             $did_explicitly_return,
             localized_return_type: $localized_return_type,
+        );
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $stmts
+     */
+    private function reportSkippedMembers(array $stmts, string $reason): void
+    {
+        StatementsAnalyzer::reportSkippedStatements(
+            $this,
+            $stmts,
+            'class',
+            $reason,
+            $this->storage->suppressed_issues + $this->getSuppressedIssues(),
         );
     }
 
