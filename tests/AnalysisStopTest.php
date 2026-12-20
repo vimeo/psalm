@@ -147,15 +147,29 @@ final class AnalysisStopTest extends TestCase
             ],
             'whatAReturnOfAMissingClassReadsIsNotUnused' => [
                 '<?php
-                    function f(int $p, bool $b): int {
+                    function f(int $p, bool $b): array {
                         $a = 2;
                         $c = 3;
                         if ($b) {
-                            return Missing::run($a, $p, compact("c"));
+                            return Missing::run(compact("c")) + $a + $p;
                         }
-                        return 1;
+                        return [];
                     }',
                 ['UndefinedClass 6'],
+            ],
+            'variableThatTheCodeAfterAStopDoesNotReadIsUnused' => [
+                '<?php
+                    function f(int $i, int $unused): void {
+                        $never = 1;
+                        $written = 2;
+                        switch ($i) {
+                            case 1:
+                                Missing::go();
+                                $written = 3;
+                        }
+                        $alsoNever = 4;
+                    }',
+                ['UndefinedClass 7', 'UnusedVariable 3', 'UnusedVariable 4', 'UnusedVariable 10', 'UnusedParam 2'],
             ],
             'variableThatAReturnOfAMissingClassDoesNotReadIsUnused' => [
                 '<?php
@@ -212,6 +226,90 @@ final class AnalysisStopTest extends TestCase
                     function g($v): void {
                         throw $v;
                     }'));
+    }
+
+    public function testWhatTheCodeNotAnalysedDoesNotUseIsUnused(): void
+    {
+        $this->project_analyzer->getCodebase()->reportUnusedCode();
+
+        $issues = $this->getIssues(
+            '<?php
+                final class Caller {
+                    private int $written = 1;
+                    public function run(object $o, string $n): void {
+                        Missing::go();
+                        $o->load();
+                        echo $o->title;
+                        $this->written = 2;
+                    }
+                    private function recursive(): void {
+                        Missing::go();
+                        $this->recursive();
+                    }
+                }
+                final class Unrelated {
+                    private int $title = 1;
+                    private function load(): int { return 1; }
+                    public function run(): void {}
+                }
+                final class ReturnValue {
+                    private function load(): int { return 1; }
+                    public function run(): void { $this->load(); }
+                }
+                final class DynamicMethod {
+                    private int $name = 1;
+                    private function method(): void {}
+                    public function run(string $n): void { Missing::go(); $this->{"me" . $n}(); }
+                }
+                final class DynamicProperty {
+                    private int $property = 1;
+                    private function method(): void {}
+                    public function run(string $n): void { Missing::go(); echo $this->{"pr" . $n}; }
+                }
+                (new Caller())->run(new stdClass(), "a");
+                (new Unrelated())->run();
+                (new ReturnValue())->run();
+                (new DynamicMethod())->run("a");
+                (new DynamicProperty())->run("a");',
+        );
+
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        self::assertSame(
+            [
+                ...$issues,
+                'UnusedMethod 10',
+                'UnusedProperty 3',
+                'UnusedMethod 17',
+                'UnusedProperty 16',
+                'UnusedReturnValue 21',
+                'UnusedProperty 25',
+                'UnusedMethod 31',
+            ],
+            $this->getReportedIssues(),
+        );
+    }
+
+    public function testWhatTheCodeOfAFileNotAnalysedUsesIsNotUnused(): void
+    {
+        $this->project_analyzer->getCodebase()->reportUnusedCode();
+
+        $issues = $this->getIssues(
+            '<?php
+                final class A { public static function a(): void {} }
+                final class B { public function __construct() {} public function b(): void {} }
+                final class C { public static function c(): void {} }
+                final class D {}
+                Missing::go();
+                A::a();
+                (new B())->b();
+                function f(): void { C::c(); }
+                f();',
+        );
+
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        self::assertSame([...$issues, 'UnusedClass 5'], $this->getReportedIssues());
     }
 
     public function testWhatTheCodeNotAnalysedUsesIsNotUnused(): void
@@ -304,6 +402,7 @@ final class AnalysisStopTest extends TestCase
                 ...$stops,
                 'PossiblyUnusedMethod 7',
                 'UnusedMethod 20',
+                'UnusedProperty 40',
                 'UnusedMethod 50',
             ],
             $this->getReportedIssues(),

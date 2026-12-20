@@ -2488,8 +2488,15 @@ final class ClassLikes
                 }
             }
 
+            // a private method that the code of its class may call is possibly used, see above
             if (!$method_referenced
-                && UnanalyzedCodeReferences::mayUse($codebase, $classlike_storage->name, $method_name)
+                && $method_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                && UnanalyzedCodeReferences::mayUse(
+                    $codebase,
+                    $classlike_storage,
+                    $method_name,
+                    $method_storage->visibility,
+                )
             ) {
                 continue;
             }
@@ -2642,8 +2649,9 @@ final class ClassLikes
                         CodeUseGraph::functionLikeReturnNode(strtolower((string) $method_id)),
                     ) || UnanalyzedCodeReferences::mayUse(
                         $codebase,
-                        $classlike_storage->name,
+                        $classlike_storage,
                         $method_id->method_name,
+                        $method_storage->visibility,
                     );
 
                     if (!$method_return_referenced) {
@@ -3052,7 +3060,12 @@ final class ClassLikes
                 continue;
             }
 
-            if (UnanalyzedCodeReferences::mayUse($codebase, $classlike_storage->name, '$' . $property_name)) {
+            if (UnanalyzedCodeReferences::mayUse(
+                $codebase,
+                $classlike_storage,
+                '$' . $property_name,
+                $property_storage->visibility,
+            )) {
                 continue;
             }
 

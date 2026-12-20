@@ -214,9 +214,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     private int $depth = 0;
 
-    /** Whether the analysis stopped at a statement: the ones after it in its block aren't analysed */
-    public bool $analysis_stopped = false;
-
     /** @var array<int, PhpParser\Node> by object id */
     private array $unanalyzed_code = [];
 
@@ -408,7 +405,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
         if ($this->depth++ === 0) {
             $this->outermost_statements = $stmts;
-            $this->analysis_stopped = false;
             $this->unanalyzed_code = [];
         }
 
@@ -450,8 +446,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     }
 
                     if ($analysis_result === false) {
-                        $this->analysis_stopped = true;
-                        $this->addUnanalyzedCode(array_slice($stmts, $offset));
+                        $this->addUnanalyzedCode(array_slice($stmts, $offset), $context);
 
                         return false;
                     }
@@ -474,7 +469,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && !$context->collect_initializations
                 && $codebase->find_unused_variables
                 && $context->check_variables
-                && !$this->analysis_stopped
             ) {
                 $this->checkUnreferencedVars($stmts, $context);
             }
@@ -499,12 +493,15 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     /**
      * @param list<PhpParser\Node> $nodes
-     * @psalm-external-mutation-free
      */
-    public function addUnanalyzedCode(array $nodes): void
+    public function addUnanalyzedCode(array $nodes, Context $context): void
     {
         foreach ($nodes as $node) {
             $this->unanalyzed_code[spl_object_id($node)] = $node;
+        }
+
+        if ($this->variable_use_graph !== null) {
+            UnanalyzedCodeReferences::addVariables($this->variable_use_graph, $nodes, $context);
         }
     }
 
