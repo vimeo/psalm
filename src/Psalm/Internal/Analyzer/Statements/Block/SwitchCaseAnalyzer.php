@@ -66,7 +66,6 @@ use function array_merge;
 use function array_slice;
 use function array_values;
 use function count;
-use function in_array;
 use function is_string;
 use function preg_match;
 use function reset;
@@ -103,8 +102,7 @@ final class SwitchCaseAnalyzer
 
         // has a return/throw at end
         $has_ending_statements = $case_actions === [ScopeAnalyzer::ACTION_END];
-        $has_leaving_statements = $has_ending_statements
-            || (count($case_actions) && !in_array(ScopeAnalyzer::ACTION_NONE, $case_actions, true));
+        $has_leaving_statements = ScopeAnalyzer::leavesScope($case_actions);
 
         $case_context = clone $original_context;
 
