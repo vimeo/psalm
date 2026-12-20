@@ -154,6 +154,7 @@ final class ExpressionScanner
      * The constants $cond is only true for when they aren't defined
      *
      * @return list<string>
+     * @psalm-capabilities read-props
      */
     private static function getUndefinedConstantNames(PhpParser\Node\Expr $cond): array
     {
@@ -193,6 +194,7 @@ final class ExpressionScanner
      * The constants that are not defined where $cond is false: `defined('X')`, `defined('X') || defined('Y')`
      *
      * @return list<string>
+     * @psalm-capabilities read-props
      */
     private static function getConstantNamesUndefinedWhenFalse(PhpParser\Node\Expr $cond): array
     {
@@ -212,6 +214,8 @@ final class ExpressionScanner
 
     /**
      * The constant $expr checks is defined with defined('X')
+     *
+     * @psalm-capabilities read-props
      */
     private static function getDefinedConstantName(PhpParser\Node\Expr $expr): ?string
     {

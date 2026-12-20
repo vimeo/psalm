@@ -52,16 +52,16 @@ use function strpbrk;
 final class VariableFetchAnalyzer
 {
     private const SUPER_GLOBALS = [
-        '$GLOBALS',
-        '$_SERVER',
-        '$_GET',
-        '$_POST',
-        '$_FILES',
-        '$_COOKIE',
-        '$_SESSION',
-        '$_REQUEST',
-        '$_ENV',
-        '$http_response_header',
+        '$GLOBALS' => true,
+        '$_SERVER' => true,
+        '$_GET' => true,
+        '$_POST' => true,
+        '$_FILES' => true,
+        '$_COOKIE' => true,
+        '$_SESSION' => true,
+        '$_REQUEST' => true,
+        '$_ENV' => true,
+        '$http_response_header' => true,
     ];
 
     /**
@@ -828,14 +828,10 @@ final class VariableFetchAnalyzer
      */
     public static function isSuperGlobal(string $var_id): bool
     {
-        return in_array(
-            $var_id,
-            self::SUPER_GLOBALS,
-            true,
-        );
+        return isset(self::SUPER_GLOBALS[$var_id]);
     }
 
-    /** @var array<value-of<self::SUPER_GLOBALS>|'$_FILES full path'|'$argv'|'$argc', Union> */
+    /** @var array<key-of<self::SUPER_GLOBALS>|'$_FILES full path'|'$argv'|'$argc', Union> */
     private static array $globalCache = [];
 
     public static function getGlobalType(string $var_id, int $codebase_analysis_php_version_id): Union
@@ -847,7 +843,7 @@ final class VariableFetchAnalyzer
         }
 
         if (!self::$globalCache) {
-            foreach (self::SUPER_GLOBALS as $v) {
+            foreach (self::SUPER_GLOBALS as $v => $_) {
                 self::$globalCache[$v] = self::getGlobalTypeInner($v);
             }
             self::$globalCache['$_FILES full path'] = self::getGlobalTypeInner(
@@ -866,7 +862,7 @@ final class VariableFetchAnalyzer
     }
 
     /**
-     * @param value-of<self::SUPER_GLOBALS>|'$argv'|'$argc' $var_id
+     * @param key-of<self::SUPER_GLOBALS>|'$argv'|'$argc' $var_id
      */
     private static function getGlobalTypeInner(string $var_id, bool $files_full_path = false): Union
     {
