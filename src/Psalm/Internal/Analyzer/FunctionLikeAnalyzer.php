@@ -2875,9 +2875,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 continue;
             }
 
+            $param_atomic = $param->type->isSingleAtomic() ? $param->type->getSingleAtomic() : null;
+
             MissingTypeArgumentsChecker::check(
                 $codebase,
-                $param->type,
+                // a parameter a conditional return type names has a template, whose bound is the declared type
+                $param_atomic instanceof TTemplateParam
+                    && str_starts_with($param_atomic->param_name, 'TGeneratedFromParam')
+                        ? $param_atomic->as
+                        : $param->type,
                 '$' . $param->name . ' of ' . $name,
                 $param->type_location,
                 $this->getSuppressedIssues(),

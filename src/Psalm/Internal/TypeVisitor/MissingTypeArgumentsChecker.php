@@ -92,6 +92,9 @@ final class MissingTypeArgumentsChecker extends TypeVisitor
         }
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     #[Override]
     protected function enterNode(TypeNode $type): ?int
     {
@@ -148,7 +151,7 @@ final class MissingTypeArgumentsChecker extends TypeVisitor
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isOmitted(Union $value_type): bool
     {
