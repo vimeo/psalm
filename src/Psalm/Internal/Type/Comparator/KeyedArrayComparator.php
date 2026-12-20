@@ -1113,9 +1113,7 @@ final class KeyedArrayComparator
                 continue;
             }
 
-            $property_storage = $codebase->properties->hasStorage($property_id)
-                ? $codebase->properties->getStorage($property_id)
-                : null;
+            $property_storage = $codebase->properties->findStorage($property_id);
 
             // an object shape is read from outside the class: `$o->foo`
             if ($property_storage !== null

@@ -1216,7 +1216,6 @@
       <code><![CDATA[$property_name]]></code>
       <code><![CDATA[$property_name]]></code>
       <code><![CDATA[$property_name]]></code>
-      <code><![CDATA[$property_name]]></code>
     </PossiblyUndefinedIntArrayOffset>
   </file>
   <file src="src/Psalm/Internal/Codebase/PropertyMap.php">
