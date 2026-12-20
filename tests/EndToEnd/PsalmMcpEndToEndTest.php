@@ -1564,6 +1564,27 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringNotContainsString('DuplicateClass', $this->callTool('psalm_check', []));
     }
 
+    public function testTheIssuesFoundWhileScanningAgainAFileInheritingFromAChangedOneReplaceThoseFoundBefore(): void
+    {
+        $class = "<?php\nnamespace Acme\\SampleProject;\n\nclass %s extends %s {}\n";
+        file_put_contents(self::$tmpDir . '/src/Base.php', sprintf($class, 'Base', 'Child'));
+        file_put_contents(self::$tmpDir . '/src/Child.php', sprintf($class, 'Child', 'Base'));
+        $this->initPsalm();
+        $this->startServer();
+
+        $this->assertStringContainsString('CircularReference - src/Base.php:4:', $this->callTool('psalm_check', []));
+
+        file_put_contents(self::$tmpDir . '/src/Child.php', "<?php\nnamespace Acme\\SampleProject;\n\nclass Child {}\n");
+
+        $this->assertStringNotContainsString('CircularReference', $this->callTool('psalm_check', []));
+
+        file_put_contents(self::$tmpDir . '/src/Child.php', sprintf($class, 'Child', 'Base'));
+
+        foreach ([1, 2] as $_) {
+            $this->assertStringContainsString('CircularReference', $this->callTool('psalm_check', []));
+        }
+    }
+
     public function testAnIssueHandlerThatSuppressesAnIssueFoundWhileScanningIsUsed(): void
     {
         $class = "<?php\nnamespace Acme\\SampleProject;\n\nfinal class Copy {}\n";
