@@ -136,9 +136,7 @@ final class ExpressionAnalyzer
         if ($event_dispatcher->before_expression_checks !== []
             && self::dispatchBeforeExpressionAnalysis($stmt, $context, $statements_analyzer, $codebase) === false
         ) {
-            if (!$statements_analyzer->analysis_stopped) {
-                $statements_analyzer->expr_stopped_by_plugin = $stmt;
-            }
+            $statements_analyzer->exprs_stopped_by_plugin[] = $stmt;
 
             return false;
         }
@@ -191,7 +189,7 @@ final class ExpressionAnalyzer
         // a part of the expression may have stopped it, whether or not what analyses the expression looks at that
         if ($handled === false || ($statements_analyzer->analysis_stopped && !$analysis_was_stopped)) {
             $statements_analyzer->analysis_stopped = true;
-            $statements_analyzer->stopping_expr ??= $stmt;
+            $statements_analyzer->addStoppingExpr($stmt);
 
             return false;
         }
@@ -240,9 +238,7 @@ final class ExpressionAnalyzer
         if ($event_dispatcher->after_expression_checks !== []
             && self::dispatchAfterExpressionAnalysis($stmt, $context, $statements_analyzer, $codebase) === false
         ) {
-            if (!$statements_analyzer->analysis_stopped) {
-                $statements_analyzer->expr_stopped_by_plugin = $stmt;
-            }
+            $statements_analyzer->exprs_stopped_by_plugin[] = $stmt;
 
             return false;
         }

@@ -1995,14 +1995,6 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 4', 'UnanalyzedCode 5'],
             ],
-            'lastStatementThatStopsLeavesNothingToReport' => [
-                '<?php
-                    function f(): void {
-                        echo 1;
-                        Missing::make();
-                    }',
-                ['UndefinedClass 4'],
-            ],
             'restOfTheLastStatementThatStopsIsReported' => [
                 '<?php
                     function echo_(string $a): void {
@@ -2120,11 +2112,16 @@ final class AnalysisStopTest extends TestCase
                     }
                     function c(stdClass $o, string $a): void {
                         $o->{$a} = Missing::A;
+                    }
+                    function d(string $a): void {
+                        $l = [];
+                        $l[strlen($a)] = &Missing::$a;
                     }',
                 [
                     'UndefinedClass 4', 'UnanalyzedCode 4',
                     'UndefinedClass 7', 'UnanalyzedCode 7',
                     'UndefinedClass 10', 'UnanalyzedCode 10',
+                    'UndefinedClass 14', 'UnsupportedReferenceUsage 14', 'UnanalyzedCode 14',
                 ],
             ],
             'targetsAndConstantsAfterTheStopAreNotReported' => [
@@ -2159,8 +2156,11 @@ final class AnalysisStopTest extends TestCase
                     function g(string $a): string {
                         /** @psalm-suppress UnanalyzedCode */
                         return Missing::make() . $a;
+                    }
+                    function h(string $a): void {
+                        echo /** @psalm-suppress UnanalyzedCode */ Missing::A, $a;
                     }',
-                ['UndefinedClass 5', 'UndefinedClass 10'],
+                ['UndefinedClass 5', 'UndefinedClass 10', 'UndefinedClass 13'],
             ],
             'restOfTheLastStatementOfALoopIsReported' => [
                 '<?php
@@ -2170,6 +2170,37 @@ final class AnalysisStopTest extends TestCase
                         }
                     }',
                 ['UndefinedClass 4', 'UnanalyzedCode 4'],
+            ],
+            'restAfterASecondStopOfTheStatementIsReported' => [
+                '<?php
+                    function a(string $a): void {
+                        $_ = [Missing::A, Missing::B . $a];
+                    }
+                    function b(string $a): void {
+                        do {
+                            echo Missing::A;
+                        } while (Missing::make() . $a);
+                    }
+                    function c(string $a): array {
+                        return [Missing::A, Missing::B . $a];
+                    }
+                    function d(): void {
+                        $_ = [Missing::A, new Missing()];
+                    }',
+                [
+                    'UndefinedClass 3', 'UndefinedClass 3', 'UnanalyzedCode 3',
+                    'UndefinedClass 7', 'UndefinedClass 8', 'UnanalyzedCode 8',
+                    'UndefinedClass 11', 'UndefinedClass 11', 'UnanalyzedCode 11',
+                    'UndefinedClass 14', 'UndefinedClass 14',
+                ],
+            ],
+            'lastStatementThatStopsLeavesNothingToReport' => [
+                '<?php
+                    function f(): void {
+                        echo 1;
+                        Missing::make();
+                    }',
+                ['UndefinedClass 4'],
             ],
         ];
     }
@@ -2467,18 +2498,27 @@ final class AnalysisStopTest extends TestCase
     public function testAnExpressionAPluginDoesNotWantAnalysedIsNotReported(): void
     {
         $plugin = new class implements BeforeExpressionAnalysisInterface, AfterExpressionAnalysisInterface {
+            /**
+             * @psalm-capabilities read-props
+             */
             #[Override]
             public static function beforeExpressionAnalysis(BeforeExpressionAnalysisEvent $event): ?bool
             {
                 return self::isString($event->getExpr(), 'before') ? false : null;
             }
 
+            /**
+             * @psalm-capabilities read-props
+             */
             #[Override]
             public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
             {
                 return self::isString($event->getExpr(), 'after') ? false : null;
             }
 
+            /**
+             * @psalm-capabilities read-props
+             */
             private static function isString(Expr $expr, string $value): bool
             {
                 return $expr instanceof String_ && $expr->value === $value;
