@@ -8836,6 +8836,19 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $int_keys_kept = array<"k", "t"|non-empty-array<array-key, mixed>> */;
                     }',
             ],
+            'arrayMergeRecursiveOfArraysOfListsKeepsTheLists' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $a
+                     * @param array<string, non-empty-list<string>> $b
+                     */
+                    function f(array $a, array $b): void {
+                        $same = array_merge_recursive($a, $a);
+                        /** @psalm-check-type-exact $same = array<string, list<int>> */;
+                        $different = array_merge_recursive($a, $b);
+                        /** @psalm-check-type-exact $different = array<string, list<int|string>> */;
+                    }',
+            ],
             'arrayMergeRecursiveOfListsUnderASharedKeyAppendsThem' => [
                 'code' => '<?php
                     /**
