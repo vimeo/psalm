@@ -195,12 +195,11 @@ final class FunctionReturnTypeProvider
     }
 
     /**
-     * @param lowercase-string $function_id
      * @param Closure(FunctionReturnTypeProviderEvent): ?Union $c
      */
     public function registerClosure(string $function_id, Closure $c): void
     {
-        self::$handlers[$function_id][] = Perf\Collector::$enabled
+        self::$handlers[strtolower($function_id)][] = Perf\Collector::$enabled
             ? Perf\Collector::wrap($c, 'FunctionReturnType')
             : $c;
     }
@@ -260,8 +259,10 @@ final class FunctionReturnTypeProvider
             return $provided_type;
         }
 
+        $node_type_provider = $statements_source->getNodeTypeProvider();
+
         foreach ($stmt->getArgs() as $arg) {
-            $arg_type = $statements_source->getNodeTypeProvider()->getType($arg->value);
+            $arg_type = $node_type_provider->getType($arg->value);
 
             if ($arg_type?->containsFromTypeVariable() === true) {
                 return $provided_type->setFromTypeVariable(true, false);
