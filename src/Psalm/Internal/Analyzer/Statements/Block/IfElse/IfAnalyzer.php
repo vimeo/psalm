@@ -69,6 +69,7 @@ final class IfAnalyzer
      * @param bool $keep_vars_the_condition_asserts the entry clauses only get in the way when they assert
      *                                              something of a variable the condition doesn't
      * @return array<string, bool>
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public static function withoutVarsOfEntryClauses(
         array $entry_clauses,

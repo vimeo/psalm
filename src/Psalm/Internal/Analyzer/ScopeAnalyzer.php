@@ -86,7 +86,7 @@ final class ScopeAnalyzer
     /**
      * Whether no path through statements with these control actions reaches the code after them
      *
-     * @param list<string> $control_actions
+     * @param array<string> $control_actions
      * @psalm-pure
      */
     public static function leavesScope(array $control_actions): bool
