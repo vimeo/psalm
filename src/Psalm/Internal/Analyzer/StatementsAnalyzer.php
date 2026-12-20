@@ -48,6 +48,7 @@ use Psalm\Internal\Crash\CrashContext;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Perf;
+use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\TypeVariableResolvingNodeTypeProvider;
 use Psalm\Internal\ReferenceConstraint;
@@ -88,6 +89,8 @@ use function array_combine;
 use function array_keys;
 use function array_map;
 use function array_search;
+use function array_slice;
+use function array_values;
 use function assert;
 use function count;
 use function explode;
@@ -99,6 +102,7 @@ use function preg_replace;
 use function preg_split;
 use function reset;
 use function round;
+use function spl_object_id;
 use function str_starts_with;
 use function strlen;
 use function strrpos;
@@ -210,6 +214,11 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public array $foreach_var_locations = [];
 
     private int $depth = 0;
+
+    /** @var array<int, PhpParser\Node> by object id */
+    private array $unanalyzed_code = [];
+
+    private ?ReadVariablesVisitor $read_variables = null;
 
     /**
      * Where the statements being analysed start: the code before them may not run them
@@ -399,6 +408,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
         if ($this->depth++ === 0) {
             $this->outermost_statements = $stmts;
+            $this->unanalyzed_code = [];
+            $this->read_variables = null;
         }
 
         $outer_block_start = $this->block_start;
@@ -420,7 +431,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 self::hoistConstants($this, $stmts, $context);
             }
 
-            foreach ($stmts as $stmt) {
+            $stmts = array_values($stmts);
+
+            foreach ($stmts as $offset => $stmt) {
                 if ($context->isUnreachableForThis()) {
                     break;
                 }
@@ -432,11 +445,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         $perf_start_ns = Perf\Collector::nowNs();
                         $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
                         Perf\Collector::statementEnd($this, $stmt, $perf_start_ns, $perf_outer_child_ns);
+                    } else {
+                        $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
+                    }
 
-                        if ($analysis_result === false) {
-                            return false;
-                        }
-                    } elseif (self::analyzeStatement($this, $stmt, $context, $global_context) === false) {
+                    if ($analysis_result === false) {
+                        $this->addUnanalyzedCode(array_slice($stmts, $offset), $context);
+
                         return false;
                     }
                 } catch (Throwable $e) {
@@ -469,8 +484,38 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
             if ($this->depth === 0) {
                 $this->outer_mixed_assignments = [];
+
+                if ($this->unanalyzed_code !== []
+                    && $this->codebase->find_unused_code
+                    && !$context->collect_initializations
+                ) {
+                    UnanalyzedCodeReferences::add($this, $this->unanalyzed_code, $context);
+                }
             }
         }
+    }
+
+    /**
+     * @param list<PhpParser\Node> $nodes
+     */
+    public function addUnanalyzedCode(array $nodes, Context $context): void
+    {
+        foreach ($nodes as $node) {
+            $this->unanalyzed_code[spl_object_id($node)] = $node;
+        }
+
+        if ($this->variable_use_graph !== null) {
+            $this->read_variables ??= UnanalyzedCodeReferences::getReadVariables($this->outermost_statements);
+            UnanalyzedCodeReferences::addVariables($this->variable_use_graph, $this->read_variables, $context);
+        }
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function hasUnanalyzedCode(): bool
+    {
+        return $this->unanalyzed_code !== [];
     }
 
     /**
