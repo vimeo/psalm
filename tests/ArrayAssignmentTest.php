@@ -899,9 +899,9 @@ final class ArrayAssignmentTest extends TestCase
                     $byId = [];
                     $byId[$n->id] = 1;',
                 'assertions' => [
-                    '$byId===' => 'non-empty-array<array-key, 1>',
+                    '$byId===' => "array{'': 1}",
                 ],
-                'ignored_issues' => ['NullPropertyFetch', 'MixedArrayOffset'],
+                'ignored_issues' => ['NullPropertyFetch', 'NullArrayOffset'],
                 'php_version' => '8.1',
             ],
             'writeUnderAnExistingOffsetOfAListKeepsItNonEmpty' => [
@@ -2898,7 +2898,7 @@ final class ArrayAssignmentTest extends TestCase
                         /** @psalm-check-type-exact $a = non-empty-array<int, 1> */
                         $b = ["x" => 1];
                         $b[$f] = 2;
-                        /** @psalm-check-type-exact $b = non-empty-array<"x"|int, 1|2> */
+                        /** @psalm-check-type-exact $b = array{x: 1, ...<int, 2>} */
                         $c = [];
                         $c[$f]["y"] = 1;
                         /** @psalm-check-type-exact $c = non-empty-array<int, array{y: 1}> */
@@ -7658,7 +7658,7 @@ final class ArrayAssignmentTest extends TestCase
                         foreach ($extra as $class => $tag) {
                             $mapping[$class] = $tag;
                         }
-                        /** @psalm-check-type-exact $mapping = non-empty-array<'Visitor'|class-string, string> */
+                        /** @psalm-check-type-exact $mapping = array{Visitor: string, ...<class-string, string>} */
                         return $mapping;
                     }
                 PHP,
@@ -7960,7 +7960,65 @@ final class ArrayAssignmentTest extends TestCase
                         $names = ["id" => 1, $name => "x"];
                         return count($names);
                     }',
-                'error_message' => 'InvalidArrayOffset',
+                'error_message' => 'PossiblyNullArrayOffset',
+            ],
+            'falseOrStringKeyOfAnArrayLiteralIsPossiblyInvalid' => [
+                'code' => '<?php
+                    function names(string|false $name): array {
+                        return [$name => 1];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'intOrFloatKeyOfAnArrayLiteralIsPossiblyInvalid' => [
+                'code' => '<?php
+                    function numbers(int|float $number): array {
+                        return [$number => 1];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullOrStringKeyOfAnArrayLiteralIsPossiblyNull' => [
+                'code' => '<?php
+                    function names(?string $name): array {
+                        return [$name => 1];
+                    }',
+                'error_message' => 'PossiblyNullArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'keyOfAnArrayLiteralThatIsValidInNoPartOfItsTypeIsInvalid' => [
+                'code' => '<?php
+                    function names(float|false $name): array {
+                        return [$name => 1];
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'keyThatIsValidInNoPartOfItsTypeNextToAKeyThatIsValidIsInvalid' => [
+                'code' => '<?php
+                    function f(string $s, false $f): array {
+                        return [$s => 1, $f => 2];
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'numericKeyOfAnArrayLiteralIsPossiblyInvalid' => [
+                'code' => '<?php
+                    function f(mixed $n): array {
+                        if (is_numeric($n)) {
+                            return [$n => 1];
+                        }
+
+                        return [];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'trueKeyNextToAKnownKey' => [
                 'code' => '<?php
@@ -9033,7 +9091,7 @@ final class ArrayAssignmentTest extends TestCase
                     {
                         return [$model->getName() => 1, $key => 2];
                     }',
-                'error_message' => 'InvalidArrayOffset',
+                'error_message' => 'PossiblyNullArrayOffset',
             ],
             'arrayKeyOfANullableReturnIsInvalid' => [
                 'code' => '<?php
@@ -9047,7 +9105,7 @@ final class ArrayAssignmentTest extends TestCase
 
                     $model = new TestModel();
                     $a = [$model->getName() => 1];',
-                'error_message' => 'InvalidArrayOffset',
+                'error_message' => 'PossiblyNullArrayOffset',
             ],
             'arrayUnionOfAnItemDoesNotAddTheKeysToTheArray' => [
                 'code' => '<?php

@@ -2303,6 +2303,71 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'byRefCaptureTheBodyOnlyAssignsKeepsWhatItsBodyReturns' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param Closure():T $f
+                     * @return T
+                     */
+                    function run(Closure $f): mixed {
+                        return $f();
+                    }
+
+                    /** @return array{traits: list<string>} */
+                    function read(): array {
+                        return ["traits" => []];
+                    }
+
+                    $done = false;
+                    $templated = run(static function () use (&$done): array {
+                        $result = read();
+                        $done = true;
+                        return $result;
+                    });
+
+                    $get = static function () use (&$done): array {
+                        $done = true;
+                        return read();
+                    };
+                    $done = true;
+                    $called = $get();',
+                'assertions' => [
+                    '$templated===' => 'array{traits: list<string>}',
+                    '$called===' => 'array{traits: list<string>}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefCaptureTheBodyAppendsToGivesTheDeclaredTypeToEveryConsumer' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param Closure():T $f
+                     * @return T
+                     */
+                    function run(Closure $f): mixed {
+                        return $f();
+                    }
+
+                    $items = [];
+                    $appended = run(static function () use (&$items): array {
+                        $items[] = 1;
+                        return $items;
+                    });
+
+                    $name = "items";
+                    $dynamic = run(static function () use (&$items, $name): array {
+                        $items = [1];
+                        return $$name;
+                    });',
+                'assertions' => [
+                    '$appended===' => 'array<array-key, mixed>',
+                    '$dynamic===' => 'array<array-key, mixed>',
+                ],
+                'ignored_issues' => ['MixedReturnStatement'],
+                'php_version' => '8.0',
+            ],
             'byRefCaptureUnchangedSinceTheClosureIsMadeKeepsWhatItsBodyReturns' => [
                 'code' => '<?php
                     $count = null;
@@ -3498,6 +3563,95 @@ final class ClosureTest extends TestCase
                     class Goat {
                         use Clones;
                     }',
+            ],
+            'propertiesInAStaticClosure' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class P {
+                        /** @var T */
+                        public $templated;
+                        /** @param T $templated */
+                        public function __construct($templated) { $this->templated = $templated; }
+                    }
+
+                    final class B {
+                        public ?string $name = null;
+                    }
+
+                    /** @extends P<int> */
+                    final class A extends P {
+                        public static int $count = 0;
+                        public ?string $name = null;
+
+                        public function __construct(public B $b) { parent::__construct(1); }
+
+                        public function f(): void {
+                            $this->name = "a";
+                            if ($this->b->name === null) {
+                                return;
+                            }
+
+                            (static function (): void {
+                                $count = self::$count;
+                                /** @psalm-check-type-exact $count = int */
+                                $name = $this->name;
+                                /** @psalm-check-type-exact $name = string|null */
+                                $templated = $this->templated;
+                                /** @psalm-check-type-exact $templated = int */
+                                $b_name = $this->b->name;
+                                /** @psalm-check-type-exact $b_name = string|null */
+
+                                (function (): void {
+                                    $name = $this->name;
+                                    /** @psalm-check-type-exact $name = string|null */
+                                })();
+
+                                (static function (): void {
+                                    $name = $this->name;
+                                    /** @psalm-check-type-exact $name = string|null */
+                                })();
+                            })();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScope'],
+                'php_version' => '8.0',
+            ],
+            'propertiesInAStaticClosureOfAStaticMethod' => [
+                'code' => '<?php
+                    final class A {
+                        public ?string $name = null;
+
+                        /** @return Closure():?string */
+                        public static function getter(): Closure {
+                            return static function (): ?string {
+                                $name = $this->name;
+                                /** @psalm-check-type-exact $name = string|null */
+
+                                return $name;
+                            };
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScope'],
+            ],
+            'propertiesInAClosureOfAStaticMethod' => [
+                'code' => '<?php
+                    final class A {
+                        public ?string $name = null;
+
+                        /** @return Closure():?string */
+                        public static function getter(): Closure {
+                            return function (): ?string {
+                                $name = $this->name;
+                                /** @psalm-check-type-exact $name = string|null */
+
+                                return $name;
+                            };
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScope'],
             ],
             'closureWithStaticReturnInATrait' => [
                 'code' => '<?php

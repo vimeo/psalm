@@ -15,14 +15,11 @@ use function is_string;
  */
 final class WhileAnalyzer
 {
-    /**
-     * @return  false|null
-     */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\While_ $stmt,
         Context $context,
-    ): ?bool {
+    ): void {
         $while_true = LoopAnalyzer::isAlwaysTruthyCondition($statements_analyzer, $stmt->cond);
 
         // the variable a condition like `++$i < 10` starts from, if it is a literal before the loop
@@ -44,7 +41,7 @@ final class WhileAnalyzer
             }
         }
 
-        return LoopAnalyzer::analyzeForOrWhile(
+        LoopAnalyzer::analyzeForOrWhile(
             $statements_analyzer,
             $stmt,
             $context,

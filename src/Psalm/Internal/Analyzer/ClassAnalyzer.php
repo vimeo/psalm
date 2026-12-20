@@ -41,6 +41,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
+use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\DeprecatedClass;
@@ -114,17 +115,21 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
+use ReflectionClass;
 use UnexpectedValueException;
 
+use function array_diff_key;
 use function array_filter;
 use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_pop;
 use function array_shift;
+use function array_slice;
 use function array_unique;
 use function array_values;
 use function assert;
+use function class_exists;
 use function count;
 use function explode;
 use function implode;
@@ -473,6 +478,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $this->fq_class_name,
             $this->parent_fq_class_name,
             true,
+            true,
         );
 
         // the constructor has to be analysed again when what such a closure uses changes: only analysing the closure as
@@ -621,7 +627,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         $statements_analyzer = new StatementsAnalyzer($this, new NodeDataProvider(), true);
-        $statements_analyzer->analyze($member_stmts, $class_context, $global_context);
+
+        // no member depends on the value of another one
+        while ($statements_analyzer->analyze($member_stmts, $class_context, $global_context) === false) {
+            $member_stmts = array_slice($statements_analyzer->unanalyzed_statements, 1);
+        }
 
         CliOutput::checkCliOnlyInstancesClass(
             $storage,
@@ -1017,6 +1027,30 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     /**
+     * Whether a parent declares the property with the same type: the type of a property is invariant, so only the
+     * parent can complete it
+     *
+     * @psalm-mutation-free
+     */
+    private static function hasTypeOfOverriddenProperty(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        string $property_name,
+        Union $type,
+    ): bool {
+        foreach ($storage->overridden_property_ids[$property_name] ?? [] as $overridden_property_id) {
+            [$overridden_class_name] = explode('::$', $overridden_property_id);
+            $overridden_storage = $codebase->classlike_storage_provider->get($overridden_class_name);
+
+            if (($overridden_storage->properties[$property_name] ?? null)?->type?->getId() === $type->getId()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param ClassLikeStorage $declaring_storage the class or trait that declares the property
      * @param ClassLikeStorage $storage the class analyzed
      * @return array<array-key, string>
@@ -1049,6 +1083,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     /**
      * @param bool $check_declarations whether to report the issues of the declarations of the properties too: the
      *                                 analysis of the class does it once, a closure in it only takes their types
+     * @param bool $with_instance_properties false for a static closure, which has no `$this`
      */
     public static function addContextProperties(
         StatementsSource $statements_source,
@@ -1057,6 +1092,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $fq_class_name,
         ?string $parent_fq_class_name,
         bool $check_declarations,
+        bool $with_instance_properties,
     ): void {
         $codebase = $statements_source->getCodebase();
 
@@ -1073,6 +1109,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $property_class_storage = $codebase->classlike_storage_provider->get($property_class_name);
 
             $property_storage = $property_class_storage->properties[$property_name];
+
+            if (!$with_instance_properties && !$property_storage->is_static) {
+                continue;
+            }
 
             if ($check_declarations) {
                 if ($property_class_storage->isPure() && $property_storage->location) {
@@ -1517,6 +1557,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             null,
                             $property_class_storage !== $storage,
                         );
+
+                        // the type of a promoted property is checked as that of the parameter
+                        if (!$property_storage->is_promoted
+                            && !self::hasTypeOfOverriddenProperty($codebase, $storage, $property_name, $property_type)
+                        ) {
+                            MissingTypeArgumentsChecker::check(
+                                $codebase,
+                                $property_type,
+                                $property_class_name . '::$' . $property_name,
+                                $property_type_location,
+                                $suppressed_issues,
+                            );
+                        }
                     }
 
                     (new TypeChecker(
@@ -1714,6 +1767,18 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         return $this->properties_only_read_under_isset = IssetGuardedProperties::find($stmts);
     }
 
+    public static function hasStubbedUserlandConstructor(ClassLikeStorage $storage, Config $config): bool
+    {
+        $constructor = $storage->methods['__construct'] ?? null;
+        if (!$storage->stubbed || !$constructor?->stubbed || $constructor->location === null) {
+            return false;
+        }
+
+        // Extension stubs may describe classes that are not loaded in the running PHP.
+        return $config->getExtensionOfStub($constructor->location->file_path) === null
+            && (!class_exists($storage->name, false) || !(new ReflectionClass($storage->name))->isInternal());
+    }
+
     private function checkPropertyInitialization(
         Codebase $codebase,
         Config $config,
@@ -1888,9 +1953,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $constructor_class_storage = $classlike_storage_provider->get($constructor_declaring_fqcln);
 
             // ignore oldstyle constructors and classes without any declared properties
-            if ($constructor_class_storage->user_defined
-                && !$constructor_class_storage->stubbed
-                && isset($constructor_class_storage->methods['__construct'])
+            if (isset($constructor_class_storage->methods['__construct'])
+                && (($constructor_class_storage->user_defined && !$constructor_class_storage->stubbed)
+                    || (self::hasStubbedUserlandConstructor($constructor_class_storage, $config)
+                        // Initializer plugins (e.g. PHPUnit setUp) opt classes out of the missing
+                        // constructor check. Preserve that behavior only for plugin-added entries.
+                        && !in_array(
+                            'MissingConstructor',
+                            array_diff_key($storage->suppressed_issues, $storage->docblock_suppressed_issues),
+                            true,
+                        )))
             ) {
                 if (!$reports_property_not_set) {
                     return;
@@ -2062,6 +2134,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $global_context,
                 true,
             );
+
+            // what the statements that weren't analysed assign isn't known
+            if ($method_context->constructor_exits->analysis_stopped) {
+                $uninitialized_properties = [];
+            }
 
             foreach ($uninitialized_properties as $property_id => $property_storage) {
                 [, $property_name] = explode('::$', $property_id);

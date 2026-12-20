@@ -377,8 +377,12 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         );
 
         // set here rather than in fetch(), whose early returns (e.g. for a return type provider) would skip it
-        if (!$is_first_class_callable && $codebase->methods->getMethodReturnsByRef($method_id)) {
-            $result->returns_by_ref = true;
+        if (!$is_first_class_callable) {
+            if ($codebase->methods->getMethodReturnsByRef($method_id)) {
+                $result->returns_by_ref = true;
+            } else {
+                $result->returns_by_value = true;
+            }
         }
 
         if (($method_storage?->has_yield || $method_storage?->returns_fresh) && !$is_first_class_callable) {
