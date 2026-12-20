@@ -2119,8 +2119,6 @@
       <code><![CDATA[self::$emitted]]></code>
       <code><![CDATA[self::$emitted]]></code>
       <code><![CDATA[self::$emitted]]></code>
-      <code><![CDATA[self::$emitted]]></code>
-      <code><![CDATA[self::$error_count]]></code>
       <code><![CDATA[self::$error_count]]></code>
       <code><![CDATA[self::$fixable_issue_counts]]></code>
       <code><![CDATA[self::$fixable_issue_counts]]></code>
@@ -2134,8 +2132,6 @@
       <code><![CDATA[self::$fixable_issue_counts]]></code>
       <code><![CDATA[self::$fixable_issue_counts]]></code>
       <code><![CDATA[self::$grouped_issues]]></code>
-      <code><![CDATA[self::$grouped_issues]]></code>
-      <code><![CDATA[self::$held_back_issues]]></code>
       <code><![CDATA[self::$held_back_issues]]></code>
       <code><![CDATA[self::$issues_data]]></code>
       <code><![CDATA[self::$issues_data]]></code>
@@ -2146,7 +2142,6 @@
       <code><![CDATA[self::$issues_data]]></code>
       <code><![CDATA[self::$issues_data]]></code>
       <code><![CDATA[self::$issues_data]]></code>
-      <code><![CDATA[self::$issues_data]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
@@ -2155,8 +2150,6 @@
       <code><![CDATA[self::$recorded_issues]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
-      <code><![CDATA[self::$recorded_issues]]></code>
-      <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
@@ -2174,15 +2167,12 @@
       <code><![CDATA[self::$server]]></code>
       <code><![CDATA[self::$trial_recording_levels]]></code>
       <code><![CDATA[self::$trial_recording_levels]]></code>
-      <code><![CDATA[self::$trial_recording_levels]]></code>
       <code><![CDATA[self::$unused_suppressions]]></code>
       <code><![CDATA[self::$unused_suppressions]]></code>
       <code><![CDATA[self::$unused_suppressions]]></code>
       <code><![CDATA[self::$unused_suppressions]]></code>
       <code><![CDATA[self::$unused_suppressions]]></code>
       <code><![CDATA[self::$unused_suppressions]]></code>
-      <code><![CDATA[self::$unused_suppressions]]></code>
-      <code><![CDATA[self::$used_suppressions]]></code>
       <code><![CDATA[self::$used_suppressions]]></code>
       <code><![CDATA[self::$used_suppressions]]></code>
       <code><![CDATA[self::$used_suppressions]]></code>

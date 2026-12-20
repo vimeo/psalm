@@ -10,63 +10,69 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\IssueBuffer;
 
-use function krsort;
 use function strlen;
-use function substr_replace;
 
 /**
- * Applies the LegacySyntax fixes to a docblock a manipulator rewrites whole, as its edit replaces theirs
+ * Applies the fixes made inside a docblock, those of LegacySyntax and the removal of suppressions in vain, to a
+ * docblock a manipulator rewrites whole, as its edit replaces theirs
  *
  * @internal
  */
-final class LegacySyntaxFixes
+final class DocblockFixes
 {
     /**
-     * The docblock a manipulator rewrites, parsed with the fixes applied, or an empty one
+     * The docblock a manipulator rewrites, parsed, or an empty one
      */
-    public static function parse(?Doc $docblock, string $file_path): ParsedDocblock
+    public static function parse(?Doc $docblock): ParsedDocblock
     {
         return $docblock
-            ? DocComment::parsePreservingLength(self::apply($docblock, $file_path))
+            ? DocComment::parsePreservingLength($docblock)
             : new ParsedDocblock('', []);
     }
 
-    public static function apply(Doc $docblock, string $file_path): Doc
+    public static function apply(?Doc $docblock, string $file_path): ?Doc
     {
-        $project_analyzer = ProjectAnalyzer::getInstance();
-
-        if (!isset($project_analyzer->getIssuesToFix()['LegacySyntax'])) {
-            return $docblock;
+        if (!$docblock) {
+            return null;
         }
+
+        $project_analyzer = ProjectAnalyzer::getInstance();
 
         $text = $docblock->getText();
         $docblock_start = $docblock->getStartFilePos();
         $docblock_end = $docblock_start + strlen($text);
         $fixes = [];
 
-        $file_storage = $project_analyzer->getCodebase()->file_storage_provider->get($file_path);
+        if (isset($project_analyzer->getIssuesToFix()['LegacySyntax'])) {
+            $file_storage = $project_analyzer->getCodebase()->file_storage_provider->get($file_path);
 
-        foreach ($file_storage->legacy_syntax_issues as [$legacy_syntax, $suppressed_issues]) {
-            $location = $legacy_syntax->code_location;
+            foreach ($file_storage->legacy_syntax_issues as [$legacy_syntax, $suppressed_issues]) {
+                $location = $legacy_syntax->code_location;
 
-            if ($location->raw_file_start >= $docblock_start
-                && $location->raw_file_end <= $docblock_end
-                && !IssueBuffer::isSuppressedInList($legacy_syntax, $suppressed_issues)
-            ) {
-                $fixes[$location->raw_file_start - $docblock_start] = $legacy_syntax;
+                if ($location->raw_file_start >= $docblock_start
+                    && $location->raw_file_end <= $docblock_end
+                    && !IssueBuffer::isSuppressedInList($legacy_syntax, $suppressed_issues)
+                ) {
+                    $fixes[$location->raw_file_start - $docblock_start] = [
+                        $location->raw_file_end - $docblock_start,
+                        $legacy_syntax->replacement,
+                    ];
+                }
             }
         }
 
-        if (!$fixes) {
-            return $docblock;
+        $unused_offsets = [];
+
+        foreach (IssueBuffer::getSuppressionsToRemove($file_path) as $offset => $_) {
+            if ($offset >= $docblock_start && $offset < $docblock_end) {
+                $unused_offsets[$offset - $docblock_start] = true;
+            }
         }
 
-        // from the last, so that each fix leaves the offsets of the ones before it
-        krsort($fixes);
+        $text = UnusedSuppressionRemover::removeFromDocblock($text, $unused_offsets, $fixes);
 
-        foreach ($fixes as $start => $legacy_syntax) {
-            $length = $legacy_syntax->code_location->raw_file_end - $docblock_start - $start;
-            $text = substr_replace($text, $legacy_syntax->replacement, $start, $length);
+        if ($text === null) {
+            return $docblock;
         }
 
         return new Doc(
