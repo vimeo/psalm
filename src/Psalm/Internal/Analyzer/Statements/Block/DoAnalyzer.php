@@ -12,7 +12,6 @@ use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Clause;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Issue\CodeIssue;
@@ -22,7 +21,6 @@ use Psalm\IssueBuffer;
 use Psalm\Type\Reconciler;
 use UnexpectedValueException;
 
-use function array_diff_key;
 use function array_filter;
 use function array_map;
 use function array_values;
@@ -108,7 +106,7 @@ final class DoAnalyzer
         $cond_id = spl_object_id($stmt->cond);
 
         // what the condition asserts can depend on the types of its operands (`$i-- > 0`), known once it is analysed
-        $while_clauses = FormulaGenerator::getFormula(
+        $cond_clauses = FormulaGenerator::getFormula(
             $cond_id,
             $cond_id,
             $stmt->cond,
@@ -118,37 +116,10 @@ final class DoAnalyzer
             cache: false,
         );
 
-        $cond_clauses = $while_clauses;
-
-        $checked_set_items = FormulaGenerator::getItemsCheckedWhereSet($while_clauses);
-
-        // a clause on an offset or property of a mixed variable says nothing, but its negation is not true either
-        $while_clauses = array_map(
-            static fn(Clause $c): Clause => $c->forgetItemsOfMixedVars(
-                array_diff_key($mixed_vars, $c->possibilities),
-                $cond_id,
-                $checked_set_items,
-            ),
-            $while_clauses,
-        );
-
-        if (!$while_clauses) {
-            $while_clauses = [new Clause([], $cond_id, $cond_id, true)];
-        }
-
         try {
             $negated_while_clauses = [
                 ...FormulaGenerator::getNegatedFormula(
-                    $while_clauses,
-                    $stmt->cond,
-                    $cond_id,
-                    $context->self,
-                    $statements_analyzer,
-                    $codebase,
-                ),
-                ...FormulaGenerator::getNegatedSetMixedVarClauses(
                     $cond_clauses,
-                    $mixed_vars,
                     $stmt->cond,
                     $cond_id,
                     $context->self,
