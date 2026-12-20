@@ -175,7 +175,7 @@ final class AnalysisStopTest extends TestCase
                 '<?php
                     function f(int $p): int {
                         $a = 2;
-                        return Missing::run();
+                        return Missing::run("a");
                     }',
                 ['UndefinedClass 4', 'UnusedVariable 3', 'UnusedParam 2'],
             ],

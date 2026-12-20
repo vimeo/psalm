@@ -42,11 +42,16 @@ final class UnanalyzedCodeReferences
     public static function addVariables(VariableUseGraph $graph, array $nodes, Context $context): void
     {
         $assigned_nodes = self::getAssignedNodes($nodes);
+        $node_finder = new PhpParser\NodeFinder();
+        $read_nodes = $node_finder->findInstanceOf($nodes, Expr\Variable::class);
 
-        foreach ((new PhpParser\NodeFinder())->find($nodes, self::mayNameAVariable(...)) as $node) {
-            $name = $node instanceof PhpParser\Node\Scalar\String_
-                ? $node->value
-                : ($node instanceof Expr\Variable ? $node->name : null);
+        if ($node_finder->findFirst($nodes, self::readsVariablesByName(...)) !== null) {
+            $strings = $node_finder->findInstanceOf($nodes, PhpParser\Node\Scalar\String_::class);
+            $read_nodes = [...$read_nodes, ...$strings];
+        }
+
+        foreach ($read_nodes as $node) {
+            $name = $node instanceof Expr\Variable ? $node->name : $node->value;
 
             if (!is_string($name) || isset($assigned_nodes[spl_object_id($node)])) {
                 continue;
@@ -80,12 +85,16 @@ final class UnanalyzedCodeReferences
     }
 
     /**
-     * @psalm-pure
+     * Whether the node is `$$name` or `compact('name')`
+     *
+     * @psalm-capabilities read-props
      */
-    private static function mayNameAVariable(PhpParser\Node $node): bool
+    private static function readsVariablesByName(PhpParser\Node $node): bool
     {
-        // a string does in `compact('name')`
-        return $node instanceof Expr\Variable || $node instanceof PhpParser\Node\Scalar\String_;
+        return ($node instanceof Expr\Variable && !is_string($node->name))
+            || ($node instanceof Expr\FuncCall
+                && $node->name instanceof PhpParser\Node\Name
+                && strtolower($node->name->getLast()) === 'compact');
     }
 
     /**
