@@ -19,6 +19,9 @@ final class AtomicMethodCallAnalysisResult
 
     public bool $has_mock = false;
 
+    /** Whether a receiver is of a class that is missing, which is reported */
+    public bool $has_missing_class = false;
+
     public bool $has_valid_method_call_type = false;
 
     public bool $has_mixed_method_call = false;

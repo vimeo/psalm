@@ -3252,6 +3252,225 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->assertSame(['InvalidArgument on line 13'], $issues);
     }
 
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideCallsOfAMethodAnnotationOfAnotherClass(): iterable
+    {
+        yield 'instance call on a child class' => [
+            '$result = (new Child())->read();',
+            ['Base::read called by Child::read'],
+        ];
+        yield 'instance call on a child class whose provider gives nothing' => [
+            '$result = (new Silent())->read();',
+            ['Silent::read', 'Base::read called by Silent::read'],
+        ];
+        yield 'instance call on $this of a grandchild class' => [
+            'final class Grandchild extends Child {
+                public function run(): string {
+                    return $this->read();
+                }
+            }
+            $result = (new Grandchild())->run();',
+            ['Base::read called by Grandchild::read'],
+        ];
+        yield 'instance call of a method annotation of an interface' => [
+            '$result = (new Readable())->fetch();',
+            ['Fetcher::fetch called by Readable::fetch'],
+        ];
+        yield 'instance call of a method annotation of a parent interface' => [
+            '$result = (new SubReadable())->fetch();',
+            ['Fetcher::fetch called by SubReadable::fetch'],
+        ];
+        yield 'instance call of a method annotation redeclared by an intermediate class' => [
+            '$result = (new Leaf())->read();',
+            ['Mid::read called by Leaf::read'],
+        ];
+        yield 'instance call of a method annotation of a trait' => [
+            '$result = (new UsesReader())->tread();',
+            ['Reader::tread called by UsesReader::tread'],
+        ];
+        yield 'instance call of a method hidden by __call whose class provider gives nothing' => [
+            '$result = (new SilentHidden())->read();',
+            ['SilentHidden::read', 'Base::read called by SilentHidden::read'],
+        ];
+        yield 'parent:: call from an instance method' => [
+            'final class ParentCaller extends Child {
+                public function run(): string {
+                    return parent::read();
+                }
+            }
+            $result = (new ParentCaller())->run();',
+            ['Base::read called by Child::read'],
+        ];
+        yield 'ancestor call from an instance method' => [
+            'final class AncestorCaller extends Child {
+                public function run(): string {
+                    return Child::read();
+                }
+            }
+            $result = (new AncestorCaller())->run();',
+            ['Base::read called by Child::read'],
+        ];
+        yield 'instance call on the declaring class' => [
+            '$result = (new Base())->read();',
+            ['Base::read'],
+        ];
+        yield 'static call on a child class' => [
+            '$result = Child::make();',
+            ['Base::make called by Child::make'],
+        ];
+        yield 'static call on a child class whose provider gives nothing' => [
+            '$result = Silent::make();',
+            ['Silent::make', 'Base::make called by Silent::make'],
+        ];
+        yield 'static call on the declaring class' => [
+            '$result = Base::make();',
+            ['Base::make'],
+        ];
+        yield 'static call of a method annotation of an interface' => [
+            '$result = Built::build();',
+            ['Builder::build called by Built::build'],
+        ];
+    }
+
+    /**
+     * @param list<string> $expected_events
+     */
+    #[DataProvider('provideCallsOfAMethodAnnotationOfAnotherClass')]
+    public function testReturnTypeProviderOfTheClassDeclaringAMethodAnnotationTypesTheCall(
+        string $call,
+        array $expected_events,
+    ): void {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $events = [];
+        $provider = static function (MethodReturnTypeProviderEvent $event) use (&$events): ?Union {
+            $called_class = $event->getCalledFqClasslikeName();
+            $events[] = $event->getFqClasslikeName() . '::' . $event->getMethodNameLowercase()
+                . ($called_class === null ? '' : ' called by ' . $called_class . '::'
+                    . (string) $event->getCalledMethodNameLowercase());
+
+            return str_starts_with($event->getFqClasslikeName(), 'Silent') ? null : Type::getString();
+        };
+
+        $return_type_provider = $this->project_analyzer->getCodebase()->methods->return_type_provider;
+        foreach (['Base', 'Silent', 'SilentHidden', 'Mid', 'Fetcher', 'SubFetcher', 'Reader', 'Builder'] as $class) {
+            $return_type_provider->registerClosure($class, $provider);
+        }
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+            /**
+             * @method mixed read()
+             * @method static mixed make()
+             */
+            class Base {
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public function __call(string $name, array $args) {
+                    return "";
+                }
+
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public static function __callStatic(string $name, array $args) {
+                    return "";
+                }
+            }
+
+            class Child extends Base {}
+
+            final class Silent extends Base {}
+
+            final class SilentHidden extends Base {
+                private function read(): string {
+                    return "";
+                }
+            }
+
+            /** @method mixed read() */
+            class Mid extends Base {}
+
+            final class Leaf extends Mid {}
+
+            /** @method mixed fetch() */
+            interface Fetcher {}
+
+            interface SubFetcher extends Fetcher {}
+
+            final class Readable implements Fetcher {
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public function __call(string $name, array $args) {
+                    return "";
+                }
+            }
+
+            final class SubReadable implements SubFetcher {
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public function __call(string $name, array $args) {
+                    return "";
+                }
+            }
+
+            /** @method mixed tread() */
+            trait Reader {}
+
+            final class UsesReader {
+                use Reader;
+
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public function __call(string $name, array $args) {
+                    return "";
+                }
+            }
+
+            /** @method static mixed build() */
+            interface Builder {}
+
+            final class Built implements Builder {
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public static function __callStatic(string $name, array $args) {
+                    return "";
+                }
+            }
+
+            ' . $call,
+        );
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame($expected_events, $events);
+        $this->assertSame('string', $context->vars_in_scope['$result']->getId());
+    }
+
     public function testMethodAnnotationOfAProviderTypedMagicCallBindsTheTemplatesAndSelectsTheOverload(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(

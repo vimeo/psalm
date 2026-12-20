@@ -292,6 +292,202 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateIntersectedWithAClassIsNotNullAfterANullCheck' => [
+                'code' => '<?php
+                    final class C {
+                        public function c(): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template V of C|null
+                     * @param V&C $value
+                     */
+                    function f(mixed $value): int {
+                        if ($value === null) {
+                            echo "never";
+                        }
+
+                        return $value->c();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+                'php_version' => '8.0',
+            ],
+            'templateIntersectedWithAClassIsNotNullOrFalse' => [
+                'code' => '<?php
+                    final class C {
+                        public function c(): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template V of C|null
+                     * @param V&C $value
+                     */
+                    function ofNullable(mixed $value): int {
+                        return $value->c();
+                    }
+
+                    /**
+                     * @template V of C|false
+                     * @param V&C $value
+                     */
+                    function ofFalsable(mixed $value): int {
+                        return $value->c();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateBoundByNullableClassAndIntersectedWithItIsNotNullInANullsafeChain' => [
+                'code' => '<?php
+                    final class C {
+                        public function c(): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template V of C|null
+                     */
+                    final class Box {
+                        /**
+                         * @param V&C $v
+                         */
+                        public function __construct(private mixed $v) {}
+
+                        /**
+                         * @return V&C
+                         */
+                        public function get(): mixed {
+                            return $this->v;
+                        }
+                    }
+
+                    /**
+                     * @template V of C|null
+                     * @param Box<V>|null $box
+                     */
+                    function chain(?Box $box): ?int {
+                        return $box?->get()->c();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templatesIntersectedWithEachOtherCanStillBeNull' => [
+                'code' => '<?php
+                    interface I {}
+
+                    /**
+                     * @template T of I|null
+                     * @template U of I|null
+                     * @param T&U $value
+                     */
+                    function f(mixed $value): mixed {
+                        if ($value === null) {
+                            echo "null";
+                        }
+
+                        if (!isset($value)) {
+                            echo "unset";
+                        }
+
+                        return $value ?? "default";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateWithANullableBoundIntersectedWithAnUnboundedOneCanStillBeNull' => [
+                'code' => '<?php
+                    interface I {}
+
+                    /**
+                     * @template T of I|null
+                     * @template U
+                     * @param T&U $value
+                     */
+                    function f(mixed $value): mixed {
+                        if ($value === null) {
+                            echo "null";
+                        }
+
+                        return $value ?? "default";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateWithAFalsableBoundIntersectedWithAnUnboundedOneCanStillBeFalse' => [
+                'code' => '<?php
+                    interface I {}
+
+                    /**
+                     * @template T of I|false
+                     * @template U
+                     * @param T&U $value
+                     */
+                    function f(mixed $value): mixed {
+                        if ($value === false) {
+                            echo "false";
+                        }
+
+                        return $value ?: "default";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unboundedTemplatesIntersectedWithEachOtherCanStillBeNullOrFalse' => [
+                'code' => '<?php
+                    interface I {}
+
+                    /**
+                     * @template T
+                     * @template U
+                     * @param T&U $value
+                     */
+                    function f(mixed $value): mixed {
+                        if ($value === null) {
+                            echo "null";
+                        }
+
+                        if ($value === false) {
+                            echo "false";
+                        }
+
+                        return $value ?? "default";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templatesIntersectedWithEachOtherCanStillBeFalse' => [
+                'code' => '<?php
+                    interface I {}
+
+                    /**
+                     * @template T of I|false
+                     * @template U of I|false
+                     * @param T&U $value
+                     */
+                    function f(mixed $value): void {
+                        if ($value === false) {
+                            echo "false";
+                        }
+
+                        if (!$value) {
+                            echo "falsy";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureGivenToAConstructorAfterTheArgumentBindingItsClassTemplate' => [
                 'code' => '<?php
                     /** @template T */
@@ -8401,6 +8597,22 @@ final class FunctionTemplateTest extends TestCase
                         return null;
                     }',
             ],
+            'valuesOfTwoTemplatesWhoseBoundsShareOnlyTheEmptyArrayCanBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template TFirst of array<int, int>|int
+                     * @template TSecond of array<int, string>|string
+                     * @param TFirst $first
+                     * @param TSecond $second
+                     */
+                    function isSame($first, $second): bool {
+                        if ($first === $second) {
+                            return true;
+                        }
+
+                        return false;
+                    }',
+            ],
             'valuesOfTwoTemplatesBoundByUnionsCanBeLooselyEqualWithDifferentTypes' => [
                 'code' => '<?php
                     /**
@@ -9375,6 +9587,92 @@ final class FunctionTemplateTest extends TestCase
 
                     map(fn($i) => $i->foo(), $ints);',
                 'error_message' => 'InvalidMethodCall',
+            ],
+            'nullCheckOfATemplateIntersectedWithAClassIsAContradiction' => [
+                'code' => '<?php
+                    final class C {}
+
+                    /**
+                     * @template V of C|null
+                     * @param V&C $value
+                     */
+                    function f(mixed $value): void {
+                        if ($value === null) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCallComparedWithATemplateWithANullableBoundIntersectedWithAnUnboundedOneIsPossiblyNull' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Holder {
+                        public function name(): string {
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @template T of I|null
+                     * @template U
+                     * @param T&U $x
+                     */
+                    function f(?Holder $h, mixed $x): string {
+                        if ($h?->name() === $x) {
+                            return $h->name();
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCallComparedWithUnboundedTemplatesIntersectedWithEachOtherIsPossiblyNull' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Holder {
+                        public function name(): string {
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @template U
+                     * @param T&U $x
+                     */
+                    function f(?Holder $h, mixed $x): string {
+                        if ($h?->name() === $x) {
+                            return $h->name();
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'templateBoundByAClassOrNullIsPossiblyNull' => [
+                'code' => '<?php
+                    final class C {
+                        public function c(): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template V of C|null
+                     * @param V $value
+                     */
+                    function f(mixed $value): int {
+                        return $value->c();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'selfBoundedTemplateRejectsAnObjectWhoseClassTemplatesAreSwappedInWhatItComparesTo' => [
                 'code' => '<?php

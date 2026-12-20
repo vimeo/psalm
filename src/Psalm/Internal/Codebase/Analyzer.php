@@ -1080,7 +1080,9 @@ final class Analyzer
                 + $storage->used_traits;
 
             foreach ($ancestors as $ancestor => $_) {
-                $direct_inheritors[$ancestor][] = $fq_class_name_lc;
+                // a class extending or using a class_alias() inherits from the aliased class
+                $direct_inheritors[strtolower($codebase->classlikes->getUnAliasedName($ancestor))][]
+                    = $fq_class_name_lc;
             }
         }
 
