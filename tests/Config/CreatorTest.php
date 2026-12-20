@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Config;
 
+use JsonException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use JsonException;
 use Psalm\Config\Creator;
 use Psalm\Exception\ConfigCreationException;
 use Psalm\Internal\Analyzer\IssueData;
