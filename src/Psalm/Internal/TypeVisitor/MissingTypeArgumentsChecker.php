@@ -54,10 +54,6 @@ final class MissingTypeArgumentsChecker extends TypeVisitor
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        if (!$codebase->config->report_missing_type_arguments) {
-            return;
-        }
-
         $checker = new self();
         $checker->traverse($type);
 
@@ -79,6 +75,10 @@ final class MissingTypeArgumentsChecker extends TypeVisitor
                 ),
                 $suppressed_issues,
             );
+        }
+
+        if (!$codebase->config->report_missing_iterable_value_type) {
+            return;
         }
 
         foreach ($checker->iterables_without_value_type as $iterable) {

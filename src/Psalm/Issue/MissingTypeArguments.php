@@ -9,6 +9,6 @@ namespace Psalm\Issue;
  */
 final class MissingTypeArguments extends CodeIssue
 {
-    public const ERROR_LEVEL = -2;
+    public const ERROR_LEVEL = 2;
     public const SHORTCODE = 405;
 }

@@ -294,7 +294,7 @@ final class DocumentationTest extends TestCase
 
         $this->project_analyzer->getConfig()->ensure_override_attribute = $error_message === 'MissingOverrideAttribute';
 
-        if ($error_message === 'LooseEqualityComparison') {
+        if ($error_message === 'LooseEqualityComparison' || $error_message === 'MissingTypeArguments') {
             $this->project_analyzer->getConfig()->setCustomErrorLevel($error_message, Config::REPORT_ERROR);
         }
 
@@ -308,8 +308,8 @@ final class DocumentationTest extends TestCase
         foreach ($ignored_issues as $error_level) {
             $this->project_analyzer->getCodebase()->config->setCustomErrorLevel($error_level, Config::REPORT_SUPPRESS);
         }
-        $this->project_analyzer->getConfig()->report_missing_type_arguments
-            = $error_message === 'MissingTypeArguments' || $error_message === 'MissingIterableValueType';
+        $this->project_analyzer->getConfig()->report_missing_iterable_value_type
+            = $error_message === 'MissingIterableValueType';
 
         $purity_suggestions = [
             'MissingAbstractPureAnnotation',

@@ -1,9 +1,9 @@
 # MissingTypeArguments
 
-Emitted when the config flag [`reportMissingTypeArguments`](../configuration.md#reportmissingtypearguments) is set to `true` and the declared type of a parameter, a return value or a property names a [templated class](../../annotating_code/templated_annotations.md) without its type arguments. Closures, `@param-out`, `@property`, `@method` and type aliases imported with `@psalm-import-type` are not checked. A type taken from an overridden method is reported where that method declares it.
+Emitted when the declared type of a parameter, a return value or a property names a [templated class](../../annotating_code/templated_annotations.md) without its type arguments. Closures, `@param-out`, `@property`, `@method` and type aliases imported with `@psalm-import-type` are not checked. A type taken from an overridden method is reported where that method declares it.
 
 ```php
-<?php // reportMissingTypeArguments="true"
+<?php
 /**
  * @template TKey of array-key
  * @template TValue
