@@ -185,7 +185,7 @@ class Reconciler
         }
 
         $reference_graph = [];
-        if (!empty($existing_references)) {
+        if ($existing_references !== []) {
             // PHP behaves oddly when passing an array containing references: https://bugs.php.net/bug.php?id=20993
             // To work around the issue, if there are any references, we have to recreate the array and fix the
             // references so they're properly scoped and won't affect the caller. Starting with a new array is

@@ -672,7 +672,7 @@ final class IssueBuffer
             }
         }
 
-        if (empty($filtered_issues)) {
+        if ($filtered_issues === []) {
             unset(self::$issues_data[$file_path]);
         } else {
             self::$issues_data[$file_path] = $filtered_issues;
@@ -1056,7 +1056,7 @@ final class IssueBuffer
 
         $baselined_issue_counts = [];
 
-        if (!empty($issue_baseline)) {
+        if ($issue_baseline !== []) {
             // Set severity for issues in baseline to INFO
             foreach ($issues_data as $file_path => $file_issues) {
                 foreach ($file_issues as $key => $issue_data) {
