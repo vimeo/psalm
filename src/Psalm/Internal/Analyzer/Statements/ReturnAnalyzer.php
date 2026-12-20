@@ -1254,7 +1254,7 @@ final class ReturnAnalyzer
         }
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context) === false) {
-            $statements_analyzer->addUnanalyzedCode([$expr], $context);
+            $statements_analyzer->addUnanalyzedExit($expr, $context);
             $context->has_returned = true;
 
             return false;
