@@ -2186,12 +2186,16 @@ final class AnalysisStopTest extends TestCase
                     }
                     function d(): void {
                         $_ = [Missing::A, new Missing()];
+                    }
+                    function e(string $a): void {
+                        $_ = Missing::A ?? throw new Exception(Missing::B . $a);
                     }',
                 [
                     'UndefinedClass 3', 'UndefinedClass 3', 'UnanalyzedCode 3',
                     'UndefinedClass 7', 'UndefinedClass 8', 'UnanalyzedCode 8',
                     'UndefinedClass 11', 'UndefinedClass 11', 'UnanalyzedCode 11',
                     'UndefinedClass 14', 'UndefinedClass 14',
+                    'UndefinedClass 17', 'UndefinedClass 17', 'UnanalyzedCode 17',
                 ],
             ],
             'lastStatementThatStopsLeavesNothingToReport' => [
