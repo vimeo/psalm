@@ -2061,7 +2061,25 @@ final class ArgumentsAnalyzer
                 $argument_offset,
             );
 
-            return $compare_callable !== null ? new Union([$compare_callable]) : $param_type;
+            if ($compare_callable === null) {
+                return $param_type;
+            }
+
+            // a variadic first parameter takes both compared items
+            if ($arg->value instanceof PhpParser\Node\FunctionLike
+                && ($arg->value->getParams()[0] ?? null)?->variadic
+                && isset($compare_callable->params[0], $compare_callable->params[1])
+            ) {
+                $compared_param = $compare_callable->params[0]->setType(Type::combineUnionTypes(
+                    $compare_callable->params[0]->type,
+                    $compare_callable->params[1]->type,
+                    $statements_analyzer->getCodebase(),
+                ));
+
+                return new Union([new TCallable([$compared_param, $compared_param])]);
+            }
+
+            return new Union([$compare_callable]);
         }
 
         return $param_type;
