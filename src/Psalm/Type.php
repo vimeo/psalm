@@ -689,6 +689,8 @@ abstract class Type
         int $literal_limit = TypeCombiner::LITERAL_LIMIT,
         ?bool $possibly_undefined = null,
     ): Union {
+        Perf\Collector::work('type.union_combinations');
+
         return self::combineUnions(
             $type_1,
             $type_2,

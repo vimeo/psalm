@@ -37,10 +37,11 @@ Times are integer microseconds (`_us`), sizes integer bytes (`_bytes`). Every `s
 |`parser`|Files parsed and parser cache hits, in all processes|
 |`taint`|Size of the taint graph|
 |`caps`|How many times each threshold that bounds the cost of an analysis was reached, in all processes, with the files where it was reached most (see below)|
+|`work`|How many times the analysis did each kind of work, in all processes (see below)|
 
 `schema` changes when a key is removed or changes its meaning.
 
-The names of stages and steps and the keys `taint`, `parser`, `caps`, `peak_growth_bytes` and `storage` may change between releases.
+The names of stages and steps and the keys `taint`, `parser`, `caps`, `work`, `peak_growth_bytes` and `storage` may change between releases.
 
 ### Caps
 
@@ -72,6 +73,20 @@ When an analysis would cost too much, Psalm cuts it short and knows less. Each `
 |`variable_use_graph.depth`|a variable's uses are more than 200 assignments away|
 |`taint.*`|the taint resolution merges flows it would otherwise tell apart (`MAX_*` and `CONVERGENCE_LEVELS` in `TaintFlowResolution`)|
 |`parser.partial_reparse_size`, `parser.partial_reparse_changes`|the language server sees a changed file with an edit of 5,000 characters or more, or 10 or more changes: the file is reparsed whole|
+
+### Work
+
+Unlike times, these counts are the same in every run of the same code with the same options: compare them to see whether a change makes Psalm do more work, even when the timings are too noisy to tell. With several threads, each worker redoes some work the others did too, so the totals change with how the files are shared out: compare runs with `--threads=1`.
+
+|Name|Counts|
+|---|---|
+|`statements`|statements analysed, once per pass over them|
+|`expressions`|expressions analysed, once per pass over them|
+|`function_like.passes`|passes over the body of a function, method or closure|
+|`loop.body_passes`|passes over the body of a loop|
+|`context.clones`|copies of the analysis state (`Context`), made for branches, loops and closures|
+|`reconciler.reconciliations`|times what a condition asserts was applied to the variables|
+|`type.union_combinations`|unions combined into one|
 
 ## Privacy
 

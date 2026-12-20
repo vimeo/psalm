@@ -22,6 +22,8 @@ The report has a collapsed **Hot files** block, only when some project has a fil
 
 A collapsed **Caps** block follows when the profiles have `caps` and some count changed from base (or base did not count them): for each threshold that cuts an analysis short (docs/running_psalm/performance.md), how many times each project reached it, base → head. Each one is a place where Psalm knows less. The title counts the caps whose count changed from base, and they come first. It is informational too.
 
+A collapsed **Work** block comes last, when the profiles have `work`: how many statements and expressions the analysis went through, how many passes over functions and loop bodies, `Context` clones, reconciliations and union combinations (docs/running_psalm/performance.md), summed over the projects, base → head, with the projects where each count changed most. Unlike times, these counts are the same in every run of the same code, so any change comes from the PR, even when the timings are lost in the noise. When no count changed, a single line says so. It is informational too.
+
 The profiles of both sides are in the `perf-report` artifact (`profiles/<project>.base.json` and `.head.json`); open them at https://psalm.dev/profile/.
 
 Base and head run side by side (`--threads=1` each), so both see the same runner load and a job takes one analysis per round, not two. Their memory adds up on the runner: drupal, the largest, needs about 12 GB for both sides. If the kernel kills either side out of memory, both run again one after the other, and those runs are judged.
