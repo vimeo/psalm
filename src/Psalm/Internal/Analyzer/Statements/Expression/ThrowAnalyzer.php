@@ -38,6 +38,7 @@ final class ThrowAnalyzer
         // another part of the expression the throw is in may have stopped it
         $analysis_was_stopped = $statements_analyzer->analysis_stopped;
         $outer_stopping_exprs = $statements_analyzer->stopping_exprs;
+        $statements_analyzer->analysis_stopped = false;
         $statements_analyzer->stopping_exprs = [];
 
         if (!ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context)) {
