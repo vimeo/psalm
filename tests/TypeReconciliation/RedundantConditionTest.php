@@ -4888,6 +4888,40 @@ final class RedundantConditionTest extends TestCase
                 'ignored_issues' => ['UnusedFunctionCall'],
                 'php_version' => '8.1',
             ],
+            'propertyThatACallbackReassignedToWhatACallMakesOfItWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        /**
+                         * @param callable():void $callback
+                         * @return callable():void
+                         */
+                        private function call(callable $callback): callable {
+                            $callback();
+                            return $callback;
+                        }
+
+                        private function helper(): void {
+                            $mark = function (): void {
+                                $this->on = true;
+                            };
+                            $mark = $this->call($mark);
+                            $mark();
+                        }
+
+                        public function run(): void {
+                            $this->on = false;
+                            $this->helper();
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'propertyOfAHeldObjectThatAClosureOfACalledMethodWrites' => [
                 'code' => '<?php
                     final class State {
@@ -5663,6 +5697,68 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType',
                 'error_levels' => ['UnusedFunctionCall', 'UnusedMethodCall', 'RedundantCondition'],
+                'php_version' => '8.1',
+            ],
+            'propertyStaysNarrowedWhenACalledMethodPassesAnArrayWithKeys' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(): void {
+                            $this->on = true;
+                        }
+
+                        /** @param array<string, mixed>|callable():void|int $value */
+                        private function take(array|callable|int $value): void {
+                            echo is_int($value) ? "int" : "other";
+                        }
+
+                        private function helper(): void {
+                            $this->take(["object" => $this, "method" => "mark"]);
+                        }
+
+                        public function run(): void {
+                            $this->on = false;
+                            $this->helper();
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyStaysNarrowedWhenACalledMethodPassesAVariableThatHeldACallable' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(): void {
+                            $this->on = true;
+                        }
+
+                        /** @param array<string, mixed>|callable():void|int $value */
+                        private function take(array|callable|int $value): void {
+                            echo is_int($value) ? "int" : "other";
+                        }
+
+                        private function helper(): void {
+                            $callback = [$this, "mark"];
+                            $callback = 0;
+                            $this->take($callback);
+                        }
+
+                        public function run(): void {
+                            $this->on = false;
+                            $this->helper();
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
                 'php_version' => '8.1',
             ],
             'propertyStaysNarrowedWhenACalledMethodOnlyChecksTheCallable' => [

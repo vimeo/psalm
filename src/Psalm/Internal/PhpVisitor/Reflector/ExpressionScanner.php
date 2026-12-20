@@ -392,6 +392,8 @@ final class ExpressionScanner
         $method_name = $node->items[1]->value ?? null;
 
         return $object !== null
+            && $node->items[0]->key === null
+            && $node->items[1]->key === null
             && $method_name instanceof PhpParser\Node\Scalar\String_
             && preg_match('/^\w+$/D', $method_name->value) === 1
                 ? [new PhpParser\Node\Expr\MethodCall($object, $method_name->value)]
