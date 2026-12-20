@@ -93,7 +93,7 @@ final class ConditionalTaintSinks
         }
 
         self::addSinks(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             $graph,
             $storage,
             self::getTemplateResult($storage, $args_by_param === null ? null : $types_by_param),
