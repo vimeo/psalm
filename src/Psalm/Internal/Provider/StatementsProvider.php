@@ -40,6 +40,7 @@ use function array_values;
 use function count;
 use function hash;
 use function ini_set;
+use function max;
 use function serialize;
 use function str_contains;
 use function str_replace;
