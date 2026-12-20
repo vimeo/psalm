@@ -1773,7 +1773,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         $uninitialized_private_properties = false;
         $has_untyped_property = false;
 
+        $initialized_by_stubbed_constructor = isset($storage->declaring_method_ids['__construct'])
+            ? self::getPropertiesInitializedByStubbedConstructor(
+                $codebase,
+                $storage,
+                $classlike_storage_provider->get($storage->declaring_method_ids['__construct']->fq_class_name),
+            )
+            : [];
+
         foreach ($storage->appearing_property_ids as $property_name => $appearing_property_id) {
+            if (isset($initialized_by_stubbed_constructor[$property_name])) {
+                continue;
+            }
+
             $property_class_name = $codebase->properties->getDeclaringClassForProperty(
                 $appearing_property_id,
                 true,
@@ -2204,6 +2216,45 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * The body of a stubbed constructor isn't what runs: the properties of its class-like, and of the stubbed classes
+     * it extends, are taken as initialized by it
+     *
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getPropertiesInitializedByStubbedConstructor(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        ClassLikeStorage $constructor_class_storage,
+    ): array {
+        $initialized = [];
+
+        $stubbed_class_storage = $constructor_class_storage;
+        while ($stubbed_class_storage->stubbed) {
+            foreach ($stubbed_class_storage->properties as $property_name => $property_storage) {
+                $declaring_class = $storage->declaring_property_ids[$property_name] ?? null;
+
+                // a property shadowing a private one of the stubbed class is another property
+                if (!$property_storage->is_static
+                    && $declaring_class !== null
+                    && (strtolower($declaring_class) === strtolower($stubbed_class_storage->name)
+                        || $property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE)
+                ) {
+                    $initialized[$property_name] = true;
+                }
+            }
+
+            if ($stubbed_class_storage->parent_class === null) {
+                break;
+            }
+
+            $stubbed_class_storage = $codebase->classlike_storage_provider->get($stubbed_class_storage->parent_class);
+        }
+
+        return $initialized;
     }
 
     /**
@@ -2882,6 +2933,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
                 return null;
             }
+        }
+
+        // the body of a stubbed trait method is not what runs
+        $method_storage = $method_analyzer->getFunctionLikeStorage();
+        if ($method_storage instanceof MethodStorage && $method_storage->stubbed) {
+            return $method_analyzer;
         }
 
         $trait_safe_method_id = strtolower((string) $analyzed_method_id);
