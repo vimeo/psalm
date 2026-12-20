@@ -1510,6 +1510,7 @@ final class CacheTest extends TestCase
                     'issues' => [
                         'src/A.php' => [
                             'UndefinedClass: Class, interface or enum named B does not exist',
+                            'UnanalyzedCode: The code from here to the end of the function is not analyzed, as a type of its signature is not valid',
                         ],
                     ],
                 ],
@@ -2063,7 +2064,10 @@ final class CacheTest extends TestCase
                     ],
                     'issues' => [
                         'src/A.php' => ['UndefinedClass: Class, interface or enum named B does not exist'],
-                        'src/Z.php' => ['MissingDependency: A depends on class or interface b that does not exist'],
+                        'src/Z.php' => [
+                            'MissingDependency: A depends on class or interface b that does not exist',
+                            'UnanalyzedCode: The code from here to the end of the function is not analyzed, as a type of its signature is not valid',
+                        ],
                     ],
                 ],
                 [
@@ -2165,10 +2169,48 @@ final class CacheTest extends TestCase
                     'files' => ['src/C.php' => "<?php\nfinal class C {}\n"],
                     'issues' => [
                         'src/A.php' => ['UndefinedClass: Class, interface or enum named B does not exist'],
-                        'src/Z.php' => ['MissingDependency: A depends on class or interface b that does not exist'],
+                        'src/Z.php' => [
+                            'MissingDependency: A depends on class or interface b that does not exist',
+                            'UnanalyzedCode: The code from here to the end of the function is not analyzed, as a type of its signature is not valid',
+                        ],
                     ],
                     'analyzed_files' => ['src/A.php', 'src/C.php', 'src/Z.php'],
                     'new_storage_caches' => true,
+                ],
+            ],
+        ];
+
+        $invalid_argument = ['InvalidArgument: Argument 1 of strlen expects string, but array<never, never> provided'];
+
+        yield 'methodOfAClassThatWasSkippedIsAnalysedAgain' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            final class A implements B {
+                                public function g(): void {
+                                    echo strlen([]);
+                                }
+                            }
+                            PHP,
+                        'src/B.php' => "<?php\ninterface B {}\n",
+                    ],
+                    'issues' => ['src/A.php' => $invalid_argument],
+                ],
+                [
+                    'files' => ['src/B.php' => "<?php\nfinal class C {}\n"],
+                    'issues' => [
+                        'src/A.php' => [
+                            'UndefinedClass: Class, interface or enum named B does not exist',
+                            'UnanalyzedCode: The code from here to the end of the class is not analyzed, as a class or'
+                                . ' an interface it inherits from does not exist',
+                        ],
+                    ],
+                ],
+                [
+                    'files' => ['src/B.php' => "<?php\ninterface B {}\n"],
+                    'issues' => ['src/A.php' => $invalid_argument],
                 ],
             ],
         ];

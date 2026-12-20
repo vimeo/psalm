@@ -1,6 +1,6 @@
 # UnanalyzedCode
 
-Emitted when Psalm stops the analysis of a function, because what follows may depend on the value of a class that doesn't exist
+Emitted when Psalm stops the analysis of a function, because what follows may depend on the value of a class that doesn't exist, or when it skips a class or the body of a function
 
 ```php
 <?php
@@ -33,8 +33,9 @@ function foo(string $a): string {
 }
 ```
 
-A class whose parent, interface or trait doesn't exist isn't analyzed, even if the issue about it is suppressed, nor is a
-function with a class that doesn't exist in its signature:
+A class isn't analyzed if its parent, an interface or a trait doesn't exist, even if the issue about it is suppressed, or if
+it doesn't implement an abstract method. The body of a function isn't analyzed if its signature has a class that doesn't
+exist:
 
 ```php
 <?php
@@ -53,4 +54,4 @@ function bar(Missing $a): void { // UndefinedClass
 
 ## How to fix
 
-Fix the issue reported just before: the class often comes from a dependency that isn't installed, or that Psalm doesn't load.
+Fix the issue reported just before, or the one suppressed on the class: the missing class often comes from a dependency that isn't installed, or that Psalm doesn't load.

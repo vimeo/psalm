@@ -61,6 +61,8 @@ final class ConditionalReturnTypeTest extends TestCase
                 '10:UndefinedDocblockClass:Docblock-defined class, interface or enum named MissBranch does not exist',
                 '16:UndefinedDocblockClass:Docblock-defined class, interface or enum named MissInf does not exist',
                 '16:UndefinedDocblockClass:Docblock-defined class, interface or enum named MissNan does not exist',
+                '18:UnanalyzedCode:The code from here to the end of the function is not analyzed, as a type of its'
+                    . ' signature is not valid',
             ],
             $issues,
         );

@@ -99,6 +99,7 @@ use function explode;
 use function fwrite;
 use function in_array;
 use function is_array;
+use function is_int;
 use function is_string;
 use function preg_match;
 use function preg_replace;
@@ -715,34 +716,50 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Reports the first of the statements (of a function, or the members of a class) that are skipped altogether
+     * Skips statements (the body of a function, or members of a class) altogether
      *
      * @param array<PhpParser\Node\Stmt> $stmts
-     * @param 'class'|'function' $unanalyzed_part
+     * @param string|null $message what to report on the first one, if anything
      * @param array<array-key, string> $suppressed_issues
      */
-    public static function reportSkippedStatements(
-        SourceAnalyzer $source,
-        array $stmts,
-        string $unanalyzed_part,
-        string $reason,
-        array $suppressed_issues,
-    ): void {
+    public function skipAll(array $stmts, Context $context, ?string $message, array $suppressed_issues): void
+    {
+        $this->outermost_statements = $stmts;
+
+        if ($this->codebase->find_unused_code) {
+            UnanalyzedCodeReferences::add($this, $stmts, $context);
+        }
+
         foreach ($stmts as $stmt) {
-            if ($stmt instanceof PhpParser\Node\Stmt\Nop) {
+            if ($message === null || $stmt instanceof PhpParser\Node\Stmt\Nop) {
                 continue;
             }
 
             IssueBuffer::maybeAdd(
-                new UnanalyzedCode(
-                    'The code from here to the end of the ' . $unanalyzed_part . ' is not analyzed, as ' . $reason,
-                    new CodeLocation($source, $stmt),
-                ),
+                new UnanalyzedCode($message, new CodeLocation($this->source, $stmt, null, true)),
                 $suppressed_issues + self::getDocblockSuppressions($stmt),
             );
 
             return;
         }
+    }
+
+    /**
+     * The code that isn't analysed may need the suppressions around it
+     *
+     * @param array<array-key, string> $suppressed_issues by offset in the file
+     */
+    public static function markSuppressionsAsUsed(string $file_path, array $suppressed_issues): void
+    {
+        $used_suppressions = [];
+
+        foreach ($suppressed_issues as $offset => $_) {
+            if (is_int($offset)) {
+                $used_suppressions[$offset] = true;
+            }
+        }
+
+        IssueBuffer::addUsedSuppressions([$file_path => $used_suppressions]);
     }
 
     /**
