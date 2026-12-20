@@ -120,7 +120,7 @@ final class StaticPropertyFetchAnalyzer
         return ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
             $statements_analyzer,
             $fq_class_name,
-            new CodeLocation($statements_analyzer->getSource(), $class),
+            new CodeLocation($statements_analyzer, $class),
             $context,
             $statements_analyzer->getSuppressedIssues(),
             new ClassLikeNameOptions(context: $context, required_at_runtime: true),
@@ -136,7 +136,7 @@ final class StaticPropertyFetchAnalyzer
         string $fq_class_name,
         Context $context,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($context->calling_method_id === null || !isset($codebase->methods_to_move[$context->calling_method_id])) {
             return;
@@ -160,7 +160,7 @@ final class StaticPropertyFetchAnalyzer
             return self::analyzeVariableStaticPropertyFetch($statements_analyzer, $stmt->class, $stmt, $context);
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (count($stmt->class->getParts()) === 1
             && in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)
@@ -172,7 +172,7 @@ final class StaticPropertyFetchAnalyzer
                     return !IssueBuffer::acceptsOrRecords(
                         new ParentNotFound(
                             'Cannot check property fetch on parent as this class does not extend another',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -182,7 +182,7 @@ final class StaticPropertyFetchAnalyzer
                     return !IssueBuffer::acceptsOrRecords(
                         new NonStaticSelfCall(
                             'Cannot use ' . strtolower($stmt->class->toString()) . ' outside class context',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -221,7 +221,7 @@ final class StaticPropertyFetchAnalyzer
                 $referenced_class_storage,
                 $referenced_class_storage->name,
                 $stmt->class,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
             );
         }
 
@@ -288,7 +288,7 @@ final class StaticPropertyFetchAnalyzer
         string $prop_name,
         ?ClassLikeStorage $referenced_class_storage,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $var_id = ExpressionIdentifier::getVarId(
             $stmt,
@@ -390,7 +390,7 @@ final class StaticPropertyFetchAnalyzer
                     $statements_analyzer,
                     $context,
                     $codebase->collect_locations
-                        ? new CodeLocation($statements_analyzer->getSource(), $stmt)
+                        ? new CodeLocation($statements_analyzer, $stmt)
                         : null,
                 );
             }
@@ -414,7 +414,7 @@ final class StaticPropertyFetchAnalyzer
             $statements_analyzer,
             $context,
             $codebase->collect_locations
-                ? new CodeLocation($statements_analyzer->getSource(), $stmt)
+                ? new CodeLocation($statements_analyzer, $stmt)
                 : null,
         )
         ) {
@@ -488,7 +488,7 @@ final class StaticPropertyFetchAnalyzer
             $property_id,
             $context,
             $statements_analyzer,
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            new CodeLocation($statements_analyzer, $stmt),
             $statements_analyzer->getSuppressedIssues(),
         ) === false) {
             return false;
@@ -500,7 +500,7 @@ final class StaticPropertyFetchAnalyzer
                 $property_id,
                 $context,
                 $statements_analyzer,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer->getSuppressedIssues(),
                 true,
                 true,
@@ -594,7 +594,7 @@ final class StaticPropertyFetchAnalyzer
         string $declaring_property_class,
         string $prop_name,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $class_name_lc = strtolower($class_name->toString());
 
         if ($class_name_lc !== 'parent'
@@ -672,7 +672,7 @@ final class StaticPropertyFetchAnalyzer
         $has_class_part = false;
         $is_abandoned = false;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $receiver_state = NullsafeChainState::of($stmt_class);
 
@@ -703,7 +703,7 @@ final class StaticPropertyFetchAnalyzer
                 IssueBuffer::maybeAdd(
                     new InvalidStringClass(
                         'String cannot be used as a class',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt_class),
+                        new CodeLocation($statements_analyzer, $stmt_class),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -749,7 +749,7 @@ final class StaticPropertyFetchAnalyzer
                     IssueBuffer::maybeAdd(
                         new InvalidStringClass(
                             'String cannot be used as a class',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -839,7 +839,7 @@ final class StaticPropertyFetchAnalyzer
             IssueBuffer::maybeAdd(
                 new NullPropertyFetch(
                     'Cannot get property on null variable ' . $class_name_for_message,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -848,7 +848,7 @@ final class StaticPropertyFetchAnalyzer
                 new PossiblyNullPropertyFetch(
                     'Cannot get property on possibly null variable ' . $class_name_for_message
                         . ' of type ' . $stmt_class_type->getId(),
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );

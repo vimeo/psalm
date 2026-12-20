@@ -2267,6 +2267,94 @@ final class FileDiffTest extends TestCase
                 [],
                 [[54, 210], [229, 297]],
             ],
+            'signatureChangeOfAClassDeclaredIfItDoesNotExist' => [
+                '<?php
+                namespace Foo;
+
+                if (!class_exists("Foo\A")) {
+                    class A {
+                        public function f() : int {
+                            return 1;
+                        }
+                    }
+                }
+
+                function bar() : void {
+                    $b = 1;
+                }',
+                '<?php
+                namespace Foo;
+
+                if (!class_exists("Foo\A")) {
+                    class A {
+                        public function f() : string {
+                            return "a";
+                        }
+                    }
+                }
+
+                function bar() : void {
+                    $b = 1;
+                }',
+                ['foo\bar'],
+                [],
+                ['foo\a::f', 'foo\a::f'],
+                [[5, 0]],
+                [[54, 268], [287, 355]],
+            ],
+            'unchangedClassDeclaredIfItDoesNotExist' => [
+                '<?php
+                namespace Foo;
+
+                if (!class_exists("Foo\A")) {
+                    class A {
+                        public function f() : int {
+                            return 1;
+                        }
+                    }
+                }
+
+                function bar() : void {
+                    $b = 1;
+                }',
+                '<?php
+                namespace Foo;
+
+                if (!class_exists("Foo\A")) {
+                    class A {
+                        public function f() : int {
+                            return 1;
+                        }
+                    }
+                }
+
+                function bar() : void {
+                    $b = 2;
+                }',
+                [],
+                ['foo\bar'],
+                [],
+                [],
+                [[54, 268], [287, 355]],
+            ],
+            'removedNamespaceWithAClassDeclaredIfItDoesNotExist' => [
+                '<?php
+                namespace Foo {
+                    if (!class_exists("Foo\A")) {
+                        class A {
+                            public int $p = 1;
+                        }
+                    }
+                }',
+                '<?php
+                namespace Bar {
+                }',
+                [],
+                [],
+                ['foo\a::$p'],
+                [],
+                [],
+            ],
             'functionsOfARenamedNamespace' => [
                 '<?php
                 namespace Foo {

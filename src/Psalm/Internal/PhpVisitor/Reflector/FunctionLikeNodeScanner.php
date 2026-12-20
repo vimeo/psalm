@@ -348,7 +348,7 @@ final class FunctionLikeNodeScanner
                 $this->file_storage,
                 $this->classlike_storage,
                 $this->aliases,
-                $this->codebase->analysis_php_version_id,
+                TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
                 $stmt instanceof PhpParser\Node\Expr\Closure || $stmt instanceof PhpParser\Node\Expr\ArrowFunction,
             );
 
@@ -619,7 +619,9 @@ final class FunctionLikeNodeScanner
 
                 $param_location = new CodeLocation($this->file_scanner, $param, null, true);
 
-                if ($this->codebase->analysis_php_version_id < 8_00_00) {
+                $hints_php_version_id = TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path);
+
+                if ($hints_php_version_id < 8_00_00) {
                     $classlike_storage->docblock_issues[] = new ParseError(
                         'Constructor property promotion is only available in PHP 8.0 and later, but '
                             . $property_id . ' uses it',
@@ -628,7 +630,7 @@ final class FunctionLikeNodeScanner
                 }
 
                 PropertyVisibilityResolver::resolve(
-                    $this->codebase,
+                    $hints_php_version_id,
                     $classlike_storage,
                     $property_storage,
                     $param->flags,
@@ -1223,7 +1225,7 @@ final class FunctionLikeNodeScanner
                 $this->file_storage,
                 $this->classlike_storage,
                 $this->aliases,
-                $this->codebase->analysis_php_version_id,
+                TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
                 $stmt instanceof PhpParser\Node\Expr\Closure || $stmt instanceof PhpParser\Node\Expr\ArrowFunction,
             );
 
@@ -1671,6 +1673,7 @@ final class FunctionLikeNodeScanner
             $storage = $this->storage = $this->file_storage->functions[$function_id] = new FunctionStorage();
 
             $storage->is_static = $stmt->static;
+            $storage->defining_fqcln = $this->classlike_storage?->name;
 
             if (!$stmt->static) {
                 $storage->captured_vars['this'] = true;

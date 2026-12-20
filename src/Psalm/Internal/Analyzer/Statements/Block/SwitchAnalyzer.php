@@ -42,7 +42,7 @@ final class SwitchAnalyzer
         PhpParser\Node\Stmt\Switch_ $stmt,
         Context $context,
     ): ?bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $was_inside_conditional = $context->inside_conditional;
 
@@ -413,11 +413,11 @@ final class SwitchAnalyzer
         // a case that only checked the variable leaves it what it was: a narrowed `ArrayObject::class` does not
         // widen a `class-string<T>` to `ArrayObject::class|class-string<T>`. A write at an offset of a mixed variable
         // leaves it mixed, but `$a['n'] = 5` changes an `array{n: float}`
-        if ((IfAnalyzer::isNarrowedMixed($statements_analyzer->getCodebase(), $case_type, $type)
+        if ((IfAnalyzer::isNarrowedMixed($statements_analyzer->codebase, $case_type, $type)
                 && !IfAnalyzer::mayAssignAsAWhole($stmt->cases, $var_id, $statements_analyzer))
             || (!$case_type->possibly_undefined
                 && !$type->possibly_undefined
-                && UnionTypeComparator::isContainedBy($statements_analyzer->getCodebase(), $case_type, $type)
+                && UnionTypeComparator::isContainedBy($statements_analyzer->codebase, $case_type, $type)
                 && !IfAnalyzer::mayAssignAsAWhole($stmt->cases, $var_id, $statements_analyzer, true))
         ) {
             return $type->addParentNodes($case_type->parent_nodes);

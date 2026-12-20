@@ -312,7 +312,7 @@ final class NamedFunctionCallHandler
             }
 
             // literal string or (magic) const in file path
-            $codebase = $statements_analyzer->getCodebase();
+            $codebase = $statements_analyzer->codebase;
             $config = $codebase->config;
             $path_to_file = IncludeAnalyzer::getPathTo(
                 $first_arg->value,
@@ -496,7 +496,7 @@ final class NamedFunctionCallHandler
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
                     'Unsafe ' . $function_id,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -510,7 +510,7 @@ final class NamedFunctionCallHandler
                 new ForbiddenCode(
                     $codebase->config->forbidden_function_messages[$function_id]
                         ?? 'You have forbidden the use of ' . $function_id,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -617,7 +617,7 @@ final class NamedFunctionCallHandler
                     $statements_analyzer,
                     [],
                     $context->inside_loop,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 );
             }
 
@@ -1611,7 +1611,7 @@ final class NamedFunctionCallHandler
             return false;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         return $codebase->classlikes->classExists($object->value)
             && !$codebase->classlikes->interfaceExists($object->value)

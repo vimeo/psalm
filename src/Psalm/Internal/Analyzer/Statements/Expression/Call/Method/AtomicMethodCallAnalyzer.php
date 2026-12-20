@@ -724,6 +724,13 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $context->insideUse(),
                 )
             ) {
+                // the call goes through __call(), which returns a reference only if it is declared to
+                if ($codebase->methods->getMethodReturnsByRef(new MethodIdentifier($fq_class_name, '__call'))) {
+                    $result->returns_by_ref = true;
+                } else {
+                    $result->returns_by_value = true;
+                }
+
                 $new_call_context = MissingMethodCallHandler::handleMagicMethod(
                     $statements_analyzer,
                     $codebase,
@@ -941,6 +948,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $members_vars?->endTarget($context);
 
             $result->returns_by_ref = $intersection_result->returns_by_ref;
+            $result->returns_by_value = $intersection_result->returns_by_value;
             $result->has_mock = $intersection_result->has_mock;
             $result->has_valid_method_call_type = $intersection_result->has_valid_method_call_type;
             $result->has_mixed_method_call = $intersection_result->has_mixed_method_call;
@@ -1232,7 +1240,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             new MethodIdentifier($mixin_storage->name, $method_name_lc),
             $context->calling_method_id,
             $codebase->collect_locations
-                ? new CodeLocation($statements_analyzer->getSource(), $stmt->name)
+                ? new CodeLocation($statements_analyzer, $stmt->name)
                 : null,
             !$context->collect_initializations
                 ? $statements_analyzer
@@ -1332,7 +1340,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     null,
                     $template_result,
                     // `$c()` is a virtual call of __invoke(): only its name has a location
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                    new CodeLocation($statements_analyzer, $stmt->name),
                     $context,
                 );
             }
@@ -1386,7 +1394,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         FunctionCallAnalyzer::forgetWhatCallablesMayWrite(
             $context,
-            $statements_analyzer->getCodebase()->config,
+            $statements_analyzer->codebase->config,
             MethodCallPurityAnalyzer::getCapabilitiesForReceiver($capabilities, false, false),
             [],
         );

@@ -393,8 +393,8 @@ final class DataFlowNode implements Stringable
         FunctionLikeStorage $storage,
         ?CodeLocation $specialization_location = null,
     ): self {
-        $arg_id = strtolower($cased_method_id) . '#' . ($argument_offset + 1)
-            . (self::$method_suffixes[strtolower($cased_method_id)] ?? '');
+        $method_id = strtolower($cased_method_id);
+        $arg_id = $method_id . '#' . ($argument_offset + 1) . (self::$method_suffixes[$method_id] ?? '');
 
         $label = $cased_method_id . '#' . ($argument_offset + 1);
 
@@ -451,9 +451,10 @@ final class DataFlowNode implements Stringable
 
         $param = self::getParameter($storage, $argument_offset);
 
+        $method_id = strtolower($cased_method_id);
+
         return self::make(
-            strtolower($cased_method_id) . '#' . ($argument_offset + 1) . ' out'
-                . (self::$method_suffixes[strtolower($cased_method_id)] ?? ''),
+            $method_id . '#' . ($argument_offset + 1) . ' out' . (self::$method_suffixes[$method_id] ?? ''),
             $cased_method_id . '#' . ($argument_offset + 1) . ' out',
             $param?->location,
             $specialization_key,
@@ -930,8 +931,10 @@ final class DataFlowNode implements Stringable
             $specialization_key = self::getSpecializationKey($specialization_location);
         }
 
+        $method_id = strtolower($cased_method_id);
+
         return self::make(
-            strtolower($cased_method_id) . (self::$method_suffixes[strtolower($cased_method_id)] ?? ''),
+            $method_id . (self::$method_suffixes[$method_id] ?? ''),
             $cased_method_id,
             self::getReturnLocation($storage),
             $specialization_key,
