@@ -358,9 +358,7 @@ final class AtomicTypeComparator
                 return true;
             }
 
-            if ($container_type_part instanceof TTemplateParam
-                && $container_type_part->as->isNullable()
-            ) {
+            if ($container_type_part instanceof TTemplateParam && $container_type_part->canBeNull()) {
                 return true;
             }
 

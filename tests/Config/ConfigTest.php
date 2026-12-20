@@ -2042,7 +2042,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context(), false);
 
         $this->assertSame(
-            ['InvalidScope'],
+            ['InvalidScope', 'UnanalyzedCode'],
             array_map(
                 static fn(IssueData $issue): string => $issue->type,
                 IssueBuffer::getIssuesDataForFile($file_path),

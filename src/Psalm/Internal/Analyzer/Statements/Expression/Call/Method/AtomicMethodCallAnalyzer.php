@@ -1297,14 +1297,16 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             );
             $template_result = $inferred_template_result ?? new TemplateResult([], []);
 
-            ArgumentsAnalyzer::analyze(
+            if (ArgumentsAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt->getArgs(),
                 $lhs_type_part_callable->params,
                 $method_id,
                 $context,
                 $template_result,
-            );
+            ) === false) {
+                return;
+            }
 
             if ($lhs_type_part_callable->params !== null) {
                 ArgumentsAnalyzer::checkArgumentsMatch(
