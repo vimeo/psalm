@@ -3208,7 +3208,8 @@ final class ArgumentsAnalyzer
 
                 // the arguments before may pass fewer values than this offset counts
                 for ($i = 0; $i < min($param_offset, $function_param_count); $i++) {
-                    if (!$function_params[$i]->is_variadic
+                    if (!$param_offsets_known[$argument_offset]
+                        && !$function_params[$i]->is_variadic
                         && in_array($function_params[$i]->name, $unpacked_names ?? [], true)
                     ) {
                         $arg_function_params[$argument_offset][$i] = $function_params[$i];
@@ -3260,8 +3261,13 @@ final class ArgumentsAnalyzer
                                 } elseif (is_string($key)) {
                                     $has_name = true;
                                 } elseif ($has_name) {
-                                    // the merged shape of a union does not have the order of each of its shapes
-                                    if (!$array_type->hasDisjointMembers()) {
+                                    // only the keys of a literal are known to be in the order of the shape
+                                    if ($arg->value instanceof PhpParser\Node\Expr\Array_
+                                        && !array_any(
+                                            $arg->value->items,
+                                            static fn(PhpParser\Node\ArrayItem $item): bool => $item->unpack,
+                                        )
+                                    ) {
                                         IssueBuffer::maybeAdd(
                                             new InvalidNamedArgument(
                                                 'Cannot use positional argument after named argument',
