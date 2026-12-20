@@ -10,6 +10,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Algebra\FormulaGenerator;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalysisResult;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalyzer;
@@ -38,6 +39,7 @@ use Psalm\Issue\UndefinedInterfaceMethod;
 use Psalm\Issue\UndefinedMagicMethod;
 use Psalm\Issue\UndefinedMethod;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallableObject;
@@ -50,6 +52,7 @@ use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function array_keys;
 use function array_map;
@@ -270,6 +273,16 @@ final class MethodCallAnalyzer extends CallAnalyzer
                     $lhs_type_part->else_type->getAtomicTypes(),
                 );
                 unset($lhs_types[$k]);
+            } elseif ($lhs_type_part instanceof TNamedObject) {
+                $lhs_types[$k] = ClassLikeAnalyzer::putExistingClassFirst(
+                    $codebase,
+                    $lhs_type_part,
+                    static fn(ClassLikeStorage $storage): bool => $called_method_names === null
+                        || array_all(
+                            $called_method_names,
+                            static fn(string $name): bool => ClassLikeAnalyzer::declaresMethod($storage, $name),
+                        ),
+                );
             }
         }
 
@@ -299,6 +312,16 @@ final class MethodCallAnalyzer extends CallAnalyzer
         );
 
         MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType($codebase, $context, $result);
+
+        // one missing class is enough for what the call returns to be unknown
+        if ($result->has_missing_class) {
+            // the call of a method that exists analysed them
+            if (!$result->existent_method_ids && !$stmt->isFirstClassCallable()) {
+                AtomicMethodCallAnalyzer::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
+            }
+
+            return false;
+        }
 
         if ($method_var_id !== null) {
             if ($codebase->config->memoize_method_calls || $result->can_memoize) {
