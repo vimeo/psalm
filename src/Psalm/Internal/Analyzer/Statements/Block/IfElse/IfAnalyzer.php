@@ -679,14 +679,6 @@ final class IfAnalyzer
                 // (see Reconciler) would get them back
                 $possibly_redefined_vars[$var_id] = $outer_context->vars_in_scope[$var_id]
                     ->setParentNodes($type->parent_nodes);
-            } elseif (isset($outer_context->vars_in_scope[$var_id])) {
-                $possibly_redefined_vars[$var_id] = self::widenCheckedMixedItems(
-                    $statements_analyzer,
-                    $type,
-                    $outer_context->vars_in_scope[$var_id],
-                    $var_id,
-                    $branch_nodes,
-                );
             }
         }
 
@@ -749,17 +741,15 @@ final class IfAnalyzer
     }
 
     /**
-     * Gives the mixed items of a shape that the branch only narrowed the type they had before it, as isNarrowedMixed()
+     * Gives the mixed items of a shape that a statement only narrowed the type they had before it, as isNarrowedMixed()
      * does for a variable: `array{i: string}` is `array{i: mixed}` again
-     *
-     * @param array<PhpParser\Node> $branch_nodes
      */
-    private static function widenCheckedMixedItems(
+    public static function widenCheckedMixedItems(
         StatementsAnalyzer $statements_analyzer,
         Union $branch_type,
         Union $outer_type,
         string $var_id,
-        array $branch_nodes,
+        PhpParser\Node\Stmt $stmt,
     ): Union {
         $outer_atomics = $outer_type->getAtomicTypes();
         $types = $branch_type->getAtomicTypes();
@@ -767,11 +757,15 @@ final class IfAnalyzer
         foreach ($types as $type_key => $atomic) {
             $outer_atomic = $outer_atomics[$type_key] ?? null;
 
-            if (!($atomic instanceof TKeyedArray
-                    && $outer_atomic instanceof TKeyedArray
-                    && !$atomic->hasDisjointMembers())
-                && !($atomic instanceof TObjectWithProperties && $outer_atomic instanceof TObjectWithProperties)
-            ) {
+            if ($atomic instanceof TKeyedArray) {
+                // the properties of disjoint shapes are those of all of them
+                if (!$outer_atomic instanceof TKeyedArray
+                    || $atomic->hasDisjointMembers()
+                    || $outer_atomic->hasDisjointMembers()
+                ) {
+                    continue;
+                }
+            } elseif (!$atomic instanceof TObjectWithProperties || !$outer_atomic instanceof TObjectWithProperties) {
                 continue;
             }
 
@@ -794,14 +788,14 @@ final class IfAnalyzer
                         $item_type,
                         $outer_item_type,
                         $item_id,
-                        $branch_nodes,
+                        $stmt,
                     );
-                } elseif (!self::mayAssignAsAWhole($branch_nodes, $item_id, $statements_analyzer, or_holder: true)) {
+                } elseif (!self::mayAssignAsAWhole([$stmt], $item_id, $statements_analyzer, true, true)) {
                     $properties[$key] = $outer_item_type->setParentNodes($item_type->parent_nodes);
                 }
             }
 
-            if ($properties !== $atomic->properties) {
+            if ($properties && $properties !== $atomic->properties) {
                 $types[$type_key] = $atomic->setProperties($properties);
             }
         }
@@ -941,7 +935,9 @@ final class IfAnalyzer
                 $node instanceof PhpParser\Node\Expr\PostInc,
                 $node instanceof PhpParser\Node\Expr\PostDec => $is_target($node->var),
                 $node instanceof PhpParser\Node\Stmt\Foreach_ => $is_target($node->keyVar)
-                    || $is_target($node->valueVar),
+                    || $is_target($node->valueVar)
+                    // writes the offsets of what it iterates over
+                    || ($or_an_offset && $node->byRef && $is_target($node->expr)),
                 $node instanceof PhpParser\Node\Stmt\Unset_,
                 $node instanceof PhpParser\Node\Stmt\Global_ => array_any($node->vars, $is_target),
                 $node instanceof PhpParser\Node\Stmt\Static_ => array_any(
