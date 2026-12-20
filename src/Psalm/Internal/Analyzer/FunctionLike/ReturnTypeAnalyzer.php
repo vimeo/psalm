@@ -609,8 +609,8 @@ final class ReturnTypeAnalyzer
             }
 
             if (!$is_in_trait
-                && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
                 && $codebase->shouldFixIssueType('MissingReturnType', $source->getFilePath(), $suppressed_issues)
+                && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
             ) {
                 if ($inferred_return_type->hasMixed() || $inferred_return_type->isNull()) {
                     return null;
@@ -702,8 +702,8 @@ final class ReturnTypeAnalyzer
                 return null;
             }
 
-            if (self::containsOverrideReturnTypes($codebase, $function_like_storage, Type::getVoid())
-                && $codebase->shouldFixIssueType('InvalidReturnType', $source->getFilePath(), $suppressed_issues)
+            if ($codebase->shouldFixIssueType('InvalidReturnType', $source->getFilePath(), $suppressed_issues)
+                && self::containsOverrideReturnTypes($codebase, $function_like_storage, Type::getVoid())
             ) {
                 self::addOrUpdateReturnType(
                     $function,
@@ -890,12 +890,12 @@ final class ReturnTypeAnalyzer
                     )
                 ) {
                     if (!$is_in_trait
-                        && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
                         && $codebase->shouldFixIssueType(
                             'InvalidReturnType',
                             $source->getFilePath(),
                             $suppressed_issues,
                         )
+                        && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
                     ) {
                         self::addOrUpdateReturnType(
                             $function,
@@ -1003,12 +1003,12 @@ final class ReturnTypeAnalyzer
                 && !$nullable_declared_return_type->isVoid()
             ) {
                 if (!$is_in_trait
-                    && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
                     && $codebase->shouldFixIssueType(
                         'InvalidNullableReturnType',
                         $source->getFilePath(),
                         $suppressed_issues,
                     )
+                    && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
                     && !$inferred_return_type->isNull()
                 ) {
                     self::addOrUpdateReturnType(
@@ -1046,12 +1046,12 @@ final class ReturnTypeAnalyzer
                 && !$declared_return_type->hasScalar()
             ) {
                 if (!$is_in_trait
-                    && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
                     && $codebase->shouldFixIssueType(
                         'InvalidFalsableReturnType',
                         $source->getFilePath(),
                         $suppressed_issues,
                     )
+                    && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
                 ) {
                     self::addOrUpdateReturnType(
                         $function,
