@@ -2932,6 +2932,122 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testACheckOfAnArrayAccessOffsetKeepsTheTypeTheProviderOfOffsetGetGives(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="2"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->methods->return_type_provider->registerClosure(
+            'Cfg',
+            static fn(MethodReturnTypeProviderEvent $event): ?Union => $event->getMethodNameLowercase() === 'offsetget'
+                ? Type::getInt()
+                : null,
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            /** @implements ArrayAccess<string, int|string> */
+            final class Cfg implements ArrayAccess {
+                public function offsetExists(mixed $offset): bool {
+                    return true;
+                }
+
+                public function offsetGet(mixed $offset): int|string {
+                    return 1;
+                }
+
+                public function offsetSet(mixed $offset, mixed $value): void {}
+
+                public function offsetUnset(mixed $offset): void {}
+            }
+
+            function takesInt(int $_i): void {}
+
+            function f(Cfg $cfg): void {
+                takesInt($cfg["n"]);
+                if ($cfg["n"] !== 0) {
+                    takesInt($cfg["n"]);
+                }
+            }
+            ',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testACheckOfAnArrayAccessOffsetKeepsTheTypeTheProviderOfTheDeclaringClassOfOffsetGetGives(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="2"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->methods->return_type_provider->registerClosure(
+            'Base',
+            static fn(MethodReturnTypeProviderEvent $event): ?Union => $event->getMethodNameLowercase() === 'offsetget'
+                ? Type::getInt()
+                : null,
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            /** @implements ArrayAccess<string, int|string> */
+            abstract class Base implements ArrayAccess {
+                public function offsetExists(mixed $offset): bool {
+                    return true;
+                }
+
+                public function offsetGet(mixed $offset): int|string {
+                    return 1;
+                }
+
+                public function offsetSet(mixed $offset, mixed $value): void {}
+
+                public function offsetUnset(mixed $offset): void {}
+            }
+
+            final class Cfg extends Base {}
+
+            function takesInt(int $_i): void {}
+
+            function f(Cfg $cfg): void {
+                takesInt($cfg["n"]);
+                if ($cfg["n"] !== 0) {
+                    takesInt($cfg["n"]);
+                }
+            }
+            ',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testAfterMethodCallPluginsRefineTheTypeTheProviderOfTheHostGivesAStaticCall(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(

@@ -38,6 +38,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\ConditionTypeCollector;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\DocblockTypeContradiction;
@@ -2620,6 +2621,11 @@ class Reconciler
                                 $statements_analyzer,
                             )) !== null
                             && !$declared_offset_type->hasMixed()
+                            && !self::offsetGetTypeDependsOnTheCall(
+                                $codebase,
+                                $existing_key_type_part,
+                                $statements_analyzer,
+                            )
                         ) {
                             // a check of the offset's value narrows what offsetGet() is declared to return; empty() is
                             // also true when offsetExists() is false, which says nothing of what offsetGet() gives
@@ -2947,6 +2953,40 @@ class Reconciler
         $offsets_are_set = $all_offsets_are_set;
 
         return $existing_keys[$base_key];
+    }
+
+    /**
+     * A read of an offset resolves a conditional return type of offsetGet() and asks the return type providers, which
+     * the declared type of the offset doesn't do
+     */
+    private static function offsetGetTypeDependsOnTheCall(
+        Codebase $codebase,
+        TNamedObject $type,
+        ?StatementsAnalyzer $statements_analyzer,
+    ): bool {
+        $get_method_id = new MethodIdentifier($type->value, 'offsetget');
+        $self_class = $type->value;
+        $return_type = $codebase->methods->getMethodReturnType(
+            $codebase,
+            $get_method_id,
+            $self_class,
+            $statements_analyzer,
+        );
+
+        if ($return_type !== null) {
+            $condition_collector = new ConditionTypeCollector();
+            $condition_collector->traverse($return_type);
+
+            if ($condition_collector->getConditions() !== []) {
+                return true;
+            }
+        }
+
+        $return_type_provider = $codebase->methods->return_type_provider;
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($get_method_id);
+
+        return $return_type_provider->has($type->value)
+            || ($declaring_method_id !== null && $return_type_provider->has($declaring_method_id->fq_class_name));
     }
 
     /**
