@@ -65,6 +65,7 @@ use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
@@ -74,7 +75,9 @@ use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_fill;
+use function array_filter;
 use function array_key_last;
 use function array_keys;
 use function array_map;
@@ -2287,6 +2290,30 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * Whether the offset write check accepts a write into the object
+     */
+    private static function takesOffsetWrites(Codebase $codebase, Atomic $atomic): bool
+    {
+        if ($atomic instanceof TTemplateParam) {
+            return array_any(
+                $atomic->as->getAtomicTypes(),
+                static fn(Atomic $bound): bool => self::takesOffsetWrites($codebase, $bound),
+            );
+        }
+
+        // the offsets of `object{a: int}&ArrayAccess` are those of the ArrayAccess
+        if ($atomic instanceof TObjectWithProperties) {
+            return array_any(
+                $atomic->extra_types,
+                static fn(Atomic $part): bool => $part instanceof TNamedObject
+                    && ArrayFetchAnalyzer::isIndexableObject($codebase, $part, false),
+            );
+        }
+
+        return $atomic instanceof TNamedObject && ArrayFetchAnalyzer::isIndexableObject($codebase, $atomic, false);
+    }
+
+    /**
      * The array with the item written to it next to the others it may have is one shape with them, not a union of
      * shapes: the array does not say which of its items has which
      */
@@ -3044,8 +3071,16 @@ final class ArrayAssignmentAnalyzer
                         $previous_child_stmt !== null && !($level === 1 && $is_string_offset_write),
                     );
 
+                // an object of the item that takes offset writes takes this one itself; anything else becomes the
+                // array or throws
                 $new_child_type = $child_shape
-                    ? $array_type->setTypes([$child_shape])
+                    ? $array_type->setTypes([
+                        ...array_filter(
+                            $array_type->getAtomicTypes(),
+                            static fn(Atomic $atomic): bool => self::takesOffsetWrites($codebase, $atomic),
+                        ),
+                        'array' => $child_shape,
+                    ])
                     : self::withoutDisjointShapesOfAWrite(
                         Type::combineArrayWithWrite(
                             $array_type,
