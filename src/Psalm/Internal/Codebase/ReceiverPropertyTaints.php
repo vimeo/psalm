@@ -225,7 +225,7 @@ final class ReceiverPropertyTaints
             return $return_type;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         if (!$codebase->classlike_storage_provider->has($receiver_class)) {
             return $return_type;
         }
@@ -575,7 +575,7 @@ final class ReceiverPropertyTaints
             return $object_type;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         if (!$codebase->classlike_storage_provider->has($class)) {
             return $object_type;
         }
@@ -621,7 +621,7 @@ final class ReceiverPropertyTaints
         ?Context $context,
         CodeLocation $call_location,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $sets_any = false;
 
         foreach ($storage->taint_named_property_writes as $index => $write) {
@@ -754,7 +754,7 @@ final class ReceiverPropertyTaints
         ?Context $context,
         CodeLocation $call_location,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $write_node = DataFlowNode::getForAssignment(
             '$this->' . $write['property'] . ' write ' . $index,
             $call_location,
@@ -858,7 +858,7 @@ final class ReceiverPropertyTaints
         ?DataFlowNode $instance_node,
         CodeLocation $call_location,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($write['element'] === null) {
             if (!$class_storage->specialize_instance) {
@@ -929,7 +929,7 @@ final class ReceiverPropertyTaints
         DataFlowNode $read_node,
         CodeLocation $call_location,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $names = $read['element'] === null || $read['element'] === '*'
             ? [[false, '']]
             : self::getNames($statements_analyzer, $read['element'], $args_by_param);
@@ -1061,7 +1061,7 @@ final class ReceiverPropertyTaints
             return 0;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $input_taints = $codebase->getInputTaints();
         $removed_taints = $input_taints;
         foreach (self::getNames($statements_analyzer, $read['element'], $args_by_param) as [$is_exact, $key]) {
@@ -1731,7 +1731,7 @@ final class ReceiverPropertyTaints
             return null;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $read_node = null;
 
         foreach ($object_type->getAtomicTypes() as $atomic) {
@@ -2081,7 +2081,7 @@ final class ReceiverPropertyTaints
         Context $context,
         CodeLocation $location,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $copied_array_nodes = $value_arg === null ? null : self::getElementCopySource(
             $statements_analyzer,
             $context,

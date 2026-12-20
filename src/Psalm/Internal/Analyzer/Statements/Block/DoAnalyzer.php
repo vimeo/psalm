@@ -47,7 +47,7 @@ final class DoAnalyzer
         $do_context->break_types[] = 'loop';
         $do_context->inside_loop = true;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($codebase->alter_code && $do_context->branch_point === null) {
             $do_context->branch_point = (int) $stmt->getAttribute('startFilePos');
@@ -176,7 +176,7 @@ final class DoAnalyzer
                     $statements_analyzer,
                     [],
                     true,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->cond),
+                    new CodeLocation($statements_analyzer, $stmt->cond),
                 );
         }
 

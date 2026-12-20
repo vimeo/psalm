@@ -85,7 +85,7 @@ final class IfConditionalAnalyzer
                     [],
                     $outer_context->inside_loop,
                     new CodeLocation(
-                        $statements_analyzer->getSource(),
+                        $statements_analyzer,
                         $cond instanceof PhpParser\Node\Expr\BooleanNot
                             ? $cond->expr
                             : $cond,
@@ -299,7 +299,7 @@ final class IfConditionalAnalyzer
             if (isset($true_states['earlier']) || isset($false_states['earlier'])) {
                 $post_if_context->vars_in_scope[$assigned_var_id] = Type::combineUnionTypeArray(
                     [$post_if_context->vars_in_scope[$assigned_var_id], ...array_values($assigned_types)],
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                 );
                 $outer_context->vars_in_scope[$assigned_var_id] = $post_if_context->vars_in_scope[$assigned_var_id];
             }
@@ -318,7 +318,7 @@ final class IfConditionalAnalyzer
             if ($body_type !== null
                 && isset($if_context->vars_in_scope[$assigned_var_id])
                 && UnionTypeComparator::isContainedBy(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                     $body_type,
                     $if_context->vars_in_scope[$assigned_var_id],
                 )
@@ -875,7 +875,7 @@ final class IfConditionalAnalyzer
             }
         }
 
-        return $types === [] ? null : Type::combineUnionTypeArray($types, $statements_analyzer->getCodebase());
+        return $types === [] ? null : Type::combineUnionTypeArray($types, $statements_analyzer->codebase);
     }
 
     /**

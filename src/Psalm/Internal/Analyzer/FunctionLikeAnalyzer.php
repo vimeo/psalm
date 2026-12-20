@@ -30,6 +30,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -2123,7 +2124,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         if (!$default_type->hasMixed()
             && !($default_type->isNull() && self::hasTemplateWithoutBound($default_param_type))
             && !UnionTypeComparator::isContainedBy(
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
                 $default_type,
                 $default_param_type,
                 false,
@@ -2176,7 +2177,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
     private static function namesExistingCallable(StatementsAnalyzer $statements_analyzer, string $callable): bool
     {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $callable = ltrim($callable, '\\');
 
         $parts = explode('::', $callable, 2);
@@ -2307,7 +2308,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     private function taintPromotedProperties(StatementsAnalyzer $statements_analyzer, Context $context): void
     {
-        if (!$statements_analyzer->getCodebase()->taint_flow_graph
+        if (!$statements_analyzer->codebase->taint_flow_graph
             || !$this->function instanceof ClassMethod
             || $this->function->name->toLowerString() !== '__construct'
             || !isset($context->vars_in_scope['$this'])
@@ -2832,7 +2833,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         if ($graph === null
             || $param->location === null
-            || $statements_analyzer->getCodebase()->analysis_php_version_id < 8_02_00
+            || $statements_analyzer->codebase->analysis_php_version_id < 8_02_00
             || array_any(
                 $param->attributes,
                 static fn(AttributeStorage $attribute): bool
@@ -2946,7 +2947,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         bool $has_template_types,
     ): bool {
         $check_stmts = true;
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $project_analyzer = $statements_analyzer->getProjectAnalyzer();
 
         $this->body_taint_id = $cased_method_id
@@ -4610,8 +4611,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
 
             // `self` in the signature is the class the closure is written in (the using class, in a trait), wherever
-            // the closure is called from
+            // the closure is called from, and in a trait `static` (that a call there leaves in the types it gives the
+            // parameters, see CallAnalyzer::isStaticOfTraitUser()) the class of its `$this`
             $closure_params = [];
+            $static_class = $context->self !== null && CallAnalyzer::isInTrait($this) ? $context->self : null;
+            $static_is_final = $static_class !== null
+                && $codebase->classlike_storage_provider->has($static_class)
+                && $codebase->classlike_storage_provider->get($static_class)->final;
 
             foreach ($storage->params as $param) {
                 $closure_params[] = $param->type
@@ -4619,8 +4625,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $codebase,
                         $param->type,
                         $context->self,
-                        null,
+                        $static_class,
                         $this->getParentFQCLN(),
+                        final: $static_is_final,
                     ))
                     : $param;
             }
@@ -4767,7 +4774,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         FunctionLikeStorage $storage,
         Context $context,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $unused_params = [];
 

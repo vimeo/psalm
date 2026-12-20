@@ -224,7 +224,7 @@ class Reconciler
         $new_types = self::addNestedAssertions(
             $new_types,
             $existing_types,
-            $statements_analyzer->getCodebase()->analysis_php_version_id,
+            $statements_analyzer->codebase->analysis_php_version_id,
         );
 
         // make sure array keys come after base keys
@@ -232,7 +232,7 @@ class Reconciler
         $new_types = self::moveOffsetsAfterTheirIndexVars($new_types);
         $new_types = self::moveNestedAssertionsLast($new_types);
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($new_types as $key => $new_type_parts) {
             // a class constant is what it is, but the one of `static` depends on the called class
@@ -3592,7 +3592,7 @@ class Reconciler
 
         // isset() of an offset of a property read through __get() asks __isset() first, which may say it isn't set
         if (!$is_absent
-            && self::isReadThroughMagicGetter($statements_analyzer->getCodebase(), $base_key, $existing_types)
+            && self::isReadThroughMagicGetter($statements_analyzer->codebase, $base_key, $existing_types)
         ) {
             return;
         }

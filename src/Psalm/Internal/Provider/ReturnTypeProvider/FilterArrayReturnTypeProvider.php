@@ -133,7 +133,7 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
 
         return $global_name === null ? Type::getMixed() : VariableFetchAnalyzer::getGlobalType(
             $global_name,
-            $statements_analyzer->getCodebase()->analysis_php_version_id,
+            $statements_analyzer->codebase->analysis_php_version_id,
         );
     }
 
@@ -205,7 +205,7 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
             return Type::getMixed();
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $filter_id = $filter->getSingleIntLiteral()->value;
 
         // what a callback returns isn't known

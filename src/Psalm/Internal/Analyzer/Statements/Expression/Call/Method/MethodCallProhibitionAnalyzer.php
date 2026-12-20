@@ -41,7 +41,7 @@ final class MethodCallProhibitionAnalyzer
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $codebase_methods = $codebase->methods;
 
         CliOutput::checkMethodCall($statements_analyzer, $context, $method_id, $code_location);
@@ -101,7 +101,7 @@ final class MethodCallProhibitionAnalyzer
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $config = $codebase->config;
 
         if (!$config->forbidden_functions) {
@@ -163,7 +163,7 @@ final class MethodCallProhibitionAnalyzer
         array $suppressed_issues,
         ?string $cased_method_name = null,
     ): void {
-        $codebase_methods = $statements_analyzer->getCodebase()->methods;
+        $codebase_methods = $statements_analyzer->codebase->methods;
         $declaring_method_id = $codebase_methods->getDeclaringMethodId($method_id);
 
         if (($declaring_method_id === null && $cased_method_name === null)

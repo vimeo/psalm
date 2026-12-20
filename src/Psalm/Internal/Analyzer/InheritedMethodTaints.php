@@ -47,7 +47,7 @@ final class InheritedMethodTaints
         string $class,
         MethodIdentifier $declaring_method_id,
     ): ?string {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($codebase->taint_flow_graph === null
             // a call in a file the taint analysis ignores adds nothing to its graph (see StatementsAnalyzer)

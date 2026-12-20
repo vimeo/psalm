@@ -253,7 +253,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             $this->hoisted_declaration = $node;
         }
 
-        foreach ($node->getComments() as $comment) {
+        $comments = $node->getComments();
+
+        foreach ($comments as $comment) {
             if ($comment instanceof PhpParser\Comment\Doc && $this->scan_deep) {
                 $this->reportLegacyEmptyArrays($comment);
             }
@@ -676,7 +678,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             );
         }
 
-        if ($doc_comment = $node->getDocComment()) {
+        if ($comments !== [] && ($doc_comment = $node->getDocComment())) {
             $this->queueClassLikesOfDocblock($doc_comment);
         }
 
