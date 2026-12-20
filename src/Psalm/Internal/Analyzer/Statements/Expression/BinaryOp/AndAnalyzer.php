@@ -628,6 +628,7 @@ final class AndAnalyzer
     ): array {
         $deferred_placeholder_vars = self::getDeferredLoopPlaceholderVars(
             $context->inside_loop,
+            $context->loop_scope->written_root_var_ids ?? [],
             $changed_var_ids,
             $if_body_context->vars_in_scope,
             $left_assigned_var_ids,
@@ -679,6 +680,7 @@ final class AndAnalyzer
     }
 
     /**
+     * @param array<string, true> $loop_written_root_var_ids
      * @param array<string, bool> $changed_var_ids
      * @param array<string, Union> $if_body_vars_in_scope
      * @param array<string, int> $left_assigned_var_ids
@@ -689,13 +691,14 @@ final class AndAnalyzer
      */
     private static function getDeferredLoopPlaceholderVars(
         bool $inside_loop,
+        array $loop_written_root_var_ids,
         array $changed_var_ids,
         array $if_body_vars_in_scope,
         array $left_assigned_var_ids,
         array $right_assigned_var_ids,
         array $right_vars_in_scope,
     ): array {
-        if (!$inside_loop) {
+        if (!$inside_loop || !$loop_written_root_var_ids) {
             return [];
         }
 
@@ -705,7 +708,13 @@ final class AndAnalyzer
                 || isset($left_assigned_var_ids[$var_id])
                 || isset($right_assigned_var_ids[$var_id])
                 || !str_starts_with($var_id, '$')
-                || array_intersect(Reconciler::breakUpPathIntoParts($var_id), ['->', '::$'])
+            ) {
+                continue;
+            }
+
+            $parts = Reconciler::breakUpPathIntoParts($var_id);
+            if (!isset($loop_written_root_var_ids[$parts[0]])
+                || array_intersect($parts, ['->', '::$'])
             ) {
                 continue;
             }

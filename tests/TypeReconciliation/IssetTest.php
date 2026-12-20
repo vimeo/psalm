@@ -1467,6 +1467,35 @@ final class IssetTest extends TestCase
                 ],
                 'ignored_issues' => ['RedundantCondition'],
             ],
+            'issetAndIsArrayInALoopWithoutAssignmentStillNarrowsInBody' => [
+                'code' => '<?php
+                    /** @param list<int> $values */
+                    function f(array $values, string $k): void {
+                        $a = [];
+                        foreach ($values as $_v) {
+                            if (isset($a[$k]) && \is_array($a[$k])) {
+                                $y = $a[$k];
+                                echo count($y);
+                            }
+                        }
+                    }',
+            ],
+            'notEmptyAndCountInALoopOnUndefinedVarStillNarrowsInBody' => [
+                'code' => '<?php
+                    /** @return list<string> */
+                    function getKeys(): array {
+                        return ["a"];
+                    }
+                    foreach (getKeys() as $k) {
+                        if (!empty($submenu[$k]) && 1 === count($submenu[$k])) {
+                            $x = $submenu[$k];
+                        }
+                    }',
+                'assertions' => [
+                    '$x===' => 'non-empty-mixed',
+                ],
+                'ignored_issues' => ['UndefinedGlobalVariable', 'UndefinedVariable', 'MixedAssignment', 'MixedArgument'],
+            ],
             'isTypeCheckOfACoalesceToNullAtAPropertyOffsetInALoopKeepsTheValueTypeOfTheArray' => [
                 'code' => '<?php
                     final class Item {
