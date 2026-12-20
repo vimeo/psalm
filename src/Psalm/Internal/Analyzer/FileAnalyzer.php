@@ -113,6 +113,8 @@ class FileAnalyzer extends SourceAnalyzer
     /** Whether the top-level code of the file, and the closures in it, only run from the command line */
     public bool $cli_only = false;
 
+    public bool $analysis_stopped = false;
+
     /**
      * The variable-use graph of the code including this file, whose variables the included code reads and writes
      */
@@ -224,7 +226,11 @@ class FileAnalyzer extends SourceAnalyzer
         // if there are any leftover statements, evaluate them,
         // in turn causing the classes/interfaces be evaluated
         if ($leftover_stmts) {
-            $statements_analyzer->analyze($leftover_stmts, $this->context, $global_context);
+            $this->analysis_stopped = $statements_analyzer->analyze(
+                $leftover_stmts,
+                $this->context,
+                $global_context,
+            ) === false;
 
             if ($statements_analyzer->owns_type_variable_tracker) {
                 $statements_analyzer->type_variable_tracker->reconcile(

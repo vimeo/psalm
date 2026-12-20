@@ -20,6 +20,10 @@ Paths in `<projectFiles>`, `<extraFiles>`, `<ignoreFiles>` and an issue handler'
 A class Psalm can't find (`UndefinedClass` for code that exists) is usually outside both: check the Composer
 autoloader (`composer dump-autoload`) or add the directory to `<extraFiles>`.
 
+`UnanalyzedCode` means that Psalm stopped at the issue reported just before it, often the `UndefinedClass` of a
+dependency that isn't installed: nothing is checked from that line to the end of the function. Fix that issue, then
+run Psalm again, as the rest of the function may have issues of its own.
+
 ## Extensions
 
 Code using a function or class of an extension `composer.json` doesn't declare is
