@@ -252,7 +252,6 @@ class FileFilter
 
                 foreach ($directory_paths as $directory_path) {
                     if ($resolve_symlinks) {
-                        /** @var RecursiveDirectoryIterator */
                         $iterator = new RecursiveIteratorIterator(
                             new RecursiveDirectoryIterator($directory_path, FilesystemIterator::SKIP_DOTS),
                             RecursiveIteratorIterator::LEAVES_ONLY,
