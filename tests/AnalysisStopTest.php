@@ -625,6 +625,56 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 4', 'InvalidArgument 6'],
             ],
+            'argumentsOfACallOnNullAreAnalysed' => [
+                '<?php
+                    function f(): void {
+                        $n = null;
+                        $x = random_int(0, 5);
+                        $n->a($x, $y = 1, strlen([]));
+                        echo $y;
+                        $n->a(preg_match("/a/", "a", $m));
+                        echo count($m);
+                        $n->a(...);
+                        echo strlen([]);
+                    }',
+                [
+                    'NullReference 5',
+                    'InvalidArgument 5',
+                    'NullReference 7',
+                    'NullReference 9',
+                    'InvalidArgument 10',
+                ],
+            ],
+            'propertyOfNullIsNull' => [
+                '<?php
+                    function f(): ?int {
+                        $n = null;
+                        $x = $n->p;
+                        $n->p->m();
+                        return $x;
+                    }',
+                ['NullPropertyFetch 4', 'NullPropertyFetch 5', 'NullReference 5'],
+            ],
+            'yieldFromNullIsNull' => [
+                '<?php
+                    function f(): Generator {
+                        $n = null;
+                        $x = yield from $n;
+                        echo strlen([]);
+                        return $x;
+                    }',
+                ['NullIterator 4', 'InvalidArgument 5'],
+            ],
+            'propertyOfAValueThatCannotExistDoesNotStop' => [
+                '<?php
+                    function f(int $i): void {
+                        if (is_string($i)) {
+                            $i->p;
+                            echo strlen([]);
+                        }
+                    }',
+                ['TypeDoesNotContainType 3', 'MixedPropertyFetch 4', 'InvalidArgument 5'],
+            ],
             'callOnNullDoesNotStop' => [
                 '<?php
                     function f(): void {
@@ -1234,6 +1284,29 @@ final class AnalysisStopTest extends TestCase
                 ['UndefinedClass 4'],
             ],
         ];
+    }
+
+    public function testOnlyTheThrowablePartsOfAThrownUnionNeedAThrowsTag(): void
+    {
+        $this->testConfig->check_for_throws_docblock = true;
+
+        self::assertSame(['InvalidThrow 8', 'InvalidThrow 16'], $this->getIssues('<?php
+                    /**
+                     * @param stdClass|RuntimeException $v
+                     *
+                     * @throws RuntimeException
+                     */
+                    function f($v): void {
+                        throw $v;
+                    }
+                    /**
+                     * @param RuntimeException|stdClass $v
+                     *
+                     * @throws RuntimeException
+                     */
+                    function g($v): void {
+                        throw $v;
+                    }'));
     }
 
     public function testACallOfAMethodAPluginMakesVisibleIsAnalysed(): void

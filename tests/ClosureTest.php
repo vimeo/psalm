@@ -2303,6 +2303,71 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'byRefCaptureTheBodyOnlyAssignsKeepsWhatItsBodyReturns' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param Closure():T $f
+                     * @return T
+                     */
+                    function run(Closure $f): mixed {
+                        return $f();
+                    }
+
+                    /** @return array{traits: list<string>} */
+                    function read(): array {
+                        return ["traits" => []];
+                    }
+
+                    $done = false;
+                    $templated = run(static function () use (&$done): array {
+                        $result = read();
+                        $done = true;
+                        return $result;
+                    });
+
+                    $get = static function () use (&$done): array {
+                        $done = true;
+                        return read();
+                    };
+                    $done = true;
+                    $called = $get();',
+                'assertions' => [
+                    '$templated===' => 'array{traits: list<string>}',
+                    '$called===' => 'array{traits: list<string>}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefCaptureTheBodyAppendsToGivesTheDeclaredTypeToEveryConsumer' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param Closure():T $f
+                     * @return T
+                     */
+                    function run(Closure $f): mixed {
+                        return $f();
+                    }
+
+                    $items = [];
+                    $appended = run(static function () use (&$items): array {
+                        $items[] = 1;
+                        return $items;
+                    });
+
+                    $name = "items";
+                    $dynamic = run(static function () use (&$items, $name): array {
+                        $items = [1];
+                        return $$name;
+                    });',
+                'assertions' => [
+                    '$appended===' => 'array<array-key, mixed>',
+                    '$dynamic===' => 'array<array-key, mixed>',
+                ],
+                'ignored_issues' => ['MixedReturnStatement'],
+                'php_version' => '8.0',
+            ],
             'byRefCaptureUnchangedSinceTheClosureIsMadeKeepsWhatItsBodyReturns' => [
                 'code' => '<?php
                     $count = null;
@@ -5908,6 +5973,89 @@ final class ClosureTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'fromCallableOfAMethodWithTemplatesIsGeneric' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template V */
+                    final class Box {
+                        /** @param V $v */
+                        public function __construct(public mixed $v) {}
+
+                        /**
+                         * @template U
+                         * @param callable(V): U $f
+                         * @return Box<U>
+                         */
+                        public function map(callable $f): Box {
+                            return new Box($f($this->v));
+                        }
+                    }
+
+                    trait Echoes {
+                        /**
+                         * @template E
+                         * @param E $e
+                         * @return E
+                         */
+                        public function echoIt(mixed $e): mixed {
+                            return $e;
+                        }
+                    }
+
+                    class Packer {
+                        /**
+                         * @template P
+                         * @param P $p
+                         * @return list{P}
+                         */
+                        public static function pack(mixed $p): array {
+                            return [$p];
+                        }
+                    }
+
+                    final class Child extends Packer {
+                        use Echoes;
+                    }
+
+                    /** @param Box<int> $box */
+                    function check(Box $box, Child $child): void {
+                        $map = Closure::fromCallable([$box, 'map']);
+                        /** @psalm-check-type-exact $map = Closure<U>(callable(int): U): Box<U> */
+                        $mapped = $map(static fn (int $i): string => (string) $i);
+                        /** @psalm-check-type-exact $mapped = Box<decimal-int-string> */
+
+                        $echo = Closure::fromCallable([$child, 'echoIt']);
+                        $echoed = $echo(true);
+                        /** @psalm-check-type-exact $echoed = true */
+
+                        $pack = Closure::fromCallable('Child::pack');
+                        $packed = $pack(2.5);
+                        /** @psalm-check-type-exact $packed = list{2.5} */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureWithParamConditionalReturnDeclaresNoTemplateForIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $closure =
+                        /**
+                         * @template T
+                         * @param T $t
+                         * @return ($flag is true ? T : string)
+                         */
+                        static function (mixed $t, bool $flag): mixed {
+                            return $flag ? $t : 's';
+                        };
+                    PHP,
+                'assertions' => [
+                    '$closure===' => 'Closure[pure]<T>(T, bool):(T|string)',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'paramOutOfMethodClosureResolvesSelfAndStatic' => [
                 'code' => <<<'PHP'

@@ -14,6 +14,7 @@ use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\Process;
 
 use function Psalm\Internal\Stubs\assertEntryParameters;
+use function Psalm\Internal\Stubs\getExtensionChanges;
 use function chmod;
 use function dirname;
 use function file_put_contents;
@@ -107,6 +108,25 @@ final class CallMapGenerationTest extends TestCase
         self::assertSame(
             $override + ['&...vars=' => 'mixed'],
             assertEntryParameters('fscanf', $reflected, $override),
+        );
+    }
+
+    public function testExtensionsListTheVersionsTheyChangeIn(): void
+    {
+        require_once dirname(__DIR__, 2) . '/bin/stubs/gen_callmap_utils.php';
+
+        self::assertSame(
+            [
+                'added' => [81 => 'a'],
+                'class::' => [80 => 'a', 82 => 'b'],
+                'moved' => [80 => 'a', 81 => 'b'],
+                'removed' => [80 => 'a', 81 => null, 82 => 'a'],
+            ],
+            getExtensionChanges([
+                80 => ['removed' => 'a', 'moved' => 'a', 'class::x' => 'a', 'class::y' => 'a'],
+                81 => ['moved' => 'b', 'added' => 'a', 'class::x' => 'a'],
+                82 => ['removed' => 'a', 'moved' => 'b', 'added' => 'a', 'class::x' => 'b'],
+            ]),
         );
     }
 

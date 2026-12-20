@@ -708,6 +708,7 @@ final class PreloaderList {
         \Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\CallTargetsVars::class,
+        \Psalm\Internal\Analyzer\Statements\Expression\Call\CallableStringResolver::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\FilterInputTaints::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\FuncGetArgsTaints::class,

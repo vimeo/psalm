@@ -92,11 +92,7 @@ final class ThrowAnalyzer
                 } elseif (!$context->isSuppressingExceptions($statements_analyzer)) {
                     $codelocation = new CodeLocation($file_analyzer, $stmt);
                     $hash = $codelocation->getHash();
-                    $throw_atomic_types = [];
-
-                    foreach ($throw_type->getAtomicTypes() as $throw_atomic_type) {
-                        $throw_atomic_types[] = [$throw_atomic_type, []];
-                    }
+                    $throw_atomic_types = [[$throw_type_part, []]];
 
                     // a value of a template type is thrown as what its bound is
                     while (($throw_atomic = array_pop($throw_atomic_types)) !== null) {

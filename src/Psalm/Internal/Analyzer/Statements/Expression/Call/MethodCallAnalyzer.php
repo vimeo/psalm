@@ -209,7 +209,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
 
-            return true;
+            return $stmt->isFirstClassCallable()
+                || ArgumentsAnalyzer::analyze($statements_analyzer, $stmt->getArgs(), null, null, $context) !== false;
         }
 
         if ($receiver_type
