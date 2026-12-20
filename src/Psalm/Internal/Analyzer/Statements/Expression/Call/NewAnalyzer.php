@@ -40,6 +40,7 @@ use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
+use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
@@ -71,7 +72,6 @@ use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
-use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
@@ -87,6 +87,8 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
+use function array_any;
 use function array_key_first;
 use function array_keys;
 use function array_map;
@@ -1005,20 +1007,8 @@ final class NewAnalyzer extends CallAnalyzer
                 );
             }
 
-            $generic_param_types = null;
-            $self_out_candidate = null;
-
             if ($storage->template_types) {
-                $generic_param_types = self::getGenericParamTypes(
-                    $statements_analyzer,
-                    $stmt,
-                    $storage,
-                    $template_result,
-                    $fq_class_name,
-                    $method_storage,
-                );
-
-                $self_out_candidate = self::getSelfOutType(
+                self::setGenericType(
                     $statements_analyzer,
                     $stmt,
                     $storage,
@@ -1028,22 +1018,6 @@ final class NewAnalyzer extends CallAnalyzer
                     $declaring_method_id,
                     $method_id,
                     $template_result,
-                    $generic_param_types,
-                );
-            }
-
-            // XXX: what if we need both?
-            if ($generic_param_types !== null && $generic_param_types !== [] && !$self_out_candidate) {
-                $result_atomic_type = new TGenericObject(
-                    $fq_class_name,
-                    $generic_param_types,
-                    false,
-                    $from_static,
-                );
-
-                $statements_analyzer->node_data->setType(
-                    $stmt,
-                    new Union([$result_atomic_type]),
                 );
             }
         } else {
@@ -2131,6 +2105,80 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
+     * Whether one of the given templates is bound through an invariant argument (`Box<T>`) by an object whose type
+     * argument is inferred (TypeArgumentProjection::Inferred) and that the caller also knows elsewhere: widening the
+     * template would not reach the type it is known by there. A `new` or a call given directly is known nowhere else.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param list<FunctionLikeParameter> $params
+     * @param list<array{string, string}> $templates `[class, template]`, see getTemplatesGivenTo()
+     * @psalm-capabilities read-props
+     */
+    public static function isTemplateBoundThroughKnownObject(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        array $params,
+        array $templates,
+    ): bool {
+        foreach ($args as $offset => $arg) {
+            if ($arg->value instanceof PhpParser\Node\Expr\CallLike
+                || !array_any(
+                    $statements_analyzer->node_data->getType($arg->value)?->getAtomicTypes() ?? [],
+                    static fn(Atomic $type): bool => $type instanceof TGenericObject
+                        && in_array(TypeArgumentProjection::Inferred, $type->getProjections(), true),
+                )
+            ) {
+                continue;
+            }
+
+            $param_type = ByRefArgumentAnalyzer::getParam($params, $arg, $offset)?->type;
+
+            foreach ($param_type?->getAtomicTypes() ?? [] as $param_atomic_type) {
+                if ($param_atomic_type instanceof TGenericObject
+                    && self::isNamedInInvariantArgument(
+                        $statements_analyzer->getCodebase(),
+                        $param_atomic_type,
+                        $templates,
+                    )
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<array{string, string}> $templates `[class, template]`, see getTemplatesGivenTo()
+     * @psalm-capabilities read-props
+     */
+    private static function isNamedInInvariantArgument(Codebase $codebase, TGenericObject $type, array $templates): bool
+    {
+        if (!$codebase->classlike_storage_provider->has($type->value)) {
+            return false;
+        }
+
+        $storage = $codebase->classlike_storage_provider->get($type->value);
+
+        foreach ($type->type_params as $offset => $type_param) {
+            if ($storage->getTemplateVariance($offset) !== TemplateVariance::Invariant
+                || $type->getProjection($offset) === TypeArgumentProjection::Covariant
+            ) {
+                continue;
+            }
+
+            foreach ($type_param->getTemplateTypes() as $template) {
+                if (in_array([$template->defining_class, $template->param_name], $templates, true)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The type of `new` when the constructor says what it constructs: through `@psalm-this-out`, or
      * through a `@return` naming the class (`Store[pure]<TValue>`), whose class templates are bound
      * to what the plain type of `new` has. A subclass inheriting a constructor with a `@return`, or
@@ -2253,20 +2301,6 @@ final class NewAnalyzer extends CallAnalyzer
     {
         foreach (self::getConstructedAtomics($type) as $atomic) {
             if (!$atomic instanceof TNamedObject) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function isIntRange(Union $type): bool
-    {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TIntRange) {
                 return false;
             }
         }
@@ -2495,9 +2529,8 @@ final class NewAnalyzer extends CallAnalyzer
      *
      * A `mixed` argument binds the template to `mixed`, which no later bound can narrow, while a type variable would
      * hide the template from reads (`class-string<T>` returns, `self<T&X>` assertions, the constraint clamp on later
-     * calls): the plain parameter is kept, as for an explicit `Foo<mixed>`. A template only the constructor names is
-     * pinned eagerly, unless the argument bound it to an int range, which is what the keys of an array are inferred as:
-     * it stays open, as `int` is accepted where the keys of `['a', 'b']` are asked for.
+     * calls): the plain parameter is kept, as for an explicit `Foo<mixed>`. So is that of a template only the
+     * constructor names, see getInferredProjections().
      *
      * @param non-empty-array<string, Union> $base_type the constraint of the template, by its class
      * @param array<string, true> $unconstrainable_templates
@@ -2518,9 +2551,7 @@ final class NewAnalyzer extends CallAnalyzer
         array $lower_bounds,
         ?TemplateBound $upper_bound,
     ): Union {
-        if ($generic_param_type->hasMixed()
-            || (isset($unconstrainable_templates[$template_name]) && !self::isIntRange($generic_param_type))
-        ) {
+        if ($generic_param_type->hasMixed() || isset($unconstrainable_templates[$template_name])) {
             return $generic_param_type;
         }
 
@@ -2718,6 +2749,113 @@ final class NewAnalyzer extends CallAnalyzer
         }
 
         return $generic_param_types;
+    }
+
+    /**
+     * Sets the type of the `new` of a generic class, unless its constructor has a `@psalm-self-out` type
+     */
+    private static function setGenericType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $stmt,
+        ClassLikeStorage $storage,
+        string $fq_class_name,
+        bool $from_static,
+        ?MethodStorage $method_storage,
+        ?MethodIdentifier $declaring_method_id,
+        MethodIdentifier $method_id,
+        TemplateResult $template_result,
+    ): void {
+        $generic_param_types = self::getGenericParamTypes(
+            $statements_analyzer,
+            $stmt,
+            $storage,
+            $template_result,
+            $fq_class_name,
+            $method_storage,
+        );
+
+        $self_out_candidate = self::getSelfOutType(
+            $statements_analyzer,
+            $stmt,
+            $storage,
+            $fq_class_name,
+            $from_static,
+            $method_storage,
+            $declaring_method_id,
+            $method_id,
+            $template_result,
+            $generic_param_types,
+        );
+
+        // XXX: what if we need both?
+        if ($generic_param_types !== [] && !$self_out_candidate) {
+            $type = new TGenericObject($fq_class_name, $generic_param_types, false, $from_static);
+
+            $statements_analyzer->node_data->setType($stmt, new Union([$type->setProjections(
+                self::getInferredProjections(
+                    $statements_analyzer,
+                    $stmt,
+                    $storage,
+                    $method_storage,
+                    $template_result,
+                ),
+            )]));
+        }
+    }
+
+    /**
+     * The type arguments of a new object that stay open to widening without a type variable: nothing can constrain the
+     * template later, and the constructor arguments only gave values for it.
+     *
+     * @return array<int, TypeArgumentProjection>
+     * @psalm-capabilities read-props
+     */
+    private static function getInferredProjections(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $stmt,
+        ClassLikeStorage $storage,
+        ?MethodStorage $method_storage,
+        TemplateResult $template_result,
+    ): array {
+        $unconstrainable_templates = self::getUnconstrainableTemplates(
+            $statements_analyzer->getCodebase(),
+            $storage,
+        );
+        $params = $method_storage->params ?? [];
+        $projections = [];
+
+        foreach (array_keys($storage->template_types ?? []) as $offset => $template_name) {
+            $templates = self::getTemplatesGivenTo(
+                $storage->name,
+                $template_name,
+                $storage->template_extended_params,
+            );
+            $lower_bounds = array_merge(...self::getTemplateBounds(
+                $storage->name,
+                $template_name,
+                $storage->template_extended_params,
+                $template_result->lower_bounds,
+            ));
+
+            if ($lower_bounds !== []
+                && isset($unconstrainable_templates[$template_name])
+                && !isset($storage->purity_templates[$template_name])
+                && $storage->getTemplateVariance($offset) === TemplateVariance::Invariant
+                && array_all($lower_bounds, static fn(TemplateBound $bound): bool => $bound->isFromValue())
+                && self::getTemplateBounds(
+                    $storage->name,
+                    $template_name,
+                    $storage->template_extended_params,
+                    $template_result->upper_bounds,
+                ) === []
+                && !self::isTemplateBoundThroughClassString($params, $templates)
+                && !self::isTemplateBoundThroughKnownObject($statements_analyzer, $stmt->getArgs(), $params, $templates)
+            ) {
+                $projections[$offset] = TypeArgumentProjection::Inferred;
+            }
+        }
+
+        return $projections;
     }
 
     /**

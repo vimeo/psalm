@@ -655,7 +655,7 @@ final class ClassTemplateExtendsTest extends TestCase
 
                     $c = new MyArrayCollection(bars());',
                 'assertions' => [
-                    '$c===' => 'MyArrayCollection<`_0:int<0, max>, Bar>',
+                    '$c===' => 'MyArrayCollection<int<0, max>, Bar>',
                 ],
                 'ignored_issues' => ['UnusedProperty'],
                 'php_version' => '8.0',
