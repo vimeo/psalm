@@ -125,6 +125,7 @@ use function explode;
 use function hash;
 use function implode;
 use function in_array;
+use function is_int;
 use function is_string;
 use function krsort;
 use function ltrim;
@@ -941,6 +942,21 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         $analysis_stopped = $statements_analyzer->analyze($function_stmts, $context, $global_context) === false;
+
+        if ($statements_analyzer->hasUnanalyzedCode()) {
+            // the code that wasn't analysed may need them, those of its class included
+            $used_suppressions = [];
+
+            foreach ($docblock_suppressed_issues + $this->getSuppressedIssues() as $offset => $_) {
+                if (is_int($offset)) {
+                    $used_suppressions[$offset] = true;
+                }
+            }
+
+            IssueBuffer::addUsedSuppressions([
+                $storage->location->file_path ?? $this->getFilePath() => $used_suppressions,
+            ]);
+        }
 
         if ($cli_instance_guard !== null) {
             CliOutput::checkInstanceGuard($statements_analyzer, $cli_instance_guard);
