@@ -873,8 +873,21 @@ final class KeyedArrayComparator
         bool $is_key = false,
         bool $allow_float_int_equality = true,
     ): bool {
+        if (!$atomic_comparison_result) {
+            return UnionTypeComparator::isContainedBy(
+                $codebase,
+                $input_part,
+                $container_part,
+                $input_part->ignore_nullable_issues,
+                $input_part->ignore_falsable_issues,
+                null,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+            );
+        }
+
         $part_comparison = new TypeComparisonResult();
-        if ($named_shape && $atomic_comparison_result?->mismatch_reasons !== null) {
+        if ($named_shape && $atomic_comparison_result->mismatch_reasons !== null) {
             $part_comparison->mismatch_reasons = [];
         }
 
@@ -888,10 +901,6 @@ final class KeyedArrayComparator
             $allow_interface_equality,
             $allow_float_int_equality,
         );
-
-        if (!$atomic_comparison_result) {
-            return $is_contained;
-        }
 
         if ($is_contained) {
             $atomic_comparison_result->to_string_cast = $atomic_comparison_result->to_string_cast === true
