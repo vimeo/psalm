@@ -1861,6 +1861,23 @@ final class AnalysisStopTest extends TestCase
                     'InvalidArgument 26', 'InvalidArgument 31', 'InvalidArgument 36', 'InvalidArgument 41',
                 ],
             ],
+            'pseudoStaticMethodOfAnIntersectionKnownInAnyOrderDoesNotStop' => [
+                '<?php
+                    /** @method static int n() */
+                    class A {
+                        public static function __callStatic(string $name, array $args): int { return 1; }
+                    }
+                    interface HasMissing {
+                        /** @return Missing&A */
+                        public function a();
+                    }
+                    function f(HasMissing $h): void {
+                        $o = $h->a();
+                        echo $o::n();
+                        echo strlen([]);
+                    }',
+                ['InvalidArgument 13', 'UndefinedDocblockClass 7'],
+            ],
             'unsetOfAPropertyOfAnObjectOfAMissingClassDoesNotStop' => [
                 '<?php
                     function f(object $o): void {
@@ -2230,6 +2247,21 @@ final class AnalysisStopTest extends TestCase
             echo $included;'));
     }
 
+    public function testEnumCaseOfAnIntersectionKnownInAnyOrderDoesNotStop(): void
+    {
+        self::assertSame(['InvalidArgument 10', 'UndefinedDocblockClass 4'], $this->getIssues('<?php
+            enum E: string { case X = "x"; }
+            interface HasMissing {
+                /** @return Missing&E */
+                public function e();
+            }
+            function f(HasMissing $h): void {
+                $o = $h->e();
+                echo $o::X->value;
+                echo strlen([]);
+            }', '8.1'));
+    }
+
     public function testCodeAPluginDoesNotWantAnalysedIsNotReported(): void
     {
         $plugin = new class implements BeforeStatementAnalysisInterface, AfterStatementAnalysisInterface {
@@ -2261,10 +2293,10 @@ final class AnalysisStopTest extends TestCase
     /**
      * @return list<string> the type and the line of each issue
      */
-    private function getIssues(string $code): array
+    private function getIssues(string $code, string $php_version = '8.0'): array
     {
         $this->testConfig->throw_exception = false;
-        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
         $file_path = self::$src_dir_path . 'somefile.php';
         $this->addFile($file_path, $code);
         $this->project_analyzer->getCodebase()->reportUnusedVariables();
