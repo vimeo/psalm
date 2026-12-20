@@ -871,7 +871,7 @@ final class NewAnalyzer extends CallAnalyzer
 
         // if we're not calling this constructor via new static()
         if ($storage->abstract && !$can_extend) {
-            if (IssueBuffer::accepts(
+            if (IssueBuffer::acceptsOrRecords(
                 new AbstractInstantiation(
                     'Unable to instantiate an abstract class ' . $fq_class_name,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
