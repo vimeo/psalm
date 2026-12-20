@@ -501,7 +501,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         if ($this->variable_use_graph !== null) {
-            UnanalyzedCodeReferences::addVariables($this->variable_use_graph, $nodes, $context);
+            UnanalyzedCodeReferences::addVariables($this->variable_use_graph, $this->outermost_statements, $context);
         }
     }
 
