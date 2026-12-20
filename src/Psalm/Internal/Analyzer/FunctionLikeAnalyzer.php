@@ -882,6 +882,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
 
             if ($asserted_types) {
+                /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
                 $this->checkOutputTypeTemplates(
                     (new Union($asserted_types))->setFromDocblock(),
                     $storage->location,
@@ -3179,6 +3180,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         ?? ($function_param->by_ref && $function_param === $own_param ? $param_type : null);
 
                     if ($output_type !== null && $own_param !== null) {
+                        /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
                         $this->checkOutputTypeTemplates(
                             $output_type,
                             $function_param === $own_param
