@@ -890,6 +890,33 @@ final class ArgTest extends TestCase
                         takesObject($p);
                     }',
             ],
+            'objectWithPropertiesAcceptsAGenericObjectWithTheTypeOfItsThirdTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     * @template C
+                     */
+                    final class Triple {
+                        /**
+                         * @param A $a
+                         * @param B $b
+                         * @param C $c
+                         */
+                        public function __construct(public $a, public $b, public $c) {}
+                    }
+
+                    /** @param object{a: int, b: string, c: float} $o */
+                    function takesObject(object $o): void {}
+
+                    /** @param Triple<int, string, float> $t */
+                    function f(Triple $t): void {
+                        takesObject($t);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'unpackArrayOrTemplateBoundToTraversable' => [
                 'code' => '<?php
                     function foo(int $a, int $b): void {}
