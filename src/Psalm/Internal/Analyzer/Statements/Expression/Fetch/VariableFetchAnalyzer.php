@@ -26,7 +26,6 @@ use Psalm\Issue\PossiblyUndefinedVariable;
 use Psalm\Issue\UndefinedGlobalVariable;
 use Psalm\Issue\UndefinedVariable;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
@@ -576,11 +575,7 @@ final class VariableFetchAnalyzer
                     $stmt,
                     $stmt_type->getId(),
                 );
-            }
 
-            if ($codebase->store_node_types
-                && !$context->collect_initializations
-            ) {
                 $first_appearance = $statements_analyzer->getFirstAppearance($var_name);
 
                 if ($first_appearance) {
@@ -710,11 +705,7 @@ final class VariableFetchAnalyzer
             $taints = 0;
         }
 
-        // Trigger event to possibly get more/less taints
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
         $taints |= $added_taints;
         $taints &= ~$removed_taints;
 
