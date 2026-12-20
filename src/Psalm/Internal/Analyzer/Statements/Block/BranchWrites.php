@@ -10,7 +10,9 @@ use PhpParser\Node\Stmt;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 
+use function array_key_exists;
 use function is_array;
+use function spl_object_id;
 use function str_starts_with;
 
 /**
@@ -25,6 +27,9 @@ final class BranchWrites
 
     /** @var list<Expr> what a foreach iterates over by reference */
     private array $iterated_by_reference = [];
+
+    /** @var array<int, string|null> the extended var id of each target, by object id */
+    private array $target_ids = [];
 
     /**
      * @param array<Node> $nodes the condition of the branch is left out: only its statements are searched
@@ -149,25 +154,53 @@ final class BranchWrites
             return false;
         }
 
-        $target_id = ExpressionIdentifier::getExtendedVarId(
-            $expr,
-            $this->statements_analyzer->getFQCLN(),
-            $this->statements_analyzer,
-        );
+        $expr_object_id = spl_object_id($expr);
+
+        if (array_key_exists($expr_object_id, $this->target_ids)) {
+            $target_id = $this->target_ids[$expr_object_id];
+        } else {
+            $target_id = $this->target_ids[$expr_object_id] = ExpressionIdentifier::getExtendedVarId(
+                $expr,
+                $this->statements_analyzer->getFQCLN(),
+                $this->statements_analyzer,
+            );
+        }
 
         if ($target_id === $var_id) {
             return true;
         }
 
-        if ($or_holder
-            && $target_id !== null
-            && (str_starts_with($var_id, $target_id . '[') || str_starts_with($var_id, $target_id . '->'))
-        ) {
+        if ($or_holder && $target_id !== null && self::isItemOf($var_id, $target_id)) {
             return true;
         }
 
         return $or_an_offset
             && $expr instanceof Expr\ArrayDimFetch
             && $this->isTarget($expr->var, $var_id, true, $or_holder);
+    }
+
+    /**
+     * Whether the variable is an offset or a property of what holds it (`$a['k']`, `$a->p` of `$a`), at any depth
+     *
+     * @psalm-pure
+     */
+    public static function isItemOf(string $var_id, string $holder_id): bool
+    {
+        return str_starts_with($var_id, $holder_id . '[') || str_starts_with($var_id, $holder_id . '->');
+    }
+
+    /**
+     * @param array<string, mixed> $holder_ids
+     * @psalm-pure
+     */
+    public static function isItemOfAny(string $var_id, array $holder_ids): bool
+    {
+        foreach ($holder_ids as $holder_id => $_) {
+            if (self::isItemOf($var_id, $holder_id)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
