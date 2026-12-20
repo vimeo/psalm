@@ -1097,14 +1097,16 @@ final class SimpleAssertionReconciler extends Reconciler
                                 ? $properties[$x]->setPossiblyUndefined(false)
                                 : $array_atomic_type->fallback_params[1];
                         }
-                        $array_atomic_type = TKeyedArray::make(
+                        $list = TKeyedArray::make(
                             $properties,
                             null,
                             $shape_count < $assertion->count ? $array_atomic_type->fallback_params : null,
                             true,
                         );
                         $existing_var_type->removeType('array');
-                        $existing_var_type->addType($array_atomic_type);
+                        $existing_var_type->addType(
+                            $list instanceof TKeyedArray ? $list->keepFlagsOf($array_atomic_type) : $list,
+                        );
                     } else {
                         $redundant = false;
                         $required_properties = array_filter(
