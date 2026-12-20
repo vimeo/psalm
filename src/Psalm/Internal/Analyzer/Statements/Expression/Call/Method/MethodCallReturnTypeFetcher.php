@@ -620,9 +620,9 @@ final class MethodCallReturnTypeFetcher
 
         // what is sent to a generator becomes the value of its yield expressions (what it gives back, see
         // YieldAnalyzer::taintGenerator(), flows as dictionaries/InternalTaintObjectFlowMap.php says)
-        if (strtolower((string) $declaring_method_id) === 'generator::send'
+        if ($taint_flow_graph
             && isset($args[0])
-            && $taint_flow_graph
+            && strtolower((string) $declaring_method_id) === 'generator::send'
             && ($var_type = $statements_analyzer->node_data->getType($stmt->var))
             && $var_type->parent_nodes
             && ($sent_type = $statements_analyzer->node_data->getType($args[0]->value))
@@ -934,21 +934,28 @@ final class MethodCallReturnTypeFetcher
 
         $is_declaring = (string) $body_method_id === (string) $method_id;
 
-        $var_id = ExpressionIdentifier::getExtendedVarId(
-            $var_expr,
-            null,
-            $statements_analyzer,
-        );
+        $var_id = null;
+        $specialize_call = false;
+        $receiver_parent_nodes = [];
 
-        $specialize_call = TaintFlowGraph::isCallSpecialized(
-            $taint_flow_graph,
-            $codebase,
-            $method_storage,
-            $node_location,
-        );
+        // only taint analysis follows the receiver: the variable-use graph doesn't need it
+        if ($taint_flow_graph) {
+            $var_id = ExpressionIdentifier::getExtendedVarId(
+                $var_expr,
+                null,
+                $statements_analyzer,
+            );
 
-        // what the object holds before the call, which a specialized call may replace in the context below
-        $receiver_parent_nodes = self::getReceiverParentNodes($statements_analyzer, $var_expr, $context);
+            $specialize_call = TaintFlowGraph::isCallSpecialized(
+                $taint_flow_graph,
+                $codebase,
+                $method_storage,
+                $node_location,
+            );
+
+            // what the object holds before the call, which a specialized call may replace in the context below
+            $receiver_parent_nodes = self::getReceiverParentNodes($statements_analyzer, $var_expr, $context);
+        }
 
         if ($specialize_call && $taint_flow_graph) {
             // the receiver is only tracked through calls explicitly specialized: see FunctionLikeAnalyzer
