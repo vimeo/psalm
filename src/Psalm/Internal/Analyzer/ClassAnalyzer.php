@@ -150,8 +150,6 @@ use function substr;
 use function substr_count;
 use function var_export;
 
-use const ARRAY_FILTER_USE_BOTH;
-
 /**
  * @internal
  */
@@ -196,9 +194,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     public const PROPERTY_HOOK_ATTRIBUTE = 'psalm-property-hook';
 
     /**
-     * Whether the analysis leaves out code of a trait that exists if it stops at a missing one
+     * Whether the class uses a trait that can't be loaded, directly or through another trait: it may have any member
      */
-    private bool $skipped_code_of_traits = false;
+    private bool $uses_missing_trait = false;
 
     /**
      * @var array<string, Union>
@@ -504,7 +502,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         $constructor_analyzer = null;
         $member_stmts = [];
 
-        foreach ($class->stmts as $offset => $stmt) {
+        foreach ($class->stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
                 $method_analyzer = $this->analyzeClassMethod(
                     $stmt,
@@ -525,8 +523,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $class_context,
                     $global_context,
                     &$constructor_analyzer,
-                ): ?bool {
-                    return $this->analyzeTraitUse(
+                ): void {
+                    $this->analyzeTraitUse(
                         $this->source->getAliases(),
                         $stmt,
                         $project_analyzer,
@@ -537,13 +535,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     );
                 };
 
-                if (($codebase->taint_flow_graph
-                    ? $codebase->taint_flow_graph->analyzeTraitBody($analyze_trait_use)
-                    : $analyze_trait_use()) === false
-                ) {
-                    $this->skipMembersAfterTrait($class->stmts, $offset, $stmt, $class_context);
-
-                    return;
+                if ($codebase->taint_flow_graph) {
+                    $codebase->taint_flow_graph->analyzeTraitBody($analyze_trait_use);
+                } else {
+                    $analyze_trait_use();
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
                 foreach ($stmt->props as $prop) {
@@ -656,7 +651,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         ClassConstAnalyzer::analyze($storage, $this->getCodebase());
 
-        if ($class instanceof PhpParser\Node\Stmt\Class_) {
+        if ($this->uses_missing_trait) {
+            // the missing trait may have the constructor or a method it calls, and assign any property
+            $this->inferred_property_types = [];
+        } elseif ($class instanceof PhpParser\Node\Stmt\Class_) {
             $config = Config::getInstance();
 
             $this->checkPropertyInitialization(
@@ -683,6 +681,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $this->source->getAliases(),
                     );
 
+                    if (!$codebase->classlikes->hasFullyQualifiedTraitName($fq_trait_name)) {
+                        continue;
+                    }
+
                     try {
                         $trait_file_analyzer = $project_analyzer->getFileAnalyzerForClassLike($fq_trait_name);
                     } catch (Exception) {
@@ -700,7 +702,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $trait_analyzer = new TraitAnalyzer(
                         $trait_node,
                         $trait_file_analyzer,
-                        $fq_trait_name,
+                        $trait_storage->name,
                         $trait_aliases,
                         $this->parent_fq_class_name,
                         $this->fq_class_name,
@@ -2436,7 +2438,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
     /**
      * @param array<lowercase-string, true> $using_traits the traits whose `use` statements led to this one
-     * @return false|null
      */
     private function analyzeTraitUse(
         Aliases $aliases,
@@ -2448,14 +2449,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ?MethodAnalyzer &$constructor_analyzer = null,
         ?TraitAnalyzer $previous_trait_analyzer = null,
         array $using_traits = [],
-    ): ?bool {
+    ): void {
         $codebase = $this->getCodebase();
 
         $this->checkTraitAdaptations($aliases, $stmt, $storage, $previous_trait_analyzer);
 
         $previous_context_include_location = $class_context->include_location;
 
-        foreach ($stmt->traits as $trait_offset => $trait_name) {
+        foreach ($stmt->traits as $trait_name) {
             $trait_location = new CodeLocation($this, $trait_name, null, true);
             $class_context->include_location = new CodeLocation($this, $trait_name, null, true);
 
@@ -2477,38 +2478,31 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $storage->suppressed_issues + $this->getSuppressedIssues(),
                 );
 
-                $this->skipped_code_of_traits = $this->skipped_code_of_traits
-                    || isset($stmt->traits[$trait_offset + 1]);
+                $this->uses_missing_trait = true;
 
-                return false;
+                continue;
             }
 
             if (!$codebase->traitHasCorrectCasing($fq_trait_name)) {
-                if (IssueBuffer::accepts(
+                IssueBuffer::maybeAdd(
                     new UndefinedTrait(
                         'Trait ' . $fq_trait_name . ' has wrong casing',
                         new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                     ),
                     $storage->suppressed_issues + $this->getSuppressedIssues(),
-                )) {
-                    $this->skipped_code_of_traits = $this->skipped_code_of_traits
-                        || isset($stmt->traits[$trait_offset + 1]);
-
-                    return false;
-                }
-
-                continue;
+                );
             }
 
-            $fq_trait_name_resolved = $codebase->classlikes->getUnAliasedName($fq_trait_name);
+            $trait_storage = $codebase->classlike_storage_provider->get(
+                $codebase->classlikes->getUnAliasedName($fq_trait_name),
+            );
+            $fq_trait_name_resolved = $trait_storage->name;
             $fq_trait_name_lc = strtolower($fq_trait_name_resolved);
 
             // a trait that uses itself, which the Populator reports as a CircularReference
             if (isset($using_traits[$fq_trait_name_lc])) {
                 continue;
             }
-
-            $trait_storage = $codebase->classlike_storage_provider->get($fq_trait_name_resolved);
 
             $trait_storage->trait_used = true;
 
@@ -2607,9 +2601,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $trait_node->getEndFilePos(),
             );
 
-            $this->skipped_code_of_traits = $this->skipped_code_of_traits || self::hasHook($trait_node->stmts);
-
-            foreach ($trait_node->stmts as $trait_stmt_offset => $trait_stmt) {
+            foreach ($trait_node->stmts as $trait_stmt) {
                 if ($trait_stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
                     $trait_method_analyzer = $this->analyzeClassMethod(
                         $trait_stmt,
@@ -2623,7 +2615,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $constructor_analyzer = $trait_method_analyzer;
                     }
                 } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\TraitUse) {
-                    if ($this->analyzeTraitUse(
+                    $this->analyzeTraitUse(
                         $trait_aliases,
                         $trait_stmt,
                         $project_analyzer,
@@ -2633,18 +2625,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $constructor_analyzer,
                         $trait_analyzer,
                         $using_traits + [$fq_trait_name_lc => true],
-                    ) === false) {
-                        $this->skipped_code_of_traits = $this->skipped_code_of_traits
-                            || isset($stmt->traits[$trait_offset + 1])
-                            || array_filter(
-                                array_slice($trait_node->stmts, $trait_stmt_offset + 1),
-                                static fn(PhpParser\Node\Stmt $next_stmt): bool
-                                    => $next_stmt instanceof PhpParser\Node\Stmt\ClassMethod
-                                        || $next_stmt instanceof PhpParser\Node\Stmt\TraitUse,
-                            ) !== [];
-
-                        return false;
-                    }
+                    );
                 }
             }
 
@@ -2652,8 +2633,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         $class_context->include_location = $previous_context_include_location;
-
-        return null;
     }
 
     private function analyzeProperty(
@@ -3388,56 +3367,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
         }
-    }
-
-    /**
-     * @param array<int, PhpParser\Node\Stmt> $stmts the members of the class
-     * @param int $offset that of the `use` of a trait that can't be loaded
-     */
-    private function skipMembersAfterTrait(
-        array $stmts,
-        int $offset,
-        PhpParser\Node\Stmt\TraitUse $trait_use,
-        Context $class_context,
-    ): void {
-        // the values and the hooks are analysed after the methods and the traits
-        $skipped_stmts = array_filter(
-            $stmts,
-            static fn(PhpParser\Node\Stmt $stmt, int $stmt_offset): bool => $stmt_offset > $offset
-                ? !$stmt instanceof PhpParser\Node\Stmt\Nop
-                : $stmt instanceof PhpParser\Node\Stmt\ClassConst
-                    || ($stmt instanceof PhpParser\Node\Stmt\Property
-                        && ($stmt->hooks !== [] || $stmt->props[0]->default !== null)),
-            ARRAY_FILTER_USE_BOTH,
-        );
-
-        if ($skipped_stmts === [] && $this->skipped_code_of_traits) {
-            $skipped_stmts = [$trait_use];
-        }
-
-        $this->skipMembers(
-            $skipped_stmts,
-            $class_context,
-            'The values of the constants and the properties of the class, and what comes after its first trait that'
-                . ' cannot be loaded, are not analyzed',
-        );
-    }
-
-    /**
-     * Hooks are analysed after the methods and the traits
-     *
-     * @param array<PhpParser\Node\Stmt> $stmts
-     * @psalm-capabilities read-props
-     */
-    private static function hasHook(array $stmts): bool
-    {
-        foreach ($stmts as $stmt) {
-            if ($stmt instanceof PhpParser\Node\Stmt\Property && $stmt->hooks !== []) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private function checkUnimplementedAbstractMethods(Context $class_context): void
