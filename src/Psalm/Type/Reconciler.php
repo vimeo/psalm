@@ -2581,6 +2581,7 @@ class Reconciler
                                 $declared_offset_type = ArrayFetchAnalyzer::getDeclaredOffsetGetType(
                                     $codebase,
                                     $existing_key_type_part,
+                                    $statements_analyzer,
                                 );
 
                                 if ($declared_offset_type === null || $declared_offset_type->hasMixed()) {
