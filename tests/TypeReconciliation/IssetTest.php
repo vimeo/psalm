@@ -1376,6 +1376,97 @@ final class IssetTest extends TestCase
                     '$attributes===' => 'array<string, non-empty-list<string|true>>',
                 ],
             ],
+            'issetAndIsArrayInALoopKeepsTheValueTypeOfTheArray' => [
+                'code' => '<?php
+                    /** @return list<string|true> */
+                    function getValues(): array {
+                        return ["a", true];
+                    }
+                    function getKey(): string {
+                        return "a";
+                    }
+                    $key = getKey();
+                    $attributes = [];
+                    foreach (getValues() as $value) {
+                        if (isset($attributes[$key]) && \is_array($attributes[$key])) {
+                            $attributes[$key][] = $value;
+                        } else {
+                            $attributes[$key] = [$value];
+                        }
+                    }',
+                'assertions' => [
+                    '$attributes===' => 'array<string, non-empty-list<string|true>>',
+                ],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'issetAndIsArrayOnVariableInALoopKeepsTheValueType' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function getValues(): array {
+                        return [1, 2];
+                    }
+                    foreach (getValues() as $value) {
+                        if (isset($x) && \is_array($x)) {
+                            $x[] = $value;
+                        } else {
+                            $x = [$value];
+                        }
+                    }',
+                'assertions' => [
+                    '$x===' => 'non-empty-list<int>',
+                ],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'chainedIssetAndIsArrayInALoopKeepsTheValueTypeOfTheArray' => [
+                'code' => '<?php
+                    /** @return list<string|true> */
+                    function getValues(): array {
+                        return ["a", true];
+                    }
+                    function getKey(): string {
+                        return "a";
+                    }
+                    function getFlag(): bool {
+                        return true;
+                    }
+                    $key = getKey();
+                    $flag = getFlag();
+                    $attributes = [];
+                    foreach (getValues() as $value) {
+                        if (isset($attributes[$key]) && \is_array($attributes[$key]) && $flag) {
+                            $attributes[$key][] = $value;
+                        } else {
+                            $attributes[$key] = [$value];
+                        }
+                    }',
+                'assertions' => [
+                    '$attributes===' => 'array<string, non-empty-list<string|true>>',
+                ],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'notEmptyAndIsArrayInALoopKeepsTheValueTypeOfTheArray' => [
+                'code' => '<?php
+                    /** @return list<string|true> */
+                    function getValues(): array {
+                        return ["a", true];
+                    }
+                    function getKey(): string {
+                        return "a";
+                    }
+                    $key = getKey();
+                    $attributes = [];
+                    foreach (getValues() as $value) {
+                        if (!empty($attributes[$key]) && \is_array($attributes[$key])) {
+                            $attributes[$key][] = $value;
+                        } else {
+                            $attributes[$key] = [$value];
+                        }
+                    }',
+                'assertions' => [
+                    '$attributes===' => 'array<string, non-empty-list<string|true>>',
+                ],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
             'isTypeCheckOfACoalesceToNullAtAPropertyOffsetInALoopKeepsTheValueTypeOfTheArray' => [
                 'code' => '<?php
                     final class Item {
