@@ -56,7 +56,6 @@ use function array_merge;
 use function array_shift;
 use function array_values;
 use function count;
-use function reset;
 use function strtolower;
 
 /**
@@ -1139,30 +1138,16 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                             }
                         }
 
-                        $origin_locations = [];
-
-                        if ($statements_analyzer->variable_use_graph) {
-                            foreach ($lhs_type->parent_nodes as $parent_node) {
-                                $origin_locations = [
-                                    ...$origin_locations,
-                                    ...$statements_analyzer->variable_use_graph->getOriginLocations($parent_node),
-                                ];
-                            }
-                        }
-
-                        $origin_location = count($origin_locations) === 1 ? reset($origin_locations) : null;
-
                         $name_code_location = new CodeLocation($statements_analyzer, $stmt->name);
-
-                        if ($origin_location && $origin_location->getHash() === $name_code_location->getHash()) {
-                            $origin_location = null;
-                        }
 
                         IssueBuffer::maybeAdd(
                             new MixedMethodCall(
                                 $message,
                                 $name_code_location,
-                                $origin_location,
+                                $statements_analyzer->variable_use_graph?->getOriginLocation(
+                                    $lhs_type,
+                                    $name_code_location,
+                                ),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
