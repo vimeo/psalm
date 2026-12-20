@@ -282,6 +282,8 @@ final class TernaryAnalyzer
             $context->keepReferencesPossiblyBoundIn($completing_context);
             $context->keepReferencesReleasedOnEveryPath($completing_context->released_references);
 
+            $context->possibly_assigned_var_ids += $completing_context->possibly_assigned_var_ids;
+
             return self::setResultType($statements_analyzer, $stmt, $context);
         }
 
@@ -345,6 +347,10 @@ final class TernaryAnalyzer
             $assigned_in_conditional_var_ids + $else_rederived_var_ids,
             $stmt,
         );
+
+        // an enclosing ternary needs to know what either branch possibly assigned
+        $context->possibly_assigned_var_ids += $if_context->possibly_assigned_var_ids
+            + $t_else_context->possibly_assigned_var_ids;
 
         $vars_possibly_in_scope_before = $context->vars_possibly_in_scope;
 
