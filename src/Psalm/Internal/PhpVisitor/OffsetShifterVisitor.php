@@ -55,8 +55,9 @@ final class OffsetShifterVisitor extends PhpParser\NodeVisitorAbstract
 
     /**
      * @param array<PhpParser\Comment> $comments
-     * @param Closure(int):int $shift_pos
+     * @param Closure[_](int):int $shift_pos
      * @return list<PhpParser\Comment>
+     * @psalm-pure
      */
     public static function shiftComments(array $comments, int $line_offset, Closure $shift_pos): array
     {
