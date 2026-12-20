@@ -149,6 +149,86 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'isFloatKeepsTheTemplateOfAUnionBound' => [
+                'code' => '<?php
+                    function takesFloat(float $_f): void {}
+
+                    /**
+                     * @template T of int|float
+                     * @param T $i
+                     * @return T
+                     */
+                    function ofIntOrFloat($i) {
+                        if (is_float($i)) {
+                            takesFloat($i);
+
+                            return $i;
+                        }
+
+                        return $i;
+                    }
+
+                    /**
+                     * @template T of scalar
+                     * @param T $i
+                     * @return T
+                     */
+                    function ofScalar($i) {
+                        if (is_float($i)) {
+                            takesFloat($i);
+
+                            return $i;
+                        }
+
+                        return $i;
+                    }
+
+                    /**
+                     * @template T of numeric
+                     * @param T $i
+                     * @return T
+                     */
+                    function ofNumeric($i) {
+                        if (is_float($i)) {
+                            takesFloat($i);
+
+                            return $i;
+                        }
+
+                        return $i;
+                    }
+
+                    /**
+                     * @template T of 1.5|string
+                     * @param T $i
+                     * @return T
+                     */
+                    function ofALiteralFloat($i) {
+                        if (is_float($i)) {
+                            takesFloat($i);
+
+                            return $i;
+                        }
+
+                        return $i;
+                    }
+
+                    /**
+                     * @template U of float
+                     * @template T of U|string
+                     * @param T $i
+                     * @return T
+                     */
+                    function ofATemplate($i) {
+                        if (is_float($i)) {
+                            takesFloat($i);
+
+                            return $i;
+                        }
+
+                        throw new Exception();
+                    }',
+            ],
             'genericObjectForAUnionOfAGenericAndItsBareTemplateBindsTheGeneric' => [
                 'code' => '<?php
                     /** @template T */
@@ -9725,6 +9805,34 @@ final class FunctionTemplateTest extends TestCase
 
                     map(fn($i) => $i->foo(), $ints);',
                 'error_message' => 'InvalidMethodCall',
+            ],
+            'isFloatNarrowsTheBoundOfAnIntOrFloatTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|float
+                     * @param T $i
+                     */
+                    function f($i): void {
+                        if (is_float($i)) {
+                            if (is_int($i)) {
+                                echo "never";
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Docblock-defined type T:fn-f as float for $i is never int',
+            ],
+            'isFloatOfATemplateBoundByIntIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $i
+                     */
+                    function f($i): void {
+                        if (is_float($i)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - Docblock-defined type T:fn-f as int for $i is never float',
             ],
             'nullCheckOfATemplateIntersectedWithAClassIsAContradiction' => [
                 'code' => '<?php

@@ -107,7 +107,7 @@ final class ConstantFlags
      */
     public static function getBits(StatementsAnalyzer $statements_analyzer, Expr $expr): array
     {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         // self:: is the class of a method only: a closure may be bound to another scope, and the self:: of a trait
         // method is each class using it
@@ -364,7 +364,7 @@ final class ConstantFlags
         }
 
         $assigned = [];
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($codebase->getStatementsForFile($statements_analyzer->getFilePath()) as $stmt) {
             if (!self::collectAssignedValues($statements_analyzer, $stmt, $name, $assigned)) {
@@ -501,7 +501,7 @@ final class ConstantFlags
         Name $name,
         string $function_id,
     ): bool {
-        $functions = $statements_analyzer->getCodebase()->functions;
+        $functions = $statements_analyzer->codebase->functions;
 
         $called_id = strtolower($name instanceof Name\FullyQualified
             ? $name->toString()

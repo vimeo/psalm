@@ -58,6 +58,7 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Internal\Type\TypeVariableTracker;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\CheckType;
 use Psalm\Issue\ComplexFunction;
 use Psalm\Issue\ComplexMethod;
@@ -99,6 +100,7 @@ use function explode;
 use function fwrite;
 use function in_array;
 use function is_array;
+use function is_int;
 use function is_string;
 use function preg_match;
 use function preg_replace;
@@ -123,7 +125,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 {
     private readonly FileAnalyzer $file_analyzer;
 
-    private readonly Codebase $codebase;
+    public readonly Codebase $codebase;
 
     /**
      * @var array<string, CodeLocation>
@@ -715,6 +717,54 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Skips statements (the body of a function, or members of a class) altogether
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @param string|null $message what to report on the first one, if anything
+     * @param array<array-key, string> $suppressed_issues
+     */
+    public function skipAll(array $stmts, Context $context, ?string $message, array $suppressed_issues): void
+    {
+        $this->outermost_statements = $stmts;
+
+        if ($this->codebase->find_unused_code) {
+            UnanalyzedCodeReferences::add($this, $stmts, $context);
+        }
+
+        foreach ($stmts as $stmt) {
+            if ($message === null || $stmt instanceof PhpParser\Node\Stmt\Nop) {
+                continue;
+            }
+
+            IssueBuffer::maybeAdd(
+                new UnanalyzedCode($message, new CodeLocation($this->source, $stmt, null, true)),
+                $suppressed_issues + self::getDocblockSuppressions($stmt),
+            );
+
+            return;
+        }
+    }
+
+    /**
+     * The code that isn't analysed may need the suppressions around it
+     *
+     * @param array<array-key, string> $suppressed_issues by offset in the file
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function markSuppressionsAsUsed(string $file_path, array $suppressed_issues): void
+    {
+        $used_suppressions = [];
+
+        foreach ($suppressed_issues as $offset => $_) {
+            if (is_int($offset)) {
+                $used_suppressions[$offset] = true;
+            }
+        }
+
+        IssueBuffer::addUsedSuppressions([$file_path => $used_suppressions]);
+    }
+
+    /**
      * The first expression of a node that the analysis didn't reach, as it stopped before
      */
     private function findUnanalyzedExpr(PhpParser\Node $node): ?PhpParser\Node\Expr
@@ -1034,7 +1084,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         array $stmts,
         Context $context,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Const_) {
@@ -1098,7 +1148,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         [, $class_name, $property_name] = $matches;
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $fq_class_name = match (strtolower($class_name)) {
             'self', 'static' => $context->self,
@@ -1154,7 +1204,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         array $checked_types,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($checked_types as [$check_type_line, $is_exact]) {
             [$checked_var, $check_type_string] = array_map(
@@ -1188,6 +1238,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 } else {
                     try {
                         $checked_type = $context->vars_in_scope[$checked_var_id];
+
+                        // a type variable is contained by any type, which records no bound here: check what it holds
+                        $type_variable_resolver = new TypeVariableResolver($codebase, construction_site_only: false);
+                        $type_variable_resolver->traverse($checked_type);
 
                         $path = $statements_analyzer->getFilePath();
                         $file_storage = $codebase->file_storage_provider->get($path);
@@ -1342,7 +1396,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         ?Context $global_context,
     ): ?bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         // it never runs, and its name is the one of another class-like
         if ($stmt instanceof PhpParser\Node\Stmt\ClassLike
@@ -1455,7 +1509,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     IssueBuffer::maybeAdd(
                         new MissingDocblockType(
                             $e->getMessage(),
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1463,7 +1517,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     IssueBuffer::maybeAdd(
                         new InvalidDocblock(
                             $e->getMessage(),
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1659,7 +1713,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $stmt,
             $context,
             $statements_analyzer,
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
         );
     }
 

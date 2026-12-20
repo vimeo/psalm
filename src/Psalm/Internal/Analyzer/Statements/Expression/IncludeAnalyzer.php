@@ -67,7 +67,7 @@ final class IncludeAnalyzer
         Context $context,
         ?Context $global_context = null,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $config = $codebase->config;
 
         if (!$config->allow_includes) {
@@ -127,7 +127,7 @@ final class IncludeAnalyzer
             && $stmt_expr_type->parent_nodes
             && !$config->suppressesIssueType($statements_analyzer->getSuppressedIssues(), 'TaintedInput')
         ) {
-            $arg_location = new CodeLocation($statements_analyzer->getSource(), $stmt->expr);
+            $arg_location = new CodeLocation($statements_analyzer, $stmt->expr);
 
             $include_param_sink = DataFlowNode::getForCallableArg(
                 'builtin',
@@ -139,7 +139,7 @@ final class IncludeAnalyzer
 
             $statements_analyzer->taint_flow_graph->addSink($include_param_sink);
 
-            $codebase = $statements_analyzer->getCodebase();
+            $codebase = $statements_analyzer->codebase;
             $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
 
             $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);

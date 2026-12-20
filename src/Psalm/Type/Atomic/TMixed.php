@@ -26,6 +26,14 @@ class TMixed extends Atomic
      */
     public bool $is_omitted = false;
 
+    /**
+     * Whether the value is known to be a number (or a number object), though not which type of number: the result of an
+     * arithmetic operation on a mixed operand. It is read as any other `mixed`
+     *
+     * @internal
+     */
+    public bool $is_number = false;
+
     public function __construct(public bool $from_loop_isset = false, bool $from_docblock = false)
     {
         parent::__construct($from_docblock);
@@ -41,6 +49,20 @@ class TMixed extends Atomic
     {
         $mixed = new self(false, $from_docblock);
         $mixed->is_omitted = true;
+
+        return $mixed;
+    }
+
+    /**
+     * The result of an arithmetic operation on a mixed operand
+     *
+     * @internal
+     * @psalm-pure
+     */
+    public static function number(bool $from_loop_isset = false): self
+    {
+        $mixed = new self($from_loop_isset);
+        $mixed->is_number = true;
 
         return $mixed;
     }
