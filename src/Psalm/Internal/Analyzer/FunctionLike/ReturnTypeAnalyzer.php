@@ -216,8 +216,8 @@ final class ReturnTypeAnalyzer
 
         $cased_method_id = $function_like_analyzer->getCorrectlyCasedMethodId();
 
-        // a docblock type the signature rules out is reported by checkReturnType(): the body is checked against what
-        // PHP enforces
+        // a docblock type the signature rules out, or an error in it, is reported by checkReturnType(): the body is
+        // checked against what PHP enforces
         if ($return_type
             && $function_like_storage
             && $function_like_storage->signature_return_type
@@ -1286,7 +1286,8 @@ final class ReturnTypeAnalyzer
 
     /**
      * Whether the docblock return type of a function-like is ruled out by its signature type, which is reported as a
-     * MismatchingDocblockReturnType: the docblock type is then rejected and the signature type is the declared one.
+     * MismatchingDocblockReturnType, unless an error in the docblock type is reported instead (a missing class): the
+     * docblock type is then rejected and the signature type is the declared one.
      * That is only where checkReturnType() reports it: not for a closure or an arrow function.
      */
     public static function isDocblockReturnTypeRejected(
