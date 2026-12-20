@@ -77,6 +77,7 @@ final class IfElseAnalyzer
      *   throw new Exception -- effects: remove null from the type of x
      *
      * @return null|false
+     * @psalm-suppress ComplexMethod
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -322,6 +323,12 @@ final class IfElseAnalyzer
                 $if_conditional_scope,
                 $else_context->getRedefinedVars($context->vars_in_scope, true),
             );
+        }
+
+        // what follows only runs once the condition of every elseif has been evaluated to false
+        if ($stmt->elseifs && self::everyBranchLeaves($if_scope)) {
+            $context->phantom_files += $else_context->phantom_files;
+            $context->negated_phantom_files += $else_context->negated_phantom_files;
         }
 
         if ($context->loop_scope) {
