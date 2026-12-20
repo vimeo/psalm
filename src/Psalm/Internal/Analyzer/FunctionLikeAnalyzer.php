@@ -1083,7 +1083,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     )
                     : Type::getVoid();
 
-                $isVoid = $inferred_return->isVoid();
+                // a call that may not return (`void|never`) leaves it as void as a throw does
+                $isVoid = $inferred_return->isVoid() && !$inferred_return->explicit_never;
             }
             if ($isVoid
                 && !$this->function instanceof Closure
