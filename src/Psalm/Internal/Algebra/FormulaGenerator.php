@@ -2666,6 +2666,7 @@ final class FormulaGenerator
     /**
      * @param list<PhpParser\Node\Expr|string> $targets
      * @param-out list<PhpParser\Node\Expr|string> $targets
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function addAssignedExprs(PhpParser\Node\Expr $var, array &$targets): void
     {
