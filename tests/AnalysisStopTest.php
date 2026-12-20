@@ -6,12 +6,18 @@ namespace Psalm\Tests;
 
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PhpParser\Node\Expr;
+use PhpParser\Node\Scalar\String_;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
 use Psalm\Plugin\EventHandler\AfterStatementAnalysisInterface;
+use Psalm\Plugin\EventHandler\BeforeExpressionAnalysisInterface;
 use Psalm\Plugin\EventHandler\BeforeStatementAnalysisInterface;
+use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\AfterStatementAnalysisEvent;
+use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeStatementAnalysisEvent;
 
 use function array_map;
@@ -2079,6 +2085,69 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 3', 'UndefinedClass 7', 'UndefinedClass 10', 'UndefinedClass 14'],
             ],
+            'analysedCodeWithoutATypeIsNotReportedAsNotAnalysed' => [
+                '<?php
+                    class O {}
+                    function a(O $o): void {
+                        $_ = [Missing::A, $o->nope()];
+                    }
+                    function b(): void {
+                        $_ = [Missing::A, undefined_f()];
+                    }
+                    function c(string $s): void {
+                        $_ = [Missing::A, $$s];
+                    }
+                    function d(string $a): void {
+                        do {
+                            echo Missing::A;
+                        } while (undefined_f($a));
+                    }',
+                [
+                    'UndefinedClass 4', 'UndefinedMethod 4',
+                    'UndefinedClass 7', 'UndefinedFunction 7',
+                    'UndefinedClass 10',
+                    'UndefinedClass 14', 'UndefinedFunction 15',
+                ],
+            ],
+            'whereTheValueThatStopsIsAssignedIsReported' => [
+                '<?php
+                    function a(string $a): void {
+                        $l = [];
+                        $l[strlen($a)] = Missing::make();
+                    }
+                    function b(stdClass $o, string $a): void {
+                        $o->l[strlen($a)] = Missing::A;
+                    }
+                    function c(stdClass $o, string $a): void {
+                        $o->{$a} = Missing::A;
+                    }',
+                [
+                    'UndefinedClass 4', 'UnanalyzedCode 4',
+                    'UndefinedClass 7', 'UnanalyzedCode 7',
+                    'UndefinedClass 10', 'UnanalyzedCode 10',
+                ],
+            ],
+            'targetsAndConstantsAfterTheStopAreNotReported' => [
+                '<?php
+                    function a(): void {
+                        echo Missing::A, -1, +1, !true, (int) "1";
+                    }
+                    function b(): void {
+                        static $a = Missing::A, $b = 2;
+                    }
+                    function c(int $i): void {
+                        [Missing::$x, $z] = [1, $i];
+                    }
+                    function d(stdClass $o): void {
+                        $o->a = Missing::make();
+                    }
+                    function e(array $l): void {
+                        unset(Missing::$x[0], $l[1]);
+                    }',
+                [
+                    'UndefinedClass 3', 'UndefinedClass 6', 'UndefinedClass 9', 'UndefinedClass 12', 'UndefinedClass 15',
+                ],
+            ],
             'restOfTheStatementIsSuppressedWhereItIsReported' => [
                 '<?php
                     function f(bool $b, string $a): void {
@@ -2392,6 +2461,40 @@ final class AnalysisStopTest extends TestCase
             function after(): void {
                 echo strlen([]);
                 echo strlen([]);
+            }'));
+    }
+
+    public function testAnExpressionAPluginDoesNotWantAnalysedIsNotReported(): void
+    {
+        $plugin = new class implements BeforeExpressionAnalysisInterface, AfterExpressionAnalysisInterface {
+            #[Override]
+            public static function beforeExpressionAnalysis(BeforeExpressionAnalysisEvent $event): ?bool
+            {
+                return self::isString($event->getExpr(), 'before') ? false : null;
+            }
+
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                return self::isString($event->getExpr(), 'after') ? false : null;
+            }
+
+            private static function isString(Expr $expr, string $value): bool
+            {
+                return $expr instanceof String_ && $expr->value === $value;
+            }
+        };
+        $this->testConfig->eventDispatcher->registerClass($plugin::class);
+
+        self::assertSame(['UndefinedClass 9', 'UnanalyzedCode 9'], $this->getIssues('<?php
+            function before(string $a): void {
+                echo "x" . "before" . $a;
+            }
+            function after(string $a): string {
+                return "x" . "after" . $a;
+            }
+            function stopped(string $a): void {
+                echo Missing::A, $a;
             }'));
     }
 

@@ -229,6 +229,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /** The innermost expression the analysis stopped at */
     public ?PhpParser\Node\Expr $stopping_expr = null;
 
+    /** The expression a plugin didn't want analysed, or the analysis to go on after */
+    public ?PhpParser\Node\Expr $expr_stopped_by_plugin = null;
+
+    /** @var array<int, PhpParser\Node\Expr> by object id */
+    public array $analyzed_exprs_without_type = [];
+
     /** The first expression of the statement the analysis stopped at that isn't analysed */
     private ?PhpParser\Node\Expr $unanalyzed_expr = null;
 
@@ -660,14 +666,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         $this->unanalyzed_code_is_reported = true;
 
-        IssueBuffer::maybeAdd(
-            new UnanalyzedCode(
-                'The code from here to the end of the scope is not analyzed, as it may depend on a value that the'
-                    . ' issue reported before it leaves unknown',
-                new CodeLocation($this->source, $stmt),
-            ),
-            $this->getSuppressedIssues() + self::getDocblockSuppressions($stmt),
-        );
+        $this->addUnanalyzedCodeIssue($stmt, 'scope', self::getDocblockSuppressions($stmt));
     }
 
     /**
@@ -678,40 +677,67 @@ final class StatementsAnalyzer extends SourceAnalyzer
         array $suppressed_issues,
         Context $context,
     ): void {
-        if ($expr === null || $context->collect_initializations) {
-            return;
+        if ($expr !== null && !$context->collect_initializations) {
+            $this->addUnanalyzedCodeIssue($expr, 'statement', $suppressed_issues);
         }
+    }
 
+    /**
+     * @param 'scope'|'statement' $unanalyzed_part
+     * @param array<int, string> $suppressed_issues
+     */
+    private function addUnanalyzedCodeIssue(
+        PhpParser\Node $node,
+        string $unanalyzed_part,
+        array $suppressed_issues,
+    ): void {
         IssueBuffer::maybeAdd(
             new UnanalyzedCode(
-                'The code from here to the end of the statement is not analyzed, as it may depend on a value that the'
-                    . ' issue reported before it leaves unknown',
-                new CodeLocation($this->source, $expr),
+                'The code from here to the end of the ' . $unanalyzed_part . ' is not analyzed, as it may depend on a'
+                    . ' value that the issue reported before it leaves unknown',
+                new CodeLocation($this->source, $node),
             ),
             $this->getSuppressedIssues() + $suppressed_issues,
         );
     }
 
     /**
-     * The first expression of a node that is after the one the analysis stopped at, and that isn't analysed
+     * The first expression of a node that the analysis didn't reach, as it stopped before
      */
     private function findUnanalyzedExpr(PhpParser\Node $node): ?PhpParser\Node\Expr
     {
-        if ($this->stopping_expr === null) {
+        if ($this->stopping_expr === null
+            || ($this->expr_stopped_by_plugin !== null
+                && self::contains($this->stopping_expr, $this->expr_stopped_by_plugin))
+        ) {
             return null;
         }
 
+        return $this->findUnanalyzedExprAfter($node, $this->stopping_expr, $this->stopping_expr->getEndFilePos());
+    }
+
+    /**
+     * @param bool $is_target whether the node is assigned, not read
+     */
+    private function findUnanalyzedExprAfter(
+        PhpParser\Node $node,
+        PhpParser\Node\Expr $stopping_expr,
+        int $position,
+        bool $is_target = false,
+    ): ?PhpParser\Node\Expr {
         foreach ($node->getSubNodeNames() as $name) {
-            // foreach assigns these, it doesn't read them
-            if ($node instanceof PhpParser\Node\Stmt\Foreach_ && ($name === 'keyVar' || $name === 'valueVar')) {
-                continue;
-            }
+            $is_sub_target = self::isTarget($node, $name, $is_target);
+            // what is assigned is analysed before where it goes
+            $sub_position = $node instanceof PhpParser\Node\Expr\Assign
+                && $name === 'var'
+                && self::contains($node->expr, $stopping_expr) ? -1 : $position;
 
             /** @var mixed $sub_nodes */
             $sub_nodes = $node->$name;
 
             foreach (is_array($sub_nodes) ? $sub_nodes : [$sub_nodes] as $sub_node) {
                 if (!$sub_node instanceof PhpParser\Node
+                    || $sub_node === $stopping_expr
                     || ($sub_node instanceof PhpParser\Node\Stmt
                         && !$sub_node instanceof PhpParser\Node\Stmt\ElseIf_
                         && !$sub_node instanceof PhpParser\Node\Stmt\Case_)
@@ -719,33 +745,86 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     continue;
                 }
 
-                if ($sub_node instanceof PhpParser\Node\Expr
-                    && $sub_node->getStartFilePos() > $this->stopping_expr->getEndFilePos()
-                ) {
-                    if ($this->node_data->getType($sub_node) !== null) {
+                if ($sub_node instanceof PhpParser\Node\Expr && $sub_node->getStartFilePos() > $sub_position) {
+                    if ($this->node_data->getType($sub_node) !== null
+                        || isset($this->analyzed_exprs_without_type[spl_object_id($sub_node)])
+                    ) {
                         continue;
                     }
 
-                    // a constant value needs no analysis
-                    if (!$sub_node instanceof PhpParser\Node\Scalar
-                        && !$sub_node instanceof PhpParser\Node\Expr\ConstFetch
-                        && !$sub_node instanceof PhpParser\Node\Expr\ClassConstFetch
-                        && !$sub_node instanceof PhpParser\Node\Expr\Array_
-                        && !$sub_node instanceof PhpParser\Node\Expr\BinaryOp
-                    ) {
+                    if (!self::needsNoAnalysis($sub_node, $is_sub_target)) {
                         return $sub_node;
                     }
                 }
 
-                if ($sub_node !== $this->stopping_expr
-                    && ($unanalyzed_expr = $this->findUnanalyzedExpr($sub_node)) !== null
-                ) {
+                $unanalyzed_expr = $this->findUnanalyzedExprAfter(
+                    $sub_node,
+                    $stopping_expr,
+                    $sub_position,
+                    $is_sub_target,
+                );
+
+                if ($unanalyzed_expr !== null) {
                     return $unanalyzed_expr;
                 }
             }
         }
 
         return null;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function contains(PhpParser\Node $node, PhpParser\Node $sub_node): bool
+    {
+        return $node->getStartFilePos() <= $sub_node->getStartFilePos()
+            && $node->getEndFilePos() >= $sub_node->getEndFilePos();
+    }
+
+    /**
+     * Whether a sub node is assigned or unset, not read
+     *
+     * @psalm-pure
+     */
+    private static function isTarget(PhpParser\Node $node, string $name, bool $is_target): bool
+    {
+        return match (true) {
+            $node instanceof PhpParser\Node\Expr\Assign,
+            $node instanceof PhpParser\Node\StaticVar => $name === 'var',
+            $node instanceof PhpParser\Node\Stmt\Foreach_ => $name === 'keyVar' || $name === 'valueVar',
+            $node instanceof PhpParser\Node\Stmt\Unset_ => true,
+            $node instanceof PhpParser\Node\Expr\List_,
+            $node instanceof PhpParser\Node\Expr\Array_ => $is_target,
+            $node instanceof PhpParser\Node\ArrayItem => $is_target && $name === 'value',
+            $node instanceof PhpParser\Node\Expr\ArrayDimFetch,
+            $node instanceof PhpParser\Node\Expr\PropertyFetch => $is_target && $name === 'var',
+            default => false,
+        };
+    }
+
+    /**
+     * Whether nothing is lost when an expression isn't analysed, the ones in it aside: a constant value, or a target
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function needsNoAnalysis(PhpParser\Node\Expr $expr, bool $is_target): bool
+    {
+        return $expr instanceof PhpParser\Node\Scalar
+            || $expr instanceof PhpParser\Node\Expr\ConstFetch
+            || $expr instanceof PhpParser\Node\Expr\ClassConstFetch
+            || $expr instanceof PhpParser\Node\Expr\Array_
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp
+            || $expr instanceof PhpParser\Node\Expr\UnaryMinus
+            || $expr instanceof PhpParser\Node\Expr\UnaryPlus
+            || $expr instanceof PhpParser\Node\Expr\BooleanNot
+            || $expr instanceof PhpParser\Node\Expr\Cast
+            || ($is_target
+                && ($expr instanceof PhpParser\Node\Expr\Variable
+                    || $expr instanceof PhpParser\Node\Expr\List_
+                    || $expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+                    || $expr instanceof PhpParser\Node\Expr\PropertyFetch
+                    || $expr instanceof PhpParser\Node\Expr\StaticPropertyFetch));
     }
 
     /**
