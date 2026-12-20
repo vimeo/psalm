@@ -94,6 +94,31 @@ final class ClassScopeTest extends TestCase
         );
     }
 
+    public function testNewOfAConstructorAProviderMakesVisibleInfersTheTemplates(): void
+    {
+        $this->project_analyzer->getCodebase()->methods->visibility_provider->registerClosure(
+            'A',
+            static fn(): bool => true,
+        );
+
+        $context = new Context();
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @template T */
+                final class A {
+                    /** @param T $t */
+                    private function __construct(public $t) {}
+                }
+                $a = new A("a");
+                $t = $a->t;',
+        );
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->analyzeFile('somefile.php', $context);
+
+        self::assertSame("'a'", $context->vars_in_scope['$t']->getId());
+    }
+
     /**
      * @psalm-pure
      */
