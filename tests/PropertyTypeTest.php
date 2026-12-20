@@ -4867,6 +4867,84 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'itemsOfAPropertyWrittenByAMethodOfAClassInBetweenHaveTheTypeTheReceiverBinds' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var list<T> */
+                        public array $all = [];
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Box<U>
+                     */
+                    class ObjectBox extends Box {
+                        /** @param U $value */
+                        public function push(object $value): void {
+                            $this->all[] = $value;
+                        }
+                    }
+
+                    /**
+                     * @template W of object
+                     * @extends ObjectBox<W>
+                     */
+                    final class NamedBox extends ObjectBox {}
+
+                    final class Foo {}
+
+                    /** @return NamedBox<stdClass> */
+                    function named(): NamedBox {
+                        return new NamedBox();
+                    }
+
+                    /**
+                     * @param NamedBox<Foo> $box
+                     * @return list<Foo>
+                     */
+                    function foos(NamedBox $box): array {
+                        $box->push(new Foo());
+                        return $box->all;
+                    }
+
+                    $named = named();
+                    $named->push(new stdClass());
+                    $named_items = $named->all;',
+                'assertions' => [
+                    '$named_items===' => 'list<stdClass>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'itemsOfAPropertyOfTheParentWrittenByAMethodOfThisKeepTheTemplateOfTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var list<T> */
+                        public array $all = [];
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Box<U>
+                     */
+                    final class ObjectBox extends Box {
+                        /** @param U $value */
+                        public function push(object $value): void {
+                            $this->all[] = $value;
+                        }
+
+                        /**
+                         * @param U $value
+                         * @return list<U>
+                         */
+                        public function pushed(object $value): array {
+                            $this->push($value);
+                            return $this->all;
+                        }
+                    }',
+            ],
             'privatePropertyWithTheNameOfAPrivateOneAssignedByAParentMethodIsKept' => [
                 'code' => '<?php
                     class Form {

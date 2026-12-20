@@ -515,19 +515,21 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $purity_method_storage = $method_storage;
             $purity_class_storage = $class_storage;
             $purity_class_template_params = $class_template_params ?? [];
+            $purity_receiver_type = $lhs_type_part instanceof TGenericObject ? $lhs_type_part : null;
 
             if ($magic_method_id !== null && $mixin_user_class !== null) {
                 $purity_method_storage = clone $codebase->methods->getStorage($magic_method_id);
                 $purity_method_storage->setParams($method_storage->params);
                 $purity_method_storage->purity_from_templates = $method_storage->purity_from_templates;
                 $purity_class_storage = $codebase->classlike_storage_provider->get($mixin_user_class);
+                $purity_receiver_type = $mixin_user_type_params !== null
+                    ? new TGenericObject($purity_class_storage->name, $mixin_user_type_params)
+                    : null;
                 $purity_class_template_params = ClassTemplateParamCollector::addMagicCallParams(
                     $codebase,
                     $purity_class_template_params,
                     $purity_class_storage,
-                    $mixin_user_type_params !== null
-                        ? new TGenericObject($purity_class_storage->name, $mixin_user_type_params)
-                        : new TNamedObject($purity_class_storage->name),
+                    $purity_receiver_type ?? new TNamedObject($purity_class_storage->name),
                     $lhs_var_id === '$this',
                 );
             }
@@ -563,6 +565,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     $template_result,
                     $purity_class_template_params,
                     $runs_on_mixin,
+                    $purity_receiver_type,
                 );
             }
 
