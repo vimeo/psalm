@@ -84,6 +84,17 @@ final class ScopeAnalyzer
     }
 
     /**
+     * Whether no path through statements with these control actions reaches the code after them
+     *
+     * @param list<string> $control_actions
+     * @psalm-pure
+     */
+    public static function leavesScope(array $control_actions): bool
+    {
+        return $control_actions && !in_array(self::ACTION_NONE, $control_actions, true);
+    }
+
+    /**
      * @param array<PhpParser\Node> $stmts
      * @param list<'loop'|'switch'|'outer_switch'> $break_types an outer switch is one around the switch whose
      *                                                         case actions these are

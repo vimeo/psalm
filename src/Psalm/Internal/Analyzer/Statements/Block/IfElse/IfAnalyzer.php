@@ -27,6 +27,7 @@ use Psalm\Node\Expr\VirtualBooleanNot;
 use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\VirtualArg;
+use Psalm\Storage\Assertion;
 use Psalm\Type;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -59,6 +60,49 @@ use function str_starts_with;
 final class IfAnalyzer
 {
     /**
+     * The variables referenced by a condition, without those whose type the clauses holding before it settle
+     *
+     * @param list<Clause> $entry_clauses
+     * @param array<string, list<list<Assertion>>> $reconcilable_types
+     * @param array<string, array<int, array<int, Assertion>>> $active_types
+     * @param array<string, bool> $cond_referenced_var_ids
+     * @param bool $keep_vars_the_condition_asserts the entry clauses only get in the way when they assert
+     *                                              something of a variable the condition doesn't
+     * @return array<string, bool>
+     */
+    public static function withoutVarsOfEntryClauses(
+        array $entry_clauses,
+        array $reconcilable_types,
+        array $active_types,
+        array $cond_referenced_var_ids,
+        bool $keep_vars_the_condition_asserts,
+    ): array {
+        if (!array_any($entry_clauses, static fn(Clause $clause): bool => (bool) $clause->possibilities)) {
+            return $cond_referenced_var_ids;
+        }
+
+        $omit_keys = [];
+
+        foreach ($entry_clauses as $clause) {
+            foreach ($clause->possibilities as $key => $_) {
+                $omit_keys[$key] = $key;
+            }
+        }
+
+        $omit_keys = array_diff_key($omit_keys, Algebra::getTruthsFromFormula($entry_clauses));
+
+        if ($keep_vars_the_condition_asserts) {
+            foreach ($reconcilable_types as $var_id => $anded_types) {
+                if (count(array_intersect_key($anded_types, $active_types[$var_id] ?? [])) === count($anded_types)) {
+                    unset($omit_keys[$var_id]);
+                }
+            }
+        }
+
+        return array_diff_key($cond_referenced_var_ids, $omit_keys);
+    }
+
+    /**
      * @param  array<string, Union> $pre_assignment_else_redefined_vars
      * @return false|null
      */
@@ -82,37 +126,14 @@ final class IfAnalyzer
             $active_if_types,
         );
 
-        if (array_any(
+        // the cases a switch falls through are checked by the conditions of the case they fall into
+        $cond_referenced_var_ids = self::withoutVarsOfEntryClauses(
             $outer_context->clauses,
-            static fn(Clause $clause): bool => (bool) $clause->possibilities,
-        )) {
-            $omit_keys = [];
-
-            foreach ($outer_context->clauses as $clause) {
-                foreach ($clause->possibilities as $key => $_) {
-                    $omit_keys[$key] = $key;
-                }
-            }
-
-            $omit_keys = array_diff_key($omit_keys, Algebra::getTruthsFromFormula($outer_context->clauses));
-
-            // the outer clauses only get in the way when they assert something of the variable the condition doesn't,
-            // except for the cases a switch falls through, whose conditions the case they fall into checks
-            if (!$stmt->getAttribute('switchFallthrough')) {
-                foreach ($reconcilable_if_types as $var_id => $anded_types) {
-                    if (count(array_intersect_key($anded_types, $active_if_types[$var_id] ?? []))
-                        === count($anded_types)
-                    ) {
-                        unset($omit_keys[$var_id]);
-                    }
-                }
-            }
-
-            $cond_referenced_var_ids = array_diff_key(
-                $cond_referenced_var_ids,
-                $omit_keys,
-            );
-        }
+            $reconcilable_if_types,
+            $active_if_types,
+            $cond_referenced_var_ids,
+            !$stmt->getAttribute('switchFallthrough'),
+        );
 
         // if the if has an || in the conditional, we cannot easily reason about it
         if ($reconcilable_if_types) {
@@ -192,8 +213,7 @@ final class IfAnalyzer
         // has a return/throw at end
         $has_ending_statements = $final_actions === [ScopeAnalyzer::ACTION_END];
 
-        $has_leaving_statements = $has_ending_statements
-            || (count($final_actions) && !in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true));
+        $has_leaving_statements = ScopeAnalyzer::leavesScope($final_actions);
 
         $has_break_statement = $final_actions === [ScopeAnalyzer::ACTION_BREAK];
         $has_continue_statement = $final_actions === [ScopeAnalyzer::ACTION_CONTINUE];
@@ -560,7 +580,6 @@ final class IfAnalyzer
         array $assigned_var_ids,
         array $possibly_assigned_var_ids,
         array $newly_reconciled_var_ids,
-        bool $update_new_vars = true,
         array $assigned_in_conditional_var_ids = [],
         array $branch_nodes = [],
         bool $detach_references = true,
@@ -582,7 +601,9 @@ final class IfAnalyzer
             }
         }
 
-        foreach (array_diff_key($if_context->vars_in_scope, $outer_context->vars_in_scope) as $new_var => $type) {
+        $new_vars = array_diff_key($if_context->vars_in_scope, $outer_context->vars_in_scope);
+
+        foreach ($new_vars as $new_var => $type) {
             self::recordNewVarAssignment(
                 $if_scope,
                 $new_var,
@@ -628,9 +649,7 @@ final class IfAnalyzer
         }
 
         if ($if_scope->new_vars === null) {
-            if ($update_new_vars) {
-                $if_scope->new_vars = array_diff_key($if_context->vars_in_scope, $outer_context->vars_in_scope);
-            }
+            $if_scope->new_vars = $new_vars;
         } else {
             foreach ($if_scope->new_vars as $new_var => $type) {
                 if (!$if_context->hasVariable($new_var)) {
