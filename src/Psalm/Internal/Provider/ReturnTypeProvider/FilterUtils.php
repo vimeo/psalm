@@ -706,7 +706,9 @@ final class FilterUtils
                 && ($option === 'min_range' || $option === 'max_range')
             ) {
                 $has_range = true;
-                $has_unknown_bound = $has_unknown_bound || $option_possibly_undefined;
+                $has_unknown_bound = $has_unknown_bound
+                    || $option_possibly_undefined
+                    || !$option_value->isSingleLiteral();
             }
 
             if ($filter_int_used === FILTER_VALIDATE_FLOAT && $option === 'decimal') {

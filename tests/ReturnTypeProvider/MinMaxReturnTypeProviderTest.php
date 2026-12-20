@@ -98,6 +98,17 @@ final class MinMaxReturnTypeProviderTest extends TestCase
                 '$s===' => 'int<5, 10>',
             ],
         ];
+        yield 'nonspecificLiteralInt' => [
+            'code' => '<?php
+                /** @var literal-int $a */
+                $r = min($a, 5);
+                $s = max($a, 5);
+            ',
+            'assertions' => [
+                '$r===' => 'int<min, 5>',
+                '$s===' => 'int<5, max>',
+            ],
+        ];
         yield 'unpackedPossiblyEmptyListAndTernary' => [
             'code' => '<?php
                 /**

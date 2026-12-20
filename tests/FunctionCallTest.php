@@ -1883,6 +1883,15 @@ final class FunctionCallTest extends TestCase
                     '$knownRange===' => '5',
                 ],
             ],
+            'filterVarWithANonLiteralBound' => [
+                'code' => '<?php
+                    function f(int $min, float $max): void {
+                        $int = filter_var("3", FILTER_VALIDATE_INT, ["options" => ["min_range" => $min, "max_range" => 10]]);
+                        $float = filter_var(3.5, FILTER_VALIDATE_FLOAT, ["options" => ["min_range" => 1, "max_range" => $max]]);
+                        /** @psalm-check-type-exact $int = false|int */
+                        /** @psalm-check-type-exact $float = false|float */
+                    }',
+            ],
             'filterVarOnALiteralUsesTheFlagsOfTheCall' => [
                 'code' => '<?php
                     $hex = filter_var("0x1A", FILTER_VALIDATE_INT, FILTER_FLAG_ALLOW_HEX);
