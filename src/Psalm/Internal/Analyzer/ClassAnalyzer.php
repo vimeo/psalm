@@ -41,6 +41,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
+use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\DeprecatedClass;
@@ -1026,6 +1027,30 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     /**
+     * Whether a parent declares the property with the same type: the type of a property is invariant, so only the
+     * parent can complete it
+     *
+     * @psalm-mutation-free
+     */
+    private static function hasTypeOfOverriddenProperty(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        string $property_name,
+        Union $type,
+    ): bool {
+        foreach ($storage->overridden_property_ids[$property_name] ?? [] as $overridden_property_id) {
+            [$overridden_class_name] = explode('::$', $overridden_property_id);
+            $overridden_storage = $codebase->classlike_storage_provider->get($overridden_class_name);
+
+            if (($overridden_storage->properties[$property_name] ?? null)?->type?->getId() === $type->getId()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param ClassLikeStorage $declaring_storage the class or trait that declares the property
      * @param ClassLikeStorage $storage the class analyzed
      * @return array<array-key, string>
@@ -1532,6 +1557,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             null,
                             $property_class_storage !== $storage,
                         );
+
+                        // the type of a promoted property is checked as that of the parameter
+                        if (!$property_storage->is_promoted
+                            && !self::hasTypeOfOverriddenProperty($codebase, $storage, $property_name, $property_type)
+                        ) {
+                            MissingTypeArgumentsChecker::check(
+                                $codebase,
+                                $property_type,
+                                $property_class_name . '::$' . $property_name,
+                                $property_type_location,
+                                $suppressed_issues,
+                            );
+                        }
                     }
 
                     (new TypeChecker(
