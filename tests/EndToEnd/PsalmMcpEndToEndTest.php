@@ -65,6 +65,7 @@ use function strlen;
 use function strrpos;
 use function strtr;
 use function substr;
+use function substr_count;
 use function sys_get_temp_dir;
 use function time;
 use function touch;
@@ -1539,6 +1540,105 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertCount(1, array_unique((array) file(self::$tmpDir . '/src/pids', FILE_IGNORE_NEW_LINES)));
         $this->assertStringContainsString('InvalidReturnType', $output);
         $this->assertStringContainsString('2 issues found in 2 files.', $output);
+    }
+
+    public function testTheIssuesFoundWhileScanningAreReportedByEveryCheck(): void
+    {
+        $class = "<?php\nnamespace Acme\\SampleProject;\n\nfinal class Copy {}\n";
+        file_put_contents(self::$tmpDir . '/src/Copy.php', $class);
+        file_put_contents(self::$tmpDir . '/src/CopyAgain.php', $class);
+        $this->initPsalm();
+        $this->startServer();
+
+        $this->assertStringContainsString('DuplicateClass - src/CopyAgain.php:4:', $this->callTool('psalm_check', []));
+        $this->assertStringContainsString('DuplicateClass - src/CopyAgain.php:4:', $this->callTool('psalm_check', []));
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/CopyAgain.php']]);
+        $this->assertStringContainsString('DuplicateClass - src/CopyAgain.php:4:', $output);
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
+        $this->assertStringNotContainsString('DuplicateClass', $output);
+
+        file_put_contents(self::$tmpDir . '/src/CopyAgain.php', str_replace('Copy', 'Other', $class));
+
+        $this->assertStringNotContainsString('DuplicateClass', $this->callTool('psalm_check', []));
+    }
+
+    public function testAnIssueHandlerThatSuppressesAnIssueFoundWhileScanningIsUsed(): void
+    {
+        $class = "<?php\nnamespace Acme\\SampleProject;\n\nfinal class Copy {}\n";
+        file_put_contents(self::$tmpDir . '/src/Copy.php', $class);
+        file_put_contents(self::$tmpDir . '/src/CopyAgain.php', $class);
+        file_put_contents(self::$tmpDir . '/src/Third.php', str_replace('Copy', 'Third', $class));
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '</projectFiles>',
+            '</projectFiles><issueHandlers><DuplicateClass>'
+                . '<errorLevel type="suppress"><file name="src/CopyAgain.php"/></errorLevel>'
+                . '<errorLevel type="suppress"><file name="src/Third.php"/></errorLevel>'
+                . '</DuplicateClass></issueHandlers>',
+            $config,
+        ));
+        $this->startServer();
+
+        foreach ([1, 2] as $_) {
+            $output = $this->callTool('psalm_check', []);
+            $this->assertStringContainsString('InvalidReturnType', $output);
+            $this->assertStringNotContainsString('DuplicateClass -', $output);
+            $this->assertSame(1, substr_count($output, 'UnusedIssueHandlerSuppression'));
+            $this->assertStringContainsString('Third.php was not thrown', $output);
+        }
+
+        file_put_contents(self::$tmpDir . '/src/Third.php', $class);
+
+        $output = $this->callTool('psalm_check', []);
+        $this->assertStringNotContainsString('DuplicateClass -', $output);
+        $this->assertStringNotContainsString('UnusedIssueHandlerSuppression', $output);
+    }
+
+    public function testTheIssuesOfThePluginsThatHandleTheCodebaseBeingPopulatedAreReportedByEveryCheck(): void
+    {
+        $this->initPsalm();
+        $dir = self::$tmpDir;
+        file_put_contents($dir . '/PopulatedPlugin.php', <<<'PHP'
+            <?php
+            use Psalm\Issue\PluginIssue;
+            use Psalm\IssueBuffer;
+            use Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface;
+            use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
+
+            final class PopulatedIssue extends PluginIssue
+            {
+            }
+
+            final class PopulatedPlugin implements AfterCodebasePopulatedInterface
+            {
+                public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
+                {
+                    $storage = $event->getCodebase()->classlike_storage_provider->get('acme\sampleproject\populated');
+                    if ($storage->location !== null) {
+                        IssueBuffer::maybeAdd(new PopulatedIssue('populated', $storage->location));
+                    }
+                }
+            }
+            PHP);
+        // a server loads the project again if one of these was written in the second it started
+        touch($dir . '/PopulatedPlugin.php', time() - 60);
+        file_put_contents($dir . '/src/Populated.php', "<?php\nnamespace Acme\\SampleProject;\n\nfinal class Populated {}\n");
+        $config = (string) file_get_contents($dir . '/psalm.xml');
+        file_put_contents($dir . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins>' . FileHooksPlugin::getDeclaration('PopulatedPlugin', $dir . '/PopulatedPlugin.php') . '</plugins></psalm>',
+            $config,
+        ));
+        $this->startServer();
+
+        $this->assertStringContainsString('PopulatedIssue - src/Populated.php:4:', $this->callTool('psalm_check', []));
+        $this->assertStringContainsString('PopulatedIssue - src/Populated.php:4:', $this->callTool('psalm_check', []));
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/Populated.php']]);
+        $this->assertStringContainsString('PopulatedIssue - src/Populated.php:4:', $output);
     }
 
     public function testTheUnusedCodeAndSuppressionsOfTheWholeProjectAreCheckedAgainAfterAChange(): void
