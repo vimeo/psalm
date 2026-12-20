@@ -116,7 +116,7 @@ final class OrAnalyzer
                 $left_referenced_var_ids = $if_conditional_scope->cond_referenced_var_ids;
                 $left_assigned_var_ids = $if_conditional_scope->assigned_in_conditional_var_ids;
 
-                if (self::isOr($stmt->left)) {
+                if (self::isOr($stmt->left) && $left_assigned_var_ids) {
                     $post_leaving_if_context = clone $context;
                 }
             } catch (ScopeAnalysisException) {
@@ -164,8 +164,6 @@ final class OrAnalyzer
                 ...$context->assigned_var_ids,
                 ...$left_assigned_var_ids,
             ];
-
-            $left_referenced_var_ids = array_diff_key($left_referenced_var_ids, $left_assigned_var_ids);
         }
 
         $left_referenced_var_ids = AndAnalyzer::removeAssignedVarIds($left_referenced_var_ids, $left_assigned_var_ids);
@@ -236,22 +234,22 @@ final class OrAnalyzer
         // the classes the right side is only reached for when they exist, and those of checks on the left whose
         // result GuardedClasses doesn't follow, which every check adds (the left context no longer has those of a
         // negated check: they are missing where the left holds)
+        $added_phantom_classes = array_diff_key(
+            $context->phantom_classes + $left_context->phantom_classes,
+            $pre_phantom_classes,
+        );
         $right_context->phantom_classes = [
             ...$pre_phantom_classes,
-            ...array_diff_key(
-                array_diff_key($context->phantom_classes + $left_context->phantom_classes, $pre_phantom_classes),
-                GuardedClasses::checkedIn($stmt->left),
-            ),
+            ...($added_phantom_classes
+                ? array_diff_key($added_phantom_classes, GuardedClasses::checkedIn($stmt->left))
+                : []),
             ...GuardedClasses::unknownWhenResult($stmt->left, false, $codebase),
         ];
 
         // the classes checked with class_exists() on the left are checked after the condition too
         $context->phantom_classes = array_merge($context->phantom_classes, $left_context->phantom_classes);
 
-        if (self::isOr($stmt->left)
-            && $left_assigned_var_ids
-            && $post_leaving_if_context
-        ) {
+        if ($left_assigned_var_ids && $post_leaving_if_context) {
             IfAnalyzer::addConditionallyAssignedVarsToContext(
                 $statements_analyzer,
                 $stmt->left,
@@ -530,6 +528,8 @@ final class OrAnalyzer
             && $below->inside_loop === $inside_loop
             && $below->negated === $negated
         ) {
+            $below_keys = null;
+
             foreach ($below->vars as $var_id => $reconciled) {
                 [$type_before, $assertions, $active_offsets, $referenced, $type, $changed] = $reconciled;
                 $parts = $new_types[$var_id] ?? [];
@@ -559,7 +559,10 @@ final class OrAnalyzer
                     }
                 }
 
-                if (self::isInOtherKey($var_id, [...$existing_types, ...$new_types])) {
+                // the keys stay the same: only the types of variables already in both are written
+                $below_keys ??= [...$existing_types, ...$new_types];
+
+                if (self::isInOtherKey($var_id, $below_keys)) {
                     continue;
                 }
 
@@ -610,6 +613,7 @@ final class OrAnalyzer
         $changed_var_ids += $reused_changed_var_ids;
 
         $vars = [];
+        $scope_keys = null;
 
         if ($isolated) {
             foreach ($negated_type_assertions as $var_id => $parts) {
@@ -622,8 +626,6 @@ final class OrAnalyzer
                     || $type_before->isFromTypeVariable()
                     || $type->failed_reconciliation
                     || $type->isNever()
-                    // what is reconciled for an item or a property of the variable changes it too
-                    || self::isInOtherKey($var_id, [...$right_context->vars_in_scope, ...$negated_type_assertions])
                 ) {
                     continue;
                 }
@@ -631,6 +633,13 @@ final class OrAnalyzer
                 $excluded = self::getExcludedLiterals($var_id, $parts);
 
                 if ($excluded === null) {
+                    continue;
+                }
+
+                // what is reconciled for an item or a property of the variable changes it too
+                $scope_keys ??= [...$right_context->vars_in_scope, ...$negated_type_assertions];
+
+                if (self::isInOtherKey($var_id, $scope_keys)) {
                     continue;
                 }
 
