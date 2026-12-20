@@ -10,8 +10,8 @@ use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Name;
 use PhpParser\Node\Scalar\String_;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Provider\AddRemoveTaints\ConstantFlags;
 use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Type\TaintKind;
 
@@ -131,7 +131,7 @@ final class Base64Characters
 
         $function_id = strtolower($expr->name->getLast());
 
-        if (!ConstantFlags::isBuiltin($statements_analyzer, $expr->name, $function_id)) {
+        if (!FunctionCallAnalyzer::callsGlobalFunction($statements_analyzer, $expr->name, $function_id)) {
             return null;
         }
 

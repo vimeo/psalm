@@ -4107,8 +4107,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     /**
      * Whether the name calls the global function, resolved as handleNamedFunction() resolves it: not a function of
      * the namespace or one `use function` imports under that name
+     *
+     * @param lowercase-string $global_function_id
      */
-    private static function callsGlobalFunction(
+    public static function callsGlobalFunction(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Name $function_name,
         string $global_function_id,
@@ -4121,7 +4123,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         );
 
         return $function_id === $global_function_id
-            || (self::canBeGlobalFunction($statements_analyzer, $function_name)
+            || (strtolower($function_name->toString()) === $global_function_id
+                && self::canBeGlobalFunction($statements_analyzer, $function_name)
                 && !$functions->functionExists($statements_analyzer, $function_id));
     }
 
