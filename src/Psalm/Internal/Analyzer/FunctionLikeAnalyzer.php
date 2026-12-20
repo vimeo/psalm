@@ -831,15 +831,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if (ReturnTypeAnalyzer::checkReturnType(
+        // the body is analysed whatever is wrong with the type: it does not change the values the body works on
+        ReturnTypeAnalyzer::checkReturnType(
             $this->function,
             $project_analyzer,
             $this,
             $storage,
             $context,
-        ) === false) {
-            $check_stmts = false;
-        }
+        );
 
         // the type @psalm-self-out gives is checked like a @return type: its classes must exist, and its
         // template and purity arguments must fit their bounds
@@ -882,10 +881,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
             }
 
-            if ($asserted_types
-                && !$this->checkOutputTypeTemplates(new Union($asserted_types), $storage->location, $storage, $context)
-            ) {
-                $check_stmts = false;
+            if ($asserted_types) {
+                /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
+                $this->checkOutputTypeTemplates(
+                    (new Union($asserted_types))->setFromDocblock(),
+                    $storage->location,
+                    $storage,
+                    $context,
+                );
             }
         }
 
@@ -2498,8 +2501,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     /**
      * Checks a type a method hands out other than as its return type (`@param-out`, a by-ref parameter, what an
      * assertion narrows to) for the contravariant templates of its class. Covariant ones were never checked there.
+     * The body is analysed whatever is wrong with the type, as for a return type.
      *
-     * @return bool whether the type has no errors, as for check()
      * @psalm-capabilities read-props
      */
     private function checkOutputTypeTemplates(
@@ -2507,7 +2510,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         CodeLocation $location,
         FunctionLikeStorage $storage,
         Context $context,
-    ): bool {
+    ): void {
         if (!$storage instanceof MethodStorage
             || $storage->defining_fqcln === null
             || !$this->function instanceof ClassMethod
@@ -2515,10 +2518,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             || $this->codebase->classlike_storage_provider->get($storage->defining_fqcln)->template_contravariants
                 === null
         ) {
-            return true;
+            return;
         }
 
-        return (new TypeChecker(
+        (new TypeChecker(
             $this,
             $location,
             $storage->suppressed_issues,
@@ -3173,21 +3176,19 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                     // the method's own `@param-out` is checked here even if the type it takes is the overridden
                     // method's, which checks only what it declares
-                    $output_type = $function_param->out_type
+                    $output_type = $function_param->out_type?->setFromDocblock()
                         ?? ($function_param->by_ref && $function_param === $own_param ? $param_type : null);
 
-                    if ($output_type !== null
-                        && $own_param !== null
-                        && !$this->checkOutputTypeTemplates(
+                    if ($output_type !== null && $own_param !== null) {
+                        /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
+                        $this->checkOutputTypeTemplates(
                             $output_type,
                             $function_param === $own_param
                                 ? $function_param->type_location
                                 : $own_param->location ?? $function_param->type_location,
                             $storage,
                             $context,
-                        )
-                    ) {
-                        $check_stmts = false;
+                        );
                     }
                 }
 

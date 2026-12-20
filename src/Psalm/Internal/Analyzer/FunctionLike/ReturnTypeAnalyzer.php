@@ -216,8 +216,8 @@ final class ReturnTypeAnalyzer
 
         $cased_method_id = $function_like_analyzer->getCorrectlyCasedMethodId();
 
-        // a docblock type the signature rules out is reported by checkReturnType(): the body is checked against what
-        // PHP enforces
+        // a docblock type the signature rules out, or an error in it, is reported by checkReturnType(): the body is
+        // checked against what PHP enforces
         if ($return_type
             && $function_like_storage
             && $function_like_storage->signature_return_type
@@ -1074,7 +1074,6 @@ final class ReturnTypeAnalyzer
     /**
      * @param Closure|Function_|ClassMethod|ArrowFunction $function
      * @param FunctionLikeAnalyzer<*> $function_like_analyzer
-     * @return false|null
      */
     public static function checkReturnType(
         FunctionLike $function,
@@ -1082,11 +1081,11 @@ final class ReturnTypeAnalyzer
         FunctionLikeAnalyzer $function_like_analyzer,
         FunctionLikeStorage $storage,
         Context $context,
-    ): ?bool {
+    ): void {
         $codebase = $project_analyzer->getCodebase();
 
         if (!$storage->return_type || !$storage->return_type_location) {
-            return null;
+            return;
         }
 
         TypeChecker::checkDeferredIntersections(
@@ -1112,16 +1111,15 @@ final class ReturnTypeAnalyzer
                     && 'parent' === $type->value
                     && null === $parent_class
                 ) {
-                    if (IssueBuffer::accepts(
+                    IssueBuffer::maybeAdd(
                         new InvalidParent(
                             'Cannot use parent as a return type when class has no parent',
                             $storage->return_type_location,
                         ),
                         $storage->suppressed_issues,
-                    )) {
-                        return false;
-                    }
-                    return null;
+                    );
+
+                    return;
                 }
             }
 
@@ -1154,7 +1152,7 @@ final class ReturnTypeAnalyzer
                 $context,
             );
 
-            return null;
+            return;
         }
 
         $fleshed_out_signature_type = TypeExpander::expandUnion(
@@ -1175,11 +1173,11 @@ final class ReturnTypeAnalyzer
             [],
             false,
         ) === false) {
-            return false;
+            return;
         }
 
         if ($function instanceof Closure || $function instanceof ArrowFunction) {
-            return null;
+            return;
         }
 
         try {
@@ -1224,7 +1222,7 @@ final class ReturnTypeAnalyzer
             $storage instanceof MethodStorage && $storage->inherited_return_type,
             null,
         ) || !$conditions_valid) {
-            return false;
+            return;
         }
 
         if ($classlike_storage && $context->self) {
@@ -1271,7 +1269,7 @@ final class ReturnTypeAnalyzer
                     signature_return_type: $storage->signature_return_type,
                 );
 
-                return null;
+                return;
             }
 
             IssueBuffer::maybeAdd(
@@ -1284,13 +1282,12 @@ final class ReturnTypeAnalyzer
                 true,
             );
         }
-
-        return null;
     }
 
     /**
      * Whether the docblock return type of a function-like is ruled out by its signature type, which is reported as a
-     * MismatchingDocblockReturnType: the docblock type is then rejected and the signature type is the declared one.
+     * MismatchingDocblockReturnType, unless an error in the docblock type is reported instead (a missing class): the
+     * docblock type is then rejected and the signature type is the declared one.
      * That is only where checkReturnType() reports it: not for a closure or an arrow function.
      */
     public static function isDocblockReturnTypeRejected(
