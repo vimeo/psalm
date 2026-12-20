@@ -13,12 +13,12 @@ interface Node {
      * @template TDefault
      * @param TKey $key
      * @param TDefault $default
-     * @return (TKey is 'startLine'|'startFilePos'|'endFilePos' ? int|TDefault : (TKey is 'comments' ? list<Comment>|TDefault : (TKey is 'resolvedName' ? string|TDefault : mixed)))
+     * @return (TKey is 'startLine'|'startFilePos'|'endFilePos' ? int|TDefault : (TKey is 'comments' ? list<Comment>|TDefault : (TKey is 'resolvedName' ? string|TDefault : (TKey is 'namespacedName' ? string|Node\Name|TDefault : mixed))))
      */
     public function getAttribute(string $key, $default = null);
 
     /**
-     * @return array{startLine?: int, startFilePos?: int, endFilePos?: int, comments?: list<Comment>, resolvedName?: string, ...<string, mixed>}
+     * @return array{startLine?: int, startFilePos?: int, endFilePos?: int, comments?: list<Comment>, resolvedName?: string, namespacedName?: string|Node\Name, ...<string, mixed>}
      */
     public function getAttributes(): array;
 }
@@ -34,12 +34,12 @@ abstract class NodeAbstract implements Node, \JsonSerializable {
      * @template TDefault
      * @param TKey $key
      * @param TDefault $default
-     * @return (TKey is 'startLine'|'startFilePos'|'endFilePos' ? int|TDefault : (TKey is 'comments' ? list<Comment>|TDefault : (TKey is 'resolvedName' ? string|TDefault : mixed)))
+     * @return (TKey is 'startLine'|'startFilePos'|'endFilePos' ? int|TDefault : (TKey is 'comments' ? list<Comment>|TDefault : (TKey is 'resolvedName' ? string|TDefault : (TKey is 'namespacedName' ? string|Node\Name|TDefault : mixed))))
      */
     public function getAttribute(string $key, $default = null) {}
 
     /**
-     * @return array{startLine?: int, startFilePos?: int, endFilePos?: int, comments?: list<Comment>, resolvedName?: string, ...<string, mixed>}
+     * @return array{startLine?: int, startFilePos?: int, endFilePos?: int, comments?: list<Comment>, resolvedName?: string, namespacedName?: string|Node\Name, ...<string, mixed>}
      */
     public function getAttributes(): array {}
 }
