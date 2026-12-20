@@ -199,6 +199,13 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
      */
     private array $callables_of_variables = [];
 
+    /**
+     * $conditional_depth where each function-like being scanned starts, by its depth
+     *
+     * @var array<int, int>
+     */
+    private array $functionlike_conditional_depths = [];
+
     public function __construct(
         private readonly Codebase $codebase,
         private readonly FileScanner $file_scanner,
@@ -437,6 +444,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             $functionlike_node_scanner->applyTrivialConstructorCapabilities($node);
 
             $this->functionlike_node_scanners[] = $functionlike_node_scanner;
+            $this->functionlike_conditional_depths[count($this->functionlike_node_scanners)]
+                = $this->conditional_depth;
 
             if ($node instanceof PhpParser\Node\Stmt\ClassMethod
                 && $functionlike_node_scanner->storage instanceof MethodStorage
@@ -710,32 +719,57 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
     /**
      * A call may run the closures and callables it is given, so what they write may be written by the function-like
-     * making the call. Those held by a variable are all the ones assigned to it before the call: which of them it
-     * still holds depends on the branches taken.
+     * making the call
      */
     private function recordCallbacks(PhpParser\Node $node): void
     {
-        $depth = count($this->functionlike_node_scanners);
-
-        if ($depth === 0) {
+        if (!$this->functionlike_node_scanners
+            || !$node instanceof Expr\CallLike
+            || $node->isFirstClassCallable()
+        ) {
             return;
         }
 
-        if ($node instanceof Expr\Assign && $node->var instanceof Expr\Variable && is_string($node->var->name)) {
-            foreach (ExpressionScanner::getCallables($node->expr) as $callable) {
-                if (!$callable instanceof Expr\Variable) {
-                    $this->callables_of_variables[$depth][$node->var->name][] = $callable;
-                }
-            }
-        } elseif ($node instanceof Expr\CallLike && !$node->isFirstClassCallable()) {
-            foreach (ExpressionScanner::getCallbacks($node, $this->aliases) as $callback) {
-                $callables = $callback instanceof Expr\Variable
-                    ? $this->getCallablesOfVariable($callback)
-                    : [$callback];
+        foreach (ExpressionScanner::getCallbacks($node, $this->aliases) as $callback) {
+            $callables = $callback instanceof Expr\Variable
+                ? $this->getCallablesOfVariable($callback)
+                : [$callback];
 
-                foreach ($callables as $callable) {
-                    $this->recordCallback($callable);
-                }
+            foreach ($callables as $callable) {
+                $this->recordCallback($callable);
+            }
+        }
+    }
+
+    /**
+     * Records the closures and callables a variable may hold once the assignment $node has been scanned. One that may
+     * not run, in a branch or a loop, or that is part of another expression, leaves what the variable held before.
+     */
+    private function recordCallablesOfVariable(PhpParser\Node $node): void
+    {
+        $assignment = $node instanceof PhpParser\Node\Stmt\Expression ? $node->expr : $node;
+
+        if (!$this->functionlike_node_scanners
+            || !$assignment instanceof Expr\Assign
+            || !$assignment->var instanceof Expr\Variable
+            || !is_string($assignment->var->name)
+        ) {
+            return;
+        }
+
+        $depth = count($this->functionlike_node_scanners);
+
+        if ($node !== $assignment) {
+            if ($this->conditional_depth !== ($this->functionlike_conditional_depths[$depth] ?? null)) {
+                return;
+            }
+
+            unset($this->callables_of_variables[$depth][$assignment->var->name]);
+        }
+
+        foreach (ExpressionScanner::getCallables($assignment->expr) as $callable) {
+            if (!$callable instanceof Expr\Variable) {
+                $this->callables_of_variables[$depth][$assignment->var->name][] = $callable;
             }
         }
     }
@@ -1331,6 +1365,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         if (self::mayNotRun($node)) {
             $this->conditional_depth--;
         }
+
+        $this->recordCallablesOfVariable($node);
 
         if ($node instanceof PhpParser\Node\Stmt\Namespace_) {
             if (!$this->file_storage->aliases) {
