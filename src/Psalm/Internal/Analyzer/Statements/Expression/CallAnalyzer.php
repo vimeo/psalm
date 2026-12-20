@@ -3071,8 +3071,8 @@ abstract class CallAnalyzer
         }
 
         // Attempt to identify invalid lower bounds
-        foreach ($template_result->lower_bounds as $template_name => $lower_bounds) {
-            foreach ($lower_bounds as $lower_bounds) {
+        foreach ($template_result->lower_bounds as $template_name => $lower_bounds_by_class) {
+            foreach ($lower_bounds_by_class as $lower_bounds) {
                 if (count($lower_bounds) > 1) {
                     $bounds_with_equality = array_filter(
                         $lower_bounds,
