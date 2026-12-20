@@ -12,6 +12,7 @@ use function array_key_last;
 use function array_keys;
 use function count;
 use function implode;
+use function is_string;
 use function krsort;
 use function ltrim;
 use function max;
@@ -24,9 +25,11 @@ use function strpos;
 use function strrpos;
 use function substr;
 use function substr_replace;
+use function token_get_all;
 use function trim;
 
 use const PREG_OFFSET_CAPTURE;
+use const T_DOC_COMMENT;
 
 /**
  * Removes from the docblocks of a file the issues they suppress in vain, a `@psalm-suppress` tag left with none, and a
@@ -45,19 +48,32 @@ final class UnusedSuppressionRemover
      */
     public static function getManipulations(string $file_contents, array $unused_suppressions): array
     {
-        $unused_by_docblock = [];
         $docblock_ends = [];
 
-        foreach (array_keys($unused_suppressions) as $offset) {
-            $docblock_start = strrpos($file_contents, '/**', $offset - strlen($file_contents));
-            $docblock_end = strpos($file_contents, '*/', $offset);
+        $position = 0;
 
-            if ($docblock_start === false || $docblock_end === false) {
+        foreach (token_get_all($file_contents) as $token) {
+            if (is_string($token)) {
+                $position += strlen($token);
                 continue;
             }
 
-            $unused_by_docblock[$docblock_start][$offset - $docblock_start] = true;
-            $docblock_ends[$docblock_start] = $docblock_end + 2;
+            if ($token[0] === T_DOC_COMMENT) {
+                $docblock_ends[$position] = $position + strlen($token[1]);
+            }
+
+            $position += strlen($token[1]);
+        }
+
+        $unused_by_docblock = [];
+
+        foreach (array_keys($unused_suppressions) as $offset) {
+            foreach ($docblock_ends as $docblock_start => $docblock_end) {
+                if ($docblock_start < $offset && $offset < $docblock_end) {
+                    $unused_by_docblock[$docblock_start][$offset - $docblock_start] = true;
+                    break;
+                }
+            }
         }
 
         $manipulations = [];
@@ -90,10 +106,12 @@ final class UnusedSuppressionRemover
 
     /**
      * @param array<int, true> $unused_offsets the offsets in the docblock of the issue names suppressed in vain
-     * @return string|null the docblock without them, null if none is in a `@psalm-suppress` tag
+     * @param array<int, array{int, string}> $other_edits other edits of the docblock, start => [end, replacement]; one
+     *                                                     overlapping a removal is dropped
+     * @return string|null the docblock edited, null if it has no edit
      * @psalm-pure
      */
-    private static function removeFromDocblock(string $docblock, array $unused_offsets): ?string
+    public static function removeFromDocblock(string $docblock, array $unused_offsets, array $other_edits = []): ?string
     {
         preg_match_all('/@psalm-suppress[ \t]+/', $docblock, $tags, PREG_OFFSET_CAPTURE);
 
@@ -150,6 +168,18 @@ final class UnusedSuppressionRemover
             }
         }
 
+        $removals = $edits;
+
+        foreach ($other_edits as $start => [$end, $replacement]) {
+            foreach ($removals as $removal_start => [$removal_end]) {
+                if ($start === $removal_start || ($start < $removal_end && $removal_start < $end)) {
+                    continue 2;
+                }
+            }
+
+            $edits[$start] = [$end, $replacement];
+        }
+
         if ($edits === []) {
             return null;
         }
@@ -158,6 +188,10 @@ final class UnusedSuppressionRemover
 
         foreach ($edits as $start => [$end, $replacement]) {
             $docblock = substr_replace($docblock, $replacement, $start, $end - $start);
+        }
+
+        if ($removals === []) {
+            return $docblock;
         }
 
         // an empty line that separated the tag from the text above it

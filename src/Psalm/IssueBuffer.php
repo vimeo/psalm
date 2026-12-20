@@ -165,6 +165,13 @@ final class IssueBuffer
      */
     private static array $used_suppressions = [];
 
+    /**
+     * The suppressions in vain Psalter removes, by file
+     *
+     * @var array<string, array<int, int>>
+     */
+    private static array $suppressions_to_remove = [];
+
     /** @var array<array-key,mixed> */
     private static array $server = [];
 
@@ -784,6 +791,15 @@ final class IssueBuffer
     }
 
     /**
+     * @return array<int, int> the offset of each issue name Psalter removes from the file => that of its last character
+     * @psalm-capabilities read-globals
+     */
+    public static function getSuppressionsToRemove(string $file_path): array
+    {
+        return self::$suppressions_to_remove[$file_path] ?? [];
+    }
+
+    /**
      * @param array<string, array<int, int>> $unused_suppressions
      * @psalm-capabilities read-globals|write-globals
      */
@@ -837,6 +853,8 @@ final class IssueBuffer
                     [],
                 )
             ) {
+                self::$suppressions_to_remove[$file_path] = $unused_offsets;
+
                 FileManipulationBuffer::add(
                     $file_path,
                     UnusedSuppressionRemover::getManipulations($file_contents, $unused_offsets),
@@ -1693,7 +1711,7 @@ final class IssueBuffer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {
@@ -1707,6 +1725,7 @@ final class IssueBuffer
         self::$trial_recording_levels = [];
         self::$unused_suppressions = [];
         self::$used_suppressions = [];
+        self::$suppressions_to_remove = [];
     }
 
     /**

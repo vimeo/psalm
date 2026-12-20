@@ -87,6 +87,174 @@ final class UnusedPsalmSuppressManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedPsalmSuppress'],
                 'safe_types' => true,
             ],
+            'keepTheDocblockWhoseTextContainsTheStartOfADocblock' => [
+                'input' => '<?php
+                    /**
+                     * Globs like src/**
+                     * @psalm-suppress InvalidReturnType
+                     */
+                    function six(): int {
+                        return 6;
+                    }',
+                'output' => '<?php
+                    /**
+                     * Globs like src/**
+                     */
+                    function six(): int {
+                        return 6;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedPsalmSuppress'],
+                'safe_types' => true,
+            ],
+            'removeASuppressionInVainFromADocblockPsalterRewritesForAReturnType' => [
+                'input' => '<?php
+                    /**
+                     * Returns five.
+                     *
+                     * @psalm-suppress InvalidReturnType
+                     */
+                    function five() {
+                        return 5;
+                    }',
+                'output' => '<?php
+                    /**
+                     * Returns five.
+                     *
+                     * @psalm-return 5
+                     */
+                    function five(): int {
+                        return 5;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedPsalmSuppress', 'MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'removeASuppressionInVainFromAMethodDocblockPsalterRewrites' => [
+                'input' => '<?php
+                    final class A {
+                        /**
+                         * Returns five.
+                         *
+                         * @psalm-suppress InvalidReturnType
+                         */
+                        public function five() {
+                            return 5;
+                        }
+                    }',
+                'output' => '<?php
+                    final class A {
+                        /**
+                         * Returns five.
+                         *
+                         * @psalm-return 5
+                         */
+                        public function five(): int {
+                            return 5;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedPsalmSuppress', 'MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'replaceADocblockLeftWithoutTagsByTheReturnTypePsalterAdds' => [
+                'input' => '<?php
+                    /**
+                     * @psalm-suppress InvalidReturnType
+                     */
+                    function five() {
+                        return 5;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @psalm-return 5
+                     */
+                    function five(): int {
+                        return 5;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedPsalmSuppress', 'MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'removeADocblockLeftEmptyWhenPsalterOnlyAddsANativeReturnType' => [
+                'input' => '<?php
+                    /**
+                     * @psalm-suppress InvalidReturnType
+                     */
+                    function same(int $i) {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    function same(int $i): int {
+                        return $i;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedPsalmSuppress', 'MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'removeASuppressionInVainFromADocblockOnTheLineOfTheFunction' => [
+                'input' => '<?php
+                    /** @psalm-suppress InvalidReturnType */ function five() {
+                        return 5;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @psalm-return 5
+                     */
+                    function five(): int {
+                        return 5;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedPsalmSuppress', 'MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'removeASuppressionInVainFromAPropertyDocblockPsalterRewrites' => [
+                'input' => '<?php
+                    final class A {
+                        /**
+                         * The count.
+                         *
+                         * @psalm-suppress PropertyNotSetInConstructor
+                         */
+                        public $count = 5;
+                    }',
+                'output' => '<?php
+                    final class A {
+                        /**
+                         * The count.
+                         *
+                         * @var int
+                         *
+                         * @psalm-var 5
+                         */
+                        public int $count = 5;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedPsalmSuppress', 'MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'removeASuppressionInVainAndFixLegacySyntaxInADocblockPsalterRewrites' => [
+                'input' => '<?php
+                    /**
+                     * @psalm-suppress InvalidReturnType
+                     * @param list<empty> $a
+                     */
+                    function f(array $a) {
+                        return $a;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param array{} $a
+                     *
+                     * @psalm-return array<never, never>
+                     */
+                    function f(array $a): array {
+                        return $a;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedPsalmSuppress', 'LegacySyntax', 'MissingReturnType'],
+                'safe_types' => true,
+            ],
             'removeASuppressionInVainOfAClassAndOfAnArgument' => [
                 'input' => '<?php
                     /**
