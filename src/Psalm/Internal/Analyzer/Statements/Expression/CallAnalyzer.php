@@ -2614,7 +2614,7 @@ abstract class CallAnalyzer
                 }
             }
 
-            $codebase = $statements_analyzer->codebase;
+            $codebase = $statements_analyzer->getCodebase();
 
             if ($assertion_var_id) {
                 $orred_rules = [];
@@ -2723,7 +2723,7 @@ abstract class CallAnalyzer
                                         new TypeDoesNotContainType(
                                             $asserted_type->getId() . ' is not contained by '
                                             . $assertion_type->getId(),
-                                            new CodeLocation($statements_analyzer, $expr),
+                                            new CodeLocation($statements_analyzer->getSource(), $expr),
                                             $asserted_type->getId() . ' ' . $assertion_type->getId(),
                                         ),
                                         $statements_analyzer->getSuppressedIssues(),
@@ -2768,7 +2768,7 @@ abstract class CallAnalyzer
                         $arg_value,
                         $context->self,
                         $statements_analyzer,
-                        $statements_analyzer->codebase,
+                        $statements_analyzer->getCodebase(),
                     );
                 } elseif ($single_rule instanceof Falsy) {
                     try {
@@ -2842,7 +2842,7 @@ abstract class CallAnalyzer
                 $statements_analyzer,
                 $template_type_map,
                 $context->inside_loop,
-                new CodeLocation($statements_analyzer, $expr),
+                new CodeLocation($statements_analyzer->getSource(), $expr),
             );
 
             $recorded_issues = IssueBuffer::clearRecordingLevel();
