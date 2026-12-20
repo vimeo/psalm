@@ -111,6 +111,33 @@ final class AttributeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'getAttributesWithNamedArguments' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS)]
+                    class Attr {}
+
+                    class Foo {}
+
+                    $r = new ReflectionClass(Foo::class);
+                    $r->getAttributes(name: Attr::class);
+                    $r->getAttributes(flags: ReflectionAttribute::IS_INSTANCEOF);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getAttributesWithAClassNameAsNamedFlags' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_PROPERTY)]
+                    class Attr {}
+
+                    class Foo {}
+
+                    $r = new ReflectionClass(Foo::class);
+                    $r->getAttributes(flags: Attr::class);',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScalarArgument'],
+                'php_version' => '8.0',
+            ],
             'attributeOfTheClassConstantTargetOnClassConstants' => [
                 'code' => '<?php
                     #[Attribute(Attribute::TARGET_CLASS_CONSTANT)]
@@ -1043,6 +1070,20 @@ final class AttributeTest extends TestCase
 
                     $r = new ReflectionClass(Foo::class);
                     $r->getAttributes(Attr::class);
+                ',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:39 - Attribute Attr cannot be used on a class',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getAttributesWithNamedNameOnClassWithNonClassAttribute' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_PROPERTY)]
+                    class Attr {}
+
+                    class Foo {}
+
+                    $r = new ReflectionClass(Foo::class);
+                    $r->getAttributes(name: Attr::class);
                 ',
                 'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:39 - Attribute Attr cannot be used on a class',
                 'error_levels' => [],

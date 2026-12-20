@@ -212,7 +212,7 @@ final class StringRefinement
 
         return $refinements !== null
             && ($refinements & (self::LOWERCASE | self::LITERAL)) !== 0
-            && ($refinements & self::NUMERIC) === 0
+            && !self::isNumeric($type_2)
                 ? $type_1
                 : null;
     }
@@ -237,6 +237,16 @@ final class StringRefinement
             || $type instanceof TNonFalsyNonspecificLiteralString
             || $type instanceof TNonFalsyNumericString
             || $type instanceof TLowercaseNumericString;
+    }
+
+    /**
+     * Whether every string of the type is numeric, which the name of a function, a class or a trait never is
+     *
+     * @psalm-pure
+     */
+    public static function isNumeric(TString $type): bool
+    {
+        return (self::getImplied($type) & self::NUMERIC) !== 0;
     }
 
     /**

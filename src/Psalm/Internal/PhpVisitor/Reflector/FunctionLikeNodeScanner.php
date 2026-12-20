@@ -7,11 +7,6 @@ namespace Psalm\Internal\PhpVisitor\Reflector;
 use LogicException;
 use PhpParser;
 use PhpParser\Modifiers;
-use PhpParser\Node\Identifier;
-use PhpParser\Node\IntersectionType;
-use PhpParser\Node\Name;
-use PhpParser\Node\NullableType;
-use PhpParser\Node\UnionType;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
@@ -335,26 +330,23 @@ final class FunctionLikeNodeScanner
         $parser_return_type = $stmt->getReturnType();
 
         if ($parser_return_type) {
-            $original_type = $parser_return_type;
-            /** @var Identifier|IntersectionType|Name|NullableType|UnionType $original_type */
-
             $storage->return_type = TypeHintResolver::resolve(
-                $original_type,
+                $parser_return_type,
                 new CodeLocation(
                     $this->file_scanner,
-                    $original_type,
+                    $parser_return_type,
                 ),
                 $this->codebase,
                 $this->file_storage,
                 $this->classlike_storage,
                 $this->aliases,
-                $this->codebase->analysis_php_version_id,
+                TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
                 $stmt instanceof PhpParser\Node\Expr\Closure || $stmt instanceof PhpParser\Node\Expr\ArrowFunction,
             );
 
             $storage->return_type_location = new CodeLocation(
                 $this->file_scanner,
-                $original_type,
+                $parser_return_type,
             );
 
             if ($stmt->returnsByRef()) {
@@ -619,7 +611,9 @@ final class FunctionLikeNodeScanner
 
                 $param_location = new CodeLocation($this->file_scanner, $param, null, true);
 
-                if ($this->codebase->analysis_php_version_id < 8_00_00) {
+                $hints_php_version_id = TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path);
+
+                if ($hints_php_version_id < 8_00_00) {
                     $classlike_storage->docblock_issues[] = new ParseError(
                         'Constructor property promotion is only available in PHP 8.0 and later, but '
                             . $property_id . ' uses it',
@@ -628,7 +622,7 @@ final class FunctionLikeNodeScanner
                 }
 
                 PropertyVisibilityResolver::resolve(
-                    $this->codebase,
+                    $hints_php_version_id,
                     $classlike_storage,
                     $property_storage,
                     $param->flags,
@@ -1211,8 +1205,6 @@ final class FunctionLikeNodeScanner
         $param_typehint = $param->type;
 
         if ($param_typehint) {
-            /** @var Identifier|IntersectionType|Name|NullableType|UnionType $param_typehint */
-
             $param_type = TypeHintResolver::resolve(
                 $param_typehint,
                 new CodeLocation(
@@ -1223,7 +1215,7 @@ final class FunctionLikeNodeScanner
                 $this->file_storage,
                 $this->classlike_storage,
                 $this->aliases,
-                $this->codebase->analysis_php_version_id,
+                TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
                 $stmt instanceof PhpParser\Node\Expr\Closure || $stmt instanceof PhpParser\Node\Expr\ArrowFunction,
             );
 
@@ -1245,6 +1237,12 @@ final class FunctionLikeNodeScanner
         $default_type = null;
 
         if ($param->default) {
+            ExpressionResolver::registerConstantExpressionDependencies(
+                $param->default,
+                $this->aliases,
+                $this->file_storage,
+            );
+
             $default_type = SimpleTypeInferer::infer(
                 $this->codebase,
                 new NodeDataProvider(),
@@ -1665,6 +1663,7 @@ final class FunctionLikeNodeScanner
             $storage = $this->storage = $this->file_storage->functions[$function_id] = new FunctionStorage();
 
             $storage->is_static = $stmt->static;
+            $storage->defining_fqcln = $this->classlike_storage?->name;
 
             if (!$stmt->static) {
                 $storage->captured_vars['this'] = true;

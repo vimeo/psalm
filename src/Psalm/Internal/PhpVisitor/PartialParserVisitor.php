@@ -284,7 +284,7 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
 
                         $traverseChildren = false;
 
-                        assert(!empty($replacement_stmts));
+                        assert($replacement_stmts !== []);
 
                         return reset($replacement_stmts);
                     }

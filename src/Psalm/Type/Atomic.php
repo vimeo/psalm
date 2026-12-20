@@ -252,7 +252,7 @@ abstract class Atomic implements TypeNode, Stringable
 
             case 'iterable':
                 if ($analysis_php_version_id === null || $analysis_php_version_id >= 7_01_00) {
-                    return new TIterable();
+                    return TIterable::withoutTypeParams();
                 }
 
                 break;
@@ -301,13 +301,13 @@ abstract class Atomic implements TypeNode, Stringable
             case 'associative-array':
                 return new TArray([
                     new Union([new TArrayKey($from_docblock)]),
-                    new Union([new TMixed(false, $from_docblock)]),
+                    new Union([TMixed::omitted($from_docblock)]),
                 ]);
 
             case 'non-empty-array':
                 return new TNonEmptyArray([
                     new Union([new TArrayKey($from_docblock)]),
-                    new Union([new TMixed(false, $from_docblock)]),
+                    new Union([TMixed::omitted($from_docblock)]),
                 ]);
 
             case 'callable-array':
@@ -343,10 +343,10 @@ abstract class Atomic implements TypeNode, Stringable
                 ], null, true);
 
             case 'list':
-                return Type::getListAtomic(Type::getMixed(false, $from_docblock));
+                return Type::getListAtomic(new Union([TMixed::omitted($from_docblock)]));
 
             case 'non-empty-list':
-                return Type::getNonEmptyListAtomic(Type::getMixed(false, $from_docblock));
+                return Type::getNonEmptyListAtomic(new Union([TMixed::omitted($from_docblock)]));
 
             case 'non-empty-string':
             case 'non-empty-uppercase-string': // TODO implement TNonEmptyUppercaseString
@@ -940,6 +940,54 @@ abstract class Atomic implements TypeNode, Stringable
     public function equals(Atomic $other_type, bool $ensure_source_equality): bool
     {
         return $other_type::class === static::class;
+    }
+
+    /**
+     * Whether the other type is this one, or an array made of the same types. Two other objects that say the same may
+     * be said to differ
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isSameAs(self $other): bool
+    {
+        if ($this === $other) {
+            return true;
+        }
+
+        if ($this::class !== $other::class
+            || $this->from_docblock !== $other->from_docblock
+            || $this->from_type_variable !== $other->from_type_variable
+        ) {
+            return false;
+        }
+
+        if ($this instanceof TString && $other instanceof TString) {
+            return $this->is_php_binary === $other->is_php_binary
+                && ($this::class === TString::class
+                    || $this::class === TNonEmptyString::class
+                    || $this::class === TNonFalsyString::class
+                    || ($this::class === TLiteralString::class
+                        && $other instanceof TLiteralString
+                        && $this->value === $other->value));
+        }
+
+        if ($this instanceof TLiteralInt && $other instanceof TLiteralInt) {
+            return $this->value === $other->value;
+        }
+
+        if ($this instanceof TMixed && $other instanceof TMixed) {
+            return $this::class === TMixed::class
+                && $this->from_loop_isset === $other->from_loop_isset
+                && $this->is_number === $other->is_number;
+        }
+
+        return $this::class === TInt::class
+            || $this::class === TFloat::class
+            || $this::class === TBool::class
+            || $this::class === TTrue::class
+            || $this::class === TFalse::class
+            || $this::class === TNull::class;
     }
 
     /**

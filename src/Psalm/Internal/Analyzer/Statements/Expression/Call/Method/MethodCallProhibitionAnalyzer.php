@@ -41,7 +41,7 @@ final class MethodCallProhibitionAnalyzer
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $codebase_methods = $codebase->methods;
 
         CliOutput::checkMethodCall($statements_analyzer, $context, $method_id, $code_location);
@@ -101,7 +101,7 @@ final class MethodCallProhibitionAnalyzer
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $config = $codebase->config;
 
         if (!$config->forbidden_functions) {
@@ -163,17 +163,21 @@ final class MethodCallProhibitionAnalyzer
         array $suppressed_issues,
         ?string $cased_method_name = null,
     ): void {
-        $codebase_methods = $statements_analyzer->getCodebase()->methods;
+        $codebase_methods = $statements_analyzer->codebase->methods;
         $declaring_method_id = $codebase_methods->getDeclaringMethodId($method_id);
+
+        if (($declaring_method_id === null && $cased_method_name === null)
+            || !PhpDeprecations::isDeprecatedMethod((string) ($declaring_method_id ?? $method_id))
+        ) {
+            return;
+        }
 
         if ($declaring_method_id !== null) {
             $cased_method_id = $codebase_methods->getCasedMethodId($declaring_method_id);
-        } elseif ($cased_method_name !== null) {
+        } else {
             // a method only the call map has
             $declaring_method_id = $method_id;
             $cased_method_id = $method_id->fq_class_name . '::' . $cased_method_name;
-        } else {
-            return;
         }
 
         $deprecation_message = PhpDeprecations::getMethodMessage((string) $declaring_method_id, $cased_method_id);

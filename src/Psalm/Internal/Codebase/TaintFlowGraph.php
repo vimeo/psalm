@@ -889,17 +889,15 @@ final class TaintFlowGraph extends DataFlowGraph
      * analyses for the other classes too: a flow can take the paths any of them adds, as if other workers had
      * analyzed the other classes (see mergePath()).
      *
-     * @template T
-     * @param callable(): T $analyze
-     * @return T
+     * @param callable(): void $analyze
      */
-    public function analyzeTraitBody(callable $analyze): mixed
+    public function analyzeTraitBody(callable $analyze): void
     {
         $outer_replaced_paths = $this->replaced_paths;
         $this->replaced_paths = [];
 
         try {
-            return $analyze();
+            $analyze();
         } finally {
             $replaced_paths = $this->replaced_paths;
             $this->replaced_paths = $outer_replaced_paths;
@@ -1519,7 +1517,17 @@ final class TaintFlowGraph extends DataFlowGraph
             return;
         }
 
-        $cli_only_methods = CliOutput::getCliOnlyMethods($codebase);
+        $method_ids = [];
+        foreach ($this->cli_output_sinks as $sink_method_ids) {
+            $method_ids += $sink_method_ids;
+        }
+        foreach ($this->cli_output_paths as $paths) {
+            foreach ($paths as $path_method_ids) {
+                $method_ids += $path_method_ids;
+            }
+        }
+
+        $cli_only_methods = CliOutput::getCliOnlyMethods($codebase, $method_ids);
         if ($cli_only_methods === []) {
             return;
         }
@@ -2297,7 +2305,6 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $forward_edges = [];
-        /** @var array<int, int> $ints */
         $ints = $data['edges'] === '' ? [] : unpack('V*', $data['edges']);
         $count = count($ints);
 
@@ -2349,7 +2356,6 @@ final class TaintFlowGraph extends DataFlowGraph
             return $rows;
         }
 
-        /** @var array<int, int> $id_indexes */
         $id_indexes = unpack('V*', $packed);
 
         foreach ($list as $index => $row) {
@@ -2679,7 +2685,7 @@ final class TaintFlowGraph extends DataFlowGraph
         Perf\Collector::step('taint.prepare.despecialize');
         $this->despecializeImpureCalls($codebase);
 
-        if ($this->generator_sends) {
+        if ($this->hasSendFromOutsideGenerators()) {
             Perf\Collector::step('taint.prepare.reverse_edges');
             $reverse = $this->getReverseEdges();
             Perf\Collector::step('taint.prepare.generator_sends');
@@ -3623,6 +3629,33 @@ final class TaintFlowGraph extends DataFlowGraph
 
         return $row !== null
             && ($this->table->hasLocation($row) || (str_starts_with($id, 'dispatch of ') && !str_contains($id, '#')));
+    }
+
+    /**
+     * Whether something is sent to a generator. A `yield from` only passes on what its own generator is sent: without
+     * a call of Generator::send(), the links of linkGeneratorSends() carry no taint, and their specializations would
+     * only make isETag() see unspecialized calls. HardcodedSecretSearch follows the links from the strings written in
+     * the code that are sent.
+     *
+     * @psalm-mutation-free
+     */
+    private function hasSendFromOutsideGenerators(): bool
+    {
+        if ($this->generator_sends === []) {
+            return false;
+        }
+
+        if ($this->literal_generator_sends !== []) {
+            return true;
+        }
+
+        $sent_ids = [];
+
+        foreach ($this->generator_sent_nodes as $sent_node) {
+            $sent_ids[$sent_node->id] = true;
+        }
+
+        return array_diff_key($this->generator_sends, $sent_ids) !== [];
     }
 
     /**
