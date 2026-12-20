@@ -3133,6 +3133,24 @@ final class TryCatchTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
+            'variableAnAlwaysEnteredForeachInATryMaySkipIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    function f(): int {
+                        try {
+                            foreach ([1, 2] as $i) {
+                                if (rand(0, 1)) {
+                                    continue;
+                                }
+                                $h = $i;
+                            }
+                        } catch (Exception $e) {
+                            return 0;
+                        }
+
+                        return $h;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:32',
+            ],
             'variableUnsetInAConditionOfAFinallyBlockIsPossiblyUndefinedAfterTheTry' => [
                 'code' => '<?php
                     function g(): void {}

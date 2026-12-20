@@ -1719,7 +1719,9 @@ final class LoopAnalyzer
 
     /**
      * A variable defined on every way out of the loop (`while (true)` left by breaks, a foreach always entered) is
-     * assigned by it, as by a statement of the code around it (a try counts on that)
+     * assigned by it, as by a statement of the code around it (a try counts on that). Which of its assignments it
+     * holds is not known: a mixed one being typed later removes the MixedAssignment of its first appearance, as for a
+     * variable the loop does not assign
      *
      * @param array<string, Union> $entry_vars_in_scope
      */
@@ -1729,10 +1731,14 @@ final class LoopAnalyzer
         PhpParser\Node\Stmt $stmt,
     ): void {
         foreach ($context->vars_in_scope as $var_id => $type) {
-            if (!$type->possibly_undefined
+            if (!isset($context->assigned_var_ids[$var_id])
+                && !$type->possibly_undefined
                 && (!isset($entry_vars_in_scope[$var_id]) || $entry_vars_in_scope[$var_id]->possibly_undefined)
             ) {
-                $context->assigned_var_ids[$var_id] ??= (int) $stmt->getAttribute('startFilePos');
+                $loop_start = (int) $stmt->getAttribute('startFilePos');
+
+                $context->assigned_var_ids[$var_id] = $loop_start;
+                $context->branch_assigned_var_offsets[$var_id] = [$loop_start, []];
             }
         }
     }
