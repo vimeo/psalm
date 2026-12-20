@@ -2847,6 +2847,45 @@ final class PurityTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'aStringableIntersectionDoesNotAbsorbAStringableOutsideIt' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    final class Foo implements Stringable {
+                        public function __toString(): string {
+                            return "";
+                        }
+                    }
+
+                    /**
+                     * @param Foo|(Stringable[impure]&Marker) $e
+                     * @return Foo|(Stringable[impure]&Marker)
+                     */
+                    function f(object $e): object {
+                        if ($e instanceof Foo) {}
+
+                        return $e;
+                    }
+
+                    /**
+                     * @param (Stringable[impure]&Marker)|Foo $e
+                     * @return (Stringable[impure]&Marker)|Foo
+                     */
+                    function g(object $e): object {
+                        if ($e instanceof Foo) {}
+
+                        return $e;
+                    }
+
+                    $r = f(new Foo());
+                    $s = g(new Foo());',
+                'assertions' => [
+                    '$r===' => 'Foo|Stringable[impure]&Marker',
+                    '$s===' => 'Foo|Stringable[impure]&Marker',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classImplementingPureStringableIsAPureStringable' => [
                 'code' => '<?php
                     /** @implements Stringable[pure] */

@@ -1898,12 +1898,17 @@ final class TypeCombiner
     }
 
     /**
-     * Whether each type argument is a purity argument that is the bound of its template: nothing narrows the object
+     * Whether each type argument is a purity argument that is the bound of its template, and no intersected type
+     * narrows the object either
      *
      * @psalm-capabilities read-props
      */
     private static function hasTheWidestPurityArguments(TGenericObject $atomic, Codebase $codebase): bool
     {
+        if ($atomic->extra_types !== []) {
+            return false;
+        }
+
         foreach ($atomic->type_params as $type_param) {
             if (!Capabilities::isPurityArgument($type_param)) {
                 return false;
