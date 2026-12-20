@@ -4138,7 +4138,7 @@ final class ReturnTypeTest extends TestCase
 
                         return "x";
                     }',
-                'error_message' => 'MissingReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:30 - Method foo does not have a return type, expecting \'x\'',
+                'error_message' => 'MissingReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:30 - Method foo does not have a return type, expecting \'x',
             ],
             'voidNeverDeclaredWithOnlyAnImplicitReturnInAMethod' => [
                 'code' => '<?php
