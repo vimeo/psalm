@@ -31,7 +31,7 @@ use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
-use Psalm\Internal\TypeVisitor\KnownArraySizesCollector;
+use Psalm\Internal\TypeVisitor\DetailsMissingFromIdCollector;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\MissingDependency;
 use Psalm\Issue\MixedIssue;
@@ -3912,8 +3912,8 @@ final class LoopAnalyzer
 
     /**
      * Types that read the same may still differ: closures made from different functions or methods do, and so do
-     * an empty array an unanalyzed include may have filled, what comes from a type variable and arrays of different
-     * known sizes
+     * an empty array an unanalyzed include may have filled, what comes from a type variable, arrays of different
+     * known sizes and mixed values of which one is known to be a number
      *
      * @psalm-pure
      */
@@ -3933,19 +3933,19 @@ final class LoopAnalyzer
             || array_diff_key($type->getAtomicTypes(), $other_type->getAtomicTypes()) !== []
             || array_diff_key($other_type->getAtomicTypes(), $type->getAtomicTypes()) !== []
             || $type->containsFromTypeVariable() !== $other_type->containsFromTypeVariable()
-            || self::getKnownArraySizes($type) !== self::getKnownArraySizes($other_type);
+            || self::getDetailsMissingFromId($type) !== self::getDetailsMissingFromId($other_type);
     }
 
     /**
-     * @return list<array{int|null, int|null}>
+     * @return list<array{int|null, int|null}|bool>
      * @psalm-pure
      */
-    private static function getKnownArraySizes(Union $type): array
+    private static function getDetailsMissingFromId(Union $type): array
     {
-        $collector = new KnownArraySizesCollector();
+        $collector = new DetailsMissingFromIdCollector();
         $collector->traverse($type);
 
-        return $collector->getSizes();
+        return $collector->getDetails();
     }
 
     /**
