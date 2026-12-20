@@ -54,7 +54,7 @@
         <xs:attribute name="strictOptionalCallableParams" type="xs:boolean" default="false" />
         <xs:attribute name="ensureOverrideAttribute" type="xs:boolean" default="true" />
         <xs:attribute name="suggestPurityAnnotations" type="xs:boolean" default="false" />
-        <xs:attribute name="reportMissingTypeArguments" type="xs:boolean" default="false" />
+        <xs:attribute name="reportMissingIterableValueType" type="xs:boolean" default="false" />
         <xs:attribute name="assumeGettersMutationFree" type="xs:boolean" default="true" />
         <xs:attribute name="findUnusedCode" type="xs:boolean" default="true" />
         <xs:attribute name="markAllNonInternalCodeAsApi" type="xs:boolean" default="false" />

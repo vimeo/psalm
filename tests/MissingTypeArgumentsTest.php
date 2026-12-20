@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Config;
 use Psalm\Context;
 use Psalm\IssueBuffer;
 
@@ -302,10 +303,26 @@ final class MissingTypeArgumentsTest extends TestCase
         $this->assertSame($expected, $this->getMissingTypeIssues($code, true));
     }
 
-    public function testOffByDefault(): void
+    public function testOnlyClassesAreReportedByDefault(): void
     {
-        $this->assertFalse($this->testConfig->report_missing_type_arguments);
-        $this->assertSame([], $this->getMissingTypeIssues('function f(array $a): Coll { throw new Exception(); }', false));
+        $this->assertFalse($this->testConfig->report_missing_iterable_value_type);
+        $this->assertSame(
+            ['MissingTypeArguments: The type of what f returns names Coll without its type arguments: Coll<TKey, TValue>'],
+            $this->getMissingTypeIssues('function f(array $a): Coll { throw new Exception(); }', false),
+        );
+    }
+
+    public function testErrorLevel(): void
+    {
+        $config = Config::loadFromXML(
+            self::$src_dir_path,
+            '<?xml version="1.0"?><psalm errorLevel="2"><projectFiles><directory name="." /></projectFiles></psalm>',
+        );
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->assertSame(Config::REPORT_ERROR, $config->getReportingLevelForFile('MissingTypeArguments', $file_path));
+        $config->level = 3;
+        $this->assertSame(Config::REPORT_INFO, $config->getReportingLevelForFile('MissingTypeArguments', $file_path));
     }
 
     public function testDoesNotChangeHowTypesAreRead(): void
@@ -330,10 +347,11 @@ final class MissingTypeArgumentsTest extends TestCase
     /**
      * @return list<string>
      */
-    private function getMissingTypeIssues(string $code, bool $report): array
+    private function getMissingTypeIssues(string $code, bool $report_iterables): array
     {
         $this->testConfig->throw_exception = false;
-        $this->testConfig->report_missing_type_arguments = $report;
+        $this->testConfig->setCustomErrorLevel('MissingTypeArguments', Config::REPORT_ERROR);
+        $this->testConfig->report_missing_iterable_value_type = $report_iterables;
         $this->project_analyzer->setPhpVersion('8.2', 'tests');
 
         $file_path = self::$src_dir_path . 'somefile.php';
