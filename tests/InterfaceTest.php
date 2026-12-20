@@ -3041,6 +3041,37 @@ final class InterfaceTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'interfacePropertyWithSetHookImplementedAsPublicSetReadonlyInImmutableClass' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    /** @psalm-immutable */
+                    final class A implements I {
+                        public function __construct(public public(set) readonly int $v) {}
+                    }',
+                'error_message' => 'Property A::$v does not implement the set hook of I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyWithSetHookInheritedAsPublicSetReadonlyFromTaintSpecializedClass' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    /** @psalm-taint-specialize */
+                    class P {
+                        public function __construct(public public(set) readonly int $v) {}
+                    }
+
+                    /** @psalm-taint-specialize */
+                    final class A extends P implements I {}',
+                'error_message' => 'Property A::$v does not implement the set hook of I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'interfacePropertyWithSetHookImplementedWithPrivateSet' => [
                 'code' => '<?php
                     interface I {
