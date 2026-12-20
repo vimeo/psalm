@@ -309,6 +309,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     private ?array $param_type_strings = null;
 
     /**
+     * Whether the signature return type rules out the docblock one, by the class the body is analysed in, lazily
+     * computed (see ReturnTypeAnalyzer::isDocblockReturnTypeRejected())
+     *
+     * @var array<string, bool>
+     */
+    private array $docblock_return_type_rejected = [];
+
+    /**
      * Holds param nodes for functions with func_get_args calls
      *
      * @var array<string, DataFlowNode>
@@ -1064,8 +1072,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         collect_yields: false,
                     );
 
-                    $isVoid = !$inferred_return_types
-                        || Type::combineUnionTypeArray($inferred_return_types, $codebase)->isVoid();
+                    $inferred_return = $inferred_return_types
+                        ? Type::combineUnionTypeArray($inferred_return_types, $codebase)
+                        : Type::getVoid();
+
+                    // a call that may not return (`void|never`) leaves it as void as a throw does
+                    $isVoid = $inferred_return->isVoid() && !$inferred_return->explicit_never;
                 }
 
                 if ($isVoid) {
@@ -3937,6 +3949,17 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $sources = $this->foreach_values[$var_name] ?? [];
 
         return count($sources) === 1 && !isset($this->reassigned_params[$var_name]) ? $sources[0] : null;
+    }
+
+    public function isDocblockReturnTypeRejected(FunctionLikeStorage $storage, ?string $self_class): bool
+    {
+        return $this->docblock_return_type_rejected[$self_class ?? '']
+            ??= ReturnTypeAnalyzer::isDocblockReturnTypeRejected(
+                $this->codebase,
+                $storage,
+                $self_class,
+                $this instanceof ClosureAnalyzer,
+            );
     }
 
     /**

@@ -102,8 +102,7 @@ final class IfElseAnalyzer
                 [],
             );
 
-            $has_leaving_statements = $final_actions === [ScopeAnalyzer::ACTION_END]
-                || (count($final_actions) && !in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true));
+            $has_leaving_statements = ScopeAnalyzer::leavesScope($final_actions);
 
             if ($has_leaving_statements) {
                 $if_scope->post_leaving_if_context = clone $context;
@@ -296,9 +295,7 @@ final class IfElseAnalyzer
 
         $statements_analyzer->node_data->setImplicitElseImpossible($stmt, $if_scope->implicit_else_is_impossible);
 
-        if (count($if_scope->if_actions) && !in_array(ScopeAnalyzer::ACTION_NONE, $if_scope->if_actions, true)
-            && !$stmt->elseifs
-        ) {
+        if (ScopeAnalyzer::leavesScope($if_scope->if_actions) && !$stmt->elseifs) {
             $context->clauses = $else_context->clauses;
             foreach ($else_context->vars_in_scope as $var_id => $type) {
                 $context->vars_in_scope[$var_id] = $type;
@@ -1070,7 +1067,7 @@ final class IfElseAnalyzer
         // the first of the actions is that of the implicit else
         $branch_actions = array_slice($if_scope->final_actions, 1);
 
-        return $branch_actions && !in_array(ScopeAnalyzer::ACTION_NONE, $branch_actions, true);
+        return ScopeAnalyzer::leavesScope($branch_actions);
     }
 
     /**
