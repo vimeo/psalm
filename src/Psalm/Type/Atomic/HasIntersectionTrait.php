@@ -83,6 +83,10 @@ trait HasIntersectionTrait
             return false;
         }
 
+        if (!$other_types) {
+            return true;
+        }
+
         $other_types = array_values($other_types);
 
         foreach (array_values($this->extra_types) as $i => $extra_type) {
@@ -187,9 +191,9 @@ trait HasIntersectionTrait
                 );
 
                 foreach ($template_type->getAtomicTypes() as $template_type_part) {
-                    if ($template_type_part instanceof TNamedObject) {
-                        $new_types[$template_type_part->getKey()] = $template_type_part;
-                    } elseif ($template_type_part instanceof TTemplateParam) {
+                    if ($template_type_part instanceof TNamedObject
+                        || $template_type_part instanceof TTemplateParam
+                    ) {
                         $new_types[$template_type_part->getKey()] = $template_type_part;
                     }
                 }

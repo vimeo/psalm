@@ -2829,19 +2829,12 @@
       <code><![CDATA[TypeCombiner::combine($key_types)]]></code>
       <code><![CDATA[TypeCombiner::combine($key_types)]]></code>
     </ImpureMethodCall>
-    <ImpurePropertyAssignment>
-      <code><![CDATA[$cloned->properties]]></code>
-    </ImpurePropertyAssignment>
     <InvalidReturnStatement>
-      <code><![CDATA[new TArray([
-                    $never, $never,
-                ], $this->from_docblock)]]></code>
+      <code><![CDATA[$never_array]]></code>
+      <code><![CDATA[$never_array]]></code>
       <code><![CDATA[new TArray([
                     $replaced_list_type, $replaced_list_type,
                 ], $this->from_docblock)]]></code>
-      <code><![CDATA[new TArray([
-                $never, $never,
-            ], $this->from_docblock)]]></code>
     </InvalidReturnStatement>
     <InvalidReturnType>
       <code><![CDATA[self|TArray]]></code>
