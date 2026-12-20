@@ -3088,6 +3088,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 ) {
                     $invalid_function_call_types[] = (string)$var_type_part;
                 } else {
+                    $has_valid_function_call_type = true;
                     $function_call_info->arguments_counted = true;
                     self::analyzeInvokeCall(
                         $statements_analyzer,
@@ -3126,12 +3127,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 }
             }
 
-            if ($statements_analyzer->taint_flow_graph
-                && $stmt_name_type->parent_nodes
-                && !$codebase->config->suppressesIssueType(
-                    $statements_analyzer->getSuppressedIssues(),
-                    'TaintedInput',
-                )
+            if ($stmt_name_type->parent_nodes
+                && $statements_analyzer->getTaintFlowGraphWithSuppressed()
                 && !self::isOnlyObjects($stmt_name_type)
                 && (!self::isOnlyLiteralMethodsOfObjects($stmt_name_type)
                     || $stmt_name_type->containsFromTypeVariable())

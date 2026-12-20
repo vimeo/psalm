@@ -8833,6 +8833,25 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'isAWithAStringSuppressedInTheDocblock' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-suppress RedundantFunctionCall */
+                    function f(string $name): bool {
+                        return is_a($name, Exception::class);
+                    }
+
+                    /**
+                     * @param string $name
+                     * @psalm-suppress RedundantFunctionCallGivenDocblockType
+                     */
+                    function g($name): bool {
+                        return is_a($name, Exception::class);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+            ],
         ];
     }
 
@@ -10841,6 +10860,27 @@ final class FunctionCallTest extends TestCase
                     $a = rand(0, 1) ? function(): void {} : 23515;
                     $a();',
                 'error_message' => 'PossiblyInvalidFunctionCall',
+            ],
+            'possiblyInvalidFunctionCallOnAnInvokableObjectOrInt' => [
+                'code' => '<?php
+                    final class Invokable {
+                        public function __invoke(): void {}
+                    }
+
+                    function f(Invokable|int $f): void {
+                        $f();
+                    }',
+                'error_message' => 'PossiblyInvalidFunctionCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyPassedToAnUnknownCallableDoesNotDefineAVariableNamedAfterIt' => [
+                'code' => '<?php
+                    function f(callable $c, stdClass $o): void {
+                        $c($o->foo);
+                        echo $foo;
+                    }',
+                'error_message' => 'UndefinedVariable',
             ],
             'assignmentOfVoidOrNeverReturn' => [
                 'code' => '<?php

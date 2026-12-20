@@ -1342,6 +1342,23 @@ final class ArrayFunctionCallTest extends TestCase
                     'MissingClosureParamType',
                 ],
             ],
+            'arrayWalkOverObjectSuppressedInTheDocblock' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-suppress RawObjectIteration */
+                    function f(stdClass $o): void {
+                        array_walk($o, "var_dump");
+                    }
+
+                    /** @psalm-suppress PossibleRawObjectIteration */
+                    function g(stdClass|array $o): void {
+                        array_walk($o, "var_dump");
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction', 'PossiblyInvalidArgument'],
+                'php_version' => '8.0',
+            ],
             'arrayMergeAfterAnArrayOfAnyLengthPutsTheNextElementsInTheRest' => [
                 'code' => <<<'PHP'
                     <?php
@@ -7953,6 +7970,16 @@ final class ArrayFunctionCallTest extends TestCase
                     $empty = [];
                     array_unshift($empty, "x", "y");
                     /** @psalm-check-type-exact $empty = list{\'x\', \'y\'} */',
+            ],
+            'arrayUnshiftEvaluatesEachValueOnce' => [
+                'code' => '<?php
+                    $a = [1];
+                    $i = 0;
+                    array_unshift($a, $i++, $i++);',
+                'assertions' => [
+                    '$i===' => '2',
+                    '$a===' => 'list{0, 1, 1}',
+                ],
             ],
             'arrayUnshiftOfMixedAndOtherValuesOnEmptyArray' => [
                 'code' => '<?php
