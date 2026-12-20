@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Type;
 
-use Override;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\StringRefinement;
 use Psalm\Internal\Type\TypeCombiner;
@@ -413,10 +412,6 @@ final class MutableUnion implements TypeNode
         if ($this->hasMixed() && !$this->isEmptyMixed()) {
             return $this;
         }
-        $old_type = $old_type->getBuilder();
-        if ($new_type) {
-            $new_type = $new_type->getBuilder();
-        }
 
         if ($new_type && $new_type->ignore_nullable_issues) {
             $this->ignore_nullable_issues = true;
@@ -426,7 +421,7 @@ final class MutableUnion implements TypeNode
             $this->ignore_falsable_issues = true;
         }
 
-        foreach ($old_type->types as $old_type_part) {
+        foreach ($old_type->getAtomicTypes() as $old_type_part) {
             $old_key = $old_type_part->getKey();
             $had = isset($this->types[$old_key]);
             $this->removeType($old_key);
@@ -477,7 +472,7 @@ final class MutableUnion implements TypeNode
         }
 
         if ($new_type) {
-            foreach ($new_type->types as $key => $new_type_part) {
+            foreach ($new_type->getAtomicTypes() as $key => $new_type_part) {
                 if (!isset($this->types[$key])
                     || ($new_type_part instanceof Scalar
                         && $new_type_part::class === $this->types[$key]::class)
@@ -512,30 +507,5 @@ final class MutableUnion implements TypeNode
     public function freeze(): Union
     {
         return new Union($this->types, $this->getNonDefaultProperties());
-    }
-
-    /**
-     * @phpcsSuppress SlevomatCodingStandard.TypeHints.ParameterTypeHint.MissingAnyTypeHint
-     */
-    #[Override]
-    public static function visitMutable(MutableTypeVisitor $visitor, &$node, bool $cloned): bool
-    {
-        $result = true;
-        $changed = false;
-        foreach ($node->types as &$type) {
-            $type_orig = $type;
-            $result = $visitor->traverse($type);
-            $changed = $changed || $type_orig !== $type;
-            if (!$result) {
-                break;
-            }
-        }
-        unset($type);
-
-        if ($changed) {
-            $node->setTypes($node->types);
-        }
-
-        return $result;
     }
 }
