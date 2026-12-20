@@ -977,7 +977,9 @@ abstract class Atomic implements TypeNode, Stringable
         }
 
         if ($this instanceof TMixed && $other instanceof TMixed) {
-            return $this::class === TMixed::class && $this->from_loop_isset === $other->from_loop_isset;
+            return $this::class === TMixed::class
+                && $this->from_loop_isset === $other->from_loop_isset
+                && $this->is_number === $other->is_number;
         }
 
         return $this::class === TInt::class

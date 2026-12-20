@@ -46,6 +46,7 @@ use Psalm\Storage\Assertion;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
@@ -54,11 +55,13 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_any;
 use function array_diff_key;
 use function array_fill_keys;
@@ -1107,7 +1110,10 @@ final class LoopAnalyzer
                             $loop_parent_context->vars_in_scope[$var_id],
                             $continue_context->vars_in_scope[$var_id],
                         )
-                        : $continue_context->vars_in_scope[$var_id];
+                        : self::getMixedAfterLoop(
+                            $loop_parent_context->vars_in_scope[$var_id],
+                            $continue_context->vars_in_scope[$var_id],
+                        );
 
                     // what the clauses say of a variable the loop did not change still holds where it is left
                     if (($continue_context->parent_remove_vars[$var_id] ?? 0)
@@ -3867,6 +3873,28 @@ final class LoopAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * The mixed type a loop leaves a variable with, which stands for the type before the loop too: it is only known to
+     * be a number if that one is
+     *
+     * @psalm-pure
+     */
+    private static function getMixedAfterLoop(Union $type_before, Union $mixed): Union
+    {
+        if (!$mixed->isMixedNumber()
+            || array_all(
+                $type_before->getAtomicTypes(),
+                static fn(Atomic $type): bool => $type instanceof TInt
+                    || $type instanceof TFloat
+                    || $type instanceof TNull,
+            )
+        ) {
+            return $mixed;
+        }
+
+        return $mixed->forgetMixedNumber();
     }
 
     /**
