@@ -21681,8 +21681,7 @@ final class TaintTest extends TestCase
                     /** @psalm-taint-sink shell $c */
                     function run(string $c): void {}
 
-                    $values = unpack("a*text", (string) $_GET["a"]);
-                    run($values === false ? "" : $values["text"]);',
+                    run(unpack("a*text", (string) $_GET["a"])["text"]);',
                 'error_message' => 'TaintedShell',
             ],
             'hexTextDecodedInAnotherFunction' => [
