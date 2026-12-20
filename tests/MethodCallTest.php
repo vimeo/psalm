@@ -62,9 +62,9 @@ final class MethodCallTest extends TestCase
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $this->analyzeFile($file_path, new Context(), false);
 
-        // the method may come from the missing parent, in the loop as before it
+        // the method may come from the missing parent: what the call leaves isn't known, so the loop isn't analysed
         self::assertSame(
-            ['UndefinedClass', 'MissingDependency', 'MissingDependency', 'MissingDependency'],
+            ['UndefinedClass', 'MissingDependency', 'MissingDependency', 'UnanalyzedCode'],
             array_map(
                 static fn(IssueData $issue): string => $issue->type,
                 IssueBuffer::getIssuesDataForFile($file_path),
@@ -387,9 +387,132 @@ final class MethodCallTest extends TestCase
         $this->analyzeFile($file_path, new Context(), false);
 
         self::assertSame(
-            ['4: MixedMethodCall', '4: InvalidScope', '11: InvalidScope'],
+            [
+                '4: MixedMethodCall',
+                '4: InvalidScope',
+                '5: UnanalyzedCode',
+                '11: InvalidScope',
+                '12: UnanalyzedCode',
+            ],
             array_map(
                 static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testThisOutsideAnObjectStopsAlsoInALoop(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public int $p = 0;
+
+                    public function foo(): int {
+                        return 1;
+                    }
+
+                    public function inAMethod(array $arr): int {
+                        $sum = 0;
+                        foreach ($arr as $_) {
+                            $sum += $this->foo() + $this->p;
+                        }
+                        return $sum;
+                    }
+
+                    public static function fStatic(): void {
+                        $x = $this;
+                    }
+
+                    public static function gStatic(array $arr): void {
+                        foreach ($arr as $_) {
+                            $x = $this;
+                        }
+                    }
+                }
+
+                function fThis(): void {
+                    $x = $this;
+                }
+
+                function gThis(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = $this;
+                    }
+                }
+
+                function gThisWhile(): void {
+                    while (rand(0, 1)) {
+                        $x = $this;
+                    }
+                }
+
+                function gThisFor(): void {
+                    for ($i = 0; $i < 3; $i++) {
+                        $x = $this;
+                    }
+                }
+
+                function gThisDo(): void {
+                    do {
+                        $x = $this;
+                    } while (rand(0, 1));
+                }
+
+                function gThisMethod(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = $this->foo();
+                    }
+                }
+
+                function gThisProperty(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = $this->p;
+                    }
+                }
+
+                $f = static function (array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = $this;
+                    }
+                };
+
+                function fSuppressed(): void {
+                    /** @psalm-suppress InvalidScope */
+                    $x = $this;
+                }
+
+                function gSuppressed(array $arr): void {
+                    foreach ($arr as $_) {
+                        /** @psalm-suppress InvalidScope */
+                        $x = $this;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // as outside a loop, a reported issue stops the analysis of the expression: no MixedAssignment follows it
+        self::assertSame(
+            [
+                'InvalidScope:29',
+                'InvalidScope:34',
+                'InvalidScope:40',
+                'InvalidScope:46',
+                'InvalidScope:52',
+                'InvalidScope:58',
+                'InvalidScope:64',
+                'InvalidScope:70',
+                'MixedAssignment:76',
+                'MixedAssignment:82',
+                'InvalidScope:18',
+                'InvalidScope:23',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
@@ -424,14 +547,14 @@ final class MethodCallTest extends TestCase
 
         $this->analyzeFile($file_path, new Context(), false);
 
-        // what A has from the missing interface is unknown: as outside a loop, each call stops at MissingDependency
+        // what A has from the missing interface is unknown: the analysis stops at the first call, in a loop too
         self::assertSame(
             [
                 'UndefinedClass:2',
                 'MissingDependency:5',
                 'MissingDependency:7',
                 'MissingDependency:14',
-                'MissingDependency:16',
+                'UnanalyzedCode:15',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
@@ -474,6 +597,16 @@ final class MethodCallTest extends TestCase
                 function gConst(array $arr): void {
                     foreach ($arr as $_) {
                         $x = self::C;
+                    }
+                }
+
+                function fProperty(): void {
+                    static::$p = 1;
+                }
+
+                function gProperty(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = self::$p;
                     }
                 }
 
@@ -534,14 +667,16 @@ final class MethodCallTest extends TestCase
                 'NonStaticSelfCall:18',
                 'NonStaticSelfCall:23',
                 'NonStaticSelfCall:28',
-                'MixedAssignment:34',
-                'MixedAssignment:40',
-                'ParentNotFound:46',
-                'ParentNotFound:51',
+                'NonStaticSelfCall:33',
+                'NonStaticSelfCall:38',
+                'MixedAssignment:44',
+                'MixedAssignment:50',
                 'ParentNotFound:56',
                 'ParentNotFound:61',
                 'ParentNotFound:66',
                 'ParentNotFound:71',
+                'ParentNotFound:76',
+                'ParentNotFound:81',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
@@ -4382,6 +4517,49 @@ final class MethodCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'methodExistsOfAStringTypeThatMayBeAClassNameKeepsTheName' => [
+                'code' => '<?php
+                    /** @param mixed $handler */
+                    function ofMixed($handler): void {
+                        if (method_exists($handler, "boot")) {
+                            $handler->boot();
+                        }
+                    }
+
+                    /** @param array-key $handler */
+                    function ofArrayKey($handler): void {
+                        if (method_exists($handler, "boot")) {
+                            /** @psalm-check-type-exact $handler = class-string */;
+                        }
+                    }
+
+                    /** @param scalar $handler */
+                    function ofScalar($handler): void {
+                        if (method_exists($handler, "boot")) {
+                            /** @psalm-check-type-exact $handler = class-string */;
+                        }
+                    }
+
+                    /** @param int|string $handler */
+                    function ofIntOrString($handler): void {
+                        if (method_exists($handler, "boot")) {
+                            /** @psalm-check-type-exact $handler = class-string */;
+                        }
+                    }
+
+                    function ofString(string $handler): void {
+                        if (method_exists($handler, "boot")) {
+                            /** @psalm-check-type-exact $handler = class-string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'MixedArgument',
+                    'MixedArgumentTypeCoercion',
+                    'ArgumentTypeCoercion',
+                    'PossiblyInvalidArgument',
+                ],
             ],
             'negatedMethodExistsOfABuiltinClassKeepsTheBranchPossible' => [
                 'code' => '<?php
@@ -8696,6 +8874,15 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'methodExistsOfAFalsyScalarIsImpossible' => [
+                'code' => '<?php
+                    /** @param scalar $x */
+                    function f($x): void {
+                        if (!$x && method_exists($x, "boot")) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+                'error_levels' => ['InvalidArgument'],
             ],
             'staticCallOnAnotherInstanceIsNotTheCallersStatic' => [
                 'code' => '<?php

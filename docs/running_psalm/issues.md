@@ -300,6 +300,7 @@
  - [TraitMethodSignatureMismatch](issues/TraitMethodSignatureMismatch.md)
  - [TypeDoesNotContainNull](issues/TypeDoesNotContainNull.md)
  - [TypeDoesNotContainType](issues/TypeDoesNotContainType.md)
+ - [UnanalyzedCode](issues/UnanalyzedCode.md)
  - [UncaughtThrowInGlobalScope](issues/UncaughtThrowInGlobalScope.md)
  - [UndefinedAttributeClass](issues/UndefinedAttributeClass.md)
  - [UndefinedClass](issues/UndefinedClass.md)
