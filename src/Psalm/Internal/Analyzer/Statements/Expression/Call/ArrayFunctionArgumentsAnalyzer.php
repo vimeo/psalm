@@ -44,6 +44,7 @@ use Psalm\Issue\TooFewArguments;
 use Psalm\Issue\TooManyArguments;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -79,6 +80,8 @@ use function is_string;
 use function max;
 use function min;
 use function str_contains;
+use function str_ends_with;
+use function str_starts_with;
 use function strtolower;
 use function substr;
 
@@ -1751,6 +1754,83 @@ final class ArrayFunctionArgumentsAnalyzer
             ArrayAnalyzer::getReadKeyType(TypeCombiner::combine($element_types[0], $codebase)),
             TypeCombiner::combine($element_types[1], $codebase),
         ];
+    }
+
+    /**
+     * The callback at this offset as a function of ArgumentsAnalyzer::ARRAY_USER_COMPARE calls it: both parameters take
+     * the values, or the keys, of any of the arrays. Null when they are not known.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     */
+    public static function getUserCompareCallable(
+        StatementsAnalyzer $statements_analyzer,
+        string $method_id,
+        array $args,
+        int $argument_offset,
+    ): ?TCallable {
+        $compares_values = str_starts_with($method_id, 'array_u');
+        $compares_keys = str_ends_with($method_id, '_ukey') || str_ends_with($method_id, '_uassoc');
+        $array_count = count($args) - (int) $compares_values - (int) $compares_keys;
+
+        if ($argument_offset < $array_count) {
+            return null;
+        }
+
+        // the key callback comes last
+        $is_key_callback = $compares_keys && $argument_offset === count($args) - 1;
+        $codebase = $statements_analyzer->getCodebase();
+        $compared_type = null;
+
+        for ($i = 0; $i < $array_count; ++$i) {
+            $array_type = !isset($args[$i]) || $args[$i]->unpack || $args[$i]->name !== null
+                ? null
+                : $statements_analyzer->node_data->getType($args[$i]->value);
+            $element_types = $array_type ? self::getArrayWalkElementTypes($array_type, $codebase, false) : null;
+
+            if ($element_types === null) {
+                return null;
+            }
+
+            $compared_type = Type::combineUnionTypes(
+                $compared_type,
+                $element_types[$is_key_callback ? 0 : 1],
+                $codebase,
+            );
+        }
+
+        if ($compared_type === null || $compared_type->isNever()) {
+            return null;
+        }
+
+        $compared_param = new FunctionLikeParameter('compared', false, $compared_type, is_optional: false);
+
+        return new TCallable([$compared_param, $compared_param], Type::getInt());
+    }
+
+    /**
+     * The callbacks of a function of ArgumentsAnalyzer::ARRAY_USER_COMPARE may also take only what the arrays hold
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @return array<int, FunctionLikeParameter>
+     */
+    public static function acceptUserCompareCallables(
+        StatementsAnalyzer $statements_analyzer,
+        string $method_id,
+        array $args,
+        array $function_params,
+    ): array {
+        foreach ($function_params as $offset => $param) {
+            $callable = self::getUserCompareCallable($statements_analyzer, $method_id, $args, $offset);
+
+            if ($callable !== null && $param->type !== null) {
+                $function_params[$offset] = $param->setType(
+                    Type::combineUnionTypes($param->type, new Union([$callable])),
+                );
+            }
+        }
+
+        return $function_params;
     }
 
     /**

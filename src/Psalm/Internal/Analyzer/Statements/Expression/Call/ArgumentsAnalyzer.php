@@ -2067,6 +2067,15 @@ final class ArgumentsAnalyzer
             }
 
             $replaced_type = $element_params ? new Union([new TCallable($element_params)]) : $param->type;
+        } elseif (in_array($method_id, self::ARRAY_USER_COMPARE, true)
+            && ($compare_callable = ArrayFunctionArgumentsAnalyzer::getUserCompareCallable(
+                $statements_analyzer,
+                $method_id,
+                $args,
+                $argument_offset,
+            ))
+        ) {
+            $replaced_type = new Union([$compare_callable]);
         } else {
             $replaced_type = $param->type;
         }
@@ -2977,6 +2986,15 @@ final class ArgumentsAnalyzer
         // the arguments are analysed already, and these calls are insecure whatever their types
         if ($method_id !== null && $method_id !== '') {
             InsecureCallAnalyzer::analyze($statements_analyzer, $method_id, $args, $function_params, $code_location);
+        }
+
+        if (is_string($method_id) && in_array($method_id, self::ARRAY_USER_COMPARE, true)) {
+            $function_params = ArrayFunctionArgumentsAnalyzer::acceptUserCompareCallables(
+                $statements_analyzer,
+                $method_id,
+                $args,
+                $function_params,
+            );
         }
 
         $calling_class_storage = $class_storage;
