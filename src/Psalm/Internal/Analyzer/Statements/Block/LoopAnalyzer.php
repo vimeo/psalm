@@ -76,6 +76,7 @@ use function is_numeric;
 use function is_string;
 use function max;
 use function min;
+use function preg_match_all;
 use function reset;
 use function sort;
 use function spl_object_id;
@@ -366,7 +367,10 @@ final class LoopAnalyzer
 
             self::forgetBranchAssignmentsInTheLoop($continue_context, $stmts, $loop_scope);
             $statements_analyzer->analyze($stmts, $continue_context, null, $loop_scope->body_start);
-            self::forgetWhatTheCodeNotAnalysedWrites($statements_analyzer, $continue_context);
+            $first_assigned_after_stop = array_diff_key(
+                self::forgetWhatTheCodeNotAnalysedWrites($statements_analyzer, $continue_context),
+                $pre_loop_context->vars_in_scope,
+            );
             // the conditions and the next pass don't run right after what the body assigned
             $loop_scope->pass_assigned_types = [];
 
@@ -416,7 +420,8 @@ final class LoopAnalyzer
             $bitwise_var_ids = $assignment_mapper->getBitwiseVarIds();
             $bitwise_passes = 0;
             $widening_bounds = null;
-            $force_pass = false;
+            // what the code not analysed writes may no longer be in the context, which is no change of its own
+            $force_pass = $statements_analyzer->analysis_stopped;
             // what the variables held where the pass being checked started, before the conditions
             $pass_start_types = self::copyWithoutReferences($pre_loop_context->vars_in_scope);
             $settled = false;
@@ -992,7 +997,8 @@ final class LoopAnalyzer
                     // a value only mixed because the code that assigns it isn't analysed
                     if ($statements_analyzer->analysis_stopped
                         && self::isDueToAMixedValue($recorded_issue)
-                        && !isset($first_pass_mixed_issues[self::getIssueKey($recorded_issue)])
+                        && (!isset($first_pass_mixed_issues[self::getIssueKey($recorded_issue)])
+                            || self::isAboutOneOf($recorded_issue, $first_assigned_after_stop))
                     ) {
                         continue;
                     }
@@ -2794,6 +2800,9 @@ final class LoopAnalyzer
     ): array {
         $assigned_var_ids = [];
 
+        // what runs after the code the analysis stopped at is only analysed for what it writes
+        $edits_before = $statements_analyzer->analysis_stopped ? IssueBuffer::startDiscardedRecording() : null;
+
         if ($is_do) {
             $inner_do_context = clone $context;
 
@@ -2825,6 +2834,10 @@ final class LoopAnalyzer
 
                 break;
             }
+        }
+
+        if ($edits_before !== null) {
+            IssueBuffer::stopDiscardedRecording($edits_before);
         }
 
         return $assigned_var_ids;
@@ -3892,7 +3905,8 @@ final class LoopAnalyzer
      */
     private static function isDueToAMixedValue(CodeIssue $issue): bool
     {
-        return $issue instanceof MixedIssue || $issue instanceof UnhandledMatchCondition;
+        return $issue instanceof MixedIssue
+            || ($issue instanceof UnhandledMatchCondition && str_contains($issue->message, 'mixed'));
     }
 
     /**
@@ -3999,22 +4013,25 @@ final class LoopAnalyzer
 
     /**
      * The next iteration starts with what the code after the one the analysis stopped at leaves
+     *
+     * @return array<string, true> the variables that this code may assign, and that the body doesn't assign before it
      */
     private static function forgetWhatTheCodeNotAnalysedWrites(
         StatementsAnalyzer $statements_analyzer,
         Context $continue_context,
-    ): void {
+    ): array {
         if (!$statements_analyzer->analysis_stopped) {
-            return;
+            return [];
         }
 
-        self::forgetWhatIsWrittenIn($statements_analyzer->unanalyzed_statements, $continue_context);
+        return self::forgetWhatIsWrittenIn($statements_analyzer->unanalyzed_statements, $continue_context);
     }
 
     /**
      * @param array<PhpParser\Node> $nodes
+     * @return array<string, true> the variables that the nodes may assign, and that nothing assigned in the context
      */
-    private static function forgetWhatIsWrittenIn(array $nodes, Context $context): void
+    private static function forgetWhatIsWrittenIn(array $nodes, Context $context): array
     {
         $visitor = new AssignmentMapVisitor($context->self);
         $traverser = new PhpParser\NodeTraverser;
@@ -4053,16 +4070,41 @@ final class LoopAnalyzer
             }
         }
 
+        $first_assigned_var_ids = [];
+
         foreach ($written_var_ids as $var_id => $_) {
             if (isset($context->vars_in_scope[$var_id])) {
                 $context->removeDescendents($var_id, $context->vars_in_scope[$var_id]);
                 $context->vars_in_scope[$var_id] = Type::getMixed();
+            } elseif ($var_id !== '$this' && self::isLoopVar($var_id)) {
+                $context->vars_in_scope[$var_id] = Type::getMixed()->setPossiblyUndefined(true);
+                $context->vars_possibly_in_scope[$var_id] = true;
+            }
+
+            if (!isset($context->assigned_var_ids[$var_id])) {
+                $first_assigned_var_ids[$var_id] = true;
             }
         }
 
         if ($calls) {
             $context->removeMutableObjectVars();
         }
+
+        return $first_assigned_var_ids;
+    }
+
+    /**
+     * @param array<string, true> $var_ids
+     */
+    private static function isAboutOneOf(CodeIssue $issue, array $var_ids): bool
+    {
+        if ($var_ids === []) {
+            return false;
+        }
+
+        preg_match_all('/\$\w+/', $issue->code_location->getSelectedText(), $matches);
+
+        return array_intersect_key($var_ids, array_flip($matches[0])) !== [];
     }
 
     /**

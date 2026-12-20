@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AfterStatementAnalysisInterface;
+use Psalm\Plugin\EventHandler\BeforeStatementAnalysisInterface;
+use Psalm\Plugin\EventHandler\Event\AfterStatementAnalysisEvent;
+use Psalm\Plugin\EventHandler\Event\BeforeStatementAnalysisEvent;
 
 use function array_map;
 
@@ -85,7 +90,7 @@ final class AnalysisStopTest extends TestCase
                             }
                         }
                     }',
-                ['UndefinedClass 6', 'UnanalyzedCode 7', 'UndefinedClass 16'],
+                ['UndefinedClass 6', 'UnanalyzedCode 7', 'UndefinedClass 16', 'UnanalyzedCode 17'],
             ],
             'globalWrittenByACallAfterAStopInALoop' => [
                 '<?php
@@ -125,6 +130,176 @@ final class AnalysisStopTest extends TestCase
                         }
                     }',
                 ['UndefinedClass 14', 'UnanalyzedCode 15'],
+            ],
+            'propertyWrittenAfterAStopInALoop' => [
+                '<?php
+                    final class A {
+                        private ?int $t = null;
+                        private ?int $u = null;
+                        private static ?int $s = null;
+                        private function other(): void { $this->u = 1; }
+                        /** @param list<int> $l */
+                        public function f(array $l): void {
+                            $this->t = null;
+                            $this->u = null;
+                            self::$s = null;
+                            foreach ($l as $x) {
+                                if ($this->t !== null) { echo 1; }
+                                if ($this->u !== null) { echo 1; }
+                                if (self::$s !== null) { echo 1; }
+                                Missing::make();
+                                $this->t = $x;
+                                self::$s = $x;
+                                $this->other();
+                            }
+                        }
+                    }',
+                ['UndefinedClass 16', 'UnanalyzedCode 17'],
+            ],
+            'variableFirstAssignedAfterAStopInALoop' => [
+                '<?php
+                    /** @param list<int> $l */
+                    function f(array $l): void {
+                        foreach ($l as $x) {
+                            echo $prev ?? "none";
+                            if (isset($prev)) { echo $prev; }
+                            Missing::make();
+                            $prev = $x;
+                        }
+                    }
+                    /** @param list<int> $l */
+                    function g(array $l): void {
+                        foreach ($l as $x) {
+                            if ($x > 1) { echo $prev; }
+                            Missing::make();
+                            $prev = $x;
+                        }
+                    }
+                    function h(array $l): void {
+                        foreach ($l as $x) {
+                            $y = $x;
+                            echo $y;
+                            Missing::make();
+                            $y = 1;
+                        }
+                    }',
+                [
+                    'UndefinedClass 7',
+                    'UnanalyzedCode 8',
+                    'PossiblyUndefinedVariable 14',
+                    'UndefinedClass 15',
+                    'UnanalyzedCode 16',
+                    'MixedAssignment 20',
+                    'MixedAssignment 21',
+                    'MixedArgument 22',
+                    'UndefinedClass 23',
+                    'UnanalyzedCode 24',
+                ],
+            ],
+            'matchOfAValueAssignedBeforeAStopInALoop' => [
+                '<?php
+                    /** @param list<int> $l */
+                    function f(array $l): void {
+                        $s = "a";
+                        foreach ($l as $_) {
+                            echo match ($s) { "a" => 1 };
+                            $s = "b";
+                            Missing::make();
+                        }
+                    }',
+                ['UnhandledMatchCondition 6', 'UndefinedClass 8'],
+            ],
+            'endOfALoopWhoseBodyStopsIsNotReported' => [
+                '<?php
+                    function f(): void {
+                        for ($i = 0; $i < 3; $i++) { Missing::make($i); }
+                    }
+                    function g(): void {
+                        $i = 0;
+                        do { Missing::make($i); } while ($i + 1 < 3);
+                    }
+                    function h(): void {
+                        for ($i = 0; $i < 3; $i++) { echo strlen($i); Missing::make($i); }
+                    }
+                    function j(): void {
+                        for ($i = 0; $i < 3; $i += $step) { Missing::make(); $step = 1; }
+                    }',
+                [
+                    'UndefinedClass 3',
+                    'UndefinedClass 7',
+                    'InvalidScalarArgument 10',
+                    'UndefinedClass 10',
+                    'UndefinedClass 13',
+                    'UnanalyzedCode 13',
+                ],
+            ],
+            'branchesNotAnalysedAfterAStopAreReported' => [
+                '<?php
+                    function catches(): void {
+                        try {
+                            echo random_int(0, 1);
+                        } catch (LogicException $_) {
+                            Missing::make();
+                        } catch (Exception $_) {
+                            echo 1;
+                        }
+                    }
+                    function finallyOfATry(): void {
+                        try {
+                            Missing::make();
+                        } finally {
+                            echo 1;
+                        }
+                    }
+                    function elses(int $i): void {
+                        if ($i === 1) {
+                            echo 1;
+                        } elseif ($i === 2) {
+                            Missing::make();
+                        } elseif ($i === 3) {
+                            echo 3;
+                        } else {
+                            echo 4;
+                        }
+                    }
+                    function condition(int $i): void {
+                        if ($i === 1) {
+                            echo 1;
+                        } elseif (Missing::make()) {
+                            echo 2;
+                        }
+                    }
+                    function cases(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                echo 1;
+                                break;
+                            case Missing::make():
+                            default:
+                                echo 2;
+                        }
+                    }
+                    function loop(): void {
+                        foreach (Missing::make() as $_) {
+                            echo 1;
+                        }
+                    }
+                    function nothingLeft(int $i): void {
+                        if ($i === 1) {
+                            echo 1;
+                        } else {
+                            Missing::make();
+                        }
+                    }',
+                [
+                    'UndefinedClass 6', 'UnanalyzedCode 8',
+                    'UndefinedClass 13', 'UnanalyzedCode 15',
+                    'UndefinedClass 22', 'UnanalyzedCode 24',
+                    'UndefinedClass 32', 'UnanalyzedCode 33',
+                    'UndefinedClass 41', 'UnanalyzedCode 43',
+                    'UndefinedClass 47', 'UnanalyzedCode 48',
+                    'UndefinedClass 55',
+                ],
             ],
             'variableWrittenByExtractAfterAStopInALoop' => [
                 '<?php
@@ -436,7 +611,7 @@ final class AnalysisStopTest extends TestCase
                         }
                         return 0;
                     }',
-                ['UndefinedClass 6', 'UnanalyzedCode 9'],
+                ['UndefinedClass 6', 'UnanalyzedCode 7'],
             ],
             'switchTheAnalysisStopsInStopsTheCodeAfterIt' => [
                 '<?php
@@ -963,7 +1138,7 @@ final class AnalysisStopTest extends TestCase
                         }
                         echo strlen([]);
                     }',
-                ['UndefinedClass 3', 'UnanalyzedCode 6'],
+                ['UndefinedClass 3', 'UnanalyzedCode 4'],
             ],
             'caseAfterTheOneTheAnalysisStopsInDoesNotResumeIt' => [
                 '<?php
@@ -995,7 +1170,7 @@ final class AnalysisStopTest extends TestCase
                         }
                         return $b;
                     }',
-                ['UndefinedClass 4', 'UnanalyzedCode 10'],
+                ['UndefinedClass 4', 'UnanalyzedCode 5'],
             ],
             'finallyIsNotAnalysedAfterAStop' => [
                 '<?php
@@ -1339,6 +1514,55 @@ final class AnalysisStopTest extends TestCase
     /**
      * @return list<string> the type and the line of each issue
      */
+    public function testWhatAnIncludedFileWhoseAnalysisStopsDefinesIsNotUndefined(): void
+    {
+        $this->addFile(self::$src_dir_path . 'included.php', '<?php
+            switch (random_int(1, 2)) {
+                case 1:
+                    Missing::make();
+                    break;
+            }
+            $included = "a";');
+
+        self::assertSame(['MixedArgument 3'], $this->getIssues('<?php
+            require __DIR__ . "/included.php";
+            echo $included;'));
+    }
+
+    public function testCodeAPluginDoesNotWantAnalysedIsNotReported(): void
+    {
+        $plugin = new class implements BeforeStatementAnalysisInterface, AfterStatementAnalysisInterface {
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function beforeStatementAnalysis(BeforeStatementAnalysisEvent $event): ?bool
+            {
+                return $event->getStmt()->getLine() === 3 ? false : null;
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function afterStatementAnalysis(AfterStatementAnalysisEvent $event): ?bool
+            {
+                return $event->getStmt()->getLine() === 7 ? false : null;
+            }
+        };
+        $this->testConfig->eventDispatcher->registerClass($plugin::class);
+
+        self::assertSame(['InvalidArgument 7'], $this->getIssues('<?php
+            function before(): void {
+                echo strlen([]);
+                echo strlen([]);
+            }
+            function after(): void {
+                echo strlen([]);
+                echo strlen([]);
+            }'));
+    }
+
     private function getIssues(string $code): array
     {
         $this->testConfig->throw_exception = false;

@@ -230,6 +230,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     private bool $unanalyzed_code_is_reported = false;
 
+    /** Where the last statement whose analysis started, in a nested block too, is */
+    private int $last_stmt_start = -1;
+
     /** @var array<int, PhpParser\Node> by object id */
     private array $unanalyzed_code = [];
 
@@ -461,6 +464,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     break;
                 }
 
+                $this->last_stmt_start = $stmt->getStartFilePos();
+
                 try {
                     if (Perf\Collector::$enabled) {
                         $perf_outer_child_ns = Perf\Collector::$child_ns;
@@ -476,6 +481,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         $this->analysis_stopped = true;
                         $this->unanalyzed_statements = array_slice($stmts, $offset);
                         $this->addUnanalyzedCode($this->unanalyzed_statements, $context);
+                        $this->reportUnanalyzedCode(
+                            self::getFirstStatementAfter($stmt, $this->last_stmt_start),
+                            $context,
+                        );
                         $this->skipStatements(array_slice($stmts, $offset + 1), $context, $global_context);
 
                         return false;
@@ -608,28 +617,98 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 self::analyzeStatement($this, $function, $context, $global_context);
             }
 
-            if ($this->unanalyzed_code_is_reported
-                || $context->collect_initializations
-                || $context->has_returned
-                || $stmt instanceof PhpParser\Node\Stmt\Nop
-                || $stmt instanceof PhpParser\Node\Stmt\ClassLike
-                || $stmt instanceof PhpParser\Node\Stmt\ClassConst
-                || $stmt instanceof PhpParser\Node\Stmt\Property
-            ) {
+            if (!self::isDeclaration($stmt)) {
+                $this->reportUnanalyzedCode($stmt, $context);
+            }
+        }
+    }
+
+    private function reportUnanalyzedCode(?PhpParser\Node\Stmt $stmt, Context $context): void
+    {
+        if ($stmt === null
+            || $this->unanalyzed_code_is_reported
+            || $context->collect_initializations
+            || $context->has_returned
+        ) {
+            return;
+        }
+
+        $this->unanalyzed_code_is_reported = true;
+
+        IssueBuffer::maybeAdd(
+            new UnanalyzedCode(
+                'The code from here to the end of the scope is not analyzed, as it may depend on a value that the'
+                    . ' issue reported before it leaves unknown',
+                new CodeLocation($this->source, $stmt),
+            ),
+            $this->getSuppressedIssues() + self::getDocblockSuppressions($stmt),
+        );
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isDeclaration(PhpParser\Node\Stmt $stmt): bool
+    {
+        return $stmt instanceof PhpParser\Node\Stmt\Nop
+            || $stmt instanceof PhpParser\Node\Stmt\Function_
+            || $stmt instanceof PhpParser\Node\Stmt\ClassLike
+            || $stmt instanceof PhpParser\Node\Stmt\ClassConst
+            || $stmt instanceof PhpParser\Node\Stmt\Property;
+    }
+
+    /**
+     * The first statement of the blocks of a statement that is after a position
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getFirstStatementAfter(PhpParser\Node\Stmt $stmt, int $position): ?PhpParser\Node\Stmt
+    {
+        foreach (self::getNestedStatements($stmt) as $nested_stmt) {
+            if (self::isDeclaration($nested_stmt)) {
                 continue;
             }
 
-            $this->unanalyzed_code_is_reported = true;
+            $found = $nested_stmt->getStartFilePos() > $position
+                ? $nested_stmt
+                : self::getFirstStatementAfter($nested_stmt, $position);
 
-            IssueBuffer::maybeAdd(
-                new UnanalyzedCode(
-                    'The code from here to the end of the scope is not analyzed, as it may depend on a value that the'
-                        . ' issue reported before it leaves unknown',
-                    new CodeLocation($this->source, $stmt),
-                ),
-                $this->getSuppressedIssues() + self::getDocblockSuppressions($stmt),
-            );
+            if ($found !== null) {
+                return $found;
+            }
         }
+
+        return null;
+    }
+
+    /**
+     * @return list<PhpParser\Node\Stmt> the statements of the blocks of a statement
+     * @psalm-capabilities read-props
+     */
+    private static function getNestedStatements(PhpParser\Node\Stmt $stmt): array
+    {
+        $blocks = match (true) {
+            $stmt instanceof PhpParser\Node\Stmt\If_ => [$stmt, ...$stmt->elseifs, $stmt->else],
+            $stmt instanceof PhpParser\Node\Stmt\TryCatch => [$stmt, ...$stmt->catches, $stmt->finally],
+            $stmt instanceof PhpParser\Node\Stmt\Switch_ => $stmt->cases,
+            $stmt instanceof PhpParser\Node\Stmt\For_,
+            $stmt instanceof PhpParser\Node\Stmt\Foreach_,
+            $stmt instanceof PhpParser\Node\Stmt\While_,
+            $stmt instanceof PhpParser\Node\Stmt\Do_,
+            $stmt instanceof PhpParser\Node\Stmt\Block,
+            $stmt instanceof PhpParser\Node\Stmt\Declare_ => [$stmt],
+            default => [],
+        };
+
+        $stmts = [];
+
+        foreach ($blocks as $block) {
+            foreach ($block->stmts ?? [] as $nested_stmt) {
+                $stmts[] = $nested_stmt;
+            }
+        }
+
+        return $stmts;
     }
 
     /**
@@ -672,11 +751,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         $functions = [];
 
-        foreach ([$stmt, ...$stmt->elseifs, $stmt->else] as $branch) {
-            foreach ($branch->stmts ?? [] as $branch_stmt) {
-                if ($branch_stmt instanceof PhpParser\Node\Stmt\Function_) {
-                    $functions[] = $branch_stmt;
-                }
+        foreach (self::getNestedStatements($stmt) as $nested_stmt) {
+            if ($nested_stmt instanceof PhpParser\Node\Stmt\Function_) {
+                $functions[] = $nested_stmt;
             }
         }
 
@@ -1396,7 +1473,14 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return null;
         }
 
-        return self::dispatchAfterStatementAnalysis($stmt, $context, $statements_analyzer, $codebase);
+        if (self::dispatchAfterStatementAnalysis($stmt, $context, $statements_analyzer, $codebase) === false) {
+            // the plugin knows it
+            $statements_analyzer->unanalyzed_code_is_reported = true;
+
+            return false;
+        }
+
+        return null;
     }
 
     private static function dispatchAfterStatementAnalysis(
