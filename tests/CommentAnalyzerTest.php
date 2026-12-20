@@ -130,6 +130,7 @@ final class CommentAnalyzerTest extends BaseTestCase
     }
 
     /**
+     * @psalm-pure
      * @return iterable<string, array{string}>
      */
     public static function providerInvalidDocblockVarType(): iterable
