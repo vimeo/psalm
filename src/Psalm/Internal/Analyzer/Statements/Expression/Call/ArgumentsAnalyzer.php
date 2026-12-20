@@ -4694,11 +4694,15 @@ final class ArgumentsAnalyzer
             $context->inside_call = $was_inside_call;
         }
 
-        $var_id = ExpressionIdentifier::getVarId(
-            $arg->value,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
+        // a reference to a property doesn't change what the property can hold
+        $var_id = $arg->value instanceof PhpParser\Node\Expr\PropertyFetch
+            || $arg->value instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            ? null
+            : ExpressionIdentifier::getVarId(
+                $arg->value,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
 
         if ($var_id) {
             if ($arg->value instanceof PhpParser\Node\Expr\Variable) {

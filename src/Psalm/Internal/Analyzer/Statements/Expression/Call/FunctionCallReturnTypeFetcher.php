@@ -320,66 +320,15 @@ final class FunctionCallReturnTypeFetcher
         }
 
         if ($statements_analyzer->taint_flow_graph) {
-            self::taintPhpInputSource(
+            $stmt_type = self::taintBuiltinCall(
                 $statements_analyzer,
                 $stmt,
                 $function_id,
+                $function_storage,
+                $callmap_callable,
                 $stmt_type,
                 $context,
             );
-            $stmt_type = OutputStreamTaintAnalyzer::taintOpenedStream(
-                $statements_analyzer,
-                $function_id,
-                $stmt->getArgs(),
-                $stmt_type,
-                new CodeLocation($statements_analyzer, $stmt),
-            );
-            OutputStreamTaintAnalyzer::taintFunctionWrite($statements_analyzer, $function_id, $stmt->getArgs());
-            self::taintInternalSource(
-                $statements_analyzer,
-                $stmt,
-                $function_id,
-                $stmt_type,
-                $context,
-            );
-
-            if (!$function_storage && $callmap_callable) {
-                self::taintInternalFlows(
-                    $statements_analyzer,
-                    $stmt,
-                    $function_id,
-                    $callmap_callable,
-                    $stmt_type,
-                    $context,
-                );
-
-                // the keyed stores of a builtin without storage, like those of an extension not loaded
-                $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
-                $store_storage = new FunctionStorage();
-                $store_storage->setParams($callmap_callable->params ?? []);
-                if ($taint_flow_graph && InternalCallMapHandler::addTaintStoreFlows($store_storage, $function_id)) {
-                    $stmt_type = TaintStore::taintCall(
-                        $statements_analyzer,
-                        $taint_flow_graph,
-                        $store_storage,
-                        $stmt->getArgs(),
-                        new CodeLocation($statements_analyzer, $stmt),
-                        $stmt_type,
-                    );
-                }
-
-                if ($taint_flow_graph) {
-                    $stmt_type = DatabaseTaints::taintCall(
-                        $statements_analyzer,
-                        $taint_flow_graph,
-                        DatabaseTaints::getSpecs($function_id, null),
-                        $store_storage,
-                        $stmt->getArgs(),
-                        new CodeLocation($statements_analyzer, $stmt),
-                        $stmt_type,
-                    );
-                }
-            }
         }
 
         if (!$statements_analyzer->data_flow_graph || !$function_storage) {
@@ -420,6 +369,84 @@ final class FunctionCallReturnTypeFetcher
                 $stmt_type,
             ),
         );
+    }
+
+    /**
+     * The taints that builtins without a storage, or whose effect a stub can't declare, give the call
+     *
+     * @param non-empty-string $function_id
+     */
+    private static function taintBuiltinCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $function_id,
+        ?FunctionLikeStorage $function_storage,
+        ?TCallable $callmap_callable,
+        Union $stmt_type,
+        Context $context,
+    ): Union {
+        self::taintPhpInputSource(
+            $statements_analyzer,
+            $stmt,
+            $function_id,
+            $stmt_type,
+            $context,
+        );
+        $stmt_type = OutputStreamTaintAnalyzer::taintOpenedStream(
+            $statements_analyzer,
+            $function_id,
+            $stmt->getArgs(),
+            $stmt_type,
+            new CodeLocation($statements_analyzer, $stmt),
+        );
+        OutputStreamTaintAnalyzer::taintFunctionWrite($statements_analyzer, $function_id, $stmt->getArgs());
+        self::taintInternalSource(
+            $statements_analyzer,
+            $stmt,
+            $function_id,
+            $stmt_type,
+            $context,
+        );
+
+        if (!$function_storage && $callmap_callable) {
+            self::taintInternalFlows(
+                $statements_analyzer,
+                $stmt,
+                $function_id,
+                $callmap_callable,
+                $stmt_type,
+                $context,
+            );
+
+            // the keyed stores of a builtin without storage, like those of an extension not loaded
+            $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+            $store_storage = new FunctionStorage();
+            $store_storage->setParams($callmap_callable->params ?? []);
+            if ($taint_flow_graph && InternalCallMapHandler::addTaintStoreFlows($store_storage, $function_id)) {
+                $stmt_type = TaintStore::taintCall(
+                    $statements_analyzer,
+                    $taint_flow_graph,
+                    $store_storage,
+                    $stmt->getArgs(),
+                    new CodeLocation($statements_analyzer, $stmt),
+                    $stmt_type,
+                );
+            }
+
+            if ($taint_flow_graph) {
+                $stmt_type = DatabaseTaints::taintCall(
+                    $statements_analyzer,
+                    $taint_flow_graph,
+                    DatabaseTaints::getSpecs($function_id, null),
+                    $store_storage,
+                    $stmt->getArgs(),
+                    new CodeLocation($statements_analyzer, $stmt),
+                    $stmt_type,
+                );
+            }
+        }
+
+        return $stmt_type;
     }
 
     /**

@@ -1153,7 +1153,13 @@ final class NewAnalyzer extends CallAnalyzer
     ): void {
         $stmt_type = $statements_analyzer->node_data->getType($stmt);
 
-        if (!$statements_analyzer->getTaintFlowGraphWithSuppressed() || !$stmt_type) {
+        if (!$statements_analyzer->taint_flow_graph
+            || $statements_analyzer->codebase->config->suppressesIssueType(
+                $statements_analyzer->getSuppressedIssues(),
+                'TaintedInput',
+            )
+            || !$stmt_type
+        ) {
             return;
         }
 
@@ -1661,7 +1667,13 @@ final class NewAnalyzer extends CallAnalyzer
             // A class string is always fully qualified, so "\Foo" and "Foo" name the same class
             $fq_class_name = ltrim($stmt_class_type->getSingleStringLiteral()->value, '\\');
         } else {
-            if ($stmt_class_type->parent_nodes && $statements_analyzer->getTaintFlowGraphWithSuppressed()) {
+            if ($statements_analyzer->taint_flow_graph
+                && $stmt_class_type->parent_nodes
+                && !$statements_analyzer->codebase->config->suppressesIssueType(
+                    $statements_analyzer->getSuppressedIssues(),
+                    'TaintedInput',
+                )
+            ) {
                 $arg_location = new CodeLocation($statements_analyzer, $stmt_class);
 
                 $custom_call_sink = DataFlowNode::getForCallableArg(
