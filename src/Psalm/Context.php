@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Perf;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scope\CaseScope;
 use Psalm\Internal\Scope\FinallyScope;
@@ -649,6 +650,8 @@ final class Context
      */
     public function __clone()
     {
+        Perf\Collector::work('context.clones');
+
         if ($this->references_in_scope) {
             $this->vars_in_scope = self::copyVarsInScope($this->vars_in_scope);
         }
@@ -1718,7 +1721,7 @@ final class Context
                     if (!$negated_result_type->isNever()
                         && $failed_reconciliation !== Reconciler::RECONCILIATION_EMPTY
                         && UnionTypeComparator::isContainedBy(
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                             $negated_result_type,
                             $new_type,
                         )

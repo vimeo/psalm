@@ -4433,6 +4433,67 @@ final class ForeachTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'propertyAFunctionWritesThroughItsParameterIsNotItsTypeBeforeTheLoopInTheNextIteration' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Job {
+                        public bool $failed = false;
+                    }
+
+                    function runStep(Job $job, string $step): void {
+                        if ($step === '') {
+                            $job->failed = true;
+                        }
+                    }
+
+                    /** @param list<string> $steps */
+                    function runAll(Job $job, array $steps): void {
+                        $job->failed = false;
+
+                        foreach ($steps as $step) {
+                            if ($job->failed) {
+                                echo 'stopped before ' . $step;
+                                break;
+                            }
+
+                            runStep($job, $step);
+                        }
+                    }
+
+                    function runUntilFailed(Job $job, string $step): void {
+                        $job->failed = false;
+
+                        while (true) {
+                            if ($job->failed) {
+                                break;
+                            }
+
+                            runStep($job, $step);
+                        }
+                    }
+
+                    /** @param list<string> $steps */
+                    function runSkipped(Job $job, array $steps): void {
+                        $job->failed = false;
+
+                        foreach ($steps as $step) {
+                            if ($job->failed) {
+                                break;
+                            }
+
+                            if ($step === 'skip') {
+                                runStep($job, $step);
+                                continue;
+                            }
+
+                            echo $step;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'incrementOfAnItemInLoopIsNotFoldedLikeALiteral' => [
                 'code' => <<<'PHP'
                     <?php
@@ -6410,6 +6471,37 @@ final class ForeachTest extends TestCase
                     }
                 PHP,
                 'error_message' => 'UndefinedFunction',
+            ],
+            'propertyAFunctionWritesThroughItsParameterOnlyBeforeABreakKeepsItsTypeBeforeTheLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Job {
+                        public bool $failed = false;
+                    }
+
+                    function runStep(Job $job, string $step): void {
+                        if ($step === '') {
+                            $job->failed = true;
+                        }
+                    }
+
+                    /** @param list<string> $steps */
+                    function runLast(Job $job, array $steps): void {
+                        $job->failed = false;
+
+                        foreach ($steps as $step) {
+                            if ($job->failed) {
+                                echo 'never';
+                            }
+
+                            if ($step === 'last') {
+                                runStep($job, $step);
+                                break;
+                            }
+                        }
+                    }
+                    PHP,
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:13',
             ],
             'foreachOverAStaleEmptyPropertyStillReportsUndefinedFunctionOfTheBody' => [
                 'code' => <<<'PHP'

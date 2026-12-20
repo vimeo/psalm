@@ -28,7 +28,6 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function is_string;
-use function ltrim;
 use function str_contains;
 use function strtolower;
 
@@ -78,13 +77,13 @@ final class HighOrderFunctionArgHandler
         $container_type = TemplateInferredTypeReplacer::replace(
             $container_function_type,
             $inferred_template_result->withStarPosition(true),
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
         );
 
         // type variables in the container signature resolve to their
         // construction-site inference before they bind the input function's
         // own templates
-        $container_type_resolver = new TypeVariableResolver($statements_analyzer->getCodebase());
+        $container_type_resolver = new TypeVariableResolver($statements_analyzer->codebase);
         $container_type_resolver->traverse($container_type);
 
         $input_function_type = $input_function->getFunctionType();
@@ -122,7 +121,7 @@ final class HighOrderFunctionArgHandler
                     TemplateStandinTypeReplacer::fillTemplateResult(
                         $input_param->type ?? Type::getMixed(),
                         $input_function_template_result,
-                        $statements_analyzer->getCodebase(),
+                        $statements_analyzer->codebase,
                         $statements_analyzer,
                         $container_atomic->params[$offset]->type,
                     );
@@ -152,10 +151,10 @@ final class HighOrderFunctionArgHandler
             && str_contains($callable_id, '::')
         ) {
             // the method the string names is used, which its callable form no longer tells
-            $statements_analyzer->getCodebase()->methodExists(
+            $statements_analyzer->codebase->methodExists(
                 $callable_id,
                 $context->calling_method_id,
-                new CodeLocation($statements_analyzer->getSource(), $arg_expr),
+                new CodeLocation($statements_analyzer, $arg_expr),
                 $statements_analyzer,
                 $statements_analyzer->getFilePath(),
                 true,
@@ -173,13 +172,13 @@ final class HighOrderFunctionArgHandler
         $fully_inferred_callable_type = TemplateInferredTypeReplacer::replace(
             $callable_type ?? $high_order_callable_info->getFunctionType(),
             $high_order_template_result,
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
         );
 
         // Some templates may not have been replaced.
         // They expansion makes error message better.
         $expanded = TypeExpander::expandUnion(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             $fully_inferred_callable_type,
             $context->self,
             $context->self,
@@ -221,7 +220,7 @@ final class HighOrderFunctionArgHandler
             return null;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         try {
             if ($input_arg_expr instanceof PhpParser\Node\Expr\FuncCall) {
@@ -412,7 +411,7 @@ final class HighOrderFunctionArgHandler
             return null;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         return $codebase->functions->getCallMapFunctionCapabilities(
             $statements_analyzer,
@@ -430,41 +429,43 @@ final class HighOrderFunctionArgHandler
     ): ?HighOrderFunctionArgInfo {
         $literal = $constant->isSingleAtomic() ? $constant->getSingleAtomic() : null;
 
-        if (!$literal instanceof Type\Atomic\TLiteralString || empty($literal->value)) {
+        if (!$literal instanceof Type\Atomic\TLiteralString) {
             return null;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
-        if (!str_contains($literal->value, '::')) {
-            $function_id = strtolower(ltrim($literal->value, '\\'));
+        $callable_id = CallableStringResolver::getId($codebase, $literal->value);
 
+        if ($callable_id === null) {
+            return null;
+        }
+
+        if (is_string($callable_id)) {
             // a native function has no storage before its first use
-            if ($function_id === '' || !$codebase->functions->functionExists($statements_analyzer, $function_id)) {
+            if (!$codebase->functions->functionExists($statements_analyzer, $callable_id)) {
                 return null;
             }
 
-            $storage = $codebase->functions->getStorage($statements_analyzer, $function_id);
+            $storage = $codebase->functions->getStorage($statements_analyzer, $callable_id);
 
             // which of its signatures is used depends on the callable expected
-            if ($codebase->functions->hasSeveralSignatures($function_id, $storage)) {
+            if ($codebase->functions->hasSeveralSignatures($callable_id, $storage)) {
                 return null;
             }
 
             return new HighOrderFunctionArgInfo(
                 HighOrderFunctionArgInfo::TYPE_STRING_CALLABLE,
                 $storage,
-                callable_id: $function_id,
-                capabilities: self::getNativeCapabilities($statements_analyzer, $context, $function_id, $storage),
+                callable_id: $callable_id,
+                capabilities: self::getNativeCapabilities($statements_analyzer, $context, $callable_id, $storage),
             );
         }
 
-        $method_id = MethodIdentifier::wrap($literal->value);
-
         return new HighOrderFunctionArgInfo(
             HighOrderFunctionArgInfo::TYPE_STRING_CALLABLE,
-            self::getMethodStorage($statements_analyzer, $method_id),
-            callable_id: strtolower((string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id)),
+            self::getMethodStorage($statements_analyzer, $callable_id),
+            callable_id: strtolower((string) ($codebase->methods->getDeclaringMethodId($callable_id) ?? $callable_id)),
         );
     }
 
@@ -478,7 +479,7 @@ final class HighOrderFunctionArgHandler
         StatementsAnalyzer $statements_analyzer,
         MethodIdentifier $method_id,
     ): MethodStorage {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $fq_class_name = $codebase->classlikes->getUnAliasedName($method_id->fq_class_name);
         $declaring_method_id = $codebase->classlike_storage_provider->has($fq_class_name)
             ? $codebase->methods->getDeclaringMethodId($method_id)
@@ -504,7 +505,7 @@ final class HighOrderFunctionArgHandler
         return match (strtolower($class_name)) {
             'self', 'static' => $context->self,
             'parent' => $context->self !== null
-                ? $statements_analyzer->getCodebase()->classlikes->getStorageFor($context->self)?->parent_class
+                ? $statements_analyzer->codebase->classlikes->getStorageFor($context->self)?->parent_class
                 : null,
             default => $class_name,
         };

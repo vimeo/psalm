@@ -183,6 +183,43 @@ final class FileScannerTest extends TestCase
         self::assertTrue($file_storage->has_dynamic_global);
     }
 
+    #[DataProvider('providerDynamicDeclarations')]
+    public function testUnusualSpellingsOfDefineAndGlobals(
+        string $file_contents,
+        bool $has_dynamic_define,
+        array $global_variables,
+    ): void {
+        $file_provider = new FakeFileProvider();
+        $codebase = new Codebase(
+            new TestConfig(),
+            new Providers($file_provider),
+        );
+
+        $file_provider->registerFile('/dir/file.php', $file_contents);
+
+        $file_scanner = new FileScanner('/dir/file.php', 'file.php', true);
+        $file_storage = new FileStorage('/dir/file.php');
+        $file_scanner->scan($codebase, $file_storage);
+
+        self::assertSame($has_dynamic_define, $file_storage->has_dynamic_define);
+        self::assertSame($global_variables, $file_storage->global_variables);
+    }
+
+    /**
+     * @return iterable<string, list{string, bool, array<string, true>}>
+     * @psalm-pure
+     */
+    public static function providerDynamicDeclarations(): iterable
+    {
+        yield 'defineAfterAnEscapedBackslash' => ['<?php $definer = "\x5cdefine";', true, []];
+        yield 'uppercaseDefine' => ['<?php $definer = "DEFINE";', true, []];
+        yield 'defined' => ['<?php $definer = "defined"; defined("A");', false, []];
+        yield 'globalSplitByABlockComment' => ['<?php function f(): void { global/* a */$a; }', false, ['a' => true]];
+        yield 'globalSplitByALineComment' => ["<?php function f(): void { GLOBAL # a\n\$a; }", false, ['a' => true]];
+        yield 'globalsInAString' => ['<?php echo "$GLOBALS[a]";', false, ['a' => true]];
+        yield 'globalsInBracesInAString' => ['<?php echo "{$GLOBALS["a"]} ${GLOBALS["b"]}";', false, ['a' => true, 'b' => true]];
+    }
+
     /**
      * @return iterable<string, list{Config, string, FileStorage}>
      */

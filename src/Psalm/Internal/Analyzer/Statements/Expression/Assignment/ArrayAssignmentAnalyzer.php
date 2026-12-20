@@ -65,6 +65,7 @@ use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
@@ -74,7 +75,9 @@ use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_fill;
+use function array_filter;
 use function array_key_last;
 use function array_keys;
 use function array_map;
@@ -182,7 +185,7 @@ final class ArrayAssignmentAnalyzer
             true,
         );
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $root_type = $statements_analyzer->node_data->getType($root_array_expr) ?? Type::getMixed();
 
@@ -321,7 +324,7 @@ final class ArrayAssignmentAnalyzer
                     // the node of the array after the assignment (see taintArrayAssignment())
                     $array_node = DataFlowNode::getForAssignment(
                         $root_var_id ?? 'assignment',
-                        new CodeLocation($statements_analyzer->getSource(), $root_array_expr),
+                        new CodeLocation($statements_analyzer, $root_array_expr),
                     );
 
                     DynamicPropertyTaints::taintAssignment(
@@ -395,7 +398,7 @@ final class ArrayAssignmentAnalyzer
                 IssueBuffer::maybeAdd(
                     new InvalidArrayAssignment(
                         'Assigning to the output of a function has no effect',
-                        new CodeLocation($statements_analyzer->getSource(), $root_array_expr),
+                        new CodeLocation($statements_analyzer, $root_array_expr),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -415,7 +418,7 @@ final class ArrayAssignmentAnalyzer
         string $root_var_id,
         array $child_stmts,
     ): void {
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $location = new CodeLocation($statements_analyzer, $stmt);
 
         self::updateArraysHoldingBoundItem($statements_analyzer, $context, $root_var_id, $location);
 
@@ -883,7 +886,7 @@ final class ArrayAssignmentAnalyzer
         string $item_id,
         CodeLocation $location,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $item_type = $context->vars_in_scope[$item_id];
         $key_parts = Reconciler::breakUpPathIntoParts($item_id);
 
@@ -1901,7 +1904,7 @@ final class ArrayAssignmentAnalyzer
         PhpParser\Node\Expr $expr,
         Context $context,
     ): array {
-        $code_use_graph = $statements_analyzer->getCodebase()->code_use_graph;
+        $code_use_graph = $statements_analyzer->codebase->code_use_graph;
         $record_edges = $code_use_graph->record_edges;
         $recorded_targets = $code_use_graph->recorded_targets;
         // writing the property doesn't use it
@@ -1959,7 +1962,7 @@ final class ArrayAssignmentAnalyzer
                 ? self::getForeachMarker($statements_analyzer, $expr, $assignment_context)
                 : null;
 
-            $var_location = new CodeLocation($statements_analyzer->getSource(), $expr->var);
+            $var_location = new CodeLocation($statements_analyzer, $expr->var);
 
             $parent_node = DataFlowNode::getForAssignment(
                 $var_var_id ?: 'assignment',
@@ -1994,7 +1997,7 @@ final class ArrayAssignmentAnalyzer
                     $key_type,
                     $stmt_type,
                     $parent_node,
-                    new CodeLocation($statements_analyzer->getSource(), $expr->dim),
+                    new CodeLocation($statements_analyzer, $expr->dim),
                 );
             }
 
@@ -2059,7 +2062,7 @@ final class ArrayAssignmentAnalyzer
             // what the assigned value cannot hold, given its type
             $removed_taints = $graph instanceof VariableUseGraph
                 ? 0
-                : $child_stmt_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints());
+                : $child_stmt_type->getTaintsToRemove($statements_analyzer->codebase->getInputTaints());
 
             $value_graph = self::getGraphOfValue($statements_analyzer, $graph, $expr, $assign_value, $child_stmt_type);
 
@@ -2156,7 +2159,7 @@ final class ArrayAssignmentAnalyzer
                         $child_parent_node,
                         $parent_node,
                         $key_values,
-                        new CodeLocation($statements_analyzer->getSource(), $expr->var),
+                        new CodeLocation($statements_analyzer, $expr->var),
                         $removed_taints,
                     );
                 } elseif ($key_values) {
@@ -2248,7 +2251,7 @@ final class ArrayAssignmentAnalyzer
             return;
         }
 
-        $removed_taints = $key_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints());
+        $removed_taints = $key_type->getTaintsToRemove($statements_analyzer->codebase->getInputTaints());
 
         $key_node = DataFlowNode::getForAssignment($array_node->label . ' key', $location);
         $graph->addNode($key_node);
@@ -2284,6 +2287,30 @@ final class ArrayAssignmentAnalyzer
         }
 
         return 'arrayvalue-overwrite-\'' . $key->value . '\'';
+    }
+
+    /**
+     * Whether the offset write check accepts a write into the object
+     */
+    private static function takesOffsetWrites(Codebase $codebase, Atomic $atomic): bool
+    {
+        if ($atomic instanceof TTemplateParam) {
+            return array_any(
+                $atomic->as->getAtomicTypes(),
+                static fn(Atomic $bound): bool => self::takesOffsetWrites($codebase, $bound),
+            );
+        }
+
+        // the offsets of `object{a: int}&ArrayAccess` are those of the ArrayAccess
+        if ($atomic instanceof TObjectWithProperties) {
+            return array_any(
+                $atomic->extra_types,
+                static fn(Atomic $part): bool => $part instanceof TNamedObject
+                    && ArrayFetchAnalyzer::isIndexableObject($codebase, $part, false),
+            );
+        }
+
+        return $atomic instanceof TNamedObject && ArrayFetchAnalyzer::isIndexableObject($codebase, $atomic, false);
     }
 
     /**
@@ -3044,8 +3071,16 @@ final class ArrayAssignmentAnalyzer
                         $previous_child_stmt !== null && !($level === 1 && $is_string_offset_write),
                     );
 
+                // an object of the item that takes offset writes takes this one itself; anything else becomes the
+                // array or throws
                 $new_child_type = $child_shape
-                    ? $array_type->setTypes([$child_shape])
+                    ? $array_type->setTypes([
+                        ...array_filter(
+                            $array_type->getAtomicTypes(),
+                            static fn(Atomic $atomic): bool => self::takesOffsetWrites($codebase, $atomic),
+                        ),
+                        'array' => $child_shape,
+                    ])
                     : self::withoutDisjointShapesOfAWrite(
                         Type::combineArrayWithWrite(
                             $array_type,
@@ -3168,7 +3203,7 @@ final class ArrayAssignmentAnalyzer
             $statements_analyzer->data_flow_graph->addPath(
                 DataFlowNode::getForAssignment(
                     $root_var_id,
-                    new CodeLocation($statements_analyzer->getSource(), $root_var),
+                    new CodeLocation($statements_analyzer, $root_var),
                 ),
                 DataFlowNode::getForVariableUse(),
                 'variable-use',

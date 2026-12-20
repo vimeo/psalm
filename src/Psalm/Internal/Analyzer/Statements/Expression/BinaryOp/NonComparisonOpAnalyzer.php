@@ -6,12 +6,16 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 
 use PhpParser;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\IntMask;
 use Psalm\Type;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
@@ -137,6 +141,10 @@ final class NonComparisonOpAnalyzer
                 $result_type = $result_type->setFromTypeVariable(true, false);
             }
 
+            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Minus) {
+                $result_type = self::bindToCountedList($statements_analyzer, $stmt, $result_type, $context);
+            }
+
             $statements_analyzer->node_data->setType($stmt, $result_type);
 
             BinaryOpAnalyzer::addDataFlow(
@@ -177,5 +185,53 @@ final class NonComparisonOpAnalyzer
 
             return;
         }
+    }
+
+    /**
+     * `count($list) - 1` is a key of the list when the list has that many items: writing under it keeps it a list
+     */
+    private static function bindToCountedList(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\BinaryOp\Minus $stmt,
+        Union $result_type,
+        Context $context,
+    ): Union {
+        $key = $result_type->isSingleAtomic() ? $result_type->getSingleAtomic() : null;
+
+        if (!$key instanceof TIntRange
+            || !$key->isPositiveOrZero()
+            || !$stmt->right instanceof PhpParser\Node\Scalar\Int_
+            || $stmt->right->value < 1
+        ) {
+            return $result_type;
+        }
+
+        $counted_array = AssertionFinder::getCountedArray($stmt->left, $statements_analyzer);
+
+        if ($counted_array === null) {
+            return $result_type;
+        }
+
+        $list_var_id = ExpressionIdentifier::getExtendedVarId(
+            $counted_array,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+        $array_type = $statements_analyzer->node_data->getType($counted_array);
+
+        if ($list_var_id === null
+            || $array_type === null
+            || !$array_type->isSingleAtomic()
+            || !($list = $array_type->getSingleAtomic()) instanceof TKeyedArray
+            || !$list->is_list
+        ) {
+            return $result_type;
+        }
+
+        $context->list_key_bound_lists[$list_var_id] = true;
+
+        return $result_type->setTypes([
+            new TIntRange($key->min_bound, $key->max_bound, $key->from_docblock, $list_var_id),
+        ]);
     }
 }

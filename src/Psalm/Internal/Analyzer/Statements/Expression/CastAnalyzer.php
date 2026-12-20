@@ -116,14 +116,17 @@ final class CastAnalyzer
     ): bool {
         self::checkCastName($statements_analyzer, $stmt);
 
-        if ($stmt instanceof PhpParser\Node\Expr\Cast\Int_) {
+        if ($stmt instanceof PhpParser\Node\Expr\Cast\Int_ || $stmt instanceof PhpParser\Node\Expr\Cast\Double) {
             if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context) === false) {
                 return false;
             }
 
+            $is_int = $stmt instanceof PhpParser\Node\Expr\Cast\Int_;
             $maybe_type = $statements_analyzer->node_data->getType($stmt->expr);
 
-            if ($maybe_type && $maybe_type->isInt() && !$maybe_type->from_calculation) {
+            if ($maybe_type
+                && ($is_int ? $maybe_type->isInt() && !$maybe_type->from_calculation : $maybe_type->isFloat())
+            ) {
                 self::handleRedundantCast($maybe_type, $statements_analyzer, $stmt);
             } else {
                 self::keepCast($statements_analyzer, $stmt);
@@ -132,41 +135,12 @@ final class CastAnalyzer
             if ($maybe_type) {
                 $type = self::castNumericAttempt(
                     $statements_analyzer,
-                    TypeExpander::expandTemplateKeyOfAndValueOf($statements_analyzer->getCodebase(), $maybe_type),
+                    TypeExpander::expandTemplateKeyOfAndValueOf($statements_analyzer->codebase, $maybe_type),
                     $stmt->expr,
-                    'int',
+                    $is_int ? 'int' : 'float',
                 );
             } else {
-                $type = Type::getInt();
-            }
-
-            $statements_analyzer->node_data->setType($stmt, $type);
-
-            return true;
-        }
-
-        if ($stmt instanceof PhpParser\Node\Expr\Cast\Double) {
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context) === false) {
-                return false;
-            }
-
-            $maybe_type = $statements_analyzer->node_data->getType($stmt->expr);
-
-            if ($maybe_type && $maybe_type->isFloat()) {
-                self::handleRedundantCast($maybe_type, $statements_analyzer, $stmt);
-            } else {
-                self::keepCast($statements_analyzer, $stmt);
-            }
-
-            if ($maybe_type) {
-                $type = self::castNumericAttempt(
-                    $statements_analyzer,
-                    TypeExpander::expandTemplateKeyOfAndValueOf($statements_analyzer->getCodebase(), $maybe_type),
-                    $stmt->expr,
-                    'float',
-                );
-            } else {
-                $type = Type::getFloat();
+                $type = $is_int ? Type::getInt() : Type::getFloat();
             }
 
             $statements_analyzer->node_data->setType($stmt, $type);
@@ -188,7 +162,7 @@ final class CastAnalyzer
             }
 
             $resolved_type = $maybe_type
-                ? self::resolveOperandType($maybe_type, $statements_analyzer->getCodebase())
+                ? self::resolveOperandType($maybe_type, $statements_analyzer->codebase)
                 : null;
 
             $statements_analyzer->node_data->setType($stmt, self::stripCastTaints(
@@ -241,7 +215,7 @@ final class CastAnalyzer
             $type = Type::getObject();
 
             if ($stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr)) {
-                $stmt_expr_type = self::resolveOperandType($stmt_expr_type, $statements_analyzer->getCodebase());
+                $stmt_expr_type = self::resolveOperandType($stmt_expr_type, $statements_analyzer->codebase);
 
                 if ($stmt_expr_type->isObjectType()) {
                     self::handleRedundantCast($stmt_expr_type, $statements_analyzer, $stmt);
@@ -271,7 +245,7 @@ final class CastAnalyzer
             $stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr);
 
             if ($stmt_expr_type) {
-                $stmt_expr_type = self::resolveOperandType($stmt_expr_type, $statements_analyzer->getCodebase());
+                $stmt_expr_type = self::resolveOperandType($stmt_expr_type, $statements_analyzer->codebase);
             }
 
             if ($stmt_expr_type && $stmt_expr_type->isArray()) {
@@ -292,7 +266,7 @@ final class CastAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Cast\Unset_
-            && $statements_analyzer->getCodebase()->analysis_php_version_id <= 7_04_00
+            && $statements_analyzer->codebase->analysis_php_version_id <= 7_04_00
         ) {
             if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context) === false) {
                 return false;
@@ -315,7 +289,7 @@ final class CastAnalyzer
                 IssueBuffer::maybeAdd(
                     new InvalidCast(
                         'The (void) cast can only be used as a statement, not as an expression',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -333,7 +307,7 @@ final class CastAnalyzer
                 $stmt instanceof PhpParser\Node\Expr\Cast\Unset_
                     ? 'The (unset) cast was removed in PHP 8.0'
                     : 'Psalm does not understand the cast ' . $stmt::class,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
             ),
             $statements_analyzer->getSuppressedIssues(),
         );
@@ -469,7 +443,7 @@ final class CastAnalyzer
         PhpParser\Node\Expr $stmt,
         string $target,
     ): Union {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $is_int = $target === 'int';
         $numeric_type = $is_int ? new TInt() : new TFloat();
@@ -550,7 +524,7 @@ final class CastAnalyzer
             IssueBuffer::maybeAdd(
                 new $issue_class(
                     $invalid_casts[0] . ' cannot be cast to ' . $target,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -559,7 +533,7 @@ final class CastAnalyzer
                 new RiskyCast(
                     'Casting ' . $risky_cast[0] . ' to ' . $target . ' has possibly unintended value of '
                         . ($is_int ? '0/1' : '0.0/1.0'),
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -779,6 +753,7 @@ final class CastAnalyzer
                 && !$atomic_type instanceof TClosedResource
                 && !$atomic_type instanceof TNever
                 && !$atomic_type instanceof TVoid
+                && !($atomic_type instanceof TMixed && $atomic_type->is_number)
             ) {
                 return true;
             }
@@ -795,7 +770,7 @@ final class CastAnalyzer
         bool $explicit_cast = false,
         bool $report_issues = true,
     ): Union {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $invalid_casts = [];
         $valid_strings = [];
@@ -875,7 +850,7 @@ final class CastAnalyzer
                         if ($codebase->methodExists(
                             $intersection_method_id,
                             $context->calling_method_id,
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         )) {
                             $return_types[] = $codebase->getMethodReturnType(
                                 $intersection_method_id,
@@ -940,7 +915,7 @@ final class CastAnalyzer
                 IssueBuffer::maybeAdd(
                     new PossiblyInvalidCast(
                         $invalid_casts[0] . ' cannot be cast to string',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -948,7 +923,7 @@ final class CastAnalyzer
                 IssueBuffer::maybeAdd(
                     new InvalidCast(
                         $invalid_casts[0] . ' cannot be cast to string',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1120,7 +1095,7 @@ final class CastAnalyzer
         PhpParser\Node\Expr $expr,
         Union $type,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $to_string_parent_nodes = [];
         $has_to_string = false;
@@ -1291,7 +1266,7 @@ final class CastAnalyzer
 
         $conversion_node = DataFlowNode::getForAssignment(
             'string conversion',
-            new CodeLocation($statements_analyzer->getSource(), $expr),
+            new CodeLocation($statements_analyzer, $expr),
         );
 
         $graph->addNode($conversion_node);
@@ -1340,12 +1315,12 @@ final class CastAnalyzer
             $removed_taints = TaintKind::ARRAY_ONLY;
         }
 
-        $removed_taints |= $result_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints());
+        $removed_taints |= $result_type->getTaintsToRemove($statements_analyzer->codebase->getInputTaints());
 
         if ($removed_taints !== 0 && $parent_nodes) {
             $cast_node = DataFlowNode::getForAssignment(
                 $cast_type . '-cast',
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
             );
             $graph->addNode($cast_node);
 
@@ -1421,7 +1396,7 @@ final class CastAnalyzer
                 : ReceiverPropertyTaints::readAsArray(
                     $statements_analyzer,
                     $operand_type,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                     false,
                 );
 
@@ -1444,7 +1419,7 @@ final class CastAnalyzer
         PhpParser\Node\Expr $stmt,
         string $type_name,
     ): ?Union {
-        $operand_type = self::resolveOperandType($operand_type, $statements_analyzer->getCodebase());
+        $operand_type = self::resolveOperandType($operand_type, $statements_analyzer->codebase);
 
         $type = match (strtolower($type_name)) {
             'int', 'integer' => self::castNumericAttempt($statements_analyzer, $operand_type, $stmt, 'int'),
@@ -1475,7 +1450,7 @@ final class CastAnalyzer
         // like an assignment of the cast: the variable no longer holds the value it had
         $settype_node = DataFlowNode::getForAssignment(
             'settype',
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            new CodeLocation($statements_analyzer, $stmt),
         );
         $graph->addNode($settype_node);
 
@@ -1558,7 +1533,7 @@ final class CastAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Cast $stmt,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $cast = match (true) {
             $stmt instanceof PhpParser\Node\Expr\Cast\Int_ => 'int',
@@ -1574,12 +1549,12 @@ final class CastAnalyzer
         if ($maybe_type->from_docblock) {
             $issue = new RedundantCastGivenDocblockType(
                 $message . ' given docblock-provided type',
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
             );
         } else {
             $issue = new RedundantCast(
                 $message,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
             );
         }
 
@@ -1602,7 +1577,7 @@ final class CastAnalyzer
      */
     private static function keepCast(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr\Cast $stmt): void
     {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($codebase->alter_code
             && (isset($codebase->issues_to_fix['RedundantCast'])
@@ -1639,7 +1614,7 @@ final class CastAnalyzer
         MethodIdentifier $to_string_id,
         ?MethodIdentifier $declaring_method_id,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $self_class = null;
 
         $return_type = $codebase->getMethodReturnType($to_string_id, $self_class) ?? Type::getString();
@@ -1691,7 +1666,7 @@ final class CastAnalyzer
 
         $conversion_node = DataFlowNode::getForAssignment(
             'escaping string conversion',
-            new CodeLocation($statements_analyzer->getSource(), $expr),
+            new CodeLocation($statements_analyzer, $expr),
         );
 
         $graph->addNode($conversion_node);

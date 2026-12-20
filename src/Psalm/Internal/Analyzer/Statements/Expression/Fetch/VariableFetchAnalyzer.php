@@ -80,28 +80,29 @@ final class VariableFetchAnalyzer
         bool $from_global = false,
         bool $assigned_to_reference = false,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($stmt->name === 'this') {
             if ($statements_analyzer->isStatic()) {
                 return !IssueBuffer::acceptsOrRecords(
                     new InvalidScope(
                         'Invalid reference to $this in a static context',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
-                );
+                ) || $context->inside_isset;
             }
 
             if (!isset($context->vars_in_scope['$this'])) {
                 if (IssueBuffer::acceptsOrRecords(
                     new InvalidScope(
                         'Invalid reference to $this in a non-class context',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 )) {
-                    return false;
+                    // `isset($this)` is a bool whatever the scope is
+                    return $context->inside_isset;
                 }
 
                 $context->vars_in_scope['$this'] = Type::getMixed();
@@ -343,13 +344,13 @@ final class VariableFetchAnalyzer
                     if ($context->is_global || $from_global) {
                         $exception = new UndefinedGlobalVariable(
                             'Cannot find referenced variable ' . $var_name . ' in global scope',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                             $var_name,
                         );
                     } else {
                         $exception = new UndefinedVariable(
                             'Cannot find referenced variable ' . $var_name,
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         );
                     }
 
@@ -377,7 +378,7 @@ final class VariableFetchAnalyzer
                     $issue = new PossiblyUndefinedGlobalVariable(
                         'Possibly undefined global variable ' . $var_name . ', first seen on line ' .
                             $first_appearance->getLineNumber(),
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                         $var_name,
                     );
 
@@ -400,7 +401,7 @@ final class VariableFetchAnalyzer
                     $issue = new PossiblyUndefinedVariable(
                         'Possibly undefined variable ' . $var_name . ', first seen on line ' .
                             $first_appearance->getLineNumber(),
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     );
 
                     if ($codebase->shouldFixIssue($issue, $statements_analyzer->getSuppressedIssues())) {
@@ -517,12 +518,12 @@ final class VariableFetchAnalyzer
                 $issue = $context->is_global
                     ? new PossiblyUndefinedGlobalVariable(
                         'Possibly undefined global variable ' . $var_name . $first_seen,
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                         $var_name,
                     )
                     : new PossiblyUndefinedVariable(
                         'Possibly undefined variable ' . $var_name . $first_seen,
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     );
 
                 if ($codebase->alter_code) {
@@ -551,7 +552,7 @@ final class VariableFetchAnalyzer
                     IssueBuffer::maybeAdd(
                         new PossiblyUndefinedGlobalVariable(
                             'Possibly undefined global variable ' . $var_name . ' defined in try block',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                             $var_name,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -560,7 +561,7 @@ final class VariableFetchAnalyzer
                     IssueBuffer::maybeAdd(
                         new PossiblyUndefinedVariable(
                             'Possibly undefined variable ' . $var_name . ' defined in try block',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -613,7 +614,7 @@ final class VariableFetchAnalyzer
                 || $context->inside_isset)
         ) {
             if (!$stmt_type->parent_nodes) {
-                $assignment_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+                $assignment_location = new CodeLocation($statements_analyzer, $stmt);
                 $assignment_node = DataFlowNode::getForAssignment($var_name, $assignment_location);
 
                 // Analysing taints, the new node hides from the taint graph the parent nodes nested in
@@ -676,8 +677,8 @@ final class VariableFetchAnalyzer
     ): DataFlowNode {
         $taint_source = DataFlowNode::getForTaint(
             '$argv',
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
-            $statements_analyzer->getCodebase()->getInputTaints(),
+            new CodeLocation($statements_analyzer, $stmt),
+            $statements_analyzer->codebase->getInputTaints(),
         );
         $graph->addSource($taint_source);
 
@@ -695,7 +696,7 @@ final class VariableFetchAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         // Add superglobal server taint sources
         if ($var_name === '$_GET'
@@ -717,20 +718,22 @@ final class VariableFetchAnalyzer
         $taints |= $added_taints;
         $taints &= ~$removed_taints;
 
-        $taint_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
-
-        if ($var_name === '$_FILES' && $taints === 0) {
-            $type = self::taintFiles($graph, $taint_location, $type, $codebase->getInputTaints());
-            return;
-        }
-
         if ($taints === 0) {
+            if ($var_name === '$_FILES') {
+                $type = self::taintFiles(
+                    $graph,
+                    new CodeLocation($statements_analyzer, $stmt),
+                    $type,
+                    $codebase->getInputTaints(),
+                );
+            }
+
             return;
         }
 
         $taint_source = DataFlowNode::getForTaint(
             $var_name,
-            $taint_location,
+            new CodeLocation($statements_analyzer, $stmt),
             $taints,
         );
         $graph->addSource($taint_source);
