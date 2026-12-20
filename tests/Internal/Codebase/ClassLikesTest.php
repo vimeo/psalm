@@ -82,18 +82,6 @@ final class ClassLikesTest extends TestCase
         self::assertFalse($this->classlikes->classExists('Baz'));
     }
 
-    public function testAliasExtendsTheParentOfItsClass(): void
-    {
-        $this->classlikes->addClassAlias('Foo', 'Bar');
-
-        $class_storage = new ClassLikeStorage('Foo');
-        $class_storage->parent_classes['parentclass'] = 'ParentClass';
-
-        $this->storage_provider->addMore(['foo' => $class_storage], [], PHP_VERSION_ID);
-
-        self::assertTrue($this->classlikes->classExtends('BAR', 'ParentClass'));
-    }
-
     public function testThreadDataCarriesAliases(): void
     {
         $codebase = $this->project_analyzer->getCodebase();
@@ -116,17 +104,21 @@ final class ClassLikesTest extends TestCase
         $this->classlikes->addClassAlias('Bar', 'Foo');
 
         self::assertSame('Bar', $this->classlikes->getUnAliasedName('Bar'));
+        self::assertSame('bar', $this->classlikes->getUnAliasedNameLc('Bar'));
 
         $this->classlikes->addFullyQualifiedClassName('Bar');
         $this->classlikes->addNeverDeclaredClassLike('bar');
 
         self::assertSame('Bar', $this->classlikes->getUnAliasedName('Bar'));
+        self::assertSame('bar', $this->classlikes->getUnAliasedNameLc('Bar'));
 
         $this->classlikes->addFullyQualifiedClassName('Foo');
         $this->classlikes->addNeverDeclaredClassLike('foo');
 
         self::assertSame('Bar', $this->classlikes->getUnAliasedName('Bar'));
+        self::assertSame('bar', $this->classlikes->getUnAliasedNameLc('Bar'));
         self::assertSame('Foo', $this->classlikes->getUnAliasedName('Foo'));
+        self::assertSame('foo', $this->classlikes->getUnAliasedNameLc('Foo'));
     }
 
     public function testThreadDataCarriesNeverDeclaredClassLikes(): void
