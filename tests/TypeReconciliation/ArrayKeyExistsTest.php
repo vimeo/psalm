@@ -1367,6 +1367,140 @@ final class ArrayKeyExistsTest extends TestCase
                         }
                     }',
             ],
+            'mixedOffsetMayBeNullAfterANegatedIssetAndATypeCheck' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $query */
+                    function describeLimit(array $query): string
+                    {
+                        if (isset($query["limit"]) && !is_int($query["limit"])) {
+                            return "invalid";
+                        }
+
+                        if (array_key_exists("limit", $query)) {
+                            return $query["limit"] === null ? "unlimited" : "limited";
+                        }
+
+                        return "default";
+                    }',
+            ],
+            'mixedOffsetOfAnyArrayMayBeNullAfterANegatedIssetAndATypeCheck' => [
+                'code' => '<?php
+                    /** @param non-empty-array<string, mixed> $a */
+                    function ofANonEmptyArray(array $a): void {
+                        if (isset($a["k"]) && !is_int($a["k"])) {
+                            return;
+                        }
+                        if (array_key_exists("k", $a)) {
+                            $v = $a["k"];
+                            /** @psalm-check-type-exact $v = int|null */;
+                        }
+                    }
+
+                    /** @param array{k?: mixed} $a */
+                    function ofAShape(array $a): void {
+                        if (isset($a["k"]) && !is_int($a["k"])) {
+                            return;
+                        }
+                        if (array_key_exists("k", $a)) {
+                            $v = $a["k"];
+                            /** @psalm-check-type-exact $v = int|null */;
+                        }
+                    }
+
+                    /** @param array{a: array<string, mixed>} $a */
+                    function ofANestedArray(array $a): void {
+                        if (isset($a["a"]["k"]) && !is_int($a["a"]["k"])) {
+                            return;
+                        }
+                        if (array_key_exists("k", $a["a"])) {
+                            $v = $a["a"]["k"];
+                            /** @psalm-check-type-exact $v = int|null */;
+                        }
+                    }
+
+                    /** @param array<string, mixed> $a */
+                    function underAnUnknownKey(array $a, string $k): void {
+                        if (isset($a[$k]) && !is_int($a[$k])) {
+                            return;
+                        }
+                        if (array_key_exists($k, $a)) {
+                            $v = $a[$k];
+                            /** @psalm-check-type-exact $v = int|null */;
+                        }
+                    }',
+            ],
+            'templateOffsetMayBeNullAfterANegatedIssetAndATypeCheck' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array<string, T> $a
+                     */
+                    function f(array $a): string {
+                        if (isset($a["k"]) && !is_int($a["k"])) {
+                            return "invalid";
+                        }
+                        if (array_key_exists("k", $a)) {
+                            return $a["k"] === null ? "null" : "int";
+                        }
+
+                        return "missing";
+                    }',
+            ],
+            'notNullOffsetIsNotNullAfterANegatedIssetAndATypeCheck' => [
+                'code' => '<?php
+                    /** @param array<string, int|string> $a */
+                    function f(array $a): void {
+                        if (isset($a["k"]) && !is_int($a["k"])) {
+                            return;
+                        }
+                        if (array_key_exists("k", $a)) {
+                            $v = $a["k"];
+                            /** @psalm-check-type-exact $v = int */;
+                        }
+                    }',
+            ],
+            'arrayKeyExistsAfterNegatedIssetOfAMixedOffsetLeavesNull' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function f(array $a): void {
+                        if (!isset($a["k"]) && array_key_exists("k", $a)) {
+                            $v = $a["k"];
+                            /** @psalm-check-type-exact $v = null */;
+                        }
+                    }
+
+                    /** @param array<string, mixed> $a */
+                    function g(array $a): void {
+                        if (!isset($a["k"])) {
+                            if (array_key_exists("k", $a)) {
+                                $v = $a["k"];
+                                /** @psalm-check-type-exact $v = null */;
+                            }
+                        }
+                    }',
+            ],
+            'issetOfAMixedOffsetLeavesTheArrayAsItWasAfterTheBranches' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, mixed> $a
+                     * @return mixed
+                     */
+                    function f(array $a) {
+                        if (isset($a["x"])) {}
+                        /** @psalm-check-type-exact $a = array<string, mixed> */;
+                        return $a["x"];
+                    }
+
+                    /**
+                     * @param array<string, mixed> $a
+                     * @return mixed
+                     */
+                    function g(array $a) {
+                        if (isset($a["x"]) && is_int($a["x"])) {}
+                        /** @psalm-check-type-exact $a = array<string, mixed> */;
+                        return $a["x"];
+                    }',
+            ],
             'issetOfAnOffsetOfAGenericArrayKeepsNoNullInTheOtherBranch' => [
                 'code' => '<?php
                     /** @param array<string, ?int> $a */

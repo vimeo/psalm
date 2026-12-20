@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
@@ -38,6 +39,7 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TMixed;
@@ -84,6 +86,11 @@ final class CloneAnalyzer
                 $statements_analyzer->getCodebase(),
                 $stmt_expr_type,
             );
+
+            if (self::mayBeOfAMissingClass($statements_analyzer, $context, $location, $stmt_expr_type)) {
+                return false;
+            }
+
             $result_type = self::analyzeClonedType(
                 $statements_analyzer,
                 $context,
@@ -216,6 +223,12 @@ final class CloneAnalyzer
             ? $statements_analyzer->node_data->getType($object_arg->value)
             : null;
 
+        if ($object_type !== null
+            && self::mayBeOfAMissingClass($statements_analyzer, $context, $location, $object_type)
+        ) {
+            return false;
+        }
+
         $result_type = $object_type !== null
             ? self::analyzeClonedType($statements_analyzer, $context, $location, $object_type, $stmt)
             : null;
@@ -234,6 +247,31 @@ final class CloneAnalyzer
         $statements_analyzer->node_data->setType($stmt, $result_type ?? Type::getObject());
 
         return true;
+    }
+
+    /**
+     * Whether a class the object may be of is missing, which is reported
+     */
+    private static function mayBeOfAMissingClass(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        CodeLocation $location,
+        Union $type,
+    ): bool {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TNamedObject
+                && ClassLikeAnalyzer::isOfAMissingClass(
+                    $statements_analyzer,
+                    $context,
+                    $location,
+                    ClassLikeAnalyzer::putExistingClassFirst($statements_analyzer->getCodebase(), $atomic_type),
+                )
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -267,6 +305,8 @@ final class CloneAnalyzer
             } elseif ($clone_type_part instanceof TObject) {
                 $possibly_valid = true;
             } elseif ($clone_type_part instanceof TNamedObject) {
+                $clone_type_part = ClassLikeAnalyzer::putExistingClassFirst($codebase, $clone_type_part);
+
                 if (!$codebase->classlikes->classOrInterfaceExists($clone_type_part->value, $location, $context)) {
                     $invalid_clones[] = $clone_type_part->getId();
                 } else {
@@ -335,6 +375,9 @@ final class CloneAnalyzer
                 }
             } elseif ($clone_type_part instanceof TTemplateParam) {
                 $atomic_types = array_merge($atomic_types, $clone_type_part->as->getAtomicTypes());
+            } elseif ($clone_type_part instanceof TCallable) {
+                // only the object a callable may be is cloned, not the string or the array
+                $atomic_types = array_merge($atomic_types, AtomicParts::splitCallable($clone_type_part));
             } else {
                 if ($clone_type_part instanceof TFalse
                     && $clone_type->ignore_falsable_issues
