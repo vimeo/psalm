@@ -141,14 +141,13 @@ final class AnalysisStopTest extends TestCase
     {
         $this->testConfig->check_for_throws_docblock = true;
 
-        self::assertSame(['InvalidThrow 9', 'InvalidThrow 17'], $this->getIssues('<?php
+        self::assertSame(['InvalidThrow 8', 'InvalidThrow 16'], $this->getIssues('<?php
                     /**
                      * @param stdClass|RuntimeException $v
                      *
                      * @throws RuntimeException
                      */
                     function f($v): void {
-                        echo 1;
                         throw $v;
                     }
                     /**
