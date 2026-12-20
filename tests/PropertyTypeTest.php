@@ -3125,6 +3125,42 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyExistsGuardsTheReadThroughUnannotatedBuiltinsThatWriteNoProperty' => [
+                'code' => '<?php
+                    final class B {}
+
+                    function f(B $b): void {
+                        if (property_exists($b, "zz")) {
+                            print_r($b);
+                            /** @psalm-suppress MixedArgument */
+                            echo $b->zz;
+                        }
+                    }
+
+                    function g(B $b): void {
+                        if (property_exists($b, "zz")) {
+                            var_export($b);
+                            /** @psalm-suppress MixedArgument */
+                            echo $b->zz;
+                        }
+                    }
+
+                    function h(B $b): void {
+                        if (property_exists($b, "zz")) {
+                            $_ = class_implements($b);
+                            /** @psalm-suppress MixedArgument */
+                            echo $b->zz;
+                        }
+                    }
+
+                    function i(B $b): void {
+                        if (property_exists($b, "zz")) {
+                            array_reduce([1], static fn(B $c, int $_i): B => $c, $b);
+                            /** @psalm-suppress MixedArgument */
+                            echo $b->zz;
+                        }
+                    }',
+            ],
             'propertyExistsGuardsTheAssignmentsOfAnUndeclaredPropertyInAClassWithAMagicSetter' => [
                 'code' => '<?php
                     class A {
@@ -15382,6 +15418,27 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:29 - Instance property B::$zz is not defined',
+            ],
+            'issetDoesNotGuardTheAssignmentOnceArrayReducePassesObjectToClosureThatUnsetsDynamicProperty' => [
+                'code' => '<?php
+                    final class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        if (isset($b->zz)) {
+                            array_reduce(
+                                [1],
+                                function (object $c, int $_i): object {
+                                    unset($c->zz);
+                                    return $c;
+                                },
+                                $b,
+                            );
+                            $b->zz = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - Instance property B::$zz is not defined',
             ],
             'issetDoesNotGuardTheAssignmentOnceAPropertyOfAnyNameIsUnset' => [
                 'code' => '<?php

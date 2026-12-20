@@ -34,7 +34,6 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
-use Psalm\Internal\Codebase\ImpureFunctionsList;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -907,17 +906,21 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         );
 
         if ($function_call_info->function_storage !== null && !$stmt->isFirstClassCallable()) {
-            // the list says what a builtin does, its stub doesn't
-            $listed_capabilities = $function_call_info->in_call_map && $function_call_info->function_id !== null
-                ? ImpureFunctionsList::getCapabilities($function_call_info->function_id)
-                : Capabilities::NONE;
+            $call_capabilities = self::getCallCapabilities(
+                $statements_analyzer,
+                $codebase,
+                $stmt,
+                $function_call_info,
+                $context,
+                $template_result,
+            );
 
             CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
                 $statements_analyzer,
                 $context,
                 $function_call_info->function_storage,
                 $stmt->getArgs(),
-                $listed_capabilities !== Capabilities::NONE ? $listed_capabilities : null,
+                $call_capabilities,
             );
         }
 
@@ -3735,6 +3738,56 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
     }
 
+    /**
+     * @return ?CapabilitySet
+     */
+    private static function getCallCapabilities(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        FunctionCallInfo $function_call_info,
+        Context $context,
+        ?TemplateResult $template_result,
+        bool &$must_use = true,
+    ): ?int {
+        // a builtin whose stub says which templates its purity comes from is taken at its word
+        $purity_from_stub = $function_call_info->in_call_map
+            && $function_call_info->is_stubbed
+            && $function_call_info->function_storage
+            && $function_call_info->function_storage->purity_from_templates !== [];
+
+        if ($function_call_info->function_id && $function_call_info->in_call_map && !$purity_from_stub) {
+            return $codebase->functions->getCallMapFunctionCapabilities(
+                $statements_analyzer,
+                $context,
+                $codebase,
+                $function_call_info->function_id,
+                $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
+                $must_use,
+            );
+        }
+
+        if ((!$function_call_info->in_call_map || $purity_from_stub)
+            && $function_call_info->function_storage
+        ) {
+            // @psalm-purity-from-template: plus the capabilities of the closures passed
+            return CallPurityResolver::getCallCapabilities(
+                $statements_analyzer,
+                $codebase,
+                $function_call_info->function_storage,
+                CallPurityResolver::getOwnCapabilities(
+                    $codebase,
+                    $function_call_info->function_storage,
+                    $template_result,
+                ),
+                $template_result,
+                args: $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
+            );
+        }
+
+        return null;
+    }
+
     private static function checkFunctionCallPurity(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -3755,37 +3808,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         ) {
             $must_use = true;
 
-            // a builtin whose stub says which templates its purity comes from is taken at its word
-            $purity_from_stub = $function_call_info->in_call_map
-                && $function_call_info->is_stubbed
-                && $function_call_info->function_storage
-                && $function_call_info->function_storage->purity_from_templates !== [];
-
-            $mutations = $function_call_info->function_id && $function_call_info->in_call_map && !$purity_from_stub
-                ? $codebase->functions->getCallMapFunctionCapabilities(
-                    $statements_analyzer,
-                    $context,
-                    $codebase,
-                    $function_call_info->function_id,
-                    $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
-                    $must_use,
-                )
-                : ((!$function_call_info->in_call_map || $purity_from_stub)
-                    && $function_call_info->function_storage
-                    // @psalm-purity-from-template: plus the capabilities of the closures passed
-                    ? CallPurityResolver::getCallCapabilities(
-                        $statements_analyzer,
-                        $codebase,
-                        $function_call_info->function_storage,
-                        CallPurityResolver::getOwnCapabilities(
-                            $codebase,
-                            $function_call_info->function_storage,
-                            $template_result,
-                        ),
-                        $template_result,
-                        args: $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
-                    )
-                    : null);
+            $mutations = self::getCallCapabilities(
+                $statements_analyzer,
+                $codebase,
+                $stmt,
+                $function_call_info,
+                $context,
+                $template_result,
+                $must_use,
+            );
 
             if ($mutations !== null) {
                 // what this call reads, not what it writes through its by-reference arguments
