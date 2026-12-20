@@ -17,6 +17,14 @@ final class MethodStorage extends FunctionLikeStorage
     public bool $is_static = false;
 
     /**
+     * Whether the method is no action, even below a class-like with `@psalm-taint-source-params`
+     * (`@psalm-taint-source-params none`)
+     *
+     * @internal
+     */
+    public bool $no_taint_source_params = false;
+
+    /**
      * The properties a constructor without a purity annotation assigns, if it only does that and was given what
      * that needs (see FunctionLikeNodeScanner::applyTrivialConstructorCapabilities())
      *

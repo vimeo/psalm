@@ -174,6 +174,16 @@ final class FunctionDocblockComment
      */
     public array $taint_source_params = [];
 
+    /** `@psalm-taint-source-params none`: a method that is no action */
+    public bool $no_taint_source_params = false;
+
+    /**
+     * `@psalm-taint-source-params none $param`: the parameters that aren't sources in an action
+     *
+     * @var list<string>
+     */
+    public array $no_taint_source_params_of = [];
+
     /**
      * @var array<int, array{name:string}>
      */

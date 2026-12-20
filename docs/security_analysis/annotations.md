@@ -33,6 +33,29 @@ An override that isn't a source of what the method it overrides is a source of. 
 source of what the property it redeclares or implements is a source of. See
 [Properties](custom_taint_sources.md#properties).
 
+## `@psalm-taint-source-params <taint-type> [except <method>, <prefix>*]`
+
+On a class or an interface: the parameters of the actions of the classes extending or implementing it, the public
+methods a framework calls with a request, are sources in their bodies. On a method, `@psalm-taint-source-params none`
+makes it no action, and `@psalm-taint-source-params none $<param-name>` leaves out one of its parameters. See
+[Parameters of actions](custom_taint_sources.md#parameters-of-actions).
+
+```php
+<?php // --taint-analysis
+
+/** @psalm-taint-sink sql $query */
+function query(string $query): void {}
+
+/** @psalm-taint-source-params input except callAction */
+abstract class Controller {}
+
+final class PostController extends Controller {
+    public function show(string $slug): void {
+        query("SELECT * FROM posts WHERE slug = '$slug'"); // TaintedSql
+    }
+}
+```
+
 ## `@psalm-taint-sink <taint-type #conditional> <param-name>`
 
 See [Custom taint sinks](custom_taint_sinks.md) and [Conditional sinks](custom_taint_sinks.md#conditional-sinks).
