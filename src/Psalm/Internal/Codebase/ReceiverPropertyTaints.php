@@ -1515,7 +1515,7 @@ final class ReceiverPropertyTaints
 
                 $known_names ??= self::getKnownPropertyNames($codebase, $class_storage);
                 if (isset($known_names[$name[1]])
-                    && !self::isHeldBesidesBag($codebase, $class_storage, $ancestors, $name[1])
+                    && !self::isHeldBesidesBag($codebase, $class_storage, $ancestors, $subclasses, $name[1])
                 ) {
                     continue;
                 }
@@ -1580,17 +1580,19 @@ final class ReceiverPropertyTaints
      * by name may be either the declared property or the element of the property bag
      *
      * @param list<ClassLikeStorage> $ancestors
+     * @param list<ClassLikeStorage> $subclasses
      * @psalm-capabilities read-props
      */
     private static function isHeldBesidesBag(
         Codebase $codebase,
         ClassLikeStorage $class_storage,
         array $ancestors,
+        array $subclasses,
         string $prop_name,
     ): bool {
         $has_bag = false;
         $is_declared = false;
-        foreach ([$class_storage, ...$ancestors, ...self::getSubclasses($codebase, $class_storage)] as $storage) {
+        foreach ([$class_storage, ...$ancestors, ...$subclasses] as $storage) {
             $has_bag = $has_bag || $storage->taint_property_bag !== null;
             $is_declared = $is_declared || self::isHeldOutsideBag($codebase, $storage, $prop_name);
         }

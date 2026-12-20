@@ -177,7 +177,7 @@ final class MethodCallProhibitionAnalyzer
         } else {
             // a method only the call map has
             $declaring_method_id = $method_id;
-            $cased_method_id = $method_id->fq_class_name . '::' . (string) $cased_method_name;
+            $cased_method_id = $method_id->fq_class_name . '::' . $cased_method_name;
         }
 
         $deprecation_message = PhpDeprecations::getMethodMessage((string) $declaring_method_id, $cased_method_id);
