@@ -3605,6 +3605,11 @@ final class ClosureTest extends TestCase
                                     $name = $this->name;
                                     /** @psalm-check-type-exact $name = string|null */
                                 })();
+
+                                (static function (): void {
+                                    $name = $this->name;
+                                    /** @psalm-check-type-exact $name = string|null */
+                                })();
                             })();
                         }
                     }',
