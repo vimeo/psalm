@@ -1962,8 +1962,29 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     public static function getBodyMethodId(Codebase $codebase, MethodIdentifier $method_id): MethodIdentifier
     {
-        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
-        $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id) ?? $declaring_method_id;
+        return self::getBodyMethodIdOfDeclaring(
+            $codebase,
+            $method_id,
+            $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id,
+        );
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function getBodyMethodIdOfDeclaring(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        MethodIdentifier $declaring_method_id,
+    ): MethodIdentifier {
+        $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
+
+        // the method appears in the class declaring it, as any method but one of a trait, or is not known
+        if ($appearing_method_id === null
+            || $appearing_method_id->fq_class_name === $declaring_method_id->fq_class_name
+        ) {
+            return $declaring_method_id;
+        }
 
         $body_method_id = new MethodIdentifier(
             $appearing_method_id->fq_class_name,
@@ -1988,7 +2009,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     {
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
 
-        return self::getBodyMethodId($codebase, $method_id)->fq_class_name
+        return self::getBodyMethodIdOfDeclaring($codebase, $method_id, $declaring_method_id)->fq_class_name
             . '::' . $codebase->methods->getStorage($declaring_method_id)->cased_name;
     }
 
