@@ -8557,6 +8557,144 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'covariantGenericObjectsWithATemplateRepeatedWhereTheOtherHasTemplatesOfDisjointBoundsCanBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template-covariant A
+                     * @template-covariant B
+                     * @psalm-immutable
+                     */
+                    final class Pair {
+                        /**
+                         * @param A $a
+                         * @param B $b
+                         */
+                        public function __construct(public mixed $a, public mixed $b) {}
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @template U of int
+                     * @template V of string
+                     * @param Pair<T, T> $p
+                     * @param Pair<U, V> $q
+                     */
+                    function pairs(Pair $p, Pair $q): bool {
+                        return $p === $q;
+                    }
+
+                    $x = new Pair(1, "a");
+                    pairs($x, $x);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'contravariantGenericObjectsWithATemplateRepeatedWhereTheOtherHasTemplatesOfDisjointBoundsCanBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template-contravariant A
+                     * @template-contravariant B
+                     */
+                    final class Sink {
+                        /** @param A $a */
+                        public function first(mixed $a): void {}
+                        /** @param B $b */
+                        public function second(mixed $b): void {}
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @template U of int
+                     * @template V of string
+                     * @param Sink<T, T> $p
+                     * @param Sink<U, V> $q
+                     */
+                    function sinks(Sink $p, Sink $q): bool {
+                        return $p === $q;
+                    }
+
+                    /** @return Sink<int|string, int|string> */
+                    function makeSink(): Sink {
+                        return new Sink();
+                    }
+
+                    $x = makeSink();
+                    sinks($x, $x);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'genericObjectsWithATemplateRepeatedInAContravariantAndAnInvariantPositionCanBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template-contravariant B
+                     */
+                    final class Sink {
+                        /** @param A $a */
+                        public function first(mixed $a): void {}
+                        /** @param B $b */
+                        public function second(mixed $b): void {}
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @template U of int
+                     * @template V of string
+                     * @param Sink<T, T> $p
+                     * @param Sink<U, V> $q
+                     */
+                    function sinks(Sink $p, Sink $q): bool {
+                        return $p === $q;
+                    }
+
+                    /** @return Sink<int, int|string> */
+                    function makeSink(): Sink {
+                        return new Sink();
+                    }
+
+                    $x = makeSink();
+                    sinks($x, $x);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'genericObjectsWithATemplateRepeatedAndIntersectionsThatMayMeetCanBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    final class Pair {}
+
+                    /** @template T */
+                    interface Box {}
+                    interface Left {}
+                    interface Right {}
+
+                    /**
+                     * @template T of int|string
+                     * @template U of int
+                     * @param Pair<T, T> $p
+                     * @param Pair<U, U> $q
+                     */
+                    function pairs($p, $q): bool {
+                        return $p === $q;
+                    }
+
+                    /**
+                     * @template T
+                     * @template U
+                     * @param Box<T>&Left $a
+                     * @param Box<U>&Right $b
+                     */
+                    function boxes($a, $b): bool {
+                        return $a === $b;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'genericObjectsWithTemplatesInsideListsAsTypeArgumentsCanBeIdentical' => [
                 'code' => '<?php
                     /** @template T */
@@ -9783,6 +9921,48 @@ final class FunctionTemplateTest extends TestCase
                      */
                     function isSameBox(Box $first, Box $second): bool {
                         return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'genericObjectsIntersectedWithClassesNoObjectIsCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+                    final class Left {}
+                    final class Right {}
+
+                    /**
+                     * @template T
+                     * @template U
+                     * @param Box<T>&Left $a
+                     * @param Box<U>&Right $b
+                     */
+                    function boxes($a, $b): bool {
+                        return $a === $b;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'genericObjectsWithATemplateRepeatedWhereTheOtherHasTemplatesOfDisjointBoundsCannotBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    final class Pair {}
+
+                    /**
+                     * @template T of int|string
+                     * @template U of int
+                     * @template V of string
+                     * @param Pair<T, T> $p
+                     * @param Pair<U, V> $q
+                     */
+                    function pairs($p, $q): bool {
+                        return $p === $q;
                     }',
                 'error_message' => 'DocblockTypeContradiction',
                 'error_levels' => [],
