@@ -51,6 +51,7 @@ use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
+use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
@@ -3463,6 +3464,18 @@ final class ArgumentsAnalyzer
             $statements_analyzer->removeSuppressedIssues($argument_suppressed_issues);
         }
 
+        if ($template_result && $template_result->template_types) {
+            self::settleInferredArguments(
+                $statements_analyzer,
+                $args,
+                $arg_function_params,
+                $context,
+                $template_result,
+                $self_fq_class_name,
+                $static_fq_class_name,
+            );
+        }
+
         if ($function_storage && !$in_call_map && $statements_analyzer->taint_flow_graph) {
             FuncGetArgsTaints::taintArguments(
                 $statements_analyzer,
@@ -3692,6 +3705,70 @@ final class ArgumentsAnalyzer
 
             if ($function_storage->template_defaults) {
                 TemplateDefaults::bindUninferred($template_result, $function_storage, $codebase);
+            }
+        }
+    }
+
+    /**
+     * An object whose type argument is inferred (TypeArgumentProjection::Inferred) is known, once given as a `Box<T>`,
+     * by what all the arguments of the call bound `T` to: the function may give it any value of that type
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     * @param array<int, non-empty-array<int, FunctionLikeParameter>> $arg_function_params
+     */
+    private static function settleInferredArguments(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        array $arg_function_params,
+        Context $context,
+        TemplateResult $template_result,
+        ?string $self_fq_class_name,
+        ?string $static_fq_class_name,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        foreach ($args as $argument_offset => $arg) {
+            $param = isset($arg_function_params[$argument_offset])
+                ? reset($arg_function_params[$argument_offset])
+                : null;
+            $var_id = ExpressionIdentifier::getVarId(
+                $arg->value,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+            $arg_type = $context->vars_in_scope[$var_id ?? ''] ?? null;
+
+            if ($var_id === null
+                || $arg_type === null
+                || $arg->unpack
+                || !$param?->type?->getTemplateTypes()
+                || $param->by_ref
+                || !array_any(
+                    $arg_type->getAtomicTypes(),
+                    static fn(Atomic $type): bool => $type instanceof TGenericObject
+                        && in_array(TypeArgumentProjection::Inferred, $type->getProjections(), true),
+                )
+            ) {
+                continue;
+            }
+
+            $comparison_result = new TypeComparisonResult();
+
+            if (UnionTypeComparator::isContainedBy(
+                $codebase,
+                $arg_type,
+                TypeExpander::expandUnion(
+                    $codebase,
+                    TemplateInferredTypeReplacer::replace($param->type, $template_result, $codebase),
+                    $self_fq_class_name,
+                    $static_fq_class_name,
+                    null,
+                ),
+                true,
+                true,
+                $comparison_result,
+            ) && $comparison_result->replacement_union_type) {
+                $context->vars_in_scope[$var_id] = $comparison_result->replacement_union_type;
             }
         }
     }

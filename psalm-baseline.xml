@@ -2605,6 +2605,7 @@
                 $container_type_params_covariant,
                 $input_star_offsets,
                 $container_type_params_contravariant,
+                input_offsets: $input_offsets,
             )]]></code>
       <code><![CDATA[TemplateStandinTypeReplacer::replace(
                 $type_param,
@@ -2619,6 +2620,7 @@
                 $covariant_input_bound || ($contravariant ? !$add_lower_bound : $add_lower_bound),
                 !$contravariant
                     && !$covariant_input_bound
+                    && !$inferred_input
                     && !($container_type_params_covariant[$offset] ?? true)
                     && $this instanceof TGenericObject
                     ? $this->value
