@@ -7561,6 +7561,50 @@ final class ArrayAssignmentTest extends TestCase
                     '$rows===' => 'non-empty-array<string, array{age: int, email: string, name: string}>',
                 ],
             ],
+            'nestedWriteInALoopToAnItemCheckedUnderACallKeepsTheOtherKeysDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function getKey(string $name): string {
+                        return strtoupper($name);
+                    }
+                    /** @return list<string> */
+                    function getNames(): array {
+                        return [];
+                    }
+
+                    $isset = [];
+                    foreach (getNames() as $name) {
+                        if (isset($isset[getKey($name)])) {
+                            $isset[getKey($name)]["lengths"][] = strlen($name);
+                            continue;
+                        }
+                        $isset[getKey($name)] = ["first" => $name, "lengths" => [strlen($name)]];
+                    }
+
+                    $not_empty = [];
+                    foreach (getNames() as $name) {
+                        if (!empty($not_empty[getKey($name)])) {
+                            $not_empty[getKey($name)]["last"] = $name;
+                        } else {
+                            $not_empty[getKey($name)] = ["first" => $name, "last" => $name];
+                        }
+                    }
+
+                    $key_exists = [];
+                    foreach (getNames() as $name) {
+                        if (array_key_exists(getKey($name), $key_exists)) {
+                            $key_exists[getKey($name)]["last"] = $name;
+                        } else {
+                            $key_exists[getKey($name)] = ["first" => $name, "last" => $name];
+                        }
+                    }
+                PHP,
+                'assertions' => [
+                    '$isset===' => 'array<string, array{first: string, lengths: list{0: int<0, max>, 1?: int<0, max>, ...<int<0, max>>}}>',
+                    '$not_empty===' => 'array<string, array{first: string, last: string}>',
+                    '$key_exists===' => 'array<string, array{first: string, last: string}>',
+                ],
+            ],
             'offsetWriteKeepsAnEmptyCheckOnAnotherKey' => [
                 'code' => <<<'PHP'
                     <?php
