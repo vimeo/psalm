@@ -1829,6 +1829,34 @@ final class IssetTest extends TestCase
                     '$string===' => 'array{k?: int|string}|null',
                 ],
             ],
+            'isTypeCheckOfACoalesceToADefaultThatAssignsTheVariableDoesNotNarrowIt' => [
+                'code' => '<?php
+                    /** @return array{k?: int} */
+                    function shape(): array {
+                        return [];
+                    }
+
+                    function nullableInt(): ?int {
+                        return rand(0, 1) ? 1 : null;
+                    }
+
+                    $x = nullableInt();
+                    $assigned = is_string($x ?? (string) ($x = 0)) ? $x : null;
+
+                    $o = shape();
+                    $item = is_string($o["k"] ?? (string) ($o["k"] = 0)) ? $o : null;
+
+                    $y = nullableInt();
+                    $captured = is_string($y ?? (function () use (&$y): string {
+                        $y = 0;
+                        return "a";
+                    })()) ? $y : null;',
+                'assertions' => [
+                    '$assigned===' => 'int|null',
+                    '$item===' => 'array{k: int}|null',
+                    '$captured===' => 'int|null',
+                ],
+            ],
             'coalesceOfASetNonNullVariableIsTheVariable' => [
                 'code' => '<?php
                     function f(?int $i): ?int {
