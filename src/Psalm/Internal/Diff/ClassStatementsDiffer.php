@@ -94,34 +94,10 @@ final class ClassStatementsDiffer extends AstDiffer
                     }
                 }
             } elseif ($diff_elem->type === DiffElem::TYPE_REMOVE || $diff_elem->type === DiffElem::TYPE_ADD) {
-                /** @var PhpParser\Node */
+                /** @var PhpParser\Node\Stmt */
                 $affected_elem = $diff_elem->type === DiffElem::TYPE_REMOVE ? $diff_elem->old : $diff_elem->new;
-                if ($affected_elem instanceof PhpParser\Node\Stmt\ClassMethod) {
-                    $method_name = strtolower((string) $affected_elem->name);
-                    $add_or_delete[] = $name_lc . '::' . $method_name;
-                    if ($method_name === '__construct') {
-                        foreach ($affected_elem->getParams() as $param) {
-                            if (!$param->flags || !$param->var instanceof PhpParser\Node\Expr\Variable) {
-                                continue;
-                            }
-                            if ($param->var instanceof PhpParser\Node\Expr\Error || !is_string($param->var->name)) {
-                                throw new UnexpectedValueException('Not expecting param name to be non-string');
-                            }
-                            $add_or_delete[] = $name_lc . '::$' . $param->var->name;
-                        }
-                    }
-                } elseif ($affected_elem instanceof PhpParser\Node\Stmt\Property) {
-                    foreach ($affected_elem->props as $prop) {
-                        $add_or_delete[] = $name_lc . '::$' . $prop->name;
-                    }
-                } elseif ($affected_elem instanceof PhpParser\Node\Stmt\ClassConst) {
-                    foreach ($affected_elem->consts as $const) {
-                        $add_or_delete[] = $name_lc . '::' . $const->name;
-                    }
-                } elseif ($affected_elem instanceof PhpParser\Node\Stmt\TraitUse) {
-                    foreach ($affected_elem->traits as $trait) {
-                        $add_or_delete[] = $name_lc . '&' . strtolower((string) $trait->getAttribute('resolvedName'));
-                    }
+                foreach (self::getMemberIds($name, [$affected_elem]) as $member_id) {
+                    $add_or_delete[] = $member_id;
                 }
 
                 if ($diff_elem->type === DiffElem::TYPE_REMOVE) {
@@ -141,6 +117,48 @@ final class ClassStatementsDiffer extends AstDiffer
 
         /** @var array<int, array{int, int, int, int}> $diff_map */
         return [$keep, $keep_signature, $add_or_delete, $diff_map, $deletion_ranges];
+    }
+
+    /**
+     * @param array<int, PhpParser\Node\Stmt> $stmts
+     * @return list<string>
+     */
+    public static function getMemberIds(string $name, array $stmts): array
+    {
+        $member_ids = [];
+        $name_lc = strtolower($name);
+
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
+                $method_name = strtolower((string) $stmt->name);
+                $member_ids[] = $name_lc . '::' . $method_name;
+                if ($method_name === '__construct') {
+                    foreach ($stmt->getParams() as $param) {
+                        if (!$param->flags || !$param->var instanceof PhpParser\Node\Expr\Variable) {
+                            continue;
+                        }
+                        if ($param->var instanceof PhpParser\Node\Expr\Error || !is_string($param->var->name)) {
+                            throw new UnexpectedValueException('Not expecting param name to be non-string');
+                        }
+                        $member_ids[] = $name_lc . '::$' . $param->var->name;
+                    }
+                }
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
+                foreach ($stmt->props as $prop) {
+                    $member_ids[] = $name_lc . '::$' . $prop->name;
+                }
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassConst) {
+                foreach ($stmt->consts as $const) {
+                    $member_ids[] = $name_lc . '::' . $const->name;
+                }
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\TraitUse) {
+                foreach ($stmt->traits as $trait) {
+                    $member_ids[] = $name_lc . '&' . strtolower((string) $trait->getAttribute('resolvedName'));
+                }
+            }
+        }
+
+        return $member_ids;
     }
 
     /**
