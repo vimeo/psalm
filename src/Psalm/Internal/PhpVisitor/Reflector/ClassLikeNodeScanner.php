@@ -2958,7 +2958,7 @@ final class ClassLikeNodeScanner
                     $self_fqcln,
                 );
             } catch (TypeParseTreeException $e) {
-                throw new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage());
+                throw new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage(), 0, $e);
             }
 
             // the template a class-string-map binds (class-string-map<T as object, T>) is its own inside its brackets
@@ -3055,7 +3055,7 @@ final class ClassLikeNodeScanner
         try {
             $type_string = CommentAnalyzer::splitDocLine($type_string)[0];
         } catch (DocblockParseException $e) {
-            throw new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage());
+            throw new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage(), 0, $e);
         }
 
         return [$type_alias, CommentAnalyzer::sanitizeDocblockType($type_string)];

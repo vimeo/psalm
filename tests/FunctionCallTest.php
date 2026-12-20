@@ -9517,6 +9517,16 @@ final class FunctionCallTest extends TestCase
                     . '@psalm-overload (string $a: int is not a valid overload: Unterminated method '
                     . 'in docblock for pick',
             ],
+            'psalmOverloadWithAnInvalidParamType' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-overload (list<int, string, bool> $a): int
+                     */
+                    function pick(array $a): int {
+                        return 0;
+                    }',
+                'error_message' => 'is not a valid overload: Too many template parameters for list',
+            ],
             'fileTestFunctionOnAnEmptyStringIsAlwaysFalse' => [
                 'code' => '<?php
                     $path = "";
