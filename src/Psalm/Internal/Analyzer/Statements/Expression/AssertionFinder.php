@@ -1670,7 +1670,7 @@ final class AssertionFinder
     /**
      * The class named by a string literal or a `Foo::class` constant.
      */
-    private static function getLiteralClassName(PhpParser\Node\Expr $expr): ?string
+    public static function getLiteralClassName(PhpParser\Node\Expr $expr): ?string
     {
         if ($expr instanceof PhpParser\Node\Scalar\String_) {
             $class = ltrim($expr->value, '\\');

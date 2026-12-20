@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 
 use PhpParser;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 
 use function array_filter;
 use function array_intersect_key;
@@ -112,18 +113,10 @@ final class GuardedClasses
             && in_array($expr->name->toLowerString(), self::FUNCTIONS, true)
             && isset($expr->getArgs()[0])
         ) {
-            $arg = $expr->getArgs()[0]->value;
+            $class = AssertionFinder::getLiteralClassName($expr->getArgs()[0]->value);
 
-            if ($arg instanceof PhpParser\Node\Scalar\String_) {
-                return [strtolower($arg->value) => true];
-            }
-
-            if ($arg instanceof PhpParser\Node\Expr\ClassConstFetch
-                && $arg->class instanceof PhpParser\Node\Name
-                && $arg->name instanceof PhpParser\Node\Identifier
-                && $arg->name->toLowerString() === 'class'
-            ) {
-                return [strtolower((string) $arg->class->getAttribute('resolvedName')) => true];
+            if ($class !== null) {
+                return [strtolower($class) => true];
             }
         }
 

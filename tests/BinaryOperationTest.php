@@ -3778,6 +3778,19 @@ final class BinaryOperationTest extends TestCase
                         /** @psalm-check-type-exact $g = float|int */;
                     }',
             ],
+            'divisionKeepsTheResultsOfTheOtherOperandTypes' => [
+                'code' => '<?php
+                    /** @param GMP|numeric-string $s */
+                    function f(GMP|int $a, int $n, GMP|string $s): void {
+                        $b = $a / $n;
+                        $c = $s / $n;
+                        /** @psalm-check-type-exact $b = GMP|float|int */;
+                        /** @psalm-check-type-exact $c = GMP|float|int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'bitwiseNot' => [
                 'code' => '<?php
                     $a = ~4;
