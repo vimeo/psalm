@@ -234,15 +234,12 @@ final class OrAnalyzer
         // the classes the right side is only reached for when they exist, and those of checks on the left whose
         // result GuardedClasses doesn't follow, which every check adds (the left context no longer has those of a
         // negated check: they are missing where the left holds)
-        $added_phantom_classes = array_diff_key(
-            $context->phantom_classes + $left_context->phantom_classes,
-            $pre_phantom_classes,
-        );
         $right_context->phantom_classes = [
             ...$pre_phantom_classes,
-            ...($added_phantom_classes
-                ? array_diff_key($added_phantom_classes, GuardedClasses::checkedIn($stmt->left))
-                : []),
+            ...GuardedClasses::notCheckedIn(
+                array_diff_key($context->phantom_classes + $left_context->phantom_classes, $pre_phantom_classes),
+                $stmt->left,
+            ),
             ...GuardedClasses::unknownWhenResult($stmt->left, false, $codebase),
         ];
 

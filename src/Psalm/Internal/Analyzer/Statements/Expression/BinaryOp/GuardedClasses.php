@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 
+use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function in_array;
@@ -38,11 +39,22 @@ final class GuardedClasses
     }
 
     /**
+     * The classes that are not checked in the expression (see checkedIn())
+     *
+     * @param array<lowercase-string, true> $classes
+     * @return array<lowercase-string, true>
+     */
+    public static function notCheckedIn(array $classes, PhpParser\Node\Expr $expr): array
+    {
+        return $classes ? array_diff_key($classes, self::checkedIn($expr)) : [];
+    }
+
+    /**
      * The classes of the checks that whenResult() reads in the expression, whatever its result
      *
      * @return array<lowercase-string, true>
      */
-    public static function checkedIn(PhpParser\Node\Expr $expr): array
+    private static function checkedIn(PhpParser\Node\Expr $expr): array
     {
         if ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
             return self::checkedIn($expr->expr);
