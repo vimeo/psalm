@@ -63,6 +63,24 @@ final class CloneTest extends TestCase
                         }
                     }',
             ],
+            'cloneSubclassWhoseTraitOverridesTheProtectedCloneOfTheClass' => [
+                'code' => '<?php
+                    trait T {
+                        protected function __clone() {}
+                    }
+
+                    class A {
+                        protected function __clone() {}
+
+                        public function copy(B $b): B {
+                            return clone $b;
+                        }
+                    }
+
+                    class B extends A {
+                        use T;
+                    }',
+            ],
             'cloneWithPropertiesPreservesType' => [
                 'code' => '<?php
                     class Foo {

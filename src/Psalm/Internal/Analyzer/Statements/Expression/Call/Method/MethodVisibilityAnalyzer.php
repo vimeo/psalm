@@ -192,7 +192,8 @@ final class MethodVisibilityAnalyzer
                 $oldest_ancestor_declaring_method_class = $oldest_ancestor_declaring_method_id->fq_class_name ?? null;
 
                 if ($oldest_ancestor_declaring_method_class !== null
-                    && $codebase_classlikes->classExtends($oldest_ancestor_declaring_method_class, $context->self)
+                    && (strtolower($oldest_ancestor_declaring_method_class) === strtolower($context->self)
+                        || $codebase_classlikes->classExtends($oldest_ancestor_declaring_method_class, $context->self))
                 ) {
                     return null;
                 }
