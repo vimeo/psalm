@@ -410,8 +410,10 @@ final class ClassLikes
     ): bool {
         $fq_class_name_lc = strtolower($fq_class_name);
 
-        if (!($this->existing_classlikes_lc[$fq_class_name_lc] ?? false)) {
-            $fq_class_name_lc = strtolower($this->getUnAliasedName($fq_class_name));
+        if (!($this->existing_classlikes_lc[$fq_class_name_lc] ?? false)
+            && isset($this->classlike_aliases_map[$fq_class_name_lc])
+        ) {
+            $fq_class_name_lc = $this->getUnAliasedNameLc($fq_class_name);
         }
 
         $found_kinds = $this->classlike_kinds_lc[$fq_class_name_lc] ?? 0;
@@ -566,14 +568,13 @@ final class ClassLikes
      */
     public function classExtends(string $fq_class_name, string $possible_parent, bool $from_api = false): bool
     {
-        $unaliased_fq_class_name = $this->getUnAliasedName($fq_class_name);
-        $unaliased_fq_class_name_lc = strtolower($unaliased_fq_class_name);
+        $unaliased_fq_class_name_lc = $this->getUnAliasedNameLc($fq_class_name);
 
         if ($unaliased_fq_class_name_lc === 'generator') {
             return false;
         }
 
-        $class_storage = $this->classlike_storage_provider->get($unaliased_fq_class_name);
+        $class_storage = $this->classlike_storage_provider->get($unaliased_fq_class_name_lc);
 
         if ($from_api && !$class_storage->populated) {
             throw new UnpopulatedClasslikeException($fq_class_name);
@@ -619,7 +620,7 @@ final class ClassLikes
         // only an alias can resolve to another name than the one checked above
         foreach ($class_storage->class_implements as $implementing_interface_lc => $_) {
             if (isset($this->classlike_aliases_map[$implementing_interface_lc])
-                && strtolower($this->getUnAliasedName($implementing_interface_lc)) === $interface_id
+                && $this->getUnAliasedNameLc($implementing_interface_lc) === $interface_id
             ) {
                 return true;
             }
@@ -882,6 +883,21 @@ final class ClassLikes
         return $this->existing_classlikes_lc[strtolower($alias_name)] ?? false
             ? $alias_name
             : $never_declared_name ?? $alias_name;
+    }
+
+    /**
+     * getUnAliasedName() in lowercase, lowercasing a name that is no alias only once
+     *
+     * @return lowercase-string
+     * @psalm-mutation-free
+     */
+    public function getUnAliasedNameLc(string $alias_name): string
+    {
+        $alias_name_lc = strtolower($alias_name);
+
+        return isset($this->classlike_aliases_map[$alias_name_lc])
+            ? strtolower($this->getUnAliasedName($alias_name))
+            : $alias_name_lc;
     }
 
     public function consolidateAnalyzedData(Methods $methods, ?Progress $progress, bool $find_unused_code): void
@@ -2234,7 +2250,7 @@ final class ClassLikes
         bool $late_static_binding = false,
         bool $in_value_of_context = false,
     ): ?Union {
-        $class_name = strtolower($this->getUnAliasedName($class_name));
+        $class_name = $this->getUnAliasedNameLc($class_name);
 
         if (!$this->classlike_storage_provider->has($class_name)) {
             return null;

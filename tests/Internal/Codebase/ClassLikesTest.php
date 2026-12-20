@@ -61,6 +61,39 @@ final class ClassLikesTest extends TestCase
         self::assertSame('Foo', $this->classlikes->getUnAliasedName('Qoo'));
     }
 
+    public function testUnAliasedNameInLowercase(): void
+    {
+        self::assertSame('foo', $this->classlikes->getUnAliasedNameLc('Foo'));
+
+        $this->classlikes->addClassAlias('Foo', 'Bar');
+        $this->classlikes->addClassAlias('Bar', 'Baz');
+
+        self::assertSame('foo', $this->classlikes->getUnAliasedNameLc('BAZ'));
+        self::assertSame('foo', $this->classlikes->getUnAliasedNameLc('baz'));
+        self::assertSame('qoo', $this->classlikes->getUnAliasedNameLc('Qoo'));
+    }
+
+    public function testAliasedClassExists(): void
+    {
+        $this->classlikes->addFullyQualifiedClassName('Foo');
+        $this->classlikes->addClassAlias('Foo', 'Bar');
+
+        self::assertTrue($this->classlikes->classExists('BAR'));
+        self::assertFalse($this->classlikes->classExists('Baz'));
+    }
+
+    public function testAliasExtendsTheParentOfItsClass(): void
+    {
+        $this->classlikes->addClassAlias('Foo', 'Bar');
+
+        $class_storage = new ClassLikeStorage('Foo');
+        $class_storage->parent_classes['parentclass'] = 'ParentClass';
+
+        $this->storage_provider->addMore(['foo' => $class_storage], [], PHP_VERSION_ID);
+
+        self::assertTrue($this->classlikes->classExtends('BAR', 'ParentClass'));
+    }
+
     public function testThreadDataCarriesAliases(): void
     {
         $codebase = $this->project_analyzer->getCodebase();
