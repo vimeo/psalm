@@ -363,6 +363,7 @@ return '.var_export($introductions, true).';');
 function getExtensionChanges(array $extensions): array
 {
     $changes = [];
+    /** @var array<string, string> $previous */
     $previous = [];
     foreach ($extensions as $version => $version_extensions) {
         $current = [];
