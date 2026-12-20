@@ -201,13 +201,15 @@ final class MethodCallAnalyzer extends CallAnalyzer
             && $called_method_name !== null
             && ($class_type->isNull() || $class_type->isVoid())
         ) {
-            return !IssueBuffer::accepts(
+            IssueBuffer::maybeAdd(
                 new NullReference(
                     'Cannot call method ' . $called_method_name . ' on null value',
                     new CodeLocation($statements_analyzer->getSource(), $stmt->name),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
+
+            return true;
         }
 
         if ($receiver_type

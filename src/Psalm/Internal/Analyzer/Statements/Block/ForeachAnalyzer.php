@@ -1667,7 +1667,13 @@ final class ForeachAnalyzer
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
-            return false;
+
+            // PHP goes on after the loop, which has no item
+            $always_non_empty_array = false;
+            $key_type = Type::getNever();
+            $value_type = Type::getNever();
+
+            return null;
         }
 
         if ($iterator_type->isNullable() && !$iterator_type->ignore_nullable_issues) {
