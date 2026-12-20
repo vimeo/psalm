@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Analyzer\UnanalyzedCodeReferences;
 use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
 use Psalm\Internal\FileManipulation\CodeMigration;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -2488,6 +2489,12 @@ final class ClassLikes
             }
 
             if (!$method_referenced
+                && UnanalyzedCodeReferences::mayUse($codebase, $classlike_storage->name, $method_name)
+            ) {
+                continue;
+            }
+
+            if (!$method_referenced
                 && $method_storage->location
             ) {
                 $method_id = $classlike_storage->name . '::' . $method_storage->cased_name;
@@ -2633,6 +2640,10 @@ final class ClassLikes
                 ) {
                     $method_return_referenced = $codebase->code_use_graph->isUsed(
                         CodeUseGraph::functionLikeReturnNode(strtolower((string) $method_id)),
+                    ) || UnanalyzedCodeReferences::mayUse(
+                        $codebase,
+                        $classlike_storage->name,
+                        $method_id->method_name,
                     );
 
                     if (!$method_return_referenced) {
@@ -3038,6 +3049,10 @@ final class ClassLikes
             // UnusedProperty for a private property, and PossiblyUnusedProperty
             // would claim that no reference was found, so report nothing.
             if ($codebase->code_use_graph->isPossiblyUsed($property_node)) {
+                continue;
+            }
+
+            if (UnanalyzedCodeReferences::mayUse($codebase, $classlike_storage->name, '$' . $property_name)) {
                 continue;
             }
 
