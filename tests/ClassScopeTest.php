@@ -253,6 +253,28 @@ final class ClassScopeTest extends TestCase
                         }
                     }',
             ],
+            'protectedMethodOfTheClassOverriddenByTheTraitOfASubclassIsAccessible' => [
+                'code' => '<?php
+                    trait T {
+                        protected function fooFoo(): int {
+                            return 2;
+                        }
+                    }
+
+                    class A {
+                        protected function fooFoo(): int {
+                            return 1;
+                        }
+
+                        public function doFoo(B $b): int {
+                            return $b->fooFoo();
+                        }
+                    }
+
+                    class B extends A {
+                        use T;
+                    }',
+            ],
             'accessibleProtectedPropertyFromSubclass' => [
                 'code' => '<?php
                     class A {
