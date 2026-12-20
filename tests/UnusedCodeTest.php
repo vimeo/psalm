@@ -590,7 +590,15 @@ final class UnusedCodeTest extends TestCase
         }
 
         $this->assertSame(
-            ['UndefinedClass 5', 'UnusedParam 11', 'UndefinedClass 18', 'UndefinedClass 29'],
+            [
+                'UndefinedClass 5',
+                'UnanalyzedCode 7',
+                'UnusedParam 11',
+                'UndefinedClass 18',
+                'UnanalyzedCode 21',
+                'UndefinedClass 29',
+                'UnanalyzedCode 32',
+            ],
             $issues,
         );
     }
@@ -1326,6 +1334,8 @@ final class UnusedCodeTest extends TestCase
                 'MissingDependency',
                 'PossiblyUnusedMethod',
                 'PossiblyUnusedMethod',
+                'UnanalyzedCode',
+                'UnanalyzedCode',
                 'UndefinedClass',
                 'UndefinedClass',
                 'UndefinedClass',

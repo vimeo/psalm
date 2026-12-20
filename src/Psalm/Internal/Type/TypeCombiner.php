@@ -331,7 +331,9 @@ final class TypeCombiner
         }
 
         if ($combination->empty_mixed && $combination->non_empty_mixed) {
-            $combination->value_types['mixed'] = new TMixed((bool) $combination->mixed_from_loop_isset);
+            $combination->value_types['mixed'] = $combination->mixed_is_number
+                ? TMixed::number((bool) $combination->mixed_from_loop_isset)
+                : new TMixed((bool) $combination->mixed_from_loop_isset);
         }
 
         $new_types = [];
@@ -1001,6 +1003,8 @@ final class TypeCombiner
         int $literal_limit,
     ): ?Union {
         if ($type instanceof TMixed) {
+            $combination->mixed_is_number = $combination->mixed_is_number && $type->is_number;
+
             if ($type->from_loop_isset) {
                 if ($combination->mixed_from_loop_isset === null) {
                     $combination->mixed_from_loop_isset = true;
@@ -1329,13 +1333,18 @@ final class TypeCombiner
             $combination->object_member_counts[$type_key] = ($combination->object_member_counts[$type_key] ?? 0) + 1;
 
             foreach ($type->getProjections() as $i => $projection) {
-                if ($projection === TypeArgumentProjection::Omitted) {
-                    $combination->object_omitted_counts[$type_key][$i]
-                        = ($combination->object_omitted_counts[$type_key][$i] ?? 0) + 1;
+                if (!$projection->isUnknown()) {
+                    $combination->object_known_counts[$type_key][$i][$projection->name]
+                        = ($combination->object_known_counts[$type_key][$i][$projection->name] ?? 0) + 1;
                 }
 
+                $combined_projection = $combination->object_projections[$type_key][$i] ?? null;
+
                 // the union holds what any of its types holds: a `*` holds more than a left out argument
-                if (($combination->object_projections[$type_key][$i] ?? null) !== TypeArgumentProjection::Star) {
+                if ($projection->isUnknown()
+                    ? $combined_projection !== TypeArgumentProjection::Star
+                    : !$combined_projection?->isUnknown()
+                ) {
                     $combination->object_projections[$type_key][$i] = $projection;
                 }
             }
@@ -1813,7 +1822,7 @@ final class TypeCombiner
         if ($type instanceof TCallable && $type_key === 'callable[impure]') {
             if (($combination->value_types['string'] ?? null) instanceof TCallableString) {
                 unset($combination->value_types['string']);
-            } elseif (!empty($combination->objectlike_entries) && $combination->all_arrays_callable) {
+            } elseif ($combination->objectlike_entries !== [] && $combination->all_arrays_callable) {
                 $combination->objectlike_entries = [];
                 $combination->objectlike_entry_literals = [];
                 $combination->objectlike_unsettled_keys = [];

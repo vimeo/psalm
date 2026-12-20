@@ -398,7 +398,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
                 $expanded_arg_type = $expanded_arg_type === null
                     ? $arg_type_part
-                    : Type::combineUnionTypes($expanded_arg_type, $arg_type_part, $statements_analyzer->getCodebase());
+                    : Type::combineUnionTypes($expanded_arg_type, $arg_type_part, $statements_analyzer->codebase);
             }
 
             $arg_types = $expanded_arg_type->getAtomicTypes();
@@ -625,10 +625,9 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             return [];
         }
 
-        $location = new CodeLocation($statements_analyzer, $event->getStmt());
-        $fetched_keys_node = DataFlowNode::getForAssignment('array_map keys', $location);
-        $array_node = DataFlowNode::getForAssignment('array_map unpacked array', $location);
-        $has_keys = false;
+        $location = null;
+        $fetched_keys_node = null;
+        $array_node = null;
 
         foreach ($array_args as $array_arg) {
             $array_type = $statements_analyzer->node_data->getType($array_arg->value);
@@ -636,11 +635,13 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 continue;
             }
 
-            $has_keys = true;
+            $location ??= new CodeLocation($statements_analyzer, $event->getStmt());
+            $fetched_keys_node ??= DataFlowNode::getForAssignment('array_map keys', $location);
             $graph->addNode($fetched_keys_node);
 
             if ($array_arg->unpack) {
                 // the arrays are the elements of the unpacked one, whose keys name parameters
+                $array_node ??= DataFlowNode::getForAssignment('array_map unpacked array', $location);
                 $graph->addNode($array_node);
 
                 foreach ($array_type->parent_nodes as $parent_node) {
@@ -655,14 +656,14 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             // what the keys cannot hold, given their type
             $removed_taints = $key_type === null || $array_type->containsFromTypeVariable()
                 ? 0
-                : $key_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints());
+                : $key_type->getTaintsToRemove($statements_analyzer->codebase->getInputTaints());
 
             foreach ($array_type->parent_nodes as $parent_node) {
                 $graph->addPath($parent_node, $fetched_keys_node, 'arraykey-fetch', 0, $removed_taints);
             }
         }
 
-        if (!$has_keys) {
+        if ($location === null || $fetched_keys_node === null) {
             return [];
         }
 
@@ -858,7 +859,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         $context->inside_call = true;
 
         // the user's code was counted already
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $analyzer = $codebase->analyzer;
         $file_path = $statements_analyzer->getFilePath();
         $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);

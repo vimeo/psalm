@@ -170,7 +170,7 @@ final class MethodCallPurityAnalyzer
         TNamedObject $type,
         PhpParser\Node $location,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$codebase->classlike_storage_provider->has($type->value)) {
             return;
@@ -181,7 +181,7 @@ final class MethodCallPurityAnalyzer
         if (!$codebase->methodExists(
             $method_id,
             $context->calling_method_id,
-            $codebase->collect_locations ? new CodeLocation($statements_analyzer->getSource(), $location) : null,
+            $codebase->collect_locations ? new CodeLocation($statements_analyzer, $location) : null,
             !$context->collect_initializations ? $statements_analyzer : null,
             $statements_analyzer->getFilePath(),
         )) {
@@ -397,7 +397,7 @@ final class MethodCallPurityAnalyzer
             return Capabilities::ALL;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $capabilities = $class_storage->capabilities;
 
         foreach ($intersection_types as $intersection_type) {
@@ -1005,9 +1005,9 @@ final class MethodCallPurityAnalyzer
             self::RETURNS_THIS,
             $stmt->getAttribute(self::RETURNS_THIS, true) === true
                 && !$stmt->isFirstClassCallable()
-                && (((ReturnAnalyzer::mustReturnThis($statements_analyzer->getCodebase(), $method_storage, $method_id)
+                && (((ReturnAnalyzer::mustReturnThis($statements_analyzer->codebase, $method_storage, $method_id)
                             || self::selectsThisBranch(
-                                $statements_analyzer->getCodebase(),
+                                $statements_analyzer->codebase,
                                 $method_storage,
                                 $method_id,
                                 $template_result,
@@ -1016,7 +1016,7 @@ final class MethodCallPurityAnalyzer
                         && $stmt->class instanceof PhpParser\Node\Name
                         && strtolower($stmt->class->toString()) === 'parent')
                     || self::returnsThisArgument(
-                        $statements_analyzer->getCodebase(),
+                        $statements_analyzer->codebase,
                         $method_storage,
                         $stmt->getArgs(),
                         $template_result,
@@ -1029,7 +1029,7 @@ final class MethodCallPurityAnalyzer
                 && $stmt->class instanceof PhpParser\Node\Name
                 && strtolower($stmt->class->toString()) === 'parent'
                 && ReturnAnalyzer::findThisMemberStorage(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                     $method_storage,
                     $method_id,
                 ) !== null,

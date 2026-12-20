@@ -96,7 +96,7 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
 
     public static function analyze(StatementsAnalyzer $statements_analyzer, Trait_ $stmt, Context $context): void
     {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $fq_trait_name = Type::getFQCLNFromString($stmt->name->name, $statements_analyzer->getAliases());
 

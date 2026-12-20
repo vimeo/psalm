@@ -595,6 +595,100 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'newThroughAnInheritedConstructorTakesTheDeepestBoundsLikeThroughItsOwn' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @param array<T>|T $x */
+                        public function __construct(public mixed $x) {}
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Box<U>
+                     */
+                    final class Sub extends Box {}
+
+                    $own = new Box([1]);
+                    $inherited = new Sub([1]);',
+                'assertions' => [
+                    '$own===' => 'Box<`_0:1>',
+                    '$inherited===' => 'Sub<`_1:1>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'newThroughAnInheritedConstructorKeepsAnIntRangeKeyOpen' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template T
+                     */
+                    class ArrayCollection {
+                        /** @param array<TKey, T> $elements */
+                        public function __construct(private array $elements) {}
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template T
+                     * @extends ArrayCollection<TKey, T>
+                     */
+                    final class MyArrayCollection extends ArrayCollection {}
+
+                    final class Bar {}
+
+                    final class Baz {
+                        /** @var MyArrayCollection<int, Bar> */
+                        private MyArrayCollection $bars;
+
+                        /** @param list<Bar> $bars */
+                        public function __construct(array $bars) {
+                            $this->bars = new MyArrayCollection($bars);
+                        }
+                    }
+
+                    /** @return list<Bar> */
+                    function bars(): array {
+                        return [];
+                    }
+
+                    $c = new MyArrayCollection(bars());',
+                'assertions' => [
+                    '$c===' => 'MyArrayCollection<int<0, max>, Bar>',
+                ],
+                'ignored_issues' => ['UnusedProperty'],
+                'php_version' => '8.0',
+            ],
+            'newThroughAnInheritedConstructorTakesAWiderArgumentLikeThroughItsOwn' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    class Ref {
+                        /** @param T $value */
+                        public function __construct(public object $value) {}
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Ref<U>
+                     */
+                    final class ChildRef extends Ref {}
+
+                    class Foo {}
+                    final class Sub extends Foo {}
+
+                    /** @param Ref<Foo> $ref */
+                    function takesFoo(Ref $ref): void {}
+
+                    $own = new Ref(new Sub());
+                    takesFoo($own);
+
+                    $inherited = new ChildRef(new Sub());
+                    takesFoo($inherited);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classImplementingADiamondOfInterfacesFitsTheirCommonParent' => [
                 'code' => '<?php
                     /** @template A */
@@ -8309,6 +8403,60 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'newThroughAnInheritedConstructorKeepsTheClassStringBoundOfARenamedTemplate' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    class Ref {
+                        /** @param class-string<T> $class */
+                        public function __construct(public string $class) {}
+                        /** @param class-string<T> $class */
+                        public function set(string $class): void {}
+                        /** @param T $o */
+                        public function put(object $o): void {}
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Ref<U>
+                     */
+                    final class ChildRef extends Ref {}
+
+                    class Foo {}
+                    final class Sub extends Foo {}
+
+                    $r = new ChildRef(Sub::class);
+                    $r->put(new Foo());',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:29 - Type Foo should be a subtype of Sub',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'newThroughAnInheritedConstructorKeepsTheClassStringBoundOfARenamedTemplateForAClassString' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    class Ref {
+                        /** @param class-string<T> $class */
+                        public function __construct(public string $class) {}
+                        /** @param class-string<T> $class */
+                        public function set(string $class): void {}
+                        /** @param T $o */
+                        public function put(object $o): void {}
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Ref<U>
+                     */
+                    final class ChildRef extends Ref {}
+
+                    class Foo {}
+                    final class Sub extends Foo {}
+
+                    $r = new ChildRef(Sub::class);
+                    $r->set(Foo::class);',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:29 - Argument 1 of ChildRef::set expects class-string<Sub>, but parent type Foo::class provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'classImplementingADiamondOfInterfacesDoesNotFitTheirParentOfAnotherArgument' => [
                 'code' => '<?php
                     /** @template A */
