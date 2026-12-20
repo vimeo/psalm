@@ -1486,6 +1486,7 @@ final class ReceiverPropertyTaints
         bool $is_named = false,
     ): void {
         $ancestors = self::getAncestors($codebase, $class_storage);
+        $subclasses = self::getSubclasses($codebase, $class_storage);
 
         foreach (self::getPropertyNames($codebase, $class_storage, $names, $of_bag) as $prop_name) {
             self::addPropertyWrite(
@@ -1493,6 +1494,7 @@ final class ReceiverPropertyTaints
                 $graph,
                 $class_storage,
                 $ancestors,
+                $subclasses,
                 $prop_name,
                 $write_node,
                 'property-assignment',
@@ -1610,6 +1612,7 @@ final class ReceiverPropertyTaints
         bool $of_bag = false,
     ): void {
         $ancestors = self::getAncestors($codebase, $class_storage);
+        $subclasses = self::getSubclasses($codebase, $class_storage);
 
         foreach (self::getKnownPropertyNames($codebase, $class_storage, $of_bag) as $prop_name => $_) {
             self::addPropertyWrite(
@@ -1617,6 +1620,7 @@ final class ReceiverPropertyTaints
                 $graph,
                 $class_storage,
                 $ancestors,
+                $subclasses,
                 $prop_name,
                 $write_node,
                 'arrayvalue-fetch-\'' . $prop_name . '\'',
@@ -1632,6 +1636,7 @@ final class ReceiverPropertyTaints
 
     /**
      * @param list<ClassLikeStorage> $ancestors
+     * @param list<ClassLikeStorage> $subclasses
      * @psalm-capabilities read-props|write-props
      */
     private static function addPropertyWrite(
@@ -1639,6 +1644,7 @@ final class ReceiverPropertyTaints
         TaintFlowGraph $graph,
         ClassLikeStorage $class_storage,
         array $ancestors,
+        array $subclasses,
         string $prop_name,
         DataFlowNode $write_node,
         string $path_type,
@@ -1647,7 +1653,7 @@ final class ReceiverPropertyTaints
         $property_storages = [
             $class_storage,
             ...$ancestors,
-            ...self::getSubclassesHolding($codebase, $class_storage, $prop_name),
+            ...self::getSubclassesHolding($class_storage, $subclasses, $prop_name),
         ];
 
         foreach ($property_storages as $storage) {
@@ -1682,6 +1688,7 @@ final class ReceiverPropertyTaints
         bool $of_bag = false,
     ): void {
         $ancestors = self::getAncestors($codebase, $class_storage);
+        $subclasses = self::getSubclasses($codebase, $class_storage);
 
         foreach (self::getPropertyNames($codebase, $class_storage, $names, $of_bag) as $prop_name) {
             self::addPropertyRead(
@@ -1689,6 +1696,7 @@ final class ReceiverPropertyTaints
                 $graph,
                 $class_storage,
                 $ancestors,
+                $subclasses,
                 $prop_name,
                 $fetch_node,
                 'property-fetch',
@@ -1745,6 +1753,7 @@ final class ReceiverPropertyTaints
             }
 
             $ancestors = self::getAncestors($codebase, $class_storage);
+            $subclasses = self::getSubclasses($codebase, $class_storage);
 
             foreach (self::getKnownPropertyNames($codebase, $class_storage, false) as $prop_name => $_) {
                 self::addPropertyRead(
@@ -1752,6 +1761,7 @@ final class ReceiverPropertyTaints
                     $graph,
                     $class_storage,
                     $ancestors,
+                    $subclasses,
                     $prop_name,
                     $read_node,
                     '=',
@@ -1783,6 +1793,7 @@ final class ReceiverPropertyTaints
         bool $of_bag = false,
     ): void {
         $ancestors = self::getAncestors($codebase, $class_storage);
+        $subclasses = self::getSubclasses($codebase, $class_storage);
 
         foreach (self::getKnownPropertyNames($codebase, $class_storage, $of_bag) as $prop_name => $_) {
             self::addPropertyRead(
@@ -1790,6 +1801,7 @@ final class ReceiverPropertyTaints
                 $graph,
                 $class_storage,
                 $ancestors,
+                $subclasses,
                 $prop_name,
                 $read_node,
                 'arrayvalue-assignment-\'' . $prop_name . '\'',
@@ -1807,6 +1819,7 @@ final class ReceiverPropertyTaints
 
     /**
      * @param list<ClassLikeStorage> $ancestors
+     * @param list<ClassLikeStorage> $subclasses
      * @psalm-capabilities read-props|write-props
      */
     private static function addPropertyRead(
@@ -1814,12 +1827,13 @@ final class ReceiverPropertyTaints
         TaintFlowGraph $graph,
         ClassLikeStorage $class_storage,
         array $ancestors,
+        array $subclasses,
         string $prop_name,
         DataFlowNode $fetch_node,
         string $path_type,
         bool $of_bag,
     ): void {
-        $property_storages = [$class_storage, ...self::getSubclassesHolding($codebase, $class_storage, $prop_name)];
+        $property_storages = [$class_storage, ...self::getSubclassesHolding($class_storage, $subclasses, $prop_name)];
 
         // a property of `@property` tags of the parent classes, which they set without the subclasses
         foreach ($ancestors as $ancestor) {
@@ -1930,26 +1944,27 @@ final class ReceiverPropertyTaints
      * InstancePropertyAssignmentAnalyzer::taintInheritedProperty()): those with a `@property` tag of it, and those
      * declaring it when the class doesn't
      *
+     * @param list<ClassLikeStorage> $subclasses
      * @return list<ClassLikeStorage>
-     * @psalm-capabilities read-props
+     * @psalm-mutation-free
      */
     private static function getSubclassesHolding(
-        Codebase $codebase,
         ClassLikeStorage $class_storage,
+        array $subclasses,
         string $prop_name,
     ): array {
         $declared = isset($class_storage->declaring_property_ids[$prop_name]);
 
-        $subclasses = [];
-        foreach (self::getSubclasses($codebase, $class_storage) as $storage) {
+        $holding = [];
+        foreach ($subclasses as $storage) {
             if (self::hasPropertyTag($storage, $prop_name)
                 || (!$declared && isset($storage->declaring_property_ids[$prop_name]))
             ) {
-                $subclasses[] = $storage;
+                $holding[] = $storage;
             }
         }
 
-        return $subclasses;
+        return $holding;
     }
 
     /**
