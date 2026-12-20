@@ -10,6 +10,11 @@ use PhpParser\Node\Expr;
 use PhpParser\Node\Stmt;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 
+use function in_array;
+use function is_string;
+use function spl_object_id;
+use function strtolower;
+
 /**
  * Tells whether a closure tests a variable it captures by reference, and finds the nodes that may write the variable
  * between the creation of the closure and a call of it: those of the scope of the variable that run after the
@@ -39,6 +44,34 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
         private readonly int $closure_start,
         private readonly int $closure_end,
     ) {
+    }
+
+    /**
+     * Whether the closure, or code in it, may read one of the variables: a body that only assigns them returns the
+     * same whatever they hold when it runs. Unnamed reads (`$$name`, `compact()`, `include`) count as reads of each.
+     *
+     * @param array<string, mixed> $var_ids the variables by id (`$x`)
+     */
+    public static function readsAny(Expr\Closure $closure, array $var_ids): bool
+    {
+        $finder = new PhpParser\NodeFinder();
+
+        $assigned = [];
+        foreach ($finder->findInstanceOf($closure->stmts, Expr\Assign::class) as $assign) {
+            $assigned[spl_object_id($assign->var)] = true;
+        }
+
+        return $finder->findFirst(
+            $closure->stmts,
+            static fn(PhpParser\Node $node): bool => ($node instanceof Expr\Variable
+                    && !isset($assigned[spl_object_id($node)])
+                    && (!is_string($node->name) || isset($var_ids['$' . $node->name])))
+                || ($node instanceof Expr\FuncCall
+                    && $node->name instanceof PhpParser\Node\Name
+                    && in_array(strtolower($node->name->getLast()), ['compact', 'get_defined_vars'], true))
+                || $node instanceof Expr\Include_
+                || $node instanceof Expr\Eval_,
+        ) !== null;
     }
 
     /**

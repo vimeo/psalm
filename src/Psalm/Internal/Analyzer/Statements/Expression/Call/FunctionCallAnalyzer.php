@@ -120,19 +120,16 @@ use function array_slice;
 use function array_values;
 use function assert;
 use function count;
-use function explode;
 use function implode;
 use function in_array;
 use function is_int;
 use function is_string;
 use function max;
-use function preg_replace;
 use function reset;
 use function spl_object_id;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
-use function strpos;
 use function strtolower;
 
 use const SORT_ASC;
@@ -438,15 +435,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $function_storage = $function_call_info->function_storage;
 
-        // record the call sites of user functions, as Methods::methodExists() does for methods
-        if ($codebase->collect_locations
-            && $function_storage !== null
+        // record the uses of user functions, as Methods::methodExists() does for methods: the method-level cache
+        // of the language server re-analyses the callers of a function whose signature changed through them
+        if ($function_storage !== null
             && $function_storage->location !== null
             && $function_call_info->function_id !== null
         ) {
             $codebase->addReferenceToFunctionLike(
                 strtolower($function_call_info->function_id),
-                new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                $codebase->collect_locations ? new CodeLocation($statements_analyzer->getSource(), $stmt->name) : null,
                 $context,
                 $context->insideUse(),
                 $statements_analyzer->getFilePath(),
@@ -3026,7 +3023,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                             $statements_analyzer->getFilePath(),
                         );
 
-                        if ($potential_method_id === 'not-callable') {
+                        if ($potential_method_id instanceof MethodIdentifier) {
+                            $codebase->methodExists(
+                                $potential_method_id,
+                                $context->calling_method_id,
+                                null,
+                                $statements_analyzer,
+                                $statements_analyzer->getFilePath(),
+                            );
+                        } else {
                             $potential_method_id = null;
                         }
                     } elseif ($var_type_part instanceof TLiteralString) {
@@ -3035,11 +3040,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                             continue;
                         }
 
-                        if (strpos($var_type_part->value, '::')) {
-                            $parts = explode('::', strtolower($var_type_part->value));
-                            $fq_class_name = $parts[0];
-                            $fq_class_name = (string) preg_replace('/^\\\/', '', $fq_class_name, 1);
-                            $potential_method_id = new MethodIdentifier($fq_class_name, $parts[1]);
+                        // each of the names may be called
+                        $callable_id = CallableStringResolver::resolveUse(
+                            $statements_analyzer,
+                            $var_type_part->value,
+                            $context,
+                            new CodeLocation($statements_analyzer->getSource(), $function_name),
+                        );
+
+                        if ($callable_id instanceof MethodIdentifier) {
+                            $potential_method_id = $callable_id;
                         } else {
                             $function_call_info->new_function_name = new VirtualFullyQualified(
                                 $var_type_part->value,
@@ -3054,16 +3064,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                             $potential_method_id,
                             $var_type_part instanceof TKeyedArray ? array_values($var_type_part->properties)[0] : null,
                         ];
-                    }
-
-                    if ($potential_method_id) {
-                        $codebase->methodExists(
-                            $potential_method_id,
-                            $context->calling_method_id,
-                            null,
-                            $statements_analyzer,
-                            $statements_analyzer->getFilePath(),
-                        );
                     }
 
                     // this is also kind of fine

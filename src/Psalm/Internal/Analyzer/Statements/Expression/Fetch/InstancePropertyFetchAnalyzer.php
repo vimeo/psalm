@@ -221,6 +221,8 @@ final class InstancePropertyFetchAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
 
+            $statements_analyzer->node_data->setType($stmt, Type::getNull());
+
             return true;
         }
 
