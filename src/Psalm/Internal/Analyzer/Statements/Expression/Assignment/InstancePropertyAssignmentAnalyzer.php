@@ -1191,7 +1191,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $property_id,
                 false,
                 $statements_analyzer,
-            ))
+            )) !== null
             && $declaring_property_class !== $class_storage->name
         ) {
             $declaring_property_node = DataFlowNode::getForPropertyFetch(
