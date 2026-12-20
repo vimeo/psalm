@@ -6247,6 +6247,54 @@ final class RedundantConditionTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'arrayIsListOfADocblockListShortenedByAnotherCountIsRedundantGivenItsDocblock' => [
+                'code' => '<?php
+                    /** @param list{0: string, 1?: int, 2?: bool} $row */
+                    function f(array $row): void {
+                        if (count($row) === 3) {
+                            return;
+                        }
+
+                        if (array_is_list($row)) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayIsListOfADocblockListShortenedByASmallerCountIsRedundantGivenItsDocblock' => [
+                'code' => '<?php
+                    /** @param list<string> $row */
+                    function f(array $row): void {
+                        if (count($row) >= 3) {
+                            return;
+                        }
+
+                        if (array_is_list($row)) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayIsListOfACountedDocblockListIsRedundantGivenItsDocblock' => [
+                'code' => '<?php
+                    /** @param list<string> $row */
+                    function f(array $row): void {
+                        if (count($row) !== 3) {
+                            return;
+                        }
+
+                        if (array_is_list($row)) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'negatedInstanceofOfAReturnValueOfItsClassIsImpossible' => [
                 'code' => '<?php
                     final class A {}

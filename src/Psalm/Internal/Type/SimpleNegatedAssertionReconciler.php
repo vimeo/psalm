@@ -677,13 +677,16 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                             if (!$properties) {
                                 $existing_var_type->addType(Type::getEmptyArrayAtomic());
                             } else {
-                                $existing_var_type->addType(TKeyedArray::make(
+                                $list = TKeyedArray::make(
                                     $properties,
                                     null,
                                     null,
                                     true,
                                     $array_atomic_type->from_docblock,
-                                ));
+                                );
+                                $existing_var_type->addType(
+                                    $list instanceof TKeyedArray ? $list->keepFlagsOf($array_atomic_type) : $list,
+                                );
                             }
                         }
                         $redundant = false;
