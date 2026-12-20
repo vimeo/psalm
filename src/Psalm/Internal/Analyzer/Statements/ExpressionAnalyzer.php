@@ -131,7 +131,9 @@ final class ExpressionAnalyzer
             return true;
         }
 
-        Perf\Collector::work('expressions');
+        if (Perf\Collector::$enabled) {
+            Perf\Collector::work('expressions');
+        }
 
         $codebase = $statements_analyzer->codebase;
         $event_dispatcher = $codebase->config->eventDispatcher;

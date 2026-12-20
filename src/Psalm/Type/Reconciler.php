@@ -185,7 +185,9 @@ class Reconciler
             return [$existing_types, $existing_references];
         }
 
-        Perf\Collector::work('reconciler.reconciliations');
+        if (Perf\Collector::$enabled) {
+            Perf\Collector::work('reconciler.reconciliations');
+        }
 
         $reference_graph = [];
         if (!empty($existing_references)) {

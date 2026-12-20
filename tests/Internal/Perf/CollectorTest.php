@@ -385,6 +385,7 @@ final class CollectorTest extends TestCase
      * @param list<StatementRecord> $statements
      * @param list<FunctionRecord> $functions
      * @param array<string, array<string, int>> $caps
+     * @param array<string, int> $work
      * @return WorkerPerf
      * @psalm-pure
      */

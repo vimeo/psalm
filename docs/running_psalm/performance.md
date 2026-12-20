@@ -76,7 +76,7 @@ When an analysis would cost too much, Psalm cuts it short and knows less. Each `
 
 ### Work
 
-Unlike times, these counts are the same in every run of the same code with the same options: compare them to see whether a change makes Psalm do more work, even when the timings are too noisy to tell. With several threads, each worker redoes some work the others did too, so the totals change with how the files are shared out: compare runs with `--threads=1`.
+Unlike times, these counts are the same in every run of the same code with the same options: compare them to see whether a change makes Psalm do more work, even when the timings are too noisy to tell. With several threads, each worker redoes some work the others did too, so the totals change with how the files are shared out: compare runs with `--threads=1`. A cache changes them too, since Psalm then analyses only the files that changed: add `--no-cache`.
 
 |Name|Counts|
 |---|---|
