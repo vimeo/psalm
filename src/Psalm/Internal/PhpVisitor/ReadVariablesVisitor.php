@@ -86,6 +86,9 @@ final class ReadVariablesVisitor extends PhpParser\NodeVisitorAbstract
         return null;
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     private function addVariable(Expr\Variable $variable): void
     {
         if (!is_string($variable->name)) {
