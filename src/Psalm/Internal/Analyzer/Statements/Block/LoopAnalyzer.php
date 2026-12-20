@@ -146,7 +146,7 @@ final class LoopAnalyzer
             + $assignment_mapper->getAssignedVarIds();
 
         $loop_scope->written_root_var_ids = ($loop_parent_context->loop_scope->written_root_var_ids ?? [])
-            + $assignment_mapper->getWrittenVarIds();
+            + $assignment_mapper->getValueWrittenVarIds();
 
         $assignment_depth = 0;
 
