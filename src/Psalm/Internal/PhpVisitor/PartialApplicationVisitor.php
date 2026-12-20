@@ -8,11 +8,7 @@ use Override;
 use PhpParser\Node;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Attribute;
-use PhpParser\Node\Expr\FuncCall;
-use PhpParser\Node\Expr\MethodCall;
-use PhpParser\Node\Expr\New_;
-use PhpParser\Node\Expr\NullsafeMethodCall;
-use PhpParser\Node\Expr\StaticCall;
+use PhpParser\Node\Expr\CallLike;
 use PhpParser\Node\VariadicPlaceholder;
 use PhpParser\NodeVisitorAbstract;
 use Psalm\Node\Expr\PartialApplication;
@@ -46,11 +42,7 @@ final class PartialApplicationVisitor extends NodeVisitorAbstract
             return null;
         }
 
-        if (!($node instanceof FuncCall
-                || $node instanceof MethodCall
-                || $node instanceof NullsafeMethodCall
-                || $node instanceof StaticCall
-                || $node instanceof New_)
+        if (!$node instanceof CallLike
             || !$node->isPartialFunctionApplication()
             || $node->isFirstClassCallable()
         ) {

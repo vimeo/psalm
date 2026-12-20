@@ -24,7 +24,7 @@ final class AssignmentMapVisitorTest extends TestCase
         $stmts = (new ParserFactory)->createForNewestSupportedVersion()->parse('<?php ' . $body);
         self::assertNotNull($stmts);
 
-        $visitor = new AssignmentMapVisitor(null);
+        $visitor = new AssignmentMapVisitor(null, collects_feeding_var_ids: true);
         $traverser = new NodeTraverser;
         $traverser->addVisitor($visitor);
         $traverser->traverse($stmts);
