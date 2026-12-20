@@ -3441,7 +3441,7 @@ final class LoopAnalyzer
                 continue;
             }
 
-            $growing_keys = self::getNestingKeys($vars_at_start[$var_id], $type, []);
+            $growing_keys = self::getNestingKeys($vars_at_start[$var_id], $vars_at_start[$var_id], $type, []);
 
             if ($growing_keys === []) {
                 continue;
@@ -3528,7 +3528,7 @@ final class LoopAnalyzer
      * @return array<string, true>
      * @psalm-pure
      */
-    private static function getNestingKeys(Union $start, Union $end, array $path_keys): array
+    private static function getNestingKeys(Union $whole_start, Union $start, Union $end, array $path_keys): array
     {
         $start_values = self::getArrayValues($start);
 
@@ -3539,12 +3539,17 @@ final class LoopAnalyzer
         $nesting_keys = [];
 
         foreach (self::getArrayValues($end) as $key => $end_value) {
-            if (self::holdsAll($end_value, $start)) {
+            if (self::holdsAll($end_value, $start) || self::holdsAll($end_value, $whole_start)) {
                 $nesting_keys += $path_keys + [$key => true];
             }
 
             if (isset($start_values[$key])) {
-                $nesting_keys += self::getNestingKeys($start_values[$key], $end_value, $path_keys + [$key => true]);
+                $nesting_keys += self::getNestingKeys(
+                    $whole_start,
+                    $start_values[$key],
+                    $end_value,
+                    $path_keys + [$key => true],
+                );
             }
         }
 

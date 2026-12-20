@@ -464,6 +464,16 @@ final class ForTest extends TestCase
                         return isset($t["x"]["y"]["x"]["y"]);
                     }',
             ],
+            'forShapeWrappedUnderAKeyOfAnInnerArrayIsWidened' => [
+                'code' => '<?php
+                    function f(int $n): bool {
+                        $t = ["a" => ["b" => 0], "c" => 1];
+                        for ($i = 0; $i < $n; $i++) {
+                            $t = ["a" => ["next" => $t], "c" => 1];
+                        }
+                        return isset($t["a"]["next"]["a"]["next"]["a"]["next"]["a"]["b"]);
+                    }',
+            ],
             'forIntRangeShiftedByThePostExpressionOfABodyEndingInAReturnIsWidened' => [
                 'code' => '<?php
                     function f(): void {
