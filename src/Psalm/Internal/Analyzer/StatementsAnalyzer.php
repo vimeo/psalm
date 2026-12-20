@@ -748,6 +748,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * The code that isn't analysed may need the suppressions around it
      *
      * @param array<array-key, string> $suppressed_issues by offset in the file
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public static function markSuppressionsAsUsed(string $file_path, array $suppressed_issues): void
     {

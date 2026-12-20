@@ -251,6 +251,7 @@ final class CacheTest extends TestCase
      */
     #[DataProvider('provideCacheInteractions')]
     #[DataProvider('provideCacheInteractionsAfterARunWithAnotherLockFile')]
+    #[DataProvider('provideCacheInteractionsOfSkippedClasses')]
     public function testCacheInteractions(
         array $interactions,
         bool $is_diff = true,
@@ -2180,41 +2181,6 @@ final class CacheTest extends TestCase
             ],
         ];
 
-        $invalid_argument = ['InvalidArgument: Argument 1 of strlen expects string, but array<never, never> provided'];
-
-        yield 'methodOfAClassThatWasSkippedIsAnalysedAgain' => [
-            [
-                [
-                    'files' => [
-                        'src/A.php' => <<<'PHP'
-                            <?php
-                            final class A implements B {
-                                public function g(): void {
-                                    echo strlen([]);
-                                }
-                            }
-                            PHP,
-                        'src/B.php' => "<?php\ninterface B {}\n",
-                    ],
-                    'issues' => ['src/A.php' => $invalid_argument],
-                ],
-                [
-                    'files' => ['src/B.php' => "<?php\nfinal class C {}\n"],
-                    'issues' => [
-                        'src/A.php' => [
-                            'UndefinedClass: Class, interface or enum named B does not exist',
-                            'UnanalyzedCode: The code from here to the end of the class is not analyzed, as a class or'
-                                . ' an interface it inherits from does not exist',
-                        ],
-                    ],
-                ],
-                [
-                    'files' => ['src/B.php' => "<?php\ninterface B {}\n"],
-                    'issues' => ['src/A.php' => $invalid_argument],
-                ],
-            ],
-        ];
-
         yield 'codeUsingAClassIsAnalysedWhenTheClassIsRenamed' => [
             [
                 [
@@ -2512,6 +2478,123 @@ final class CacheTest extends TestCase
         ];
 
         yield 'renamedFileIsCountedOnceInTheTypeCoverage' => [$renamed_file_interactions, false];
+    }
+
+    /**
+     * @return iterable<string, array{
+     *     0: list<array{
+     *         files: array<string, string|null>,
+     *         issues?: array<string, list<string>>,
+     *         type_coverage?: array{int, int},
+     *         cached_issue_files?: list<string>,
+     *         analyzed_files?: list<string>,
+     *         is_diff?: bool,
+     *         new_parser_cache?: bool,
+     *         new_storage_caches?: bool,
+     *     }>,
+     *     1?: bool,
+     * }>
+     * @psalm-pure
+     */
+    public static function provideCacheInteractionsOfSkippedClasses(): iterable
+    {
+        $invalid_argument = ['InvalidArgument: Argument 1 of strlen expects string, but array<never, never> provided'];
+
+        yield 'methodOfAClassThatWasSkippedIsAnalysedAgain' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            final class A implements B {
+                                public function g(): void {
+                                    echo strlen([]);
+                                }
+                            }
+                            PHP,
+                        'src/B.php' => "<?php\ninterface B {}\n",
+                    ],
+                    'issues' => ['src/A.php' => $invalid_argument],
+                ],
+                [
+                    'files' => ['src/B.php' => "<?php\nfinal class C {}\n"],
+                    'issues' => [
+                        'src/A.php' => [
+                            'UndefinedClass: Class, interface or enum named B does not exist',
+                            'UnanalyzedCode: The code from here to the end of the class is not analyzed, as a class or'
+                                . ' an interface it inherits from does not exist',
+                        ],
+                    ],
+                ],
+                [
+                    'files' => ['src/B.php' => "<?php\ninterface B {}\n"],
+                    'issues' => ['src/A.php' => $invalid_argument],
+                ],
+            ],
+        ];
+
+        yield 'methodOfAClassThatWasSkippedByAChangeOfAnotherMethodIsAnalysedAgain' => [
+            [
+                [
+                    'files' => [
+                        'src/B.php' => <<<'PHP'
+                            <?php
+                            abstract class Par {
+                                abstract public function a(): void;
+                            }
+                            final class B extends Par {
+                                public function g(): void {
+                                    echo strlen([]);
+                                }
+                                #[Override]
+                                public function a(): void {}
+                            }
+                            PHP,
+                    ],
+                    'issues' => ['src/B.php' => $invalid_argument],
+                ],
+                [
+                    'files' => [
+                        'src/B.php' => <<<'PHP'
+                            <?php
+                            abstract class Par {
+                                abstract public function a(): void;
+                            }
+                            final class B extends Par {
+                                public function g(): void {
+                                    echo strlen([]);
+                                }
+                            }
+                            PHP,
+                    ],
+                    'issues' => [
+                        'src/B.php' => [
+                            'UnimplementedAbstractMethod: Method a is not defined on class B, defined abstract in Par',
+                            'UnanalyzedCode: The code from here to the end of the class is not analyzed, as it does not'
+                                . ' implement an abstract method',
+                        ],
+                    ],
+                ],
+                [
+                    'files' => [
+                        'src/B.php' => <<<'PHP'
+                            <?php
+                            abstract class Par {
+                                abstract public function a(): void;
+                            }
+                            final class B extends Par {
+                                public function g(): void {
+                                    echo strlen([]);
+                                }
+                                #[Override]
+                                public function a(): void {}
+                            }
+                            PHP,
+                    ],
+                    'issues' => ['src/B.php' => $invalid_argument],
+                ],
+            ],
+        ];
     }
 
     /**

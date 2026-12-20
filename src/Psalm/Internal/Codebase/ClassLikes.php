@@ -2406,10 +2406,14 @@ final class ClassLikes
                     }
 
                     // Non-method references are file-level calls (or free functions,
-                    // which are roots for unused-code analysis).
-                    $source_node = $is_method_caller
-                        ? CodeUseGraph::functionLikeNode(strtolower($reference))
-                        : CodeUseGraph::PUBLIC_API;
+                    // which are roots for unused-code analysis). `A::` is a class that isn't analysed.
+                    $source_node = match (true) {
+                        !$is_method_caller => CodeUseGraph::PUBLIC_API,
+                        str_ends_with($reference, '::') => CodeUseGraph::classNode(
+                            strtolower(substr($reference, 0, -2)),
+                        ),
+                        default => CodeUseGraph::functionLikeNode(strtolower($reference)),
+                    };
 
                     $potential_calls[$source_node][$class_node][$method_node] = true;
                 }
