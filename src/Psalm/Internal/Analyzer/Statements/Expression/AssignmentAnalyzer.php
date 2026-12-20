@@ -2934,11 +2934,13 @@ final class AssignmentAnalyzer
                     );
                 }
 
-                if ($codebase->properties->hasStorage($property_id)) {
+                $property_storage = $codebase->properties->findStorage($property_id);
+
+                if ($property_storage !== null) {
                     $by_ref_out_type = InstancePropertyAssignmentAnalyzer::getStoredType(
                         $codebase,
                         $by_ref_out_type,
-                        $codebase->properties->getStorage($property_id)->signature_type,
+                        $property_storage->signature_type,
                     );
                 }
             }

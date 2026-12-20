@@ -185,29 +185,16 @@ final class Properties
      */
     public function getStorage(string $property_id): PropertyStorage
     {
-        // remove leading backslash if it exists
-        $property_id = ltrim($property_id, '\\');
-
-        [$fq_class_name, $property_name] = explode('::$', $property_id);
-
-        $class_storage = $this->classlike_storage_provider->get($fq_class_name);
-
-        if (isset($class_storage->declaring_property_ids[$property_name])) {
-            $declaring_property_class = $class_storage->declaring_property_ids[$property_name];
-            $declaring_class_storage = $this->classlike_storage_provider->get($declaring_property_class);
-
-            if (isset($declaring_class_storage->properties[$property_name])) {
-                return $declaring_class_storage->properties[$property_name];
-            }
-        }
-
-        throw new UnexpectedValueException('Property ' . $property_id . ' should exist');
+        return $this->findStorage($property_id)
+            ?? throw new UnexpectedValueException('Property ' . $property_id . ' should exist');
     }
 
     /**
+     * The storage of the property where it is declared, if the class declares or inherits it. The class must exist.
+     *
      * @psalm-mutation-free
      */
-    public function hasStorage(string $property_id): bool
+    public function findStorage(string $property_id): ?PropertyStorage
     {
         // remove leading backslash if it exists
         $property_id = ltrim($property_id, '\\');
@@ -216,13 +203,12 @@ final class Properties
 
         $class_storage = $this->classlike_storage_provider->get($fq_class_name);
 
-        if (isset($class_storage->declaring_property_ids[$property_name])) {
-            $declaring_property_class = $class_storage->declaring_property_ids[$property_name];
-            $declaring_class_storage = $this->classlike_storage_provider->get($declaring_property_class);
-
-            return isset($declaring_class_storage->properties[$property_name]);
+        if (!isset($class_storage->declaring_property_ids[$property_name])) {
+            return null;
         }
-        return false;
+
+        return $this->classlike_storage_provider->get($class_storage->declaring_property_ids[$property_name])
+            ->properties[$property_name] ?? null;
     }
 
     public function getPropertyType(

@@ -456,6 +456,8 @@ final class Scanner
     {
         $classlike_storage_provider = $this->codebase->classlike_storage_provider;
         $queued = false;
+        // walking a class again can only find files already queued
+        $walked_classes = [];
 
         foreach ($this->scanned_files as $file_path => $deep) {
             if (!$deep || isset($this->inherited_method_files_checked[$file_path])) {
@@ -471,9 +473,11 @@ final class Scanner
             $file_storage = $this->file_storage_provider->get($file_path);
 
             foreach ($file_storage->referenced_classlikes + $file_storage->classlikes_in_file as $class_lc => $_) {
-                if (!$classlike_storage_provider->has($class_lc)) {
+                if (isset($walked_classes[$class_lc]) || !$classlike_storage_provider->has($class_lc)) {
                     continue;
                 }
+
+                $walked_classes[$class_lc] = true;
 
                 $class_storage = $classlike_storage_provider->get($class_lc);
 
