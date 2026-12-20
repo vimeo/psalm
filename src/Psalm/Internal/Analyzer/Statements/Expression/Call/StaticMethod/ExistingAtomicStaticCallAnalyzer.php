@@ -845,6 +845,7 @@ final class ExistingAtomicStaticCallAnalyzer
      * class exactly
      *
      * @return array{string|TNamedObject|TTemplateParam|null, bool}
+     * @psalm-capabilities read-props
      */
     public static function getStaticClassType(
         Codebase $codebase,
