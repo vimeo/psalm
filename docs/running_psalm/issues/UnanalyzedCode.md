@@ -23,6 +23,16 @@ function foo(): void {
 }
 ```
 
+When no statement follows, the rest of the statement is reported:
+
+```php
+<?php
+
+function foo(string $a): string {
+    return Missing::create() . $a; // UndefinedClass, then UnanalyzedCode on $a
+}
+```
+
 ## How to fix
 
 Fix the issue reported just before: the class often comes from a dependency that isn't installed, or that Psalm doesn't load.
