@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\NullsafeReceiverState;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\TaintValidations;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanOr;
@@ -65,6 +66,7 @@ use function array_reverse;
 use function array_values;
 use function count;
 use function in_array;
+use function intdiv;
 use function is_array;
 use function is_string;
 use function reset;
@@ -80,6 +82,9 @@ use const ARRAY_FILTER_USE_KEY;
  */
 final class FormulaGenerator
 {
+    /** the cost of 8 ternaries, each in the condition of the next */
+    private const MAX_CONDITION_EXPANSION_COST = 2 ** 8 - 1;
+
      /**
      * @return list<Clause>
      */
@@ -2036,11 +2041,90 @@ final class FormulaGenerator
             }
         }
 
+        if (self::getExpansionCost($ternary->cond, self::MAX_CONDITION_EXPANSION_COST)
+            > self::MAX_CONDITION_EXPANSION_COST
+        ) {
+            Perf\Collector::cap('formula.expanded_ternary.condition_too_costly');
+
+            return null;
+        }
+
         return new VirtualBooleanOr(
             new VirtualBooleanAnd($ternary->cond, $ternary->if, $attributes),
             new VirtualBooleanAnd($negated_cond, $ternary->else, $attributes),
             $attributes,
         );
+    }
+
+    /**
+     * The work the expansion of a condition takes. A ternary or `match (true)` there is expanded with and without its
+     * negation (`!($a ? $b : $c)` is `$a ? !$b : !$c`), so its own condition counts twice; one in a call argument or
+     * a closure is analysed on its own. The walk stops once the cost is past $max.
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getExpansionCost(PhpParser\Node\Expr $expr, int $max): int
+    {
+        if ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
+            return self::getExpansionCost($expr->expr, $max);
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalXor
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Equal
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
+        ) {
+            $cost = self::getExpansionCost($expr->left, $max);
+
+            return $cost > $max ? $cost : $cost + self::getExpansionCost($expr->right, $max - $cost);
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\Ternary) {
+            $cost = 1 + 2 * self::getExpansionCost($expr->cond, intdiv($max - 1, 2));
+
+            if ($cost <= $max && $expr->if !== null) {
+                $cost += self::getExpansionCost($expr->if, $max - $cost);
+            }
+
+            return $cost > $max ? $cost : $cost + self::getExpansionCost($expr->else, $max - $cost);
+        }
+
+        if (!$expr instanceof PhpParser\Node\Expr\Match_
+            || !$expr->cond instanceof PhpParser\Node\Expr\ConstFetch
+            || $expr->cond->name->toLowerString() !== 'true'
+        ) {
+            return 0;
+        }
+
+        // each arm with conditions is a ternary whose else is the rest of the match
+        $cost = 0;
+
+        foreach ($expr->arms as $arm) {
+            if ($arm->conds !== null) {
+                $cost++;
+
+                foreach ($arm->conds as $cond) {
+                    if ($cost > $max) {
+                        return $cost;
+                    }
+
+                    $cost += 2 * self::getExpansionCost($cond, intdiv($max - $cost, 2));
+                }
+            }
+
+            if ($cost > $max) {
+                return $cost;
+            }
+
+            $cost += self::getExpansionCost($arm->body, $max - $cost);
+        }
+
+        return $cost;
     }
 
     /**

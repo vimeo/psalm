@@ -2432,7 +2432,12 @@ final class Context
     public function calculateClauseNegations(): void
     {
         foreach ($this->clauses as $i => $clause) {
-            $this->clauses[$i] = $clause->calculateNegation();
+            $negated_clause = $clause->calculateNegation();
+
+            // the clauses are shared with clones: writing the same clause back would copy them
+            if ($negated_clause !== $clause) {
+                $this->clauses[$i] = $negated_clause;
+            }
         }
     }
 
