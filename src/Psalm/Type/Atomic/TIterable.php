@@ -73,6 +73,20 @@ final class TIterable extends Atomic
     }
 
     /**
+     * An `iterable` written without its key and value types
+     *
+     * @internal
+     * @psalm-pure
+     */
+    public static function withoutTypeParams(): self
+    {
+        $iterable = new self();
+        $iterable->type_params = [Type::getMixed(), new Union([TMixed::omitted(false)])];
+
+        return $iterable;
+    }
+
+    /**
      * @return static
      */
     public function setPurity(Union $purity): self
