@@ -118,10 +118,12 @@ final class MethodComparator
             strtolower($guide_classlike_storage->name . '::' . $guide_method_storage->cased_name),
         );
 
+        $guide_method_name_lc = strtolower($guide_method_storage->cased_name ?? '');
+
         // a native method a later PHP version introduces sets no contract for the analysed one
         $guide_since_php_version_id = MethodAnalyzer::getMethodSincePhpVersionId(
             $codebase,
-            new MethodIdentifier($guide_classlike_storage->name, strtolower($guide_method_storage->cased_name ?? '')),
+            new MethodIdentifier($guide_classlike_storage->name, $guide_method_name_lc),
         );
         if ($guide_since_php_version_id !== null
             && $guide_since_php_version_id > $codebase->analysis_php_version_id
@@ -245,8 +247,6 @@ final class MethodComparator
             );
         }
 
-        $guide_method_name_lc = strtolower($guide_method_storage->cased_name ?? '');
-
         // only the tentative return type of a native method can be silenced by the attribute
         if ($return_type_will_change !== null
             && $prevent_method_signature_mismatch
@@ -287,7 +287,7 @@ final class MethodComparator
         $inherits_return_type = $implementer_method_storage->inherited_return_type
             || (!$implementer_method_storage->has_docblock_return_type
                 && isset($codebase->classlike_storage_provider->get($implementer_called_class_name)
-                    ->documenting_method_ids[strtolower($guide_method_storage->cased_name ?? '')]));
+                    ->documenting_method_ids[$guide_method_name_lc]));
 
         // an inherited docblock refines a native return type, but cannot replace one it does not overlap
         // (see Methods::getMethodReturnType())

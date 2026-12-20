@@ -810,7 +810,7 @@ final class AtomicStaticCallAnalyzer
                             new CodeLocation($statements_analyzer, $stmt_name),
                             $type_params,
                             null,
-                            strtolower($stmt_name->name),
+                            $method_name_lc,
                         )
                         : null);
 

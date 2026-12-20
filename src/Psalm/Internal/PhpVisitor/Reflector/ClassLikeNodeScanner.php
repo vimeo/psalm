@@ -354,7 +354,7 @@ final class ClassLikeNodeScanner
                 $parent_fqcln_lc = strtolower($parent_fqcln);
                 $storage->parent_class = $parent_fqcln;
                 $storage->parent_classes[$parent_fqcln_lc] = $parent_fqcln;
-                $this->file_storage->required_classes[strtolower($parent_fqcln)] = $parent_fqcln;
+                $this->file_storage->required_classes[$parent_fqcln_lc] = $parent_fqcln;
             }
         } elseif ($node instanceof PhpParser\Node\Stmt\Interface_) {
             $storage->is_interface = true;

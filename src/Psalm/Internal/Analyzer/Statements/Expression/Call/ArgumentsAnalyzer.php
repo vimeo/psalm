@@ -5632,22 +5632,28 @@ final class ArgumentsAnalyzer
         array $function_params,
         int $sinks,
     ): int {
+        if ($param_offset !== 0 && $param_offset !== 2) {
+            return $sinks;
+        }
+
+        $function_id_lc = strtolower($function_id);
+
         if ($param_offset === 0
-            && strtolower($function_id) === 'header'
+            && $function_id_lc === 'header'
             && ($header_arg = self::getArgForParam($args, $function_params, 'header'))
         ) {
             return self::getLocationHeaderSinks($statements_analyzer, $header_arg->value) ?? $sinks;
         }
 
         if ($param_offset === 0
-            && strtolower($function_id) === 'extract'
+            && $function_id_lc === 'extract'
             && NamedFunctionCallHandler::getExtractedArray($statements_analyzer, $args, $function_params)
         ) {
             return $sinks & ~TaintKind::INPUT_EXTRACT;
         }
 
         if ($param_offset !== 2
-            || strtolower($function_id) !== 'curl_setopt'
+            || $function_id_lc !== 'curl_setopt'
             || ($option = self::getArgValueForParam($args, $function_params, 'option')) === null
         ) {
             return $sinks;
