@@ -43678,6 +43678,23 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedPropertyOfAStringableConvertedByAHelper' => [
+                'code' => '<?php // --taint-analysis
+                    final class Name {
+                        public function __construct(private string $value) {}
+
+                        public function __toString(): string {
+                            return $this->value;
+                        }
+                    }
+
+                    function html(string|\Stringable $s): string {
+                        return trim((string) $s);
+                    }
+
+                    echo html(new Name($_GET["name"]));',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedCallOfASpecializedFunctionThroughADespecializedHelper' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */
