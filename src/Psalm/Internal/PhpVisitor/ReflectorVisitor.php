@@ -187,12 +187,13 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     /**
      * The closures scanned so far, and those passed to a call whose body is not scanned yet (null)
      *
-     * @var SplObjectStorage<Expr, ?FunctionStorage>
+     * @var SplObjectStorage<Expr\Closure|Expr\ArrowFunction, ?FunctionStorage>
      */
     private readonly SplObjectStorage $closure_storages;
 
     /**
-     * The closures and callables assigned to the local variables of each function-like being scanned, by its depth
+     * The closures and calls of callables (see ExpressionScanner::getCallables()) assigned to the local variables of
+     * each function-like being scanned, by its depth
      *
      * @var array<int, array<string, list<Expr>>>
      */
@@ -708,8 +709,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     }
 
     /**
-     * A call may run the closures and callables it is given, so what they write is written by the function-like
-     * making the call. Those held by a local variable are the ones assigned to it before the call.
+     * A call may run the closures and callables it is given, so what they write may be written by the function-like
+     * making the call. Those held by a variable are all the ones assigned to it before the call: which of them it
+     * still holds depends on the branches taken.
      */
     private function recordCallbacks(PhpParser\Node $node): void
     {
@@ -719,16 +721,16 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             return;
         }
 
-        if ($node instanceof Expr\Assign
-            && $node->var instanceof Expr\Variable
-            && is_string($node->var->name)
-            && (self::isClosure($node->expr) || ExpressionScanner::getCallOfCallable($node->expr) !== null)
-        ) {
-            $this->callables_of_variables[$depth][$node->var->name][] = $node->expr;
+        if ($node instanceof Expr\Assign && $node->var instanceof Expr\Variable && is_string($node->var->name)) {
+            foreach (ExpressionScanner::getCallables($node->expr) as $callable) {
+                if (!$callable instanceof Expr\Variable) {
+                    $this->callables_of_variables[$depth][$node->var->name][] = $callable;
+                }
+            }
         } elseif ($node instanceof Expr\CallLike && !$node->isFirstClassCallable()) {
             foreach (ExpressionScanner::getCallbacks($node, $this->aliases) as $callback) {
-                $callables = $callback instanceof Expr\Variable && is_string($callback->name)
-                    ? $this->callables_of_variables[$depth][$callback->name] ?? []
+                $callables = $callback instanceof Expr\Variable
+                    ? $this->getCallablesOfVariable($callback)
                     : [$callback];
 
                 foreach ($callables as $callable) {
@@ -738,21 +740,45 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
     }
 
+    /**
+     * The closures and callables assigned to a variable of the function-like being scanned, or to the one it captures
+     *
+     * @return list<Expr>
+     * @psalm-mutation-free
+     */
+    private function getCallablesOfVariable(Expr\Variable $variable): array
+    {
+        if (!is_string($variable->name)) {
+            return [];
+        }
+
+        for ($depth = count($this->functionlike_node_scanners); $depth > 0; $depth--) {
+            if (isset($this->callables_of_variables[$depth][$variable->name])) {
+                return $this->callables_of_variables[$depth][$variable->name];
+            }
+
+            $storage = $this->functionlike_node_scanners[$depth - 1]->storage;
+
+            if (!$storage instanceof FunctionStorage || !isset($storage->captured_vars[$variable->name])) {
+                break;
+            }
+        }
+
+        return [];
+    }
+
     private function recordCallback(Expr $callable): void
     {
-        $storage = end($this->functionlike_node_scanners)->storage ?? null;
+        $functionlike_node_scanner = end($this->functionlike_node_scanners);
+        $storage = $functionlike_node_scanner ? $functionlike_node_scanner->storage : null;
 
         if ($storage === null) {
             return;
         }
 
-        if (!self::isClosure($callable)) {
-            $call = ExpressionScanner::getCallOfCallable($callable);
-
-            if ($call !== null) {
-                ExpressionScanner::scanCalls($this->codebase, $call, $this->aliases, $storage);
-            }
-        } else {
+        if ($callable instanceof Expr\MethodCall) {
+            ExpressionScanner::scanCallOfCallable($this->codebase, $callable, $this->aliases, $storage);
+        } elseif ($callable instanceof Expr\Closure || $callable instanceof Expr\ArrowFunction) {
             $closure_storage = $this->closure_storages[$callable] ?? null;
 
             if ($closure_storage !== null) {
@@ -761,15 +787,6 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 $this->closure_storages[$callable] = null;
             }
         }
-    }
-
-    /**
-     * @psalm-assert-if-true Expr\Closure|Expr\ArrowFunction $node
-     * @psalm-pure
-     */
-    private static function isClosure(PhpParser\Node $node): bool
-    {
-        return $node instanceof Expr\Closure || $node instanceof Expr\ArrowFunction;
     }
 
     /**
@@ -1397,7 +1414,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             unset($this->callables_of_variables[count($this->functionlike_node_scanners)]);
             $functionlike_node_scanner = array_pop($this->functionlike_node_scanners);
 
-            if (self::isClosure($node) && $functionlike_node_scanner->storage instanceof FunctionStorage) {
+            if (($node instanceof Expr\Closure || $node instanceof Expr\ArrowFunction)
+                && $functionlike_node_scanner->storage instanceof FunctionStorage
+            ) {
                 $is_callback = $this->closure_storages->offsetExists($node);
                 $this->closure_storages[$node] = $functionlike_node_scanner->storage;
 

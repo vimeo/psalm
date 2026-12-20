@@ -4505,6 +4505,389 @@ final class RedundantConditionTest extends TestCase
                 'ignored_issues' => ['UnusedFunctionCall'],
                 'php_version' => '8.1',
             ],
+            'propertyThatAClosureOfACalledMethodWritesThroughAMethodOfSelf' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map(fn(int $i): int => self::mark($i), $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatAClosureOfACalledMethodWritesThroughAMethodOfStatic' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map(fn(int $i): int => static::mark($i), $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatAClosureOfACalledMethodWritesThroughAMethodOfParent' => [
+                'code' => '<?php
+                    class Counter {
+                        public bool $on = false;
+
+                        public function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+                    }
+
+                    final class Child extends Counter {
+                        public function mark(int $i): int {
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map(fn(int $i): int => parent::mark($i), $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatAClosurePassedToACallWritesThroughAMethodOfParent' => [
+                'code' => '<?php
+                    class Counter {
+                        public bool $on = false;
+
+                        public function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+                    }
+
+                    final class Child extends Counter {
+                        public function mark(int $i): int {
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            array_map(fn(int $i): int => parent::mark($i), $list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatAClosureCapturedByTheOneOfACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            $mark = function (int $i): int {
+                                $this->on = true;
+                                return $i;
+                            };
+                            array_map(fn(int $i): int => $mark($i), $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatOneOfTwoCallbacksOfACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            $add = fn(int $i): int => $i + 1;
+                            array_map($list === [1] ? $add : fn(int $i): int => $this->mark($i), $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatACallbackAssignedInABranchOfACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            if ($list === [1]) {
+                                $mark = fn(int $i): int => $this->mark($i);
+                            } else {
+                                $mark = fn(int $i): int => $i + 1;
+                            }
+                            array_map($mark, $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatACallbackAssignsTwoCallsAwayWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map(function (int $i): int {
+                                $this->on = true;
+                                return $i;
+                            }, $list);
+                        }
+
+                        /** @param list<int> $list */
+                        private function outer(array $list): void {
+                            $this->helper($list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->outer($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'typedPropertyThatAClosurePassedByTheConstructorAssignsMayBeUnset' => [
+                'code' => '<?php
+                    /** @var list<callable():void> */
+                    $callbacks = [];
+
+                    /** @param callable():void $callback */
+                    function later(callable $callback): void {
+                        global $callbacks;
+                        $callbacks[] = $callback;
+                    }
+
+                    /** @psalm-suppress PropertyNotSetInConstructor */
+                    final class Lazy {
+                        public int $value;
+
+                        public function __construct() {
+                            later(function (): void {
+                                $this->value = 1;
+                            });
+                        }
+
+                        public function init(): void {
+                            $this->value = 1;
+                        }
+                    }
+
+                    function read(Lazy $lazy): int {
+                        return $lazy->value ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'typedPropertyThatAClosurePassedByTheConstructorAssignsThroughAMethodMayBeUnset' => [
+                'code' => '<?php
+                    /** @var list<callable():void> */
+                    $callbacks = [];
+
+                    /** @param callable():void $callback */
+                    function later(callable $callback): void {
+                        global $callbacks;
+                        $callbacks[] = $callback;
+                    }
+
+                    /** @psalm-suppress PropertyNotSetInConstructor */
+                    final class Lazy {
+                        public int $value;
+
+                        public function __construct() {
+                            later(function (): void {
+                                $this->init();
+                            });
+                        }
+
+                        public function init(): void {
+                            $this->value = 1;
+                        }
+                    }
+
+                    function read(Lazy $lazy): int {
+                        return $lazy->value ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'typedPropertyThatACallableArrayPassedByTheConstructorAssignsMayBeUnset' => [
+                'code' => '<?php
+                    /** @var list<callable():void> */
+                    $callbacks = [];
+
+                    /** @param callable():void $callback */
+                    function later(callable $callback): void {
+                        global $callbacks;
+                        $callbacks[] = $callback;
+                    }
+
+                    /** @psalm-suppress PropertyNotSetInConstructor */
+                    final class Lazy {
+                        public int $value;
+
+                        public function __construct() {
+                            later([$this, "init"]);
+                        }
+
+                        public function init(): void {
+                            $this->value = 1;
+                        }
+                    }
+
+                    function read(Lazy $lazy): int {
+                        return $lazy->value ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'typedPropertyThatAClosurePassedByAMethodTheConstructorCallsAssignsMayBeUnset' => [
+                'code' => '<?php
+                    /** @var list<callable():void> */
+                    $callbacks = [];
+
+                    /** @param callable():void $callback */
+                    function later(callable $callback): void {
+                        global $callbacks;
+                        $callbacks[] = $callback;
+                    }
+
+                    /** @psalm-suppress PropertyNotSetInConstructor */
+                    final class Lazy {
+                        public int $value;
+
+                        public function __construct() {
+                            $this->register();
+                        }
+
+                        public function init(): void {
+                            $this->value = 1;
+                        }
+
+                        private function register(): void {
+                            later(function (): void {
+                                $this->value = 1;
+                            });
+                        }
+                    }
+
+                    function read(Lazy $lazy): int {
+                        return $lazy->value ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
             'propertyOfAHeldObjectThatAClosureOfACalledMethodWrites' => [
                 'code' => '<?php
                     final class State {
