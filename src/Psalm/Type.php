@@ -747,6 +747,8 @@ abstract class Type
         ?bool $possibly_undefined,
         bool $overwrite_array_values,
     ): Union {
+        Perf\Collector::work('type.union_combinations');
+
         if ($type_2 === null && $type_1 === null) {
             throw new UnexpectedValueException('At least one type must be provided to combine');
         }

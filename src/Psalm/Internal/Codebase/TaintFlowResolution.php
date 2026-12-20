@@ -3940,7 +3940,6 @@ final class TaintFlowResolution
      */
     private function getCallerStates(int $entry): array
     {
-        /** @var array<int, int> $states */
         $states = unpack('V*', $this->entry_caller_states[$entry]);
 
         return $states;
@@ -5144,7 +5143,6 @@ final class TaintFlowResolution
 
         // so do the flows of its walk entering other convergences
         if ($this->entry_taint_dependents[$convergence] !== '') {
-            /** @var array<int, int> $dependents */
             $dependents = unpack('V*', $this->entry_taint_dependents[$convergence]);
 
             for ($i = 1, $count = count($dependents); $i < $count; $i += 2) {
@@ -6044,7 +6042,6 @@ final class TaintFlowResolution
     private function findTaintCaller(int $entry, int $taint, int $time): ?int
     {
         // each taint of an entry is given by one of them
-        /** @var array<int, int> $taint_callers */
         $taint_callers = unpack('q*', $this->entry_taint_callers[$entry]);
 
         for ($i = 1, $count = count($taint_callers); $i < $count; $i += 3) {

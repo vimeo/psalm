@@ -1784,6 +1784,25 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
             ],
+            'voidFunctionReturningAfterACallThatMayNotReturnMayBePure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @return void|never
+                     */
+                    function stop(bool $b) {
+                        if ($b) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function withBareReturn(bool $b): void {
+                        stop($b);
+
+                        return;
+                    }',
+            ],
             'explicitCapabilitiesOnOverriddenGetter' => [
                 'code' => '<?php
                     interface HasItems {
