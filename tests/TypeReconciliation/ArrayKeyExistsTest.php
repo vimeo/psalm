@@ -1695,7 +1695,9 @@ final class ArrayKeyExistsTest extends TestCase
                      */
                     function boundByAGenericArray(array $c): void {
                         if ($c["k"] === null) {
-                            if (array_key_first($c) === null) {
+                            $first = array_key_first($c);
+                            /** @psalm-check-type-exact $first = key-of<T>|null */;
+                            if ($first === null) {
                                 echo "empty";
                             }
                         }
