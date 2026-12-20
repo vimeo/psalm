@@ -949,7 +949,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             }
         }
 
-        if ($bound_self === null) {
+        if ($bound_self === null && !$closure_analyzer->isStatic()) {
             foreach ($context->vars_in_scope as $var => $type) {
                 if (str_starts_with($var, '$this->')) {
                     $use_context->vars_in_scope[$var] = $type;
@@ -970,10 +970,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 $context->self,
                 $statements_analyzer->getParentFQCLN(),
                 false,
+                !$closure_analyzer->isStatic(),
             );
         }
 
-        if ($bound_self === null) {
+        if ($bound_self === null && !$closure_analyzer->isStatic()) {
             foreach ($context->vars_possibly_in_scope as $var => $_) {
                 if (str_starts_with($var, '$this->')) {
                     $use_context->vars_possibly_in_scope[$var] = true;
