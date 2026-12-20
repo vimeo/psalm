@@ -369,6 +369,9 @@ final class FileStatementsDiffer extends AstDiffer
         ) !== null;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function getDefinedConstantName(PhpParser\Node\Expr\FuncCall $call): ?string
     {
         if (!$call->name instanceof PhpParser\Node\Name
