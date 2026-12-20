@@ -1,6 +1,6 @@
 # MissingIterableValueType
 
-Emitted when the config flag [`reportMissingIterableValueType`](../configuration.md#reportmissingiterablevaluetype) is set to `true` and the declared type of a parameter, a return value or a property has an `array`, a `list` or an `iterable` without the type of its values. Closures, `@param-out`, `@property`, `@method` and type aliases imported with `@psalm-import-type` are not checked. A type taken from an overridden method is reported where that method declares it.
+Emitted when the config flag [`reportMissingIterableValueType`](../configuration.md#reportmissingiterablevaluetype) is set to `true` and the declared type of a parameter, a return value or a property has an `array`, a `list` or an `iterable` without the type of its values. Closures, `@param-out`, `@property`, `@method` and type aliases imported with `@psalm-import-type` are not checked. A type taken from an overridden method or property is reported where the parent class declares it.
 
 ```php
 <?php // reportMissingIterableValueType="true"
