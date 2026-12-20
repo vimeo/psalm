@@ -2227,30 +2227,4 @@ trait UnionTrait
 
         return true;
     }
-
-    /**
-     * @phpcsSuppress SlevomatCodingStandard.TypeHints.ParameterTypeHint.MissingAnyTypeHint
-     */
-    #[Override]
-    public static function visitMutable(MutableTypeVisitor $visitor, &$node, bool $cloned): bool
-    {
-        $result = true;
-        $changed = false;
-        $types = $node->types;
-        foreach ($types as &$type) {
-            $type_orig = $type;
-            $result = $visitor->traverse($type);
-            $changed = $changed || $type_orig !== $type;
-            if (!$result) {
-                break;
-            }
-        }
-        unset($type);
-
-        if ($changed) {
-            $node = $node->setTypes($types);
-        }
-
-        return $result;
-    }
 }

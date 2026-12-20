@@ -680,9 +680,10 @@ abstract class Atomic implements TypeNode, Stringable
      * Whether the type is the interface, or a class or interface that implements or extends it, or is intersected
      * with one
      *
+     * @internal
      * @psalm-assert-if-true TNamedObject $this
      */
-    private function isOrImplements(Codebase $codebase, string $interface_lc, string $interface): bool
+    final protected function isOrImplements(Codebase $codebase, string $interface_lc, string $interface): bool
     {
         if (!$this instanceof TNamedObject) {
             return false;
