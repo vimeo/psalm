@@ -26,6 +26,7 @@ use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
 use Psalm\Internal\Provider\FileStorageCacheProvider;
+use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
@@ -36,6 +37,7 @@ use Psalm\Report\JsonReport;
 use Psalm\Report\ReportOptions;
 use Throwable;
 
+use function array_fill_keys;
 use function array_intersect_key;
 use function array_keys;
 use function array_slice;
@@ -1112,8 +1114,17 @@ final class Session
         // what the buffer still has belongs to no answer
         IssueBuffer::clear();
         $suppressions_before = $this->config->getIssueHandlerSuppressions();
+        $storages_before = FileStorageProvider::getAll();
         $this->codebase->reloadFiles($this->project_analyzer, $file_paths);
         $issues = IssueBuffer::clear();
+
+        // the files inheriting from the changed ones, and those the scan needs now, are scanned again too
+        $scanned_files = array_fill_keys($file_paths, true);
+        foreach (FileStorageProvider::getAll() as $file_path_lc => $storage) {
+            if (($storages_before[$file_path_lc] ?? null) !== $storage) {
+                $scanned_files[$storage->file_path] = true;
+            }
+        }
 
         $suppressions = $this->config->getIssueHandlerSuppressions();
         foreach ($suppressions as $i => $suppression) {
@@ -1122,7 +1133,7 @@ final class Session
         }
         $this->setup_suppressions = $suppressions;
 
-        foreach ($file_paths as $file_path) {
+        foreach (array_keys($scanned_files + $issues) as $file_path) {
             if (isset($issues[$file_path])) {
                 $this->setup_issues[$file_path] = $issues[$file_path];
             } else {
