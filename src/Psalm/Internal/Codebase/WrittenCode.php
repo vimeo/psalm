@@ -566,10 +566,8 @@ final class WrittenCode
         }
 
         $resolved_name = $call->name->getAttribute('resolvedName');
-        /** @var mixed $namespaced_name */
         $namespaced_name = $call->name->getAttribute('namespacedName');
 
-        /** @var mixed $name */
         foreach ([$resolved_name, $namespaced_name, $call->name->toString()] as $name) {
             $function_id = is_string($name) ? strtolower($name) : '';
 
@@ -929,7 +927,6 @@ final class WrittenCode
     private function getGlobalConstant(Node\Name $name): ?WrittenExpr
     {
         $resolved_name = $name->getAttribute('resolvedName');
-        /** @var mixed $namespaced_name */
         $namespaced_name = $name->getAttribute('namespacedName');
 
         foreach ([$resolved_name, $namespaced_name, $name->toString()] as $constant_name) {

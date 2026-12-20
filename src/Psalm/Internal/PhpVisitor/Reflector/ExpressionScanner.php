@@ -839,7 +839,7 @@ final class ExpressionScanner
         $written_class = $node->class->isUnqualified()
             && in_array(strtolower($class_name), ['self', 'static', 'parent'], true)
             ? strtolower($class_name)
-            : strtolower((string) ($node->class->getAttribute('resolvedName') ?? $class_name));
+            : strtolower($node->class->getAttribute('resolvedName') ?? $class_name);
 
         return $written_class . '::$' . $node->name->name;
     }
