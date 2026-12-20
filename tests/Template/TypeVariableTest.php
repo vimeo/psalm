@@ -2155,6 +2155,89 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'newObjectThatNothingCanConstrainBindsTheTemplateOfACallWithAnotherArgument' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Keys {
+                        /** @param list<T> $keys */
+                        public function __construct(private readonly array $keys) {}
+
+                        /** @param T $key */
+                        private function has(mixed $key): bool {
+                            return in_array($key, $this->keys, true);
+                        }
+
+                        /**
+                         * @template U
+                         * @param Keys<U> $keys
+                         * @param U $key
+                         */
+                        public static function contain(Keys $keys, mixed $key): bool {
+                            return $keys->has($key);
+                        }
+                    }
+
+                    /**
+                     * @param list<string> $list
+                     * @param non-empty-string $name
+                     */
+                    function contain(array $list, int $index, string $name, string $other): bool {
+                        return Keys::contain(new Keys(array_keys($list)), $index)
+                            && Keys::contain(new Keys([$name]), $other);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectWidenedAsAParentOfItsSecondTemplateKeepsTheFirst' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Getter {
+                        /** @return T */
+                        public function get(): mixed;
+                    }
+
+                    /**
+                     * @template K
+                     * @template V
+                     * @implements Getter<V>
+                     */
+                    final class Entry implements Getter {
+                        /**
+                         * @param K $key
+                         * @param V $value
+                         */
+                        public function __construct(private readonly mixed $key, private readonly mixed $value) {}
+
+                        public function get(): mixed {
+                            return $this->value;
+                        }
+
+                        /** @return K */
+                        public function key(): mixed {
+                            return $this->key;
+                        }
+                    }
+
+                    /** @param Getter<string> $getter */
+                    function save(Getter $getter): void {}
+
+                    /** @return non-empty-string */
+                    function locale(): string {
+                        return "fr";
+                    }
+
+                    $entry = new Entry(random_int(0, 5) > 2, locale());
+                    save($entry);
+                    $literal = new Entry(random_int(0, 5) > 2, "fr");
+                    save($literal);',
+                'assertions' => [
+                    '$entry===' => 'Entry<bool, string>',
+                    '$literal===' => 'Entry<bool, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'earlierInvariantArgumentPinStaysSilent' => [
                 'code' => '<?php
                     /** @template T */
@@ -4073,6 +4156,97 @@ final class TypeVariableTest extends TestCase
                         save(Setting::of($locale));
                         save(setting($locale));
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultOfATemplateNothingCanConstrain' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return self<R>
+                         */
+                        public static function of(mixed $value): self { return new self([$value]); }
+                    }
+
+                    class Animal {}
+                    final class Dog extends Animal { public function bark(): void {} }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Collection<R>
+                     */
+                    function box(mixed $value): Collection { return new Collection([$value]); }
+
+                    /** @template T */
+                    final class Value {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @return T */
+                        public function get(): mixed { return $this->value; }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Value<R>
+                     */
+                    function value(mixed $value): Value { return new Value($value); }
+
+                    /** @return Value<Animal> */
+                    function animal(): Value { return value(new Dog()); }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultThatNothingCanConstrainIsWidenedPastTheConstraintOfTheCall' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+                    }
+
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /**
+                     * @template R of Animal
+                     * @param R $value
+                     * @return Setting<R>
+                     */
+                    function setting(Animal $value): Setting {
+                        return new Setting($value);
+                    }
+
+                    /** @param Setting<object> $setting */
+                    function save(Setting $setting): void {}
+
+                    save(setting(new Dog()));',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -6785,6 +6959,90 @@ final class TypeVariableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'newObjectGivenAsItsOwnTypeIsNotWidenedByTheNextCall' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /** @var Box<T> */
+                        private readonly Box $box;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->box = new Box($value);
+                        }
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+                    }
+
+                    final class Registry {
+                        /** @var Holder<non-empty-string>|null */
+                        public static ?Holder $holder = null;
+                    }
+
+                    /** @param Holder<non-empty-string> $holder */
+                    function register(Holder $holder): void {
+                        Registry::$holder = $holder;
+                    }
+
+                    /** @param Holder<string> $holder */
+                    function clear(Holder $holder): void {
+                        $holder->box()->value = "";
+                    }
+
+                    /** @param non-empty-string $name */
+                    function registerThenClear(string $name): void {
+                        $holder = new Holder($name);
+                        register($holder);
+                        clear($holder);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'declaredObjectThatReplacesANewOneInALoopIsNotWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    /**
+                     * @param non-empty-string $locale
+                     * @param list<Setting<non-empty-string>> $settings
+                     */
+                    function saveLast(string $locale, array $settings): string {
+                        $last = new Setting($locale);
+
+                        foreach ($settings as $setting) {
+                            $last = $setting;
+                        }
+
+                        return save($last);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'constructorBoundWideningBeyondConstraint' => [
                 'code' => '<?php
                     /**
@@ -7218,34 +7476,6 @@ final class TypeVariableTest extends TestCase
                         takesString($g());
                     }',
                 'error_message' => 'InvalidScalarArgument',
-                'error_levels' => [],
-                'php_version' => '8.1',
-            ],
-            'callResultThatNothingCanConstrainIsNotWidenedPastTheConstraintOfTheCall' => [
-                'code' => '<?php
-                    /** @template T */
-                    final class Setting {
-                        /** @param T $value */
-                        public function __construct(private readonly mixed $value) {}
-                    }
-
-                    class Animal {}
-                    final class Dog extends Animal {}
-
-                    /**
-                     * @template R of Animal
-                     * @param R $value
-                     * @return Setting<R>
-                     */
-                    function setting(Animal $value): Setting {
-                        return new Setting($value);
-                    }
-
-                    /** @param Setting<object> $setting */
-                    function save(Setting $setting): void {}
-
-                    save(setting(new Dog()));',
-                'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -7932,66 +8162,42 @@ final class TypeVariableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
-            'callResultOfATemplateNothingCanConstrain' => [
+            'callResultThatNothingCanConstrainIsNotWidenedPastWhatACallbackTakes' => [
                 'code' => '<?php
                     /** @template T */
-                    final class Collection {
-                        /** @param list<T> $items */
-                        public function __construct(private array $items) {}
-
-                        /** @param T $item */
-                        public function add(mixed $item): void { $this->items[] = $item; }
-
-                        /** @return T|null */
-                        public function first(): mixed { return $this->items[0] ?? null; }
-
+                    final class Handler {
                         /**
-                         * @template R
-                         * @param callable(T): R $callback
-                         * @return Collection<R>
+                         * @param T $value
+                         * @param Closure(T): void $callback
                          */
-                        public function map(callable $callback): Collection
-                        {
-                            return new Collection(array_map($callback, $this->items));
+                        public function __construct(private readonly mixed $value, private readonly Closure $callback) {}
+
+                        public function run(): void {
+                            ($this->callback)($this->value);
                         }
-
-                        /**
-                         * @template R
-                         * @param R $value
-                         * @return self<R>
-                         */
-                        public static function of(mixed $value): self { return new self([$value]); }
-                    }
-
-                    class Animal {}
-                    final class Dog extends Animal { public function bark(): void {} }
-
-                    /**
-                     * @template R
-                     * @param R $value
-                     * @return Collection<R>
-                     */
-                    function box(mixed $value): Collection { return new Collection([$value]); }
-
-                    /** @template T */
-                    final class Value {
-                        /** @param T $value */
-                        public function __construct(private mixed $value) {}
-
-                        /** @return T */
-                        public function get(): mixed { return $this->value; }
                     }
 
                     /**
                      * @template R
                      * @param R $value
-                     * @return Value<R>
+                     * @param Closure(R): void $callback
+                     * @return Handler<R>
                      */
-                    function value(mixed $value): Value { return new Value($value); }
+                    function handler(mixed $value, Closure $callback): Handler {
+                        return new Handler($value, $callback);
+                    }
 
-                    /** @return Value<Animal> */
-                    function animal(): Value { return value(new Dog()); }',
-                'error_message' => 'InvalidReturnStatement',
+                    /** @param Handler<string> $handler */
+                    function handle(Handler $handler): void {}
+
+                    /**
+                     * @param non-empty-string $value
+                     * @param Closure(non-empty-string): void $callback
+                     */
+                    function handleNonEmpty(string $value, Closure $callback): void {
+                        handle(handler($value, $callback));
+                    }',
+                'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
