@@ -258,6 +258,7 @@ final class IfElseAnalyzer
                 $else_rederived_var_ids,
             );
         }
+        $else_context->clauses = $if_scope->withoutClausesStaledByTheCondition($else_context->clauses);
         $else_context->clauses = $if_scope->addNegatedClauses($else_context->clauses);
 
         // check the elseifs

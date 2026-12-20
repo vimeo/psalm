@@ -86,6 +86,129 @@ final class AssignmentInConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'clauseOfAVarAssignedInTheConditionIsNotKeptInTheElseifAfterAnAnd' => [
+                'code' => '<?php
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function andElseif(bool $x): void {
+                        $tag = get("a");
+                        $has = $tag !== null;
+                        if ($x && ($tag = get("b")) === "b") {
+                            echo 1;
+                        } elseif ($has && $tag === null) {
+                            echo 2;
+                        }
+                    }',
+            ],
+            'clauseOfAVarAssignedInTheConditionIsNotKeptInTheElseAfterAnAnd' => [
+                'code' => '<?php
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function andElse(bool $x): void {
+                        $tag = get("a");
+                        $has = $tag !== null;
+                        if ($x && ($tag = get("b")) === "b") {
+                            echo 1;
+                        } else {
+                            if ($has && $tag === null) {
+                                echo 2;
+                            }
+                        }
+                    }',
+            ],
+            'clauseOfAVarAssignedInTheConditionIsNotKeptInTheElseAfterAnOr' => [
+                'code' => '<?php
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function orElse(bool $x): void {
+                        $tag = get("a");
+                        $has = $tag !== null;
+                        if ($x || ($tag = get("b")) === "b" || !$has) {
+                            echo 1;
+                        } else {
+                            if ($tag === null) {
+                                echo 2;
+                            }
+                        }
+                    }',
+            ],
+            'clauseTheConditionMadeOfTheVarItAssignsIsKeptInTheElse' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    function f(?string $tag): void {
+                        if (($has = $tag !== null) && rand(0, 1)) {
+                            echo 1;
+                        } else {
+                            if ($has) {
+                                takesString($tag);
+                            }
+                        }
+                    }',
+            ],
+            'clauseTheConditionMadeOfTheVarItAssignsIsKeptInTheElseif' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    function f(?string $tag): void {
+                        if (($has = $tag !== null) && rand(0, 1)) {
+                            echo 1;
+                        } elseif ($has) {
+                            takesString($tag);
+                        }
+                    }',
+            ],
+            'clauseTheConditionMakesAgainOfTheVarItAssignsIsKeptInTheElseif' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    function f(?string $tag): void {
+                        $has = $tag !== null;
+                        if (($has = $tag !== null) && rand(0, 1)) {
+                            echo 1;
+                        } elseif ($has) {
+                            takesString($tag);
+                        }
+                    }',
+            ],
+            'clauseTheConditionMakesAgainOfTheVarItAssignsIsKeptInTheElse' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    function f(?string $tag): void {
+                        $has = $tag !== null;
+                        if (($has = $tag !== null) && rand(0, 1)) {
+                            echo 1;
+                        } else {
+                            if ($has) {
+                                takesString($tag);
+                            }
+                        }
+                    }',
+            ],
+            'clauseOfAVarAssignedInTheConditionIsNotKeptAfterAnIfThatReturns' => [
+                'code' => '<?php
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function andReturn(bool $x): void {
+                        $tag = get("a");
+                        $has = $tag !== null;
+                        if ($x && ($tag = get("b")) === "b") {
+                            return;
+                        }
+                        if ($has && $tag === null) {
+                            echo 2;
+                        }
+                    }',
+            ],
             'variableAssignedBeforeABreakInTheElseIsNotTypedByTheIf' => [
                 'code' => '<?php
                     /** @return list<string> */
@@ -2184,6 +2307,39 @@ final class AssignmentInConditionalTest extends TestCase
                         return "yes";
                     }',
                 'error_message' => 'UndefinedMethod',
+            ],
+            'clauseOfAVarTheConditionDoesNotAssignIsKeptInTheElseif' => [
+                'code' => '<?php
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(bool $x): void {
+                        $tag = get("a");
+                        $has = $tag !== null;
+                        if ($x) {
+                            echo 1;
+                        } elseif ($has && $tag === null) {
+                            echo 2;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainNull - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:43',
+            ],
+            'clauseOfAnotherVarIsKeptInTheElseifOfAConditionThatAssigns' => [
+                'code' => '<?php
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(bool $x, ?string $z): void {
+                        $has_z = $z !== null;
+                        if ($x && ($tag = get("b")) === "b") {
+                            echo 1;
+                        } elseif ($has_z && $z === null) {
+                            echo 2;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainNull - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:45',
             ],
         ];
     }
