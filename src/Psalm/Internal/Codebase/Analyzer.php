@@ -1095,7 +1095,7 @@ final class Analyzer
 
             foreach ($ancestors as $ancestor => $_) {
                 // a class extending or using a class_alias() inherits from the aliased class
-                $direct_inheritors[strtolower($codebase->classlikes->getUnAliasedName($ancestor))][]
+                $direct_inheritors[$codebase->classlikes->getUnAliasedNameLc($ancestor)][]
                     = $fq_class_name_lc;
             }
         }

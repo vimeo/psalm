@@ -802,7 +802,7 @@ abstract class CallAnalyzer
         $fq_class_name = $method_id->fq_class_name;
         $method_name = $method_id->method_name;
 
-        $fq_class_name = strtolower($codebase->classlikes->getUnAliasedName($fq_class_name));
+        $fq_class_name = $codebase->classlikes->getUnAliasedNameLc($fq_class_name);
 
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 

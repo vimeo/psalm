@@ -103,9 +103,9 @@ final class TryAnalyzer
         /** @var int $catch_i */
         foreach ($stmt->catches as $catch_i => $catch) {
             foreach ($catch->types as $catch_type) {
-                $catch_class = strtolower($codebase->classlikes->getUnAliasedName(
+                $catch_class = $codebase->classlikes->getUnAliasedNameLc(
                     ClassLikeAnalyzer::getFQCLNFromNameObject($catch_type, $statements_analyzer->getAliases()),
-                ));
+                );
 
                 $try_scope->catch_classes[] = $catch_class;
                 $try_scope->catch_classes_by_catch[$catch_i][] = $catch_class;
