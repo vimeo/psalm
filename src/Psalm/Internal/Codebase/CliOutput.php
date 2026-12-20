@@ -111,7 +111,7 @@ final class CliOutput
             return true;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $source = $statements_analyzer->getSource();
 
         // a closure runs in the process of the code creating it
@@ -176,7 +176,7 @@ final class CliOutput
 
         if (!$cli_only
             && $context->calling_method_id !== null
-            && $statements_analyzer->getCodebase()->code_use_graph->recordsEdges()
+            && $statements_analyzer->codebase->code_use_graph->recordsEdges()
         ) {
             $graph->addCliOutputSink($sink->id, $context->calling_method_id);
         }
@@ -444,7 +444,7 @@ final class CliOutput
         }
 
         if ($printed && !self::isInCliOnlyCode($statements_analyzer, $context)) {
-            $printed = $statements_analyzer->getCodebase()->code_use_graph->recordsEdges()
+            $printed = $statements_analyzer->codebase->code_use_graph->recordsEdges()
                 ? $context->calling_method_id ?? false
                 : false;
         }
@@ -491,7 +491,7 @@ final class CliOutput
         MethodIdentifier $method_id,
         CodeLocation $code_location,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         if (!self::isCliOnlyMethod($codebase, $method_id)) {
             return;
         }
@@ -526,7 +526,7 @@ final class CliOutput
         ClassLikeStorage $storage,
         New_ $stmt,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $constructor_id = new MethodIdentifier($storage->name, '__construct');
 
         $declaring_constructor_id = $codebase->methods->getDeclaringMethodId($constructor_id);
@@ -641,7 +641,7 @@ final class CliOutput
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         foreach ($overrides as $overridden_method_id) {
             IssueBuffer::maybeAdd(
                 new CliOnlyCall(

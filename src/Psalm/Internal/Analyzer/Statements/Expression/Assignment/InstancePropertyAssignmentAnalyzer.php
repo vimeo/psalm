@@ -120,7 +120,7 @@ final class InstancePropertyAssignmentAnalyzer
         bool $modifies_value = false,
         bool $object_analyzed = false,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $stmt->setAttribute(self::STORED_VALUE_TYPE, null);
 
@@ -188,7 +188,7 @@ final class InstancePropertyAssignmentAnalyzer
                     new PropertyTypeCoercion(
                         $var_id . ' expects \'' . $class_property_type->getId() . '\','
                             . ' parent type \'' . $assignment_value_type->getId() . '\' provided',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt->default),
+                        new CodeLocation($statements_analyzer, $stmt->default),
                         $property_id,
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -279,7 +279,7 @@ final class InstancePropertyAssignmentAnalyzer
         Union $assignment_value_type,
         Context $context,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $modifies_value = $assignment_value instanceof PhpParser\Node\Expr\BinaryOp
             && !$assignment_value instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
@@ -410,7 +410,7 @@ final class InstancePropertyAssignmentAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $object_atomic_types = $object_type->getAtomicTypes();
 
         while ($object_atomic_types) {
@@ -425,7 +425,7 @@ final class InstancePropertyAssignmentAnalyzer
                 IssueBuffer::maybeAdd(
                     new DynamicPropertyAssignment(
                         'The name of the assigned property can be any string, so the value cannot be checked',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -461,7 +461,7 @@ final class InstancePropertyAssignmentAnalyzer
         ?string $var_id,
         ?string $name_for_message = null,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($assignment_value_type->hasMixed()) {
             return;
@@ -472,7 +472,7 @@ final class InstancePropertyAssignmentAnalyzer
         $has_valid_assignment_value_type = false;
 
         $assignment_location = new CodeLocation(
-            $statements_analyzer->getSource(),
+            $statements_analyzer,
             $assignment_value ?? $stmt,
             $context->include_location,
         );
@@ -725,7 +725,7 @@ final class InstancePropertyAssignmentAnalyzer
         ?string $lhs_var_id,
         bool $modifies_value = false,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
 
@@ -836,7 +836,7 @@ final class InstancePropertyAssignmentAnalyzer
         bool $property_var_pure_compatible,
         bool $modifies_value,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         // a virtual property with only a get hook has no value to write
         if ($property_storage->is_virtual
@@ -848,7 +848,7 @@ final class InstancePropertyAssignmentAnalyzer
             IssueBuffer::maybeAdd(
                 new InaccessibleProperty(
                     'Cannot modify read-only virtual property ' . $property_id,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -879,7 +879,7 @@ final class InstancePropertyAssignmentAnalyzer
                 IssueBuffer::maybeAdd(
                     new InaccessibleProperty(
                         $property_id . ' is marked readonly',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -893,7 +893,7 @@ final class InstancePropertyAssignmentAnalyzer
                 IssueBuffer::maybeAdd(
                     new InaccessibleProperty(
                         $property_id . ' is readonly and already initialised by its default',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -911,13 +911,13 @@ final class InstancePropertyAssignmentAnalyzer
         foreach ($stmt->props as $prop) {
             if ($prop->default) {
                 if ($stmt->isReadonly()
-                    && ($stmt->isStatic() || $statements_analyzer->getCodebase()->analysis_php_version_id < 8_06_00)
+                    && ($stmt->isStatic() || $statements_analyzer->codebase->analysis_php_version_id < 8_06_00)
                 ) {
                     IssueBuffer::maybeAdd(
                         new InvalidPropertyAssignment(
                             'Readonly property ' . $context->self . '::$' . $prop->name->name
                                 . ' cannot have a default',
-                            new CodeLocation($statements_analyzer->getSource(), $prop->default),
+                            new CodeLocation($statements_analyzer, $prop->default),
                         ),
                     );
                 }
@@ -985,7 +985,7 @@ final class InstancePropertyAssignmentAnalyzer
         }
 
         if ($class_storage->specialize_instance) {
-            $codebase = $statements_analyzer->getCodebase();
+            $codebase = $statements_analyzer->codebase;
 
             $data_flow_graph = $statements_analyzer->data_flow_graph;
 
@@ -1008,7 +1008,7 @@ final class InstancePropertyAssignmentAnalyzer
                     return;
                 }
 
-                $var_location = new CodeLocation($statements_analyzer->getSource(), $stmt->var);
+                $var_location = new CodeLocation($statements_analyzer, $stmt->var);
 
                 $var_node = DataFlowNode::getForAssignment(
                     $var_id,
@@ -1017,7 +1017,7 @@ final class InstancePropertyAssignmentAnalyzer
 
                 $graph->addNode($var_node);
 
-                $property_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+                $property_location = new CodeLocation($statements_analyzer, $stmt);
 
                 $property_node = DataFlowNode::getForAssignment(
                     $var_property_id ?: $var_id . '->$property',
@@ -1126,9 +1126,9 @@ final class InstancePropertyAssignmentAnalyzer
             $graph = $statements_analyzer->variable_use_graph;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
-        $property_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $property_location = new CodeLocation($statements_analyzer, $stmt);
 
         $localized_property_node = DataFlowNode::getForAssignment(
             $var_property_id ?: $property_id,
@@ -1406,7 +1406,7 @@ final class InstancePropertyAssignmentAnalyzer
                 IssueBuffer::maybeAdd(
                     new LoopInvalidation(
                         'Variable ' . $var_id . ' has already been assigned in a for/foreach loop',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt->var),
+                        new CodeLocation($statements_analyzer, $stmt->var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1427,7 +1427,7 @@ final class InstancePropertyAssignmentAnalyzer
                 new MixedPropertyAssignment(
                     ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var)
                         . ' of type mixed cannot be assigned to',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->var),
+                    new CodeLocation($statements_analyzer, $stmt->var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1442,7 +1442,7 @@ final class InstancePropertyAssignmentAnalyzer
                 new NullPropertyAssignment(
                     ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var)
                         . ' of type null cannot be assigned to',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->var),
+                    new CodeLocation($statements_analyzer, $stmt->var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1455,7 +1455,7 @@ final class InstancePropertyAssignmentAnalyzer
                 new PossiblyNullPropertyAssignment(
                     ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var)
                         . ' with possibly null type \'' . $lhs_type . '\' cannot be assigned to',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->var),
+                    new CodeLocation($statements_analyzer, $stmt->var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1539,7 +1539,7 @@ final class InstancePropertyAssignmentAnalyzer
                         ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var)
                         . ' with non-object type \'' . $invalid_assignment_type .
                         '\' cannot treated as an object',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt->var),
+                        new CodeLocation($statements_analyzer, $stmt->var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1549,7 +1549,7 @@ final class InstancePropertyAssignmentAnalyzer
                         ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var)
                         . ' with possible non-object type \'' . $invalid_assignment_type .
                         '\' cannot treated as an object',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt->var),
+                        new CodeLocation($statements_analyzer, $stmt->var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1665,7 +1665,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $object_type = $context->vars_in_scope[$lhs_var_id];
                 $object_node = DataFlowNode::getForAssignment(
                     $lhs_var_id,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->var),
+                    new CodeLocation($statements_analyzer, $stmt->var),
                 );
                 $graph->addNode($object_node);
 
@@ -1791,7 +1791,7 @@ final class InstancePropertyAssignmentAnalyzer
                     if (IssueBuffer::accepts(
                         new NoInterfaceProperties(
                             'Interfaces cannot have properties',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                             $lhs_type_part->value,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -2136,7 +2136,7 @@ final class InstancePropertyAssignmentAnalyzer
             false,
             $statements_analyzer,
             $context,
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            new CodeLocation($statements_analyzer, $stmt),
         )
         // when property existence is asserted by a plugin it doesn't necessarily has storage
         || ($codebase->properties->hasStorage($property_id)
@@ -2178,7 +2178,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $property_id,
                 $context,
                 $statements_analyzer,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer->getSuppressedIssues(),
                 true,
                 true,
@@ -2341,7 +2341,7 @@ final class InstancePropertyAssignmentAnalyzer
                 IssueBuffer::maybeAdd(
                     new MixedAssignment(
                         $message,
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                         $origin_location,
                     ),
                     $statements_analyzer->getSuppressedIssues(),

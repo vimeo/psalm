@@ -79,7 +79,7 @@ final class ServerVariableTaints
             return false;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($statements_analyzer->node_data->getType($expr->var)?->getAtomicTypes() ?? [] as $atomic) {
             if ($atomic instanceof TNamedObject

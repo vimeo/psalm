@@ -151,7 +151,7 @@ final class LoopAnalyzer
 
         $pre_condition_clauses = [];
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $inner_do_context = null;
 
@@ -282,7 +282,7 @@ final class LoopAnalyzer
             $original_parent_context = clone $loop_parent_context;
             $original_protected_var_ids = $loop_parent_context->protected_var_ids;
 
-            $analyzer = $statements_analyzer->getCodebase()->analyzer;
+            $analyzer = $statements_analyzer->codebase->analyzer;
 
             $original_mixed_counts = $analyzer->getMixedCountsForFile($statements_analyzer->getFilePath());
 
@@ -1031,7 +1031,7 @@ final class LoopAnalyzer
         $loop_parent_context->mergeConstraintsOfReferencesReboundIn(
             $continue_context,
             $loop_nodes,
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
         );
 
         $left_by_breaks_or_an_iteration = [];
@@ -1250,7 +1250,7 @@ final class LoopAnalyzer
                 $loop_scope->condition_always_written_var_ids,
                 $is_do ? null : $loop_scope->vars_changed_by_condition,
                 $exit_context,
-                $does_sometimes_break ? null : new CodeLocation($statements_analyzer->getSource(), $pre_conditions[0]),
+                $does_sometimes_break ? null : new CodeLocation($statements_analyzer, $pre_conditions[0]),
             );
 
             if ($does_sometimes_break) {
@@ -1506,7 +1506,7 @@ final class LoopAnalyzer
         PhpParser\Node\Expr $condition,
     ): bool {
         return SimpleTypeInferer::infer(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             new NodeDataProvider(),
             $condition,
             $statements_analyzer->getAliases(),
@@ -1565,7 +1565,7 @@ final class LoopAnalyzer
         $for_context->inside_loop = true;
         $for_context->break_types[] = 'loop';
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($codebase->alter_code && $for_context->branch_point === null) {
             $for_context->branch_point = (int) $stmt->getAttribute('startFilePos');
@@ -2063,7 +2063,7 @@ final class LoopAnalyzer
                             $statements_analyzer,
                             [],
                             true,
-                            new CodeLocation($statements_analyzer->getSource(), $expr),
+                            new CodeLocation($statements_analyzer, $expr),
                         );
 
                         $assigned_type = $reconciled_vars[$var_id] ?? $assigned_type;
@@ -2374,7 +2374,7 @@ final class LoopAnalyzer
                 $condition,
                 $context->self,
                 $statements_analyzer,
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
                 cache: false,
             ));
         } catch (ComplicatedExpressionException) {
@@ -2619,7 +2619,7 @@ final class LoopAnalyzer
                 continue;
             }
 
-            $type = $closure->getTypeWithTypesAtExits($type, $var_id, $statements_analyzer->getCodebase());
+            $type = $closure->getTypeWithTypesAtExits($type, $var_id, $statements_analyzer->codebase);
 
             if ($type === null) {
                 $continue_context->remove($var_id, false);
@@ -2942,7 +2942,7 @@ final class LoopAnalyzer
                 $pre_condition,
                 $loop_context->self,
                 $statements_analyzer,
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
                 cache: false,
             );
 
@@ -3025,7 +3025,7 @@ final class LoopAnalyzer
                 $statements_analyzer,
                 [],
                 true,
-                new CodeLocation($statements_analyzer->getSource(), $pre_condition),
+                new CodeLocation($statements_analyzer, $pre_condition),
             );
         }
 

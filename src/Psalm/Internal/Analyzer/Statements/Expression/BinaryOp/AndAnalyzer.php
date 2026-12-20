@@ -103,7 +103,7 @@ final class AndAnalyzer
 
         IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->left, $left_context);
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $left_cond_id = spl_object_id($stmt->left);
 
@@ -224,7 +224,7 @@ final class AndAnalyzer
                     $statements_analyzer,
                     $statements_analyzer->getTemplateTypeMap() ?: [],
                     $context->inside_loop,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->left),
+                    new CodeLocation($statements_analyzer, $stmt->left),
                     $context->inside_negation,
                 );
         } else {

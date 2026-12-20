@@ -171,7 +171,7 @@ final class ArgumentAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         // virtual arguments are those of calls PHP makes itself, such as offsetGet() or __get()
         if ($function_param
@@ -185,7 +185,7 @@ final class ArgumentAnalyzer
                 new PositionalArgumentNotAllowed(
                     'Argument for ' . ($function_param->is_optional ? 'optional ' : '') . 'parameter $'
                         . $function_param->name . ' of ' . $cased_method_id . ' must be passed by name',
-                    new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                    new CodeLocation($statements_analyzer, $arg->value),
                     $cased_method_id,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -233,7 +233,7 @@ final class ArgumentAnalyzer
                         new MixedArgument(
                             'Argument ' . ($argument_offset + 1) . ' of ' . $cased_method_id
                                 . ' cannot be mixed, expecting ' . $expected_type->getId(),
-                            new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                            new CodeLocation($statements_analyzer, $arg->value),
                             $cased_method_id,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -293,7 +293,7 @@ final class ArgumentAnalyzer
                         new InvalidLiteralArgument(
                             'Argument ' . ($argument_offset + 1) . ' of ' . $cased_method_id
                                 . ' expects a non-literal value, but ' . $arg_value_type->getId() . ' provided',
-                            new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                            new CodeLocation($statements_analyzer, $arg->value),
                             $cased_method_id,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -619,7 +619,7 @@ final class ArgumentAnalyzer
                 IssueBuffer::maybeAdd(
                     new NamedArgumentNotAllowed(
                         'Method ' . $cased_method_id. ' called with named argument ' . $arg->name->name,
-                        new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                        new CodeLocation($statements_analyzer, $arg->value),
                         $cased_method_id,
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -644,7 +644,7 @@ final class ArgumentAnalyzer
             $cased_method_id,
             $method_id,
             $argument_offset,
-            new CodeLocation($statements_analyzer->getSource(), $arg->value),
+            new CodeLocation($statements_analyzer, $arg->value),
             $arg->value,
             $context,
             $function_storage,
@@ -669,7 +669,7 @@ final class ArgumentAnalyzer
         int $unpacked_argument_offset,
         bool $unpacked_position_known,
     ): Union {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $arg_type_param = null;
 
         foreach ($arg_value_type->getAtomicTypes() as $arg_atomic_type) {
@@ -750,14 +750,14 @@ final class ArgumentAnalyzer
             new MixedArgument(
                 'Argument ' . ($argument_offset + 1) . ' of ' . $cased_method_id
                     . ' cannot unpack ' . $arg_value_type->getId() . ', expecting iterable',
-                new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                new CodeLocation($statements_analyzer, $arg->value),
                 $cased_method_id,
             ),
             $statements_analyzer->getSuppressedIssues(),
         );
 
         if ($cased_method_id) {
-            $arg_location = new CodeLocation($statements_analyzer->getSource(), $arg->value);
+            $arg_location = new CodeLocation($statements_analyzer, $arg->value);
 
             self::processTaintedness(
                 $statements_analyzer,
@@ -789,7 +789,7 @@ final class ArgumentAnalyzer
         FunctionLikeParameter $function_param,
         int $unpacked_argument_offset,
     ): ?Union {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($function_param->is_variadic) {
             return $array->getGenericValueType();
@@ -843,7 +843,7 @@ final class ArgumentAnalyzer
     ): ?Union {
         $arg_key_allowed = true;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($arg_value_type->getAtomicTypes() as $unpacked_atomic_type) {
             if (!$unpacked_atomic_type instanceof TClassStringMap
@@ -853,7 +853,7 @@ final class ArgumentAnalyzer
                 IssueBuffer::maybeAdd(
                     new PossiblyInvalidArgument(
                         'Tried to unpack non-iterable ' . $arg_value_type->getId(),
-                        new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                        new CodeLocation($statements_analyzer, $arg->value),
                         $cased_method_id,
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -893,7 +893,7 @@ final class ArgumentAnalyzer
                     'Method ' . $cased_method_id
                         . ' called with named unpacked array ' . $unpacked_atomic_array->getId()
                         . ' (array with string keys)',
-                    new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                    new CodeLocation($statements_analyzer, $arg->value),
                     $cased_method_id,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -919,7 +919,7 @@ final class ArgumentAnalyzer
         bool $specialize_taint,
         bool $in_call_map,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $non_iterable = false;
         $invalid_key = false;
@@ -955,7 +955,7 @@ final class ArgumentAnalyzer
             IssueBuffer::maybeAdd(
                 new $issue_type(
                     'Tried to unpack non-iterable ' . $arg_value_type->getId(),
-                    new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                    new CodeLocation($statements_analyzer, $arg->value),
                     $cased_method_id,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -968,7 +968,7 @@ final class ArgumentAnalyzer
                         . ' called with unpacked iterable ' . $arg_value_type->getId()
                         . ' with invalid key (must be '
                         . ($codebase->analysis_php_version_id < 8_00_00 ? 'int' : 'int|string') . ')',
-                    new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                    new CodeLocation($statements_analyzer, $arg->value),
                     $cased_method_id,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -979,7 +979,7 @@ final class ArgumentAnalyzer
                 IssueBuffer::maybeAdd(
                     new $issue_type(
                         'String keys not supported in unpacked arguments',
-                        new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                        new CodeLocation($statements_analyzer, $arg->value),
                         $cased_method_id,
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -990,7 +990,7 @@ final class ArgumentAnalyzer
                         'Method ' . $cased_method_id
                             . ' called with named unpacked iterable ' . $arg_value_type->getId()
                             . ' (iterable with string keys)',
-                        new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                        new CodeLocation($statements_analyzer, $arg->value),
                         $cased_method_id,
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -1004,7 +1004,7 @@ final class ArgumentAnalyzer
                 $cased_method_id,
                 $method_id,
                 $argument_offset,
-                new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                new CodeLocation($statements_analyzer, $arg->value),
                 $function_call_location,
                 $function_storage,
                 $function_param,
@@ -1431,7 +1431,7 @@ final class ArgumentAnalyzer
         ?string $argument_name = null,
         int $unpacked_argument_offset = 0,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($param_type->hasUnconstrainedMixed()) {
             if ($codebase->infer_types_from_usage
@@ -2205,7 +2205,7 @@ final class ArgumentAnalyzer
         PhpParser\Node\Expr $input_expr,
         Context $context,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($param_type->getAtomicTypes() as $param_type_part) {
             if ($param_type_part instanceof TClassString
@@ -2562,7 +2562,7 @@ final class ArgumentAnalyzer
         Union $input_type,
         CodeLocation $arg_location,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $dispatcher = $codebase->config->eventDispatcher;
 
         [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($expr, $context);
@@ -2734,7 +2734,7 @@ final class ArgumentAnalyzer
                 $element_type = $unpacked_atomic_array->type_params[1];
             }
         } else {
-            $element_type = self::getIterableValueType($statements_analyzer->getCodebase(), $unpacked_type);
+            $element_type = self::getIterableValueType($statements_analyzer->codebase, $unpacked_type);
         }
 
         return self::addUnpackedElementFlow(
@@ -2774,7 +2774,7 @@ final class ArgumentAnalyzer
                 $atomic_types = [...$atomic_types, ...$atomic_type->as->getAtomicTypes()];
             } elseif ($atomic_type instanceof TKeyedArray) {
                 $fetched_key = self::getFetchedUnpackedKey(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                     $atomic_type,
                     $function_param,
                     $unpacked_argument_offset,
@@ -2897,7 +2897,7 @@ final class ArgumentAnalyzer
         ?int $unpacked_argument_offset = null,
         bool $converts_to_string = false,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($unpacked_argument_offset !== null) {
             $input_type = self::addUnpackedElementFlow(
@@ -3587,7 +3587,7 @@ final class ArgumentAnalyzer
         PhpParser\Node\Expr $expr,
         CodeLocation $call_location,
     ): array {
-        $class_storage = $statements_analyzer->getCodebase()->classlike_storage_provider->get(
+        $class_storage = $statements_analyzer->codebase->classlike_storage_provider->get(
             $method_id->fq_class_name,
         );
 
@@ -3686,7 +3686,7 @@ final class ArgumentAnalyzer
         bool $any_following,
         CodeLocation $call_location,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
         // the overrides of the method of the class the call names, by the name it calls it by: a method of a trait
         // has another name in the classes aliasing it
