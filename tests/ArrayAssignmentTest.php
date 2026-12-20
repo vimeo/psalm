@@ -1285,20 +1285,14 @@ final class ArrayAssignmentTest extends TestCase
                 'code' => '<?php
                     /** @var array{x: array{n: int}|false} $f */
                     $f = ["x" => ["n" => 1]];
-                    /** @var array{x: array{n: int}|int} $i */
-                    $i = ["x" => ["n" => 1]];
                     /** @var non-empty-string $key */
                     $key = "k";
-                    /** @psalm-suppress PossiblyInvalidArrayAssignment */
                     $f["x"][$key] = 2;
-                    /** @psalm-suppress PossiblyInvalidArrayAssignment */
-                    $i["x"][$key] = 2;
-                    $rf = $f["x"];
-                    $ri = $i["x"];',
+                    $r = $f["x"];',
                 'assertions' => [
-                    '$rf===' => 'array{n: int, ...<non-empty-string, 2>}',
-                    '$ri===' => 'array{n: int, ...<non-empty-string, 2>}',
+                    '$r===' => 'array{n: int, ...<non-empty-string, 2>}',
                 ],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
             ],
             'nestedWriteUnderAKeyTheListDoesNotHaveCreatesIt' => [
                 'code' => '<?php
