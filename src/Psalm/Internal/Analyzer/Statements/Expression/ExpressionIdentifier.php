@@ -375,7 +375,6 @@ final class ExpressionIdentifier
                 } elseif ($stmt->dim instanceof PhpParser\Node\Expr\ClassConstFetch
                     && $stmt->dim->name instanceof PhpParser\Node\Identifier
                 ) {
-                    /** @var string|null */
                     $resolved_name = $stmt->dim->class->getAttribute('resolvedName');
 
                     if ($resolved_name) {
@@ -426,7 +425,6 @@ final class ExpressionIdentifier
         if ($stmt instanceof PhpParser\Node\Expr\ClassConstFetch
             && $stmt->name instanceof PhpParser\Node\Identifier
         ) {
-            /** @var string|null */
             $resolved_name = $stmt->class->getAttribute('resolvedName');
 
             if ($resolved_name) {
@@ -687,7 +685,6 @@ final class ExpressionIdentifier
             }
         }
 
-        /** @var string|null $resolved_name */
         $resolved_name = $stmt->name->getAttribute('resolvedName');
 
         return strtolower($resolved_name ?? $stmt->name->toString()) . '(' . implode(', ', $arguments) . ')';
