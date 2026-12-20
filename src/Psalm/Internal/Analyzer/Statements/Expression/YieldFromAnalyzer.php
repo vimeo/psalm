@@ -95,7 +95,10 @@ final class YieldFromAnalyzer
                         $yield_from_type = $atomic_type->type_params[3]->isVoid()
                             ? Type::getNull()
                             : $atomic_type->type_params[3];
-                    } elseif ($atomic_type instanceof TArray || $atomic_type instanceof TKeyedArray) {
+                    } elseif ($atomic_type instanceof TArray
+                        || $atomic_type instanceof TKeyedArray
+                        || $stmt_expr_type->isNull()
+                    ) {
                         $yield_from_type = Type::getNull();
                     }
                 } else {

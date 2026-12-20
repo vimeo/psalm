@@ -897,10 +897,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         PhpParser\Node\FunctionLike $stmt,
         Context $context,
     ): bool {
-        if ($stmt instanceof PhpParser\Node\Expr\Closure
-            && self::analyzeClosureUses($statements_analyzer, $stmt, $context) === false
-        ) {
-            return false;
+        if ($stmt instanceof PhpParser\Node\Expr\Closure) {
+            self::analyzeClosureUses($statements_analyzer, $stmt, $context);
         }
 
         $codebase = $statements_analyzer->getCodebase();
@@ -1387,14 +1385,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         }
     }
 
-    /**
-     * @return  false|null
-     */
     private static function analyzeClosureUses(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Closure $stmt,
         Context $context,
-    ): ?bool {
+    ): void {
         $param_names = [];
 
         foreach ($stmt->params as $i => $param) {
@@ -1415,15 +1410,13 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $use_var_id = '$' . $use->var->name;
 
             if (in_array($use->var->name, $param_names, true)) {
-                if (IssueBuffer::accepts(
+                IssueBuffer::maybeAdd(
                     new DuplicateParam(
                         'Closure use duplicates param name ' . $use_var_id,
                         new CodeLocation($statements_analyzer->getSource(), $use->var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
-                )) {
-                    return false;
-                }
+                );
             }
 
             if ($use->byRef) {
@@ -1525,7 +1518,5 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 }
             }
         }
-
-        return null;
     }
 }
