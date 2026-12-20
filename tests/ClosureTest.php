@@ -3574,13 +3574,22 @@ final class ClosureTest extends TestCase
                         public function __construct($templated) { $this->templated = $templated; }
                     }
 
+                    final class B {
+                        public ?string $name = null;
+                    }
+
                     /** @extends P<int> */
                     final class A extends P {
                         public static int $count = 0;
                         public ?string $name = null;
 
+                        public function __construct(public B $b) { parent::__construct(1); }
+
                         public function f(): void {
                             $this->name = "a";
+                            if ($this->b->name === null) {
+                                return;
+                            }
 
                             (static function (): void {
                                 $count = self::$count;
@@ -3589,12 +3598,33 @@ final class ClosureTest extends TestCase
                                 /** @psalm-check-type-exact $name = string|null */
                                 $templated = $this->templated;
                                 /** @psalm-check-type-exact $templated = int */
+                                $b_name = $this->b->name;
+                                /** @psalm-check-type-exact $b_name = string|null */
 
                                 (function (): void {
                                     $name = $this->name;
                                     /** @psalm-check-type-exact $name = string|null */
                                 })();
                             })();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScope'],
+                'php_version' => '8.0',
+            ],
+            'propertiesInAStaticClosureOfAStaticMethod' => [
+                'code' => '<?php
+                    final class A {
+                        public ?string $name = null;
+
+                        /** @return Closure():?string */
+                        public static function getter(): Closure {
+                            return static function (): ?string {
+                                $name = $this->name;
+                                /** @psalm-check-type-exact $name = string|null */
+
+                                return $name;
+                            };
                         }
                     }',
                 'assertions' => [],
