@@ -1264,42 +1264,22 @@ final class MethodComparator
                                 false,
                             ))
                     ) {
-                        if ($implementer_method_storage->cased_name === '__construct') {
-                            IssueBuffer::maybeAdd(
-                                new ConstructorSignatureMismatch(
-                                    'Argument ' . ($i + 1) . ' of '
-                                        . $cased_implementer_method_id . ' has wrong type \''
-                                        . $implementer_param_type->getId() . '\', expecting \''
-                                        . $guide_param_signature_type?->getId() . '\' as defined by '
-                                        . $cased_guide_method_id,
-                                    $implementer_param->location
-                                        && $config->isInProjectDirs(
-                                            $implementer_param->location->file_path,
-                                        )
-                                        ? $implementer_param->location
-                                        : $code_location,
-                                ),
-                                $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
-                            );
-                        } else {
-                            IssueBuffer::maybeAdd(
-                                new MethodSignatureMismatch(
-                                    'Argument ' . ($i + 1) . ' of '
-                                        . $cased_implementer_method_id . ' has wrong type \''
-                                        . $implementer_param_type->getId() . '\', expecting \''
-                                        . $guide_param_signature_type?->getId() . '\' as defined by '
-                                        . $cased_guide_method_id,
-                                    $implementer_param->location
-                                        && $config->isInProjectDirs(
-                                            $implementer_param->location->file_path,
-                                        )
-                                        ? $implementer_param->location
-                                        : $code_location,
-                                ),
-                                $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
-                            );
-                        }
+                        $message = 'Argument ' . ($i + 1) . ' of '
+                            . $cased_implementer_method_id . ' has wrong type \''
+                            . $implementer_param_type->getId() . '\', expecting \''
+                            . $guide_param_signature_type?->getId() . '\' as defined by '
+                            . $cased_guide_method_id;
+                        $location = $implementer_param->location
+                            && $config->isInProjectDirs($implementer_param->location->file_path)
+                            ? $implementer_param->location
+                            : $code_location;
 
+                        IssueBuffer::maybeAdd(
+                            $implementer_method_storage->cased_name === '__construct'
+                                ? new ConstructorSignatureMismatch($message, $location)
+                                : new MethodSignatureMismatch($message, $location),
+                            $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
+                        );
 
                         return;
                     }
@@ -1620,19 +1600,18 @@ final class MethodComparator
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
+        // an abstract method of a trait is one of the class using it
+        $guide_self_storage = $guide_classlike_storage->is_trait && $guide_method_storage->abstract
+            ? $implementer_classlike_storage
+            : $guide_classlike_storage;
+
         $guide_param_signature_type = $guide_param->signature_type
             ? TypeExpander::expandUnion(
                 $codebase,
                 $guide_param->signature_type,
-                $guide_classlike_storage->is_trait && $guide_method_storage->abstract
-                    ? $implementer_classlike_storage->name
-                    : $guide_classlike_storage->name,
-                $guide_classlike_storage->is_trait && $guide_method_storage->abstract
-                    ? $implementer_classlike_storage->name
-                    : $guide_classlike_storage->name,
-                $guide_classlike_storage->is_trait && $guide_method_storage->abstract
-                    ? $implementer_classlike_storage->parent_class
-                    : $guide_classlike_storage->parent_class,
+                $guide_self_storage->name,
+                $guide_self_storage->name,
+                $guide_self_storage->parent_class,
             )
             : null;
 
@@ -1715,18 +1694,17 @@ final class MethodComparator
             $implementer_classlike_storage->parent_class,
         );
 
+        // an abstract method of a trait is one of the class using it
+        $guide_self_storage = $guide_classlike_storage->is_trait && $guide_method_storage->abstract
+            ? $implementer_classlike_storage
+            : $guide_classlike_storage;
+
         $guide_method_storage_param_type = TypeExpander::expandUnion(
             $codebase,
             $guide_param_type,
-            $guide_classlike_storage->is_trait && $guide_method_storage->abstract
-                ? $implementer_classlike_storage->name
-                : $guide_classlike_storage->name,
-            $guide_classlike_storage->is_trait && $guide_method_storage->abstract
-                ? $implementer_classlike_storage->name
-                : $guide_classlike_storage->name,
-            $guide_classlike_storage->is_trait && $guide_method_storage->abstract
-                ? $implementer_classlike_storage->parent_class
-                : $guide_classlike_storage->parent_class,
+            $guide_self_storage->name,
+            $guide_self_storage->name,
+            $guide_self_storage->parent_class,
         );
 
         $guide_class_name = $guide_classlike_storage->name;

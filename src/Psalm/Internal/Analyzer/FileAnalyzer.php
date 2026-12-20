@@ -137,6 +137,7 @@ class FileAnalyzer extends SourceAnalyzer
     ) {
         $this->source = $this;
         $this->codebase = $project_analyzer->getCodebase();
+        $this->refreshAliases();
     }
 
     public function analyze(
