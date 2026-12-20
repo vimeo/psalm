@@ -6218,7 +6218,10 @@ final class AssertionFinder
                         && $inside_negation
                         && $source instanceof StatementsAnalyzer
                     ) {
-                        if ($codebase->interfaceExists($instanceof_type->value)) {
+                        // a class that is missing may be an interface
+                        if ($codebase->interfaceExists($instanceof_type->value)
+                            || !$codebase->classOrInterfaceOrEnumExists($instanceof_type->value)
+                        ) {
                             continue;
                         }
 
