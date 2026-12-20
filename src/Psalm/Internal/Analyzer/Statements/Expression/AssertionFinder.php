@@ -3433,6 +3433,11 @@ final class AssertionFinder
             || ($default_type = $source->node_data->getType($expr->right)) === null
             || $default_type->hasMixed()
             || ($var_id = ExpressionIdentifier::getExtendedVarId($expr->left, $this_class_name, $source)) === null
+            // the check is then of what the default left in $a, not of the value $a had
+            || FormulaGenerator::isChangedByAnyAssigned(
+                $var_id,
+                FormulaGenerator::getAssignedVarIds($expr->right, $this_class_name, $source->node_data),
+            )
         ) {
             return null;
         }
