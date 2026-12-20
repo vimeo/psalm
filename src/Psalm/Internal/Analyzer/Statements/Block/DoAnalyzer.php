@@ -31,7 +31,6 @@ use function count;
 use function in_array;
 use function is_array;
 use function spl_object_id;
-use function str_starts_with;
 
 /**
  * @internal
@@ -201,7 +200,7 @@ final class DoAnalyzer
             foreach ($cond_clause->possibilities as $key => $_) {
                 if (!isset($negated_while_types[$key])
                     && !isset($inner_loop_context->assigned_var_ids[$key])
-                    && self::isItemOfMixedVar($key, $mixed_vars)
+                    && BranchWrites::isItemOfAny($key, $mixed_vars)
                 ) {
                     $context->remove($key);
                 }
@@ -256,21 +255,6 @@ final class DoAnalyzer
         if ($context->collect_exceptions) {
             $context->mergeExceptions($inner_loop_context);
         }
-    }
-
-    /**
-     * @param array<string, bool> $mixed_vars
-     * @psalm-pure
-     */
-    private static function isItemOfMixedVar(string $key, array $mixed_vars): bool
-    {
-        foreach ($mixed_vars as $mixed_var_id => $_) {
-            if (str_starts_with($key, $mixed_var_id . '[') || str_starts_with($key, $mixed_var_id . '->')) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

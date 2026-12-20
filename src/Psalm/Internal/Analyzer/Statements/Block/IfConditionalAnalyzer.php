@@ -45,9 +45,8 @@ use function explode;
 use function in_array;
 use function is_array;
 use function is_string;
-use function preg_match;
-use function preg_quote;
 use function spl_object_id;
+use function str_starts_with;
 
 /**
  * @internal
@@ -390,7 +389,7 @@ final class IfConditionalAnalyzer
         $assigned_in_conditional_var_ids = $if_conditional_scope->assigned_in_conditional_var_ids;
         $cond_object_id = spl_object_id($cond);
 
-        [$if_clauses, $get_negated_clauses] = self::getConditionClauses(
+        [$if_clauses, $get_negated_clauses, $simplified_if_clauses] = self::getConditionClauses(
             $statements_analyzer,
             $cond,
             $cond_object_id,
@@ -443,7 +442,10 @@ final class IfConditionalAnalyzer
 
                 foreach ($c->possibilities as $key => $_value) {
                     foreach ($assigned_in_conditional_var_ids as $conditional_assigned_var_id => $_) {
-                        if (preg_match('/^' . preg_quote($conditional_assigned_var_id, '/') . '(\[|-|$)/', $key)) {
+                        if ($key === $conditional_assigned_var_id
+                            || str_starts_with($key, $conditional_assigned_var_id . '[')
+                            || str_starts_with($key, $conditional_assigned_var_id . '-')
+                        ) {
                             $c = new Clause([], $cond_object_id, $cond_object_id, true);
                             break 2;
                         }
@@ -476,11 +478,9 @@ final class IfConditionalAnalyzer
 
         $context->removeClausesOfVarsChangedSince($pre_cond_remove_vars);
 
-        $if_clauses = Algebra::simplifyCNF($if_clauses);
-
         $if_context->clauses = $body_entry_clauses
-            ? Algebra::simplifyCNF([...$body_entry_clauses, ...$if_clauses])
-            : $if_clauses;
+            ? Algebra::simplifyCNF([...$body_entry_clauses, ...$simplified_if_clauses])
+            : $simplified_if_clauses;
 
         if ($if_context->reconciled_expression_clauses) {
             $reconciled_expression_clauses = $if_context->reconciled_expression_clauses;
@@ -521,10 +521,10 @@ final class IfConditionalAnalyzer
 
     /**
      * The clauses of the condition, where a clause on an offset or a property of a variable that is mixed in the body
-     * is unknown, and a function returning those of its negation
+     * is unknown, a function returning those of its negation, and the clauses simplified
      *
      * @param array<string, Union> $pre_condition_vars_in_scope
-     * @return array{list<Clause>, Closure(): list<Clause>}
+     * @return array{list<Clause>, Closure(): list<Clause>, list<Clause>}
      */
     public static function getConditionClauses(
         StatementsAnalyzer $statements_analyzer,
@@ -571,9 +571,11 @@ final class IfConditionalAnalyzer
             $if_clauses[] = $clause->forgetItemsOfMixedVars($mixed_vars, $cond_object_id, $tracked_var_ids);
         }
 
+        $simplified_if_clauses = Algebra::simplifyCNF($if_clauses);
+
         $get_negated_clauses = static fn(): array => [
             ...FormulaGenerator::getNegatedFormula(
-                Algebra::simplifyCNF($if_clauses),
+                $simplified_if_clauses,
                 $cond,
                 $cond_object_id,
                 $context->self,
@@ -592,7 +594,7 @@ final class IfConditionalAnalyzer
             ),
         ];
 
-        return [$if_clauses, $get_negated_clauses];
+        return [$if_clauses, $get_negated_clauses, $simplified_if_clauses];
     }
 
     /**
