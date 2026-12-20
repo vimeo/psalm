@@ -37382,6 +37382,29 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedInputAClosureWritesToAVariableAnInnerLoopBindsByReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        foreach ($list as $_) {
+                            unset($x);
+                            foreach ($list as $_) {
+                                for ($i = 0; $i < 4; $i++) {
+                                    echo is_string($x) ? $x : 1;
+                                    $ref = &$x;
+                                    $ref = [];
+                                }
+                                $f = function () use (&$x): void {
+                                    $x = (string) $_GET["x"];
+                                };
+                                $f();
+                            }
+                        }
+                    }
+                    PHP,
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedInputAClosureCopiesInALoopAssigningTheForeachValue' => [
                 'code' => '<?php
                     /** @param list<string> $list */

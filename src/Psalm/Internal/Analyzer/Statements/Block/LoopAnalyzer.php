@@ -316,8 +316,12 @@ final class LoopAnalyzer
                     ? spl_object_id($first_node)
                     : null;
 
+            // the same for the variables defined before the loop
+            $settled_types = [];
+
             if ($loop_id !== null && isset($outermost_loop_scope->inner_loop_start_vars[$loop_id])) {
-                [$start_types, $start_possibly_defined] = $outermost_loop_scope->inner_loop_start_vars[$loop_id];
+                [$start_types, $start_possibly_defined, $settled_types]
+                    = $outermost_loop_scope->inner_loop_start_vars[$loop_id];
 
                 foreach ($start_types as $var_id => $type) {
                     if (!isset($loop_context->vars_in_scope[$var_id])) {
@@ -333,6 +337,11 @@ final class LoopAnalyzer
                         $loop_context->vars_possibly_in_scope[$var_id] = true;
                     }
                 }
+            }
+
+            if ($settled_types) {
+                // the first pass may be the only one, so what the last analysis of the loop computed is forgotten here
+                self::forgetNodeData($statements_analyzer, [...$pre_conditions, ...$stmts]);
             }
 
             $edits_before_loop = FileManipulationBuffer::getEdits();
@@ -362,6 +371,15 @@ final class LoopAnalyzer
             }
 
             $continue_context = clone $loop_context;
+
+            // only the body starts with them: the condition is also evaluated before the first iteration
+            $settled_types = self::getSettledTypesToStartWith(
+                $settled_types,
+                $loop_context,
+                $pre_loop_context,
+                $pre_conditions,
+            );
+            $continue_context->vars_in_scope = $settled_types + $continue_context->vars_in_scope;
 
             $continue_context->loop_scope = $loop_scope;
 
@@ -428,7 +446,7 @@ final class LoopAnalyzer
             // what the code not analysed writes may no longer be in the context, which is no change of its own
             $force_pass = $statements_analyzer->analysis_stopped;
             // what the variables held where the pass being checked started, before the conditions
-            $pass_start_types = self::copyWithoutReferences($pre_loop_context->vars_in_scope);
+            $pass_start_types = $settled_types + self::copyWithoutReferences($pre_loop_context->vars_in_scope);
             $settled = false;
 
             for ($i = 0; $i < $max_passes; ++$i) {
@@ -539,10 +557,16 @@ final class LoopAnalyzer
                                 || in_array($var_id, $continue_context->references_in_scope, true)
                                 || count($pre_loop_context->clauses) !== $clause_count
                                 || !isset($pass_start_types[$var_id])
-                                || !self::startTheSame($next_type, $pass_start_types[$var_id])
+                                || !(isset($settled_types[$var_id])
+                                    ? self::startsWithin($next_type, $pass_start_types[$var_id])
+                                    : self::startTheSame($next_type, $pass_start_types[$var_id]))
                             ) {
                                 $has_changes = true;
                             }
+                        } elseif (isset($settled_types[$var_id])
+                            && !self::startsWithin($type, $pass_start_types[$var_id])
+                        ) {
+                            $has_changes = true;
                         }
                     } else {
                         // the next iteration starts with what this one left in the variable (see below)
@@ -698,6 +722,7 @@ final class LoopAnalyzer
 
                 $vars_at_iteration_start = self::copyWithoutReferences($continue_context->vars_in_scope);
                 $pass_start_types = $vars_at_iteration_start;
+                $settled_types = [];
 
                 $analyzer->setMixedCountsForFile($statements_analyzer->getFilePath(), $original_mixed_counts);
                 $bounds_at_kept_pass_start = $type_variable_tracker->snapshotBounds();
@@ -708,14 +733,7 @@ final class LoopAnalyzer
 
                 // what a pass computed of the condition (the assertions of its operands too) and of the body is no
                 // longer true of the next one
-                $traverser = new PhpParser\NodeTraverser;
-
-                $traverser->addVisitor(
-                    new NodeCleanerVisitor(
-                        $statements_analyzer->node_data,
-                    ),
-                );
-                $traverser->traverse([...$pre_conditions, ...$stmts]);
+                self::forgetNodeData($statements_analyzer, [...$pre_conditions, ...$stmts]);
 
                 if (!$is_do) {
                     foreach ($pre_conditions as $condition_offset => $pre_condition) {
@@ -966,6 +984,14 @@ final class LoopAnalyzer
                     $outermost_loop_scope->inner_loop_start_vars[$loop_id] = [
                         $loop_var_types_at_start,
                         $possibly_defined_in_loop_vars,
+                        self::getSettledTypes(
+                            $pass_start_types,
+                            $continue_context,
+                            $loop_scope,
+                            $original_parent_context,
+                            $always_assigned_before_loop_body_vars,
+                            $settled,
+                        ),
                     ];
                 }
             }
@@ -3908,6 +3934,125 @@ final class LoopAnalyzer
         return $type->equals($other_type, true, false)
             && !array_diff_key($type->parent_nodes, $other_type->parent_nodes)
             && !array_diff_key($other_type->parent_nodes, $type->parent_nodes);
+    }
+
+    /**
+     * Whether a pass starting with $other_type covers one starting with $type: the same type, with no data-flow node
+     * of its own
+     *
+     * @psalm-pure
+     */
+    private static function startsWithin(Union $type, Union $other_type): bool
+    {
+        return $type->equals($other_type, true, false)
+            && !array_diff_key($type->parent_nodes, $other_type->parent_nodes);
+    }
+
+    /**
+     * What the variables defined before the loop held where its last pass started, when the loop changed them. Those
+     * it binds by reference are left out: what is assigned to one is also written to the other. None when the passes
+     * ran out while a variable still changed (`$a = [$a];`): each analysis of the loop would nest it deeper.
+     *
+     * @param array<string, Union> $pass_start_types
+     * @param array<string> $always_assigned_before_loop_body_vars
+     * @return array<string, Union>
+     * @psalm-pure
+     */
+    private static function getSettledTypes(
+        array $pass_start_types,
+        Context $continue_context,
+        LoopScope $loop_scope,
+        Context $original_parent_context,
+        array $always_assigned_before_loop_body_vars,
+        bool $settled,
+    ): array {
+        $settled_types = [];
+        $bound_var_ids = $continue_context->references_to_external_scope;
+
+        foreach ([
+            $continue_context->references_in_scope,
+            ...$loop_scope->references_in_scope_at_iteration_ends,
+        ] as $references) {
+            $bound_var_ids += $references + array_flip($references);
+        }
+
+        foreach ($pass_start_types as $var_id => $type) {
+            if (self::isLoopVar($var_id)
+                && isset($original_parent_context->vars_in_scope[$var_id])
+                && !isset($bound_var_ids[$var_id])
+                && !in_array($var_id, $always_assigned_before_loop_body_vars, true)
+                && !self::startTheSame($type, $original_parent_context->vars_in_scope[$var_id])
+            ) {
+                $settled_types[$var_id] = $type;
+            }
+        }
+
+        if (!$settled) {
+            foreach ($settled_types as $var_id => $type) {
+                foreach ([
+                    $continue_context->has_returned ? null : $continue_context->vars_in_scope[$var_id] ?? null,
+                    $loop_scope->possibly_redefined_loop_vars[$var_id] ?? null,
+                ] as $end_type) {
+                    if ($end_type && !Type::combineUnionTypes($type, $end_type)->equals($type, true, false)) {
+                        return [];
+                    }
+                }
+            }
+        }
+
+        return $settled_types;
+    }
+
+    /**
+     * The settled types joined with what the variables hold before the loop this time. The variables the condition
+     * reads or changes, and the references, start over.
+     *
+     * @param array<string, Union> $settled_types
+     * @param list<PhpParser\Node\Expr> $pre_conditions
+     * @return array<string, Union>
+     */
+    private static function getSettledTypesToStartWith(
+        array $settled_types,
+        Context $loop_context,
+        Context $pre_loop_context,
+        array $pre_conditions,
+    ): array {
+        if (!$settled_types) {
+            return [];
+        }
+
+        foreach ((new NodeFinder)->findInstanceOf($pre_conditions, PhpParser\Node\Expr\Variable::class) as $variable) {
+            if (!is_string($variable->name)) {
+                return [];
+            }
+
+            unset($settled_types['$' . $variable->name]);
+        }
+
+        $types = [];
+
+        foreach ($settled_types as $var_id => $type) {
+            if (isset($loop_context->vars_in_scope[$var_id], $pre_loop_context->vars_in_scope[$var_id])
+                && $loop_context->vars_in_scope[$var_id]->equals($pre_loop_context->vars_in_scope[$var_id])
+                && !isset($loop_context->references_in_scope[$var_id])
+                && !isset($loop_context->references_to_external_scope[$var_id])
+                && !in_array($var_id, $loop_context->references_in_scope, true)
+            ) {
+                $types[$var_id] = Type::combineUnionTypes($loop_context->vars_in_scope[$var_id], $type);
+            }
+        }
+
+        return $types;
+    }
+
+    /**
+     * @param array<PhpParser\Node> $nodes
+     */
+    private static function forgetNodeData(StatementsAnalyzer $statements_analyzer, array $nodes): void
+    {
+        $traverser = new PhpParser\NodeTraverser;
+        $traverser->addVisitor(new NodeCleanerVisitor($statements_analyzer->node_data));
+        $traverser->traverse($nodes);
     }
 
     /**

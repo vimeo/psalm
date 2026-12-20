@@ -221,9 +221,10 @@ final class LoopScope
 
     /**
      * Kept by the outermost loop while it is analysed: what the variables each inner loop (by the id of its first
-     * node) defines held where its last pass started, and the ones only possibly defined there
+     * node) defines held where its last pass started, the ones only possibly defined there, and what the variables
+     * defined before it that it changes held there
      *
-     * @var array<int, array{array<string, Union>, array<string, true>}>
+     * @var array<int, array{array<string, Union>, array<string, true>, array<string, Union>}>
      */
     public array $inner_loop_start_vars = [];
 

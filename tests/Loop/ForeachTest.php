@@ -3764,6 +3764,84 @@ final class ForeachTest extends TestCase
                         return $s;
                     }',
             ],
+            'nestedForeachChangingAVariableResetBeforeIt' => [
+                'code' => '<?php
+                    /** @param list<list<int>> $lists */
+                    function f(array $lists): void {
+                        foreach ($lists as $l) {
+                            $x = null;
+                            foreach ($l as $i) {
+                                /** @psalm-check-type-exact $x = int|null */;
+                                $x = $i;
+                            }
+                            /** @psalm-check-type-exact $x = int|null */;
+                            $x = "a";
+                            /** @psalm-check-type-exact $x = "a" */;
+                        }
+                    }',
+            ],
+            'nestedWhileChangingAVariableItsConditionReads' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        foreach ($list as $_) {
+                            $x = null;
+                            while ($x === null) {
+                                /** @psalm-check-type-exact $x = null */;
+                                $x = rand(0, 1) ? 5 : null;
+                            }
+                            /** @psalm-check-type-exact $x = 5 */;
+                        }
+                    }',
+            ],
+            'nestedForeachChangingAReferencedVariableResetBeforeIt' => [
+                'code' => '<?php
+                    /** @param list<list<int>> $lists */
+                    function f(array $lists): void {
+                        foreach ($lists as $l) {
+                            $x = null;
+                            $y = &$x;
+                            foreach ($l as $i) {
+                                $y = $i;
+                            }
+                            /** @psalm-check-type-exact $x = int|null */;
+                            unset($y);
+                        }
+                    }',
+            ],
+            'nestedForeachNestingAVariableResetBeforeItDeeper' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        foreach ($list as $_) {
+                            foreach ($list as $_) {
+                                $a = null;
+                                foreach ($list as $_) {
+                                    $a = [$a];
+                                }
+                                /** @psalm-check-type-exact $a = list{list{null}|null} */
+                                echo count($a);
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'nestedForeachStartingWithWhatTheLoopAroundItLeaves' => [
+                'code' => '<?php
+                    /** @param list<list<int>> $lists */
+                    function f(array $lists): void {
+                        $y = null;
+                        foreach ($lists as $l) {
+                            $x = $y;
+                            foreach ($l as $i) {
+                                /** @psalm-check-type-exact $x = "a"|int|null */;
+                                $x = $i;
+                            }
+                            $y = rand(0, 1) ? "a" : null;
+                        }
+                    }',
+            ],
             'iteratorForeach' => [
                 'code' => '<?php
                     /**
@@ -5809,6 +5887,31 @@ final class ForeachTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:18',
+            ],
+            'mixedOffsetInAForeachInADoWhileInAForeach' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param list<int> $list
+                     * @param array<int, mixed> $ids
+                     * @param array<int> $counts
+                     */
+                    function f(array $list, array $ids, array $counts): array {
+                        $sorted = [];
+                        foreach ($list as $entry) {
+                            $delayed[] = $entry;
+                            do {
+                                $count = \count($sorted);
+                                foreach ($delayed as $k) {
+                                    $sorted[] = $k;
+                                    --$counts[$ids[$k]];
+                                }
+                            } while ($count < \count($sorted));
+                        }
+                        return $sorted;
+                    }
+                    PHP,
+                'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:19',
             ],
             'arrayIteratedByForeachIsNotNonEmptyAfterIt' => [
                 'code' => '<?php

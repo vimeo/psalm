@@ -195,6 +195,47 @@ final class LoopPassesTest extends TestCase
                 }',
             4,
         ];
+        yield 'nestedForeachChangingAVariableResetBeforeIt' => [
+            '<?php
+                function counted(): void {}
+
+                /** @param list<list<list<string>>> $list */
+                function f(array $list): void {
+                    foreach ($list as $l) {
+                        $of_l = null;
+                        foreach ($l as $m) {
+                            $of_m = null;
+                            foreach ($m as $s) {
+                                counted();
+                                $of_m = $of_m === null ? $s : $of_m . $s;
+                            }
+                            $of_l = $of_m;
+                        }
+                        echo (string) $of_l;
+                    }
+                }',
+            4,
+        ];
+        yield 'nestedWhileWhoseConditionReadsTheVariableResetBeforeItStartsOver' => [
+            '<?php
+                function counted(): void {}
+
+                function next_el(?int $el): ?int {
+                    return rand(0, 1) ? $el : 5;
+                }
+
+                /** @param list<int> $list */
+                function f(array $list): void {
+                    foreach ($list as $_) {
+                        $el = null;
+                        while ($el === null || rand(0, 1)) {
+                            counted();
+                            $el = next_el($el);
+                        }
+                    }
+                }',
+            4,
+        ];
         yield 'nestedLoopWithABreakStartsOver' => [
             '<?php
                 function counted(): void {}
