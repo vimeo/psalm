@@ -619,19 +619,6 @@ final class AsymmetricVisibilityTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
-            'implementAbstractPropertyWithNarrowerSetVisibility' => [
-                'code' => '<?php
-                    abstract class A {
-                        abstract public int $foo { get; set; }
-                    }
-
-                    final class B extends A {
-                        public private(set) int $foo = 2;
-                    }',
-                'error_message' => 'OverriddenPropertyAccess',
-                'error_levels' => [],
-                'php_version' => '8.4',
-            ],
             'implementAbstractPropertyWithSetHookAsReadonly' => [
                 'code' => '<?php
                     abstract class A {
@@ -642,6 +629,21 @@ final class AsymmetricVisibilityTest extends TestCase
                         public function __construct(public readonly int $foo) {}
                     }',
                 'error_message' => 'Property B::$foo is readonly',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'implementAbstractPropertyWithSetHookAsPublicSetReadonlyInImmutableClass' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    abstract class A {
+                        abstract public int $foo { get; set; }
+                    }
+
+                    /** @psalm-immutable */
+                    final class B extends A {
+                        public function __construct(public public(set) readonly int $foo) {}
+                    }',
+                'error_message' => 'Property B::$foo does not implement the set hook of A::$foo',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],

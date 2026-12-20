@@ -1058,6 +1058,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     private static function checkImplementedInterfaceProperties(
         Codebase $codebase,
         ClassLikeStorage $storage,
+        ClassLikeStorage $property_class_storage,
         PropertyStorage $property_storage,
         string $property_name,
         bool $redeclared,
@@ -1078,6 +1079,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 && self::checkImplementedProperty(
                     $codebase,
                     $storage,
+                    $property_class_storage,
                     $property_storage,
                     $interface_storage,
                     $property_name,
@@ -1098,6 +1100,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     private static function checkImplementedProperty(
         Codebase $codebase,
         ClassLikeStorage $storage,
+        ClassLikeStorage $property_class_storage,
         PropertyStorage $property_storage,
         ClassLikeStorage $guide_class_storage,
         string $property_name,
@@ -1122,6 +1125,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         } elseif ($needs_set
             && $property_storage->native_readonly
             && !$property_storage->readonly_public_set
+            // where Populator cleared it, the property may still be public(set)
+            && !$property_class_storage->isMutationFree()
+            && !$property_class_storage->taint_specialize
             && $guide_property_storage->set_visibility === self::VISIBILITY_PUBLIC
         ) {
             $message = 'Property ' . $property_id . ' is readonly, so implicitly protected(set), a more restrictive'
@@ -1293,6 +1299,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                 $access_issue_found = self::checkImplementedProperty(
                                     $codebase,
                                     $storage,
+                                    $property_class_storage,
                                     $property_storage,
                                     $guide_class_storage,
                                     $property_name,
@@ -1561,6 +1568,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     self::checkImplementedInterfaceProperties(
                         $codebase,
                         $storage,
+                        $property_class_storage,
                         $property_storage,
                         $property_name,
                         explode('::$', $appearing_property_id)[0] === $fq_class_name,
