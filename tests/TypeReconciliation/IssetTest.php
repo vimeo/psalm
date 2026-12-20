@@ -3203,10 +3203,7 @@ final class IssetTest extends TestCase
                         return;
                     }
 
-                    /**
-                     * @psalm-suppress MixedArrayAccess
-                     * @psalm-suppress MixedArgument
-                     */
+                    /** @psalm-suppress MixedArgument */
                     echo $payload["b"];',
             ],
             'noMixedMethodCallAfterIssetInAndCondition' => [
@@ -5517,6 +5514,40 @@ final class IssetTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess', 'MixedArrayOffset', 'MixedArrayAssignment'],
             ],
+            'nonEmptyMixedStaysNonEmptyAfterIssetOfAnOffsetWithANonLiteralKey' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function m() {
+                        return $_GET["m"];
+                    }
+
+                    function f(string $k): void {
+                        $m = m();
+                        if (!$m) {
+                            return;
+                        }
+                        if (!isset($m[$k])) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $m = non-empty-mixed */;
+                    }
+
+                    function g(string $k): void {
+                        $m = m();
+                        if (!$m) {
+                            return;
+                        }
+                        foreach ([1, 2] as $_) {
+                            if (empty($m[$k]["x"])) {
+                                continue;
+                            }
+                            echo 1;
+                        }
+                        /** @psalm-check-type-exact $m = non-empty-mixed */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedAssignment'],
+            ],
             'emptyOffsetOfSetMixedItemThenContinueKeepsTheArrayType' => [
                 'code' => '<?php
                     /** @return mixed */
@@ -5534,7 +5565,7 @@ final class IssetTest extends TestCase
                         $r = $result;
                     }',
                 'assertions' => [
-                    '$r===' => 'non-empty-array<array-key, mixed>|non-empty-mixed',
+                    '$r===' => 'non-empty-array<array-key, ArrayAccess|array{\'base hook\': non-empty-mixed, incomplete: true, ...<array-key, mixed>}|mixed>|non-empty-mixed',
                 ],
                 'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess', 'MixedArrayOffset', 'MixedArrayAssignment'],
             ],

@@ -2946,7 +2946,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if ($existing_var_type->hasMixed()) {
-            return Type::getMixed();
+            return $existing_var_type;
         }
 
         $array_types = [];

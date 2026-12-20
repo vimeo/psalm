@@ -2056,15 +2056,16 @@ final class ArrayAssignmentTest extends TestCase
             ],
             'mixedOrStringOffsetAssignedToAnEmptyArrayMakesAnArrayKey' => [
                 'code' => '<?php
+                    /** @return string|mixed */
+                    function stringOrMixed() {
+                        return $_GET["bar"];
+                    }
+
                     /** @var list<mixed> $items */
                     $items = [];
                     $final = [];
-                    foreach ($items as $value) {
-                        if (!isset($value["bar"]) || !is_string($value["bar"])) {
-                            continue;
-                        }
-
-                        $negative = $value["bar"];
+                    foreach ($items as $_) {
+                        $negative = stringOrMixed();
                         $final[$negative] = "abc";
                     }',
                 'assertions' => [
@@ -2076,15 +2077,16 @@ final class ArrayAssignmentTest extends TestCase
             ],
             'mixedOrStringOffsetAssignedToAShapeMakesAnArrayKey' => [
                 'code' => '<?php
+                    /** @return string|mixed */
+                    function stringOrMixed() {
+                        return $_GET["bar"];
+                    }
+
                     /** @var list<mixed> $items */
                     $items = [];
                     $keyed = ["x" => 1];
-                    foreach ($items as $value) {
-                        if (!isset($value["bar"]) || !is_string($value["bar"])) {
-                            continue;
-                        }
-
-                        $negative = $value["bar"];
+                    foreach ($items as $_) {
+                        $negative = stringOrMixed();
                         $keyed[$negative] = 2;
                     }',
                 'assertions' => [
@@ -2096,6 +2098,11 @@ final class ArrayAssignmentTest extends TestCase
             ],
             'templateKeyInferredFromAMixedOrStringArgumentMakesAnArrayKey' => [
                 'code' => '<?php
+                    /** @return string|mixed */
+                    function stringOrMixed() {
+                        return $_GET["bar"];
+                    }
+
                     /**
                      * @template K of array-key
                      * @param K $k
@@ -2108,12 +2115,8 @@ final class ArrayAssignmentTest extends TestCase
                     /** @var list<mixed> $items */
                     $items = [];
                     $made = [];
-                    foreach ($items as $value) {
-                        if (!isset($value["bar"]) || !is_string($value["bar"])) {
-                            continue;
-                        }
-
-                        $negative = $value["bar"];
+                    foreach ($items as $_) {
+                        $negative = stringOrMixed();
                         $made = mk($negative);
                     }',
                 'assertions' => [
