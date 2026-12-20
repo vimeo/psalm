@@ -187,7 +187,7 @@ final class ReturnTypeVariables
         $templates = [[$template->defining_class, $template->param_name]];
 
         if (NewAnalyzer::isTemplateBoundThroughClassString($params, $templates)
-            || NewAnalyzer::isTemplateBoundThroughObject($codebase, $params, $templates)
+            || NewAnalyzer::isTemplateBoundThroughKnownObject($statements_analyzer, $args, $params, $templates)
         ) {
             return false;
         }
