@@ -788,6 +788,39 @@ final class TypeAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'importedTypeAliasAsDefaultOfATemplateOfTheClassItNames' => [
+                'code' => '<?php
+                    /** @psalm-type IntNode = Node<int> */
+                    final class Types {}
+
+                    /**
+                     * @psalm-import-type IntNode from Types
+                     * @template T
+                     * @template TNext of Node = IntNode
+                     */
+                    final class Node {
+                        /** @var TNext|null */
+                        public ?Node $next = null;
+
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @psalm-import-type IntNode from Types */
+                    final class Reader {
+                        /** @return IntNode */
+                        public function read(): Node {
+                            return new Node(1);
+                        }
+                    }
+
+                    $node = (new Reader())->read();',
+                'assertions' => [
+                    '$node===' => 'Node<int, Node<int>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'importedTypeAliasAsBoundOfAUsedOrExtendedTemplate' => [
                 'code' => '<?php
                     /**
@@ -1933,6 +1966,55 @@ final class TypeAnnotationTest extends TestCase
                     }',
                 'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:3:43 - Type alias TB imported from B is circular',
+            ],
+            'typeAliasLeadingToACycleItIsNotPartOf' => [
+                'code' => '<?php
+                    /** @psalm-import-type Pair from Pairs */
+                    final class User {
+                        /** @param Pair $pair */
+                        public function show(array $pair): void {}
+                    }
+
+                    /**
+                     * @psalm-import-type Child from Node
+                     * @psalm-type Pair = array{first: Child, second: Child}
+                     */
+                    final class Pairs {}
+
+                    /**
+                     * @psalm-import-type Child from Node
+                     * @psalm-type Tree = array{child: Child}|null
+                     */
+                    final class Root {}
+
+                    /**
+                     * @psalm-import-type Tree from Root
+                     * @psalm-type Child = array{tree: Tree}|null
+                     */
+                    final class Node {}',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:9:43 - Type alias Child imported from Node is circular',
+            ],
+            'typeAliasesImportedInACycleThroughAClassAlias' => [
+                'code' => '<?php
+                    class_alias(B::class, "AliasOfB");
+
+                    /**
+                     * @psalm-import-type TB from AliasOfB
+                     * @psalm-type TA = array{b?: TB}
+                     */
+                    final class A {}
+
+                    /**
+                     * @psalm-import-type TA from A
+                     * @psalm-type TB = array{a?: TA}
+                     */
+                    final class B {
+                        /** @param TB $b */
+                        public function show(array $b): void {}
+                    }',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:5:43 - Type alias TB imported from AliasOfB is circular',
             ],
             'typeAliasImportedFromItsOwnClass' => [
                 'code' => '<?php

@@ -22,8 +22,8 @@ use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeTokenizer;
-use Psalm\Internal\TypeVisitor\TypeAliasCollector;
 use Psalm\Issue\InvalidTypeImport;
 use Psalm\Issue\UncaughtThrowInGlobalScope;
 use Psalm\Issue\UndefinedDocblockClass;
@@ -38,7 +38,6 @@ use UnexpectedValueException;
 
 use function array_keys;
 use function array_map;
-use function array_pop;
 use function count;
 use function str_starts_with;
 use function strtolower;
@@ -353,7 +352,7 @@ class FileAnalyzer extends SourceAnalyzer
                         $location,
                     ),
                 );
-            } elseif (self::isCircularTypeAlias($codebase, $source_classlike, $alias->alias_name)) {
+            } elseif (TypeExpander::isCircularTypeAlias($codebase, $source_classlike, $alias->alias_name)) {
                 IssueBuffer::maybeAdd(
                     new InvalidTypeImport(
                         'Type alias ' . $alias->alias_name
@@ -371,53 +370,6 @@ class FileAnalyzer extends SourceAnalyzer
         $this->class_analyzers_to_analyze = [];
         $this->interface_analyzers_to_analyze = [];
         $this->conditional_class_analyzers = [];
-    }
-
-    /**
-     * Whether a class type alias contains itself through the aliases its type imports
-     *
-     * @psalm-mutation-free
-     */
-    private static function isCircularTypeAlias(
-        Codebase $codebase,
-        string $fq_classlike_name,
-        string $alias_name,
-    ): bool {
-        $alias_id = strtolower($fq_classlike_name) . '::' . $alias_name;
-        $to_visit = [[$fq_classlike_name, $alias_name]];
-        $visited = [];
-
-        while ($to_visit) {
-            [$declaring_classlike, $name] = array_pop($to_visit);
-
-            $storage = $codebase->classlikes->getStorageFor($declaring_classlike);
-            $replacement_atomic_types = $storage?->type_aliases[$name]->replacement_atomic_types ?? [];
-
-            if ($replacement_atomic_types === []) {
-                continue;
-            }
-
-            $collector = new TypeAliasCollector();
-            $collector->traverseArray($replacement_atomic_types);
-
-            foreach ($collector->getTypeAliases() as $imported_alias) {
-                $imported_classlike = $codebase->classlikes->getUnAliasedName(
-                    $imported_alias->declaring_fq_classlike_name,
-                );
-                $imported_id = strtolower($imported_classlike) . '::' . $imported_alias->alias_name;
-
-                if ($imported_id === $alias_id) {
-                    return true;
-                }
-
-                if (!isset($visited[$imported_id])) {
-                    $visited[$imported_id] = true;
-                    $to_visit[] = [$imported_classlike, $imported_alias->alias_name];
-                }
-            }
-        }
-
-        return false;
     }
 
     /**
