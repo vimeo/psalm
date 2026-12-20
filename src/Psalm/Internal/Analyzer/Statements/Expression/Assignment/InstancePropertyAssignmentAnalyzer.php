@@ -1764,6 +1764,10 @@ final class InstancePropertyAssignmentAnalyzer
                         return null;
                     }
 
+                    if (PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types)) {
+                        return null;
+                    }
+
                     if (IssueBuffer::accepts(
                         new NoInterfaceProperties(
                             'Interfaces cannot have properties',
@@ -1787,7 +1791,10 @@ final class InstancePropertyAssignmentAnalyzer
             }
 
             if (!$class_exists && !$interface_exists) {
-                PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, true);
+                // nothing is known of a class `class_exists()` found
+                if (!$context->isPhantomClass($lhs_type_part->value)) {
+                    PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, true);
+                }
 
                 return null;
             }
@@ -1825,6 +1832,10 @@ final class InstancePropertyAssignmentAnalyzer
                     $fq_class_name = $hook_interface->value;
                     $lhs_type_part = $hook_interface;
                     $class_exists = false;
+                } elseif (PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types)
+                    && !$codebase->methodExists(new MethodIdentifier($fq_class_name, '__set'))
+                ) {
+                    return null;
                 }
             }
         }

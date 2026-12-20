@@ -228,12 +228,14 @@ final class AtomicPropertyFetchAnalyzer
                 $interface_exists,
                 $fq_class_name,
                 $override_property_visibility,
-                $context->inside_isset,
+                $context,
                 $intersected_with_class,
                 $property_var_id !== null && $context->hasFoundProperty($property_var_id),
             );
 
             if (!$class_exists && !$interface_exists) {
+                $has_valid_fetch_type = $has_valid_fetch_type || $context->isPhantomClass($lhs_type_part->value);
+
                 return;
             }
         } else {
@@ -1671,7 +1673,7 @@ final class AtomicPropertyFetchAnalyzer
         bool &$interface_exists,
         string &$fq_class_name,
         bool &$override_property_visibility,
-        bool $inside_isset,
+        Context $context,
         bool $intersected_with_class,
         bool $property_was_found,
     ): void {
@@ -1757,8 +1759,16 @@ final class AtomicPropertyFetchAnalyzer
                     return;
                 }
 
+                // the class `class_exists()` found may have the property
+                if (PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types)) {
+                    $interface_exists = false;
+                    self::setTypeOfPhantomClassProperty($statements_analyzer, $stmt);
+
+                    return;
+                }
+
                 // isset() and ?? only test whether the property is there, one that property_exists() found is
-                if (!$inside_isset && !$property_was_found && IssueBuffer::accepts(
+                if (!$context->inside_isset && !$property_was_found && IssueBuffer::accepts(
                     new NoInterfaceProperties(
                         'Interfaces cannot have properties',
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
@@ -1776,8 +1786,25 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         if (!$class_exists && !$interface_exists) {
-            PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, false);
+            if ($context->isPhantomClass($lhs_type_part->value)) {
+                self::setTypeOfPhantomClassProperty($statements_analyzer, $stmt);
+            } else {
+                PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, false);
+            }
         }
+    }
+
+    /**
+     * Nothing is known of the properties of a class `class_exists()` found
+     */
+    private static function setTypeOfPhantomClassProperty(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+    ): void {
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            self::combineWithTypeOfEarlierParts($statements_analyzer, $stmt, Type::getMixed()),
+        );
     }
 
     /**

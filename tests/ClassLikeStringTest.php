@@ -1002,6 +1002,66 @@ final class ClassLikeStringTest extends TestCase
                         return (!class_exists(First::class) || !class_exists(Second::class)) || First::foo();
                     }',
             ],
+            'classExistsGuardsTheReadOfAProperty' => [
+                'code' => '<?php
+                    function f(object $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            if ($o->p) { echo 1; }
+                        }
+                    }',
+            ],
+            'classExistsGuardsTheWriteOfAProperty' => [
+                'code' => '<?php
+                    function f(object $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            $o->p = 2;
+                        }
+                    }',
+            ],
+            'classExistsGuardsThePropertyOfAUnion' => [
+                'code' => '<?php
+                    final class A { public int $p = 1; }
+                    function f(object $o): void {
+                        if (class_exists(Missing::class) && ($o instanceof A || $o instanceof Missing)) {
+                            if ($o->p) { echo 1; }
+                            $o->p = 2;
+                        }
+                    }',
+            ],
+            'classExistsGuardsTheReadOfAPropertyOfAnIntersectionWithAnInterface' => [
+                'code' => '<?php
+                    function f(Countable $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            if ($o->p) { echo 1; }
+                        }
+                    }',
+            ],
+            'classExistsGuardsTheWriteOfAPropertyOfAnIntersectionWithAnInterface' => [
+                'code' => '<?php
+                    function f(Countable $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            $o->p = 2;
+                        }
+                    }',
+            ],
+            'classExistsGuardsTheReadOfAPropertyOfAnIntersectionWithAClass' => [
+                'code' => '<?php
+                    class A {}
+                    function f(A $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            if ($o->p) { echo 1; }
+                        }
+                    }',
+            ],
+            'classExistsGuardsTheWriteOfAPropertyOfAnIntersectionWithAClass' => [
+                'code' => '<?php
+                    class A {}
+                    function f(A $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            $o->p = 2;
+                        }
+                    }',
+            ],
             'allowClassExistsChecksCombinedWithAnd' => [
                 'code' => '<?php
                     function test(): void {
@@ -2859,6 +2919,34 @@ final class ClassLikeStringTest extends TestCase
                         return (class_exists(Missing::class) || class_exists(Other::class)) && Missing::foo();
                     }',
                 'error_message' => 'UndefinedClass',
+            ],
+            'classExistsOfAnotherClassDoesNotGuardTheReadOfAProperty' => [
+                'code' => '<?php
+                    function f(object $o): void {
+                        if (class_exists(Other::class) && $o instanceof Missing) {
+                            if ($o->p) { echo 1; }
+                        }
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
+            'classExistsDoesNotGuardThePropertyOfAClassThatLacksIt' => [
+                'code' => '<?php
+                    final class A {}
+                    function f(object $o): void {
+                        if (class_exists(Missing::class) && $o instanceof A) {
+                            if ($o->p) { echo 1; }
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+            ],
+            'classExistsDoesNotGuardThePropertyOfAnInterfaceAlone' => [
+                'code' => '<?php
+                    function f(Countable $o): void {
+                        if (class_exists(Missing::class)) {
+                            if ($o->p) { echo 1; }
+                        }
+                    }',
+                'error_message' => 'NoInterfaceProperties',
             ],
             'classExistsChecksOfOtherClassesDoNotAllowAnUncheckedOne' => [
                 'code' => '<?php
