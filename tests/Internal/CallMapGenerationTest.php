@@ -117,17 +117,15 @@ final class CallMapGenerationTest extends TestCase
 
         self::assertSame(
             [
-                'functions' => [
-                    'added' => [81 => 'a'],
-                    'moved' => [80 => 'a', 81 => 'b'],
-                    'removed' => [80 => 'a', 81 => null, 82 => 'a'],
-                ],
-                'classes' => ['c' => [80 => 'a', 82 => 'b']],
+                'added' => [81 => 'a'],
+                'class::' => [80 => 'a', 82 => 'b'],
+                'moved' => [80 => 'a', 81 => 'b'],
+                'removed' => [80 => 'a', 81 => null, 82 => 'a'],
             ],
             getExtensionChanges([
-                80 => ['removed' => 'a', 'moved' => 'a', 'c::x' => 'b', 'c::y' => 'a', 'c::z' => 'a'],
-                81 => ['moved' => 'b', 'added' => 'a', 'c::x' => 'b', 'c::y' => 'a', 'c::z' => 'a'],
-                82 => ['removed' => 'a', 'moved' => 'b', 'added' => 'a', 'c::x' => 'b'],
+                80 => ['removed' => 'a', 'moved' => 'a', 'class::x' => 'a', 'class::y' => 'a'],
+                81 => ['moved' => 'b', 'added' => 'a', 'class::x' => 'a'],
+                82 => ['removed' => 'a', 'moved' => 'b', 'added' => 'a', 'class::x' => 'b'],
             ]),
         );
     }
