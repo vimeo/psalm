@@ -8841,12 +8841,15 @@ final class ArrayFunctionCallTest extends TestCase
                     /**
                      * @param array<string, list<int>> $a
                      * @param array<string, non-empty-list<string>> $b
+                     * @param array<string, list{int, string}> $c
                      */
-                    function f(array $a, array $b): void {
+                    function f(array $a, array $b, array $c): void {
                         $same = array_merge_recursive($a, $a);
                         /** @psalm-check-type-exact $same = array<string, list<int>> */;
                         $different = array_merge_recursive($a, $b);
                         /** @psalm-check-type-exact $different = array<string, list<int|string>> */;
+                        $sealed = array_merge_recursive($c, $c);
+                        /** @psalm-check-type-exact $sealed = array<string, list<int|string>> */;
                     }',
             ],
             'arrayMergeRecursiveOfListsUnderASharedKeyAppendsThem' => [

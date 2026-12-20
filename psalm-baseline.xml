@@ -1819,11 +1819,6 @@
       <code><![CDATA[$statements_source->getTemplateTypeMap()]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayMergeReturnTypeProvider.php">
-    <ComplexMethod>
-      <code><![CDATA[getReturnTypeForArgs]]></code>
-    </ComplexMethod>
-  </file>
   <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayReduceReturnTypeProvider.php">
     <ImplicitToStringCast>
       <code><![CDATA[$array_arg_atomic_type->type_params[1]]]></code>
