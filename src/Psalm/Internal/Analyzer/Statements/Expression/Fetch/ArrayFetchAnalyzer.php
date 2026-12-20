@@ -289,6 +289,46 @@ final class ArrayFetchAnalyzer
                 $stmt_type = $stmt_type->addParentNodes($context->vars_in_scope[$keyed_array_var_id]->parent_nodes);
             }
 
+            // PHP calls the offset methods of an ArrayAccess object whatever is known of the item
+            if ($stmt->dim && $stmt_var_type->hasObjectType()) {
+                $codebase = $statements_analyzer->getCodebase();
+                $is_read = !$context->inside_unset;
+                $offset_call_receiver_type = false;
+                $offset_call_nodes = [];
+                $array_access_type = null;
+                $has_array_access = false;
+
+                foreach ($stmt_var_type->getAtomicTypes() as $type) {
+                    if ($type instanceof TNamedObject && self::isIndexableObject($codebase, $type, $is_read)) {
+                        if ($offset_call_receiver_type === false) {
+                            $offset_call_receiver_type = self::getOffsetCallReceiverType(
+                                $codebase,
+                                $stmt_var_type,
+                                $is_read,
+                            );
+                        }
+
+                        self::handleArrayAccessOnNamedObject(
+                            $statements_analyzer,
+                            $stmt,
+                            $type,
+                            $context,
+                            false,
+                            null,
+                            $array_access_type,
+                            $has_array_access,
+                            false,
+                            $offset_call_receiver_type,
+                            null,
+                            false,
+                            $offset_call_nodes,
+                        );
+                    }
+                }
+
+                $stmt_type = $stmt_type->addParentNodes($offset_call_nodes);
+            }
+
             if ($stmt->dim && $statements_analyzer->node_data->getType($stmt->dim)) {
                 $statements_analyzer->node_data->setType($stmt->dim, $used_key_type);
             }
