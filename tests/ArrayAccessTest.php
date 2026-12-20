@@ -4490,6 +4490,72 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'coalesceOfSeveralLiteralKeysOnAShapeOrAnUntypedArrayAccessIsNotPossiblyUndefined' => [
+                'code' => '<?php
+                    /**
+                     * @param array{num?: int, track?: int}|ArrayAccess $tags
+                     * @param "num"|"track" $key
+                     */
+                    function f(array|ArrayAccess $tags, string $key): mixed {
+                        return $tags[$key] ?? [];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'issetAndCheckOfSeveralLiteralKeysOnAShapeOrAnUntypedArrayAccessNarrowsTheOffset' => [
+                'code' => '<?php
+                    /** @var array{num?: int, track?: int}|ArrayAccess $tags */
+                    $tags = $_GET["x"];
+                    /** @var "num"|"track" $key */
+                    $key = $_GET["y"];
+                    if (isset($tags[$key]) && is_string($tags[$key])) {
+                        $a = $tags[$key];
+                    } else {
+                        $a = "";
+                    }',
+                'assertions' => [
+                    '$a===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'checkInACoalesceOfAnOffsetOfAMixedOffsetNarrowsTheOffset' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $payload */
+                    function commandName(array $payload): string {
+                        if (is_string($payload["data"]["commandName"] ?? null)) {
+                            return $payload["data"]["commandName"];
+                        }
+                        return "";
+                    }
+
+                    /** @param array<string, mixed> $config */
+                    function firstHost(array $config): string {
+                        if (is_array($config["write"]["host"] ?? null)) {
+                            $host = $config["write"]["host"][0];
+                            return is_string($host) ? $host : "";
+                        }
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'coalesceOfSeveralLiteralKeysOnAShapeOrAnArrayAccessOfATemplateIsNotPossiblyUndefined' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{num?: T, track?: T}|ArrayAccess<string, T> $tags
+                     * @param "num"|"track" $key
+                     * @return T|null
+                     */
+                    function f(array|ArrayAccess $tags, string $key): mixed {
+                        return $tags[$key] ?? null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'appendToASplDoublyLinkedList' => [
                 'code' => '<?php
                     /** @var SplDoublyLinkedList<int> $dll */
@@ -6846,6 +6912,23 @@ final class ArrayAccessTest extends TestCase
                         $a = $tags[$key];
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:30',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'offsetOfSeveralLiteralKeysOnAShapeOrAnUntypedArrayAccessIsPossiblyUndefinedWhereIssetIsFalse' => [
+                'code' => '<?php
+                    /**
+                     * @param array{num?: int, track?: int}|ArrayAccess $tags
+                     * @param "num"|"track" $key
+                     */
+                    function f(array|ArrayAccess $tags, string $key): mixed {
+                        if (!isset($tags[$key])) {
+                            return $tags[$key];
+                        }
+
+                        return null;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
