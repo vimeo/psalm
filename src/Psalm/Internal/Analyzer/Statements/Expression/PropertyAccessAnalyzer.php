@@ -343,7 +343,7 @@ final class PropertyAccessAnalyzer
      * Whether the object is also of a class `class_exists()` found, which may have any property
      *
      * @param array<Atomic> $intersection_types
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function intersectsWithPhantomClass(Context $context, array $intersection_types): bool
     {

@@ -1761,10 +1761,16 @@ final class InstancePropertyAssignmentAnalyzer
                                 && !$context->vars_in_scope[$var_id]->possibly_undefined)
                             || $context->hasFoundProperty($var_id))
                     ) {
+                        $context->vars_in_scope[$var_id] = $assignment_value_type;
+
                         return null;
                     }
 
                     if (PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types)) {
+                        if ($var_id !== null) {
+                            $context->vars_in_scope[$var_id] = $assignment_value_type;
+                        }
+
                         return null;
                     }
 
@@ -1791,12 +1797,30 @@ final class InstancePropertyAssignmentAnalyzer
             }
 
             if (!$class_exists && !$interface_exists) {
-                // nothing is known of a class `class_exists()` found
                 if (!$context->isPhantomClass($lhs_type_part->value)) {
                     PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, true);
+
+                    return null;
                 }
 
-                return null;
+                $declaring_class = AtomicPropertyFetchAnalyzer::findClassWithProperty(
+                    $codebase,
+                    $intersection_types,
+                    $prop_name,
+                );
+
+                // nothing is known of the properties of a class `class_exists()` found
+                if ($declaring_class === null) {
+                    if ($var_id !== null) {
+                        $context->vars_in_scope[$var_id] = $assignment_value_type;
+                    }
+
+                    return null;
+                }
+
+                $lhs_type_part = $declaring_class;
+                $fq_class_name = $declaring_class->value;
+                $class_exists = true;
             }
         } else {
             $class_exists = true;
@@ -1832,10 +1856,6 @@ final class InstancePropertyAssignmentAnalyzer
                     $fq_class_name = $hook_interface->value;
                     $lhs_type_part = $hook_interface;
                     $class_exists = false;
-                } elseif (PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types)
-                    && !$codebase->methodExists(new MethodIdentifier($fq_class_name, '__set'))
-                ) {
-                    return null;
                 }
             }
         }
@@ -1856,6 +1876,23 @@ final class InstancePropertyAssignmentAnalyzer
                 $fq_class_name,
                 $prop_name,
             );
+
+        // the class `class_exists()` found may have the property
+        if ($class_exists
+            && !$property_exists
+            && !$has_pseudo_property_without_magic_setter
+            && PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types)
+            && !$is_recovered_by_self($fq_class_name)
+            && !(isset($codebase->classlike_storage_provider->get($fq_class_name)
+                    ->pseudo_property_set_types['$' . $prop_name])
+                && $codebase->methodExists($set_method_id))
+        ) {
+            if ($var_id !== null) {
+                $context->vars_in_scope[$var_id] = $assignment_value_type;
+            }
+
+            return null;
+        }
 
         if ((!$property_exists
                 || PropertyAccessAnalyzer::isInaccessibleFromOutside(
