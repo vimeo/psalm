@@ -29,6 +29,7 @@ use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicParts;
@@ -183,6 +184,8 @@ class Reconciler
         if (!$new_types) {
             return [$existing_types, $existing_references];
         }
+
+        Perf\Collector::work('reconciler.reconciliations');
 
         $reference_graph = [];
         if (!empty($existing_references)) {
