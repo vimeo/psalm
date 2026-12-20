@@ -70,6 +70,7 @@ use Psalm\Issue\PossiblyNullIterator;
 use Psalm\Issue\RawObjectIteration;
 use Psalm\Issue\RedundantCondition;
 use Psalm\Issue\TypeDoesNotContainType;
+use Psalm\Issue\UnanalyzedCode;
 use Psalm\Issue\UndefinedClass;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualMethodCall;
@@ -151,6 +152,7 @@ final class ForeachAnalyzer
         MixedAssignment::class => true,
         MixedMethodCall::class => true,
         MixedPropertyFetch::class => true,
+        UnanalyzedCode::class => true,
         NoValue::class => true,
         ParadoxicalCondition::class => true,
         RedundantCondition::class => true,
@@ -453,7 +455,7 @@ final class ForeachAnalyzer
 
         $vars_possibly_in_scope_before_loop = $context->vars_possibly_in_scope;
 
-        $loop_result = LoopAnalyzer::analyze(
+        LoopAnalyzer::analyze(
             $statements_analyzer,
             $stmt->stmts,
             [],
@@ -468,10 +470,8 @@ final class ForeachAnalyzer
             self::reportWhatIsNotDueToANeverItem();
             // the types the closures of the body return are made of the item
             FunctionDocblockManipulator::setManipulators($function_fixes_before);
-        }
-
-        if ($loop_result === false) {
-            return false;
+            // the body never runs
+            $statements_analyzer->resumeAnalysis();
         }
 
         if (!$inner_loop_context) {
@@ -1667,7 +1667,13 @@ final class ForeachAnalyzer
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
-            return false;
+
+            // nothing is iterated
+            $always_non_empty_array = false;
+            $key_type = Type::getNever();
+            $value_type = Type::getNever();
+
+            return null;
         }
 
         if ($iterator_type->isNullable() && !$iterator_type->ignore_nullable_issues) {
@@ -2801,8 +2807,8 @@ final class ForeachAnalyzer
     }
 
     /**
-     * The type of the values a non-Traversable ArrayAccess object gives, from its ArrayAccess<TKey, TValue>
-     * parameters, or null if it doesn't give them.
+     * The type of the values an ArrayAccess object gives, from its ArrayAccess<TKey, TValue> parameters, or null if it
+     * doesn't give them.
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
@@ -2816,7 +2822,7 @@ final class ForeachAnalyzer
 
         $storage = $codebase->classlike_storage_provider->get($atomic_type->value);
 
-        if (!isset($storage->template_extended_params['ArrayAccess'])) {
+        if ($storage->name !== 'ArrayAccess' && !isset($storage->template_extended_params['ArrayAccess'])) {
             return null;
         }
 
@@ -2824,7 +2830,7 @@ final class ForeachAnalyzer
             'TValue',
             'ArrayAccess',
             $storage->name,
-            $storage->template_extended_params,
+            $storage->template_extended_params ?? [],
             $storage->template_types,
             $atomic_type instanceof TGenericObject ? $atomic_type->type_params : null,
         );

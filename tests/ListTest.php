@@ -537,7 +537,7 @@ final class ListTest extends TestCase
                     'PossiblyInvalidArrayAccess',
                 ],
             ],
-            'nestedDestructuringOfATraversableArrayAccessTakesItsValues' => [
+            'nestedDestructuringOfAnArrayAccessTakesWhatOffsetGetGives' => [
                 'code' => '<?php
                     /** @var ArrayIterator<int, list{string}> $s */
                     $s = new ArrayIterator([["x"]]);
@@ -547,8 +547,8 @@ final class ListTest extends TestCase
                     $t = rand(0, 1) ? [[1]] : new ArrayIterator([["x"]]);
                     [[$b]] = $t;',
                 'assertions' => [
-                    '$a===' => 'string',
-                    '$b===' => 'int|string',
+                    '$a===' => 'null|string',
+                    '$b===' => 'int|null|string',
                 ],
             ],
             'nestedDestructuringUnderAKeyTakesTheItemOfTheShapeAtTheKey' => [

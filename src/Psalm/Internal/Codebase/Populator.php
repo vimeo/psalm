@@ -672,10 +672,11 @@ final class Populator
                     }
                 }
 
-                // the calls it passes `$this` to, but for a method of a parameter: the caller has other parameters
+                // the calls it passes `$this` to, but for a method of a parameter: the caller has other parameters. A
+                // method of a property of `$this` is one of the caller's
                 foreach ($callee_storage->param_calls as $param_call) {
                     if ($param_call[0] === 'this'
-                        && !str_starts_with($param_call[1], '$')
+                        && (!str_starts_with($param_call[1], '$') || str_starts_with($param_call[1], '$this->'))
                         && !in_array($param_call, $method_storage->param_calls, true)
                     ) {
                         $method_storage->param_calls[] = $param_call;
@@ -1058,23 +1059,21 @@ final class Populator
         if ($storage->location) {
             $file_path = $storage->location->file_path;
 
-            foreach ($storage->parent_interfaces as $parent_interface_lc) {
-                $this->file_reference_provider->addFileInheritanceToClass($file_path, $parent_interface_lc);
-            }
+            // a name may be a class_alias(): the file of the class-like it stands for is inherited from too
+            foreach ([
+                ...$storage->parent_interfaces,
+                ...array_keys($storage->parent_classes),
+                ...$storage->class_implements,
+                ...array_keys($storage->used_traits),
+            ] as $inherited_name) {
+                $inherited_name_lc = strtolower($inherited_name);
+                $this->file_reference_provider->addFileInheritanceToClass($file_path, $inherited_name_lc);
 
-            foreach ($storage->parent_classes as $parent_class_lc => $_) {
-                $this->file_reference_provider->addFileInheritanceToClass($file_path, $parent_class_lc);
-            }
+                $unaliased_name_lc = strtolower($this->classlikes->getUnAliasedName($inherited_name_lc));
 
-            foreach ($storage->class_implements as $implemented_interface) {
-                $this->file_reference_provider->addFileInheritanceToClass(
-                    $file_path,
-                    strtolower($implemented_interface),
-                );
-            }
-
-            foreach ($storage->used_traits as $used_trait_lc => $_) {
-                $this->file_reference_provider->addFileInheritanceToClass($file_path, $used_trait_lc);
+                if ($unaliased_name_lc !== $inherited_name_lc) {
+                    $this->file_reference_provider->addFileInheritanceToClass($file_path, $unaliased_name_lc);
+                }
             }
         }
 
@@ -2313,6 +2312,8 @@ final class Populator
             $this->populateGeneratorPurity($function_storage, null);
         }
 
+        $this->registerDeclarationDependencies($storage);
+
         $file_path_lc = strtolower($storage->file_path);
 
         if (isset($dependent_file_paths[$file_path_lc])) {
@@ -2434,6 +2435,19 @@ final class Populator
         }
 
         $storage->populated = true;
+    }
+
+    /**
+     * @see FileStorage::$classlikes_used_in_declarations
+     */
+    private function registerDeclarationDependencies(FileStorage $storage): void
+    {
+        foreach ($storage->classlikes_used_in_declarations as $fq_class_name) {
+            $this->file_reference_provider->addFileInheritanceToClass(
+                $storage->file_path,
+                strtolower($this->classlikes->getUnAliasedName($fq_class_name)),
+            );
+        }
     }
 
     /**

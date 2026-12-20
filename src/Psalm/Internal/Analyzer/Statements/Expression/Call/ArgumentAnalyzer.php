@@ -226,7 +226,10 @@ final class ArgumentAnalyzer
                     $expected_type = self::atBounds($codebase, $expected_type);
                 }
 
-                if ($expected_type && !$expected_type->hasMixed()) {
+                if ($expected_type
+                    && !$expected_type->hasMixed()
+                    && !self::isReportedClassName($arg->value)
+                ) {
                     IssueBuffer::maybeAdd(
                         new MixedArgument(
                             'Argument ' . ($argument_offset + 1) . ' of ' . $cased_method_id
@@ -696,6 +699,19 @@ final class ArgumentAnalyzer
         ], ['parent_nodes' => $arg_value_type->parent_nodes]);
     }
 
+    /**
+     * Whether an expression without a type is the name of a class that is missing (`Missing::class`), which is reported
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isReportedClassName(PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\ClassConstFetch
+            && $expr->class instanceof PhpParser\Node\Name
+            && $expr->name instanceof PhpParser\Node\Identifier
+            && strtolower($expr->name->name) === 'class';
+    }
+
     private static function analyzeMixedUnpackedArgument(
         StatementsAnalyzer $statements_analyzer,
         ?string $cased_method_id,
@@ -991,7 +1007,7 @@ final class ArgumentAnalyzer
      *
      * @param list<TTemplateParam> $bindable_template_params
      */
-    private static function addConstraintFallbacks(
+    public static function addConstraintFallbacks(
         Codebase $codebase,
         TemplateResult $template_result,
         array $bindable_template_params,
@@ -1021,8 +1037,9 @@ final class ArgumentAnalyzer
                 && $declared_atomic->param_name === $template_type->param_name
                 && !$arg_type->hasMixed();
 
+            // an argument that never gets a value gives the templates of its parameter no value either
             $fallback_bound = new TemplateBound(
-                $is_param_itself
+                $is_param_itself || $arg_type->isNever()
                     ? $arg_type
                     : $template_result->upper_bounds[$template_type->param_name][$template_type->defining_class]->type
                         ?? self::getBound($template_result, $template_type),
@@ -1451,6 +1468,10 @@ final class ArgumentAnalyzer
         if ($input_type->hasMixed() && !$non_empty_mixed_fits) {
             $statements_analyzer->countMixed($context, true);
 
+            if (self::isReportedClassName($input_expr)) {
+                return;
+            }
+
             IssueBuffer::maybeAdd(
                 new MixedArgument(
                     'Argument ' . ($argument_offset + 1) . $method_identifier
@@ -1559,6 +1580,33 @@ final class ArgumentAnalyzer
             $param_type = self::resolveTypeVariablesInCallables($param_type, $input_type, $codebase);
         }
 
+        foreach ($param_type->getAtomicTypes() as $param_atomic_type) {
+            if ($param_atomic_type instanceof TCallable
+                || $param_atomic_type instanceof TClosure
+                || $param_atomic_type instanceof TCallableString
+            ) {
+                // a string passed as a callable, even where only a Closure is accepted, uses what it names, also when
+                // it was given the type of its callable form already
+                /** @var Union|null $original_input_type set by HighOrderFunctionArgHandler */
+                $original_input_type = $unpack
+                    ? null
+                    : $input_expr->getAttribute(HighOrderFunctionArgHandler::ORIGINAL_ARG_TYPE_ATTRIBUTE);
+
+                foreach (($original_input_type ?? $input_type)->getAtomicTypes() as $input_atomic_type) {
+                    if ($input_atomic_type instanceof TLiteralString) {
+                        CallableStringResolver::resolveUse(
+                            $statements_analyzer,
+                            $input_atomic_type->value,
+                            $context,
+                            $arg_location,
+                        );
+                    }
+                }
+
+                break;
+            }
+        }
+
         if ($param_type->hasCallableType() && $param_type->isSingleAtomic()) {
             // we do this replacement early because later we don't have access to the
             // $statements_analyzer, which is necessary to understand string function names
@@ -1579,7 +1627,6 @@ final class ArgumentAnalyzer
                 );
 
                 if ($candidate_callable && $candidate_callable !== $atomic_type) {
-                    // if we had an array callable, mark it as used now, since it's not possible later
                     $potential_method_id = null;
 
                     if ($atomic_type instanceof TKeyedArray) {
@@ -1589,27 +1636,24 @@ final class ArgumentAnalyzer
                             $context->calling_method_id,
                             $statements_analyzer->getFilePath(),
                         );
-                    } elseif ($atomic_type instanceof TLiteralString
-                              && strpos($atomic_type->value, '::')
-                    ) {
-                        $parts = explode('::', $atomic_type->value);
-                        $potential_method_id = new MethodIdentifier(
-                            $parts[0],
-                            strtolower($parts[1]),
-                        );
+
+                        // if we had an array callable, mark it as used now, since it's not possible later
+                        if ($potential_method_id instanceof MethodIdentifier) {
+                            $codebase->methodExists(
+                                $potential_method_id,
+                                $context->calling_method_id,
+                                $arg_location,
+                                $statements_analyzer,
+                                $statements_analyzer->getFilePath(),
+                                true,
+                                $context->insideUse(),
+                            );
+                        }
+                    } elseif ($atomic_type instanceof TLiteralString) {
+                        $potential_method_id = CallableStringResolver::getId($codebase, $atomic_type->value);
                     }
 
-                    if ($potential_method_id && $potential_method_id !== 'not-callable') {
-                        $codebase->methodExists(
-                            $potential_method_id,
-                            $context->calling_method_id,
-                            $arg_location,
-                            $statements_analyzer,
-                            $statements_analyzer->getFilePath(),
-                            true,
-                            $context->insideUse(),
-                        );
-
+                    if ($potential_method_id instanceof MethodIdentifier) {
                         if (self::verifyCallableInContext(
                             $potential_method_id,
                             $cased_method_id,
