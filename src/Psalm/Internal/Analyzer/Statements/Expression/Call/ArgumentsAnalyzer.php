@@ -4694,17 +4694,15 @@ final class ArgumentsAnalyzer
             $context->inside_call = $was_inside_call;
         }
 
-        if ($arg->value instanceof PhpParser\Node\Expr\PropertyFetch
-            && $arg->value->name instanceof PhpParser\Node\Identifier
-        ) {
-            $var_id = '$' . $arg->value->name->name;
-        } else {
-            $var_id = ExpressionIdentifier::getVarId(
+        // a reference to a property doesn't change what the property can hold
+        $var_id = $arg->value instanceof PhpParser\Node\Expr\PropertyFetch
+            || $arg->value instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            ? null
+            : ExpressionIdentifier::getVarId(
                 $arg->value,
                 $statements_analyzer->getFQCLN(),
                 $statements_analyzer,
             );
-        }
 
         if ($var_id) {
             if ($arg->value instanceof PhpParser\Node\Expr\Variable) {
@@ -5339,7 +5337,6 @@ final class ArgumentsAnalyzer
                         $packed_sizes = [];
 
                         foreach ($arg_value_type->getAtomicTypes() as $atomic_arg_type) {
-                            $packed_var_definite_args_tmp = [];
                             $packed_var_definite_args = $arg_value_type->isSingleAtomic()
                                 ? self::getLeastUnpackedArgs($atomic_arg_type)
                                 : 0;
@@ -5355,32 +5352,24 @@ final class ArgumentsAnalyzer
                                 }
 
                                 //we did not return. The number of packed params is the number of properties
-                                $packed_var_definite_args_tmp[] = count($atomic_arg_type->properties);
+                                $packed_var_definite_args = count($atomic_arg_type->properties);
                             } elseif ($atomic_arg_type instanceof TNonEmptyArray) {
                                 if ($atomic_arg_type->count === null) {
                                     $may_be_passed = true;
                                     break;
                                 }
 
-                                $packed_var_definite_args_tmp[] = $atomic_arg_type->count;
+                                $packed_var_definite_args = $atomic_arg_type->count;
                             } elseif ($atomic_arg_type instanceof TArray
                                 && $atomic_arg_type->type_params[1]->isNever()
                             ) {
-                                $packed_var_definite_args_tmp[] = 0;
+                                $packed_var_definite_args = 0;
                             } else {
                                 $may_be_passed = true;
                                 break;
                             }
 
-
-                            if (min($packed_var_definite_args_tmp) === max($packed_var_definite_args_tmp)) {
-                                //we have a stable number of params
-                                $packed_var_definite_args = $packed_var_definite_args_tmp[0];
-                                $packed_sizes[] = $packed_var_definite_args;
-                            } else {
-                                $may_be_passed = true;
-                                break;
-                            }
+                            $packed_sizes[] = $packed_var_definite_args;
                         }
 
                         // a parameter only some of the arrays pass

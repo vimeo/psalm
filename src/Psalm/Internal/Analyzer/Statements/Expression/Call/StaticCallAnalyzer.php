@@ -93,7 +93,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         // parent::/self::, and A:: naming a class `$this` is an object of, run the method on `$this`, an object of
         // its class (see InheritedMethodTaints)
-        if ($stmt->class instanceof PhpParser\Node\Name
+        if ($statements_analyzer->data_flow_graph
+            && $stmt->class instanceof PhpParser\Node\Name
             && $stmt->class->toLowerString() !== 'static'
             && !$stmt->isFirstClassCallable()
             && isset($context->vars_in_scope['$this'])
