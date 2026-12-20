@@ -26,6 +26,7 @@ final class PropertyHookStorage
         public bool $by_ref,
         public ?CodeLocation $location,
         public ?Union $param_type = null,
+        public bool $is_abstract = false,
     ) {
     }
 }

@@ -2640,6 +2640,7 @@ final class ClassLikeNodeScanner
                             true,
                         ),
                         $param_type,
+                        $hook->body === null,
                     );
                     if ($hook_storage->is_get) {
                         $property_storage->hook_get = $hook_storage;
