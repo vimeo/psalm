@@ -86,6 +86,11 @@ final class CloneAnalyzer
                 $statements_analyzer->getCodebase(),
                 $stmt_expr_type,
             );
+
+            if (self::mayBeOfAMissingClass($statements_analyzer, $context, $location, $stmt_expr_type)) {
+                return false;
+            }
+
             $result_type = self::analyzeClonedType(
                 $statements_analyzer,
                 $context,
@@ -218,6 +223,12 @@ final class CloneAnalyzer
             ? $statements_analyzer->node_data->getType($object_arg->value)
             : null;
 
+        if ($object_type !== null
+            && self::mayBeOfAMissingClass($statements_analyzer, $context, $location, $object_type)
+        ) {
+            return false;
+        }
+
         $result_type = $object_type !== null
             ? self::analyzeClonedType($statements_analyzer, $context, $location, $object_type, $stmt)
             : null;
@@ -236,6 +247,31 @@ final class CloneAnalyzer
         $statements_analyzer->node_data->setType($stmt, $result_type ?? Type::getObject());
 
         return true;
+    }
+
+    /**
+     * Whether a class the object may be of is missing, which is reported
+     */
+    private static function mayBeOfAMissingClass(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        CodeLocation $location,
+        Union $type,
+    ): bool {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TNamedObject
+                && ClassLikeAnalyzer::isOfAMissingClass(
+                    $statements_analyzer,
+                    $context,
+                    $location,
+                    ClassLikeAnalyzer::putExistingClassFirst($statements_analyzer->getCodebase(), $atomic_type),
+                )
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -269,6 +305,8 @@ final class CloneAnalyzer
             } elseif ($clone_type_part instanceof TObject) {
                 $possibly_valid = true;
             } elseif ($clone_type_part instanceof TNamedObject) {
+                $clone_type_part = ClassLikeAnalyzer::putExistingClassFirst($codebase, $clone_type_part);
+
                 if (!$codebase->classlikes->classOrInterfaceExists($clone_type_part->value, $location, $context)) {
                     $invalid_clones[] = $clone_type_part->getId();
                 } else {

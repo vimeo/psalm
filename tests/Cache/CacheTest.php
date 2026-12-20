@@ -1916,7 +1916,12 @@ final class CacheTest extends TestCase
                         'src/A.php' => "<?php\nfunction f(): void { new B(); new C(); }\n",
                         'src/C.php' => "<?php\nfinal class C {}\n",
                     ],
-                    'issues' => ['src/A.php' => ['UndefinedClass: Class, interface or enum named B does not exist']],
+                    'issues' => [
+                        'src/A.php' => [
+                            'UndefinedClass: Class, interface or enum named B does not exist',
+                            'UnanalyzedCode: The code from here to the end of the scope is not analyzed, as it may depend on a value that the issue reported before it leaves unknown',
+                        ],
+                    ],
                 ],
                 [
                     'files' => ['src/B.php' => "<?php\nfinal class B {}\n"],
@@ -2116,7 +2121,6 @@ final class CacheTest extends TestCase
                     'issues' => [
                         'src/T.php' => [
                             'UndefinedClass: Class, interface or enum named B does not exist',
-                            'MixedMethodCall: Cannot determine the type of the object on the left hand side of this expression',
                         ],
                     ],
                 ],
