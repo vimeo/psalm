@@ -126,7 +126,6 @@ use function explode;
 use function hash;
 use function implode;
 use function in_array;
-use function is_int;
 use function is_string;
 use function krsort;
 use function ltrim;
@@ -894,6 +893,18 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         if (!$check_stmts && !$context->collect_initializations) {
             $this->body_skipped = true;
 
+            $statements_analyzer->skipAll(
+                $function_stmts,
+                $context,
+                'The code from here to the end of the function is not analyzed, as a type of its signature is not'
+                    . ' valid',
+                $storage->suppressed_issues + $this->getSuppressedIssues(),
+            );
+            StatementsAnalyzer::markSuppressionsAsUsed(
+                $storage->location->file_path ?? $this->getFilePath(),
+                $docblock_suppressed_issues + $this->getSuppressedIssues(),
+            );
+
             // the body is not analysed, so its uses of the params are unknown
             if ($storage instanceof MethodStorage
                 && $this instanceof MethodAnalyzer
@@ -973,18 +984,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         if ($statements_analyzer->hasUnanalyzedCode()) {
-            // the code that wasn't analysed may need them, those of its class included
-            $used_suppressions = [];
-
-            foreach ($docblock_suppressed_issues + $this->getSuppressedIssues() as $offset => $_) {
-                if (is_int($offset)) {
-                    $used_suppressions[$offset] = true;
-                }
-            }
-
-            IssueBuffer::addUsedSuppressions([
-                $storage->location->file_path ?? $this->getFilePath() => $used_suppressions,
-            ]);
+            // those of its class included
+            StatementsAnalyzer::markSuppressionsAsUsed(
+                $storage->location->file_path ?? $this->getFilePath(),
+                $docblock_suppressed_issues + $this->getSuppressedIssues(),
+            );
         }
 
         if ($cli_instance_guard !== null) {

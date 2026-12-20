@@ -767,6 +767,7 @@ final class MethodCallTest extends TestCase
                 'UndefinedClass:2',
                 'MissingDependency:5',
                 'MissingDependency:7',
+                'UnanalyzedCode:8',
                 'MissingDependency:14',
                 'UnanalyzedCode:15',
             ],

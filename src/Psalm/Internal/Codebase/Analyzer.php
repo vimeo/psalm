@@ -99,6 +99,7 @@ use const PHP_INT_MAX;
  *      method_dependencies: array<string, array<string,bool>>,
  *      method_param_uses: array<string, array<int, array<string, string>>>,
  *      analyzed_methods: array<string, array<string, int>>,
+ *      removed_analyzed_methods: array<string, array<string, true>>,
  *      file_maps: array<string, FileMapType>,
  *      possible_method_param_types: array<string, array<int, Union>>,
  *      code_use_data: CodeUseGraph,
@@ -135,6 +136,13 @@ final class Analyzer
      * @var array<string, array<string, bool>>
      */
     private array $mixed_member_names = [];
+
+    /**
+     * Those this process removed: the one it was forked from still has them
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $removed_analyzed_methods = [];
 
     /**
      * We analyze more files than we necessarily report errors in
@@ -595,7 +603,7 @@ final class Analyzer
     /**
      * @param WorkerData $pool_data
      */
-    private function mergeWorkerData(Codebase $codebase, array $pool_data): void
+    public function mergeWorkerData(Codebase $codebase, array $pool_data): void
     {
         Perf\Collector::addWorkerData($pool_data['perf'] ?? null);
 
@@ -639,6 +647,12 @@ final class Analyzer
         FunctionDocblockManipulator::addManipulators($pool_data['function_docblock_manipulators']);
 
         $this->analyzed_methods = array_merge($pool_data['analyzed_methods'], $this->analyzed_methods);
+
+        foreach ($pool_data['removed_analyzed_methods'] as $file_path => $method_ids) {
+            foreach ($method_ids as $method_id => $_) {
+                unset($this->analyzed_methods[$file_path][$method_id]);
+            }
+        }
 
         foreach ($pool_data['mixed_counts'] as $file_path => [$mixed_count, $nonmixed_count]) {
             if (!isset($this->mixed_counts[$file_path])) {
@@ -1940,6 +1954,25 @@ final class Analyzer
     public function setAnalyzedMethod(string $file_path, string $method_id, bool $is_constructor = false): void
     {
         $this->analyzed_methods[$file_path][$method_id] = $is_constructor ? 2 : 1;
+        unset($this->removed_analyzed_methods[$file_path][$method_id]);
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function removeAnalyzedMethod(string $file_path, string $method_id): void
+    {
+        unset($this->analyzed_methods[$file_path][$method_id]);
+        $this->removed_analyzed_methods[$file_path][$method_id] = true;
+    }
+
+    /**
+     * @return array<string, array<string, true>>
+     * @psalm-mutation-free
+     */
+    public function getRemovedAnalyzedMethods(): array
+    {
+        return $this->removed_analyzed_methods;
     }
 
     /**
