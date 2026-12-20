@@ -83,6 +83,7 @@ use function var_export;
 final class SwitchCaseAnalyzer
 {
     /**
+     * @param array<string> $case_actions
      * @return null|false
      */
     public static function analyze(
@@ -100,8 +101,6 @@ final class SwitchCaseAnalyzer
     ): ?bool {
         self::checkCaseSeparator($statements_analyzer, $case);
 
-        // has a return/throw at end
-        $has_ending_statements = $case_actions === [ScopeAnalyzer::ACTION_END];
         $has_leaving_statements = ScopeAnalyzer::leavesScope($case_actions);
 
         $case_context = clone $original_context;

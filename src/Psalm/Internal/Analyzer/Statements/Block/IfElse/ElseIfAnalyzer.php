@@ -29,7 +29,6 @@ use function array_filter;
 use function array_merge;
 use function array_values;
 use function count;
-use function implode;
 use function in_array;
 use function preg_match;
 use function preg_quote;
@@ -459,20 +458,21 @@ final class ElseIfAnalyzer
             return $clauses;
         }
 
-        $quoted_var_ids = [];
+        $changed_var_patterns = [];
 
         foreach ($changed_var_ids as $var_id => $_) {
-            $quoted_var_ids[] = preg_quote($var_id, '/');
+            $changed_var_patterns[] = '/^' . preg_quote($var_id, '/') . '(\[|-|$)/';
         }
 
-        $changed_var_pattern = '/^(' . implode('|', $quoted_var_ids) . ')(\[|-|$)/';
         $remaining_clauses = [];
 
         foreach ($clauses as $c) {
             foreach ($c->possibilities as $key => $_value) {
-                if (preg_match($changed_var_pattern, $key)) {
-                    $c = new Clause([], $cond_id, $cond_id, true);
-                    break;
+                foreach ($changed_var_patterns as $changed_var_pattern) {
+                    if (preg_match($changed_var_pattern, $key)) {
+                        $c = new Clause([], $cond_id, $cond_id, true);
+                        break 2;
+                    }
                 }
             }
 
