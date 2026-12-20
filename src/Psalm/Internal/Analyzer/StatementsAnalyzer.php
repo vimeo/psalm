@@ -48,6 +48,7 @@ use Psalm\Internal\Crash\CrashContext;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Perf;
+use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\TypeVariableResolvingNodeTypeProvider;
 use Psalm\Internal\ReferenceConstraint;
@@ -218,9 +219,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /** Whether the analysis stopped at a statement: the ones after it, in the blocks around it too, aren't analysed */
     public bool $analysis_stopped = false;
 
-    /** @var list<PhpParser\Node\Expr> what isn't analysed of the expressions a `return` or a `throw` takes */
-    public array $unanalyzed_exit_expressions = [];
-
     /** @var array<int, PhpParser\Node> the statements and the parts of a loop the analysis stopped at, by object id */
     private array $stopping_nodes = [];
 
@@ -231,6 +229,11 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public array $unanalyzed_statements = [];
 
     private bool $unanalyzed_code_is_reported = false;
+
+    /** @var array<int, PhpParser\Node> by object id */
+    private array $unanalyzed_code = [];
+
+    private ?ReadVariablesVisitor $read_variables = null;
 
     /**
      * Where the statements being analysed start: the code before them may not run them
@@ -422,7 +425,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         if ($this->depth === 0) {
             $this->outermost_statements = $stmts;
-            $this->unanalyzed_exit_expressions = [];
+            $this->unanalyzed_code = [];
+            $this->read_variables = null;
             $this->stopping_nodes = [];
             $this->resumeAnalysis();
         } elseif ($this->analysis_stopped) {
@@ -471,6 +475,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     if ($this->stopsAt($stmt, $analysis_result === false || $this->analysis_stopped)) {
                         $this->analysis_stopped = true;
                         $this->unanalyzed_statements = array_slice($stmts, $offset);
+                        $this->addUnanalyzedCode($this->unanalyzed_statements, $context);
                         $this->skipStatements(array_slice($stmts, $offset + 1), $context, $global_context);
 
                         return false;
@@ -507,18 +512,47 @@ final class StatementsAnalyzer extends SourceAnalyzer
             if ($this->depth === 0) {
                 $this->outer_mixed_assignments = [];
 
-                $unanalyzed_code = $this->analysis_stopped
-                    ? [...$this->unanalyzed_exit_expressions, ...$this->unanalyzed_statements]
-                    : $this->unanalyzed_exit_expressions;
-
-                if ($unanalyzed_code
+                if ($this->unanalyzed_code !== []
                     && $this->codebase->find_unused_code
                     && !$context->collect_initializations
                 ) {
-                    UnanalyzedCodeReferences::add($this, $unanalyzed_code, $context);
+                    UnanalyzedCodeReferences::add($this, $this->unanalyzed_code, $context);
                 }
             }
         }
+    }
+
+    /**
+     * @param list<PhpParser\Node> $nodes
+     */
+    private function addUnanalyzedCode(array $nodes, Context $context): void
+    {
+        foreach ($nodes as $node) {
+            $this->unanalyzed_code[spl_object_id($node)] = $node;
+        }
+
+        if ($this->variable_use_graph !== null) {
+            $this->read_variables ??= UnanalyzedCodeReferences::getReadVariables($this->outermost_statements);
+            UnanalyzedCodeReferences::addVariables($this->variable_use_graph, $this->read_variables, $context);
+        }
+    }
+
+    /**
+     * An expression that a `return` or a `throw` takes, and that isn't analysed: nothing runs after it in its scope, so
+     * its value doesn't have to be known, and the analysis goes on
+     */
+    public function addUnanalyzedExit(PhpParser\Node\Expr $expr, Context $context): void
+    {
+        $this->analysis_stopped = false;
+        $this->addUnanalyzedCode([$expr], $context);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function hasUnanalyzedCode(): bool
+    {
+        return $this->unanalyzed_code !== [];
     }
 
     /**

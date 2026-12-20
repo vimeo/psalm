@@ -812,16 +812,277 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 6', 'UnanalyzedCode 7'],
             ],
-            'whatAReturnOfAMissingClassReadsIsNotUnused' => [
+            'variableOnlyReadAfterAStopInASwitchOrACatchIsNotUnused' => [
                 '<?php
-                    function f(int $p, bool $b): int {
-                        $a = 2;
-                        if ($b) {
-                            return (new Missing())->run($a, $p);
+                    function f(int $i): void {
+                        $a = random_int(1, 2);
+                        switch ($i) {
+                            case 1:
+                                Missing::go();
+                                echo $a;
+                        }
+                    }
+                    function g(): void {
+                        $a = random_int(1, 2);
+                        try {
+                            echo random_int(1, 2);
+                        } catch (Exception $e) {
+                            Missing::go();
+                            echo $a;
+                        }
+                    }',
+                ['UndefinedClass 6', 'UnanalyzedCode 7', 'UndefinedClass 15', 'UnanalyzedCode 16'],
+            ],
+            'referenceOnlyWrittenAfterAStopIsNotUnused' => [
+                '<?php
+                    function f(int &$p): void {
+                        try {
+                            echo random_int(1, 2);
+                        } catch (Exception $e) {
+                            Missing::go();
+                            $p = 5;
+                        }
+                    }
+                    /** @param array<string, int> $p */
+                    function g(array &$p): void {
+                        $x = &$p["k"];
+                        try {
+                            echo random_int(1, 2);
+                        } catch (Exception $e) {
+                            Missing::go();
+                            $x = 5;
+                        }
+                    }
+                    function h(): void {
+                        global $g;
+                        try {
+                            echo random_int(1, 2);
+                        } catch (Exception $e) {
+                            Missing::go();
+                            $g = 5;
+                        }
+                    }',
+                [
+                    'UndefinedClass 6',
+                    'UnanalyzedCode 7',
+                    'UndefinedClass 16',
+                    'UnanalyzedCode 17',
+                    'UndefinedClass 25',
+                    'UnanalyzedCode 26',
+                ],
+            ],
+            'codeAfterAStopThatReadsEveryVariable' => [
+                '<?php
+                    function f(int $i): void {
+                        $a = 1;
+                        switch ($i) {
+                            case 1:
+                                Missing::go();
+                                include "a.php";
+                        }
+                    }
+                    function g(int $i): void {
+                        $a = 1;
+                        switch ($i) {
+                            case 1:
+                                Missing::go();
+                                var_dump(get_defined_vars());
+                        }
+                    }
+                    function h(int $i): void {
+                        $a = 1;
+                        switch ($i) {
+                            case 1:
+                                Missing::go();
+                                eval("echo \$a;");
+                        }
+                    }
+                    function j(int $i): void {
+                        $a = 1;
+                        $n = "a";
+                        switch ($i) {
+                            case 1:
+                                Missing::go();
+                                echo $$n;
+                        }
+                    }',
+                [
+                    'UndefinedClass 6',
+                    'UnanalyzedCode 7',
+                    'UndefinedClass 14',
+                    'UnanalyzedCode 15',
+                    'UndefinedClass 22',
+                    'UnanalyzedCode 23',
+                    'UndefinedClass 31',
+                    'UnanalyzedCode 32',
+                ],
+            ],
+            'variableReadAfterTheBlockThatStoppedIsNotUnused' => [
+                '<?php
+                    function f(int $i): void {
+                        $a = 1;
+                        switch ($i) {
+                            case 1:
+                                $a = 2;
+                                Missing::go();
+                            case 2:
+                                echo $a;
+                        }
+                    }
+                    function g(int $i, bool $q): void {
+                        $a = 1;
+                        switch ($i) {
+                            case 1:
+                                if ($q) {
+                                    $a = 2;
+                                    Missing::go();
+                                }
+                        }
+                        echo $a;
+                    }
+                    function h(bool $q): void {
+                        $a = 1;
+                        try {
+                            echo random_int(1, 2);
+                        } catch (Exception $e) {
+                            if ($q) {
+                                $a = 2;
+                                Missing::go();
+                            }
+                        }
+                        echo $a;
+                    }',
+                [
+                    'UndefinedClass 7',
+                    'UnanalyzedCode 9',
+                    'UndefinedClass 18',
+                    'UnanalyzedCode 21',
+                    'UndefinedClass 30',
+                    'UnanalyzedCode 33',
+                ],
+            ],
+            'variableThatTheCodeNotAnalysedDoesNotReadIsUnused' => [
+                '<?php
+                    function f(int $i, int $unused): int {
+                        $never = 1;
+                        $written = 2;
+                        if ($i) {
+                            return Missing::run();
+                        }
+                        $written = 4;
+                        [$destructured] = [5];
+                        return 1;
+                    }',
+                [
+                    'UndefinedClass 6',
+                    'UnusedVariable 3',
+                    'UnusedVariable 4',
+                    'UnusedVariable 8',
+                    'UnusedVariable 9',
+                    'UnusedParam 2',
+                ],
+            ],
+            'variableThatOnlyAnotherScopeReadsIsUnused' => [
+                '<?php
+                    $outside = 1;
+                    if (random_int(0, 1)) {
+                        return Missing::go();
+                    }
+                    function f(int $outside): int {
+                        $a = 1;
+                        $b = 2;
+                        $c = 3;
+                        if ($outside) {
+                            return Missing::go();
+                        }
+                        $f = function (int $b) use ($c): void {
+                            $a = 2;
+                            echo $a, $b, $c;
+                        };
+                        $f(1);
+                        return 1;
+                    }',
+                [
+                    'UndefinedClass 4',
+                    'UndefinedClass 11',
+                    'UnusedVariable 7',
+                    'UnusedVariable 8',
+                    'UnusedVariable 2',
+                ],
+            ],
+            'variableReadInAClosureWhoseAnalysisStoppedIsNotUnused' => [
+                '<?php
+                    function f(int $i): void {
+                        $a = 1;
+                        $g = function () use ($a, $i): void {
+                            $b = 2;
+                            switch ($i) {
+                                case 1:
+                                    Missing::go();
+                                    echo $a, $b;
+                            }
+                        };
+                        $g();
+                    }
+                    function h(): void {
+                        $c = 1;
+                        $g = fn(): int => Missing::go() + $c;
+                        echo $g();
+                    }',
+                ['UndefinedClass 8', 'UnanalyzedCode 9', 'UndefinedClass 16'],
+            ],
+            'variableOnlyModifiedIsUnused' => [
+                '<?php
+                    function f(int $i): int {
+                        $a = 1;
+                        $a++;
+                        $b = "";
+                        $b .= "x";
+                        if ($i) {
+                            return Missing::go();
                         }
                         return 1;
                     }',
-                ['UndefinedClass 5'],
+                [
+                    'UndefinedClass 8',
+                    'UnusedVariable 3',
+                    'UnusedVariable 4',
+                    'UnusedVariable 5',
+                    'UnusedVariable 6',
+                ],
+            ],
+            'variableThatAReturnOfAMissingClassDoesNotReadIsUnused' => [
+                '<?php
+                    function f(int $p): int {
+                        $a = 2;
+                        return Missing::run("a");
+                    }',
+                ['UndefinedClass 4', 'UnusedVariable 3', 'UnusedParam 2'],
+            ],
+            'suppressionOfAFunctionWhoseAnalysisStoppedIsNotUnused' => [
+                '<?php
+                    /** @psalm-suppress InvalidArgument */
+                    function f(): void {
+                        Missing::go();
+                        echo strlen([]);
+                    }
+                    /** @psalm-suppress InvalidArgument */
+                    function g(): void {
+                        echo 1;
+                    }',
+                ['UndefinedClass 4', 'UnanalyzedCode 5', 'UnusedPsalmSuppress 7'],
+            ],
+            'whatAReturnOfAMissingClassReadsIsNotUnused' => [
+                '<?php
+                    function f(int $p, bool $b): array {
+                        $a = 2;
+                        $c = 3;
+                        if ($b) {
+                            return Missing::run(compact("c")) + $a + $p;
+                        }
+                        return [];
+                    }',
+                ['UndefinedClass 6'],
             ],
             'whatAThrowOfAMissingClassReadsIsNotUnused' => [
                 '<?php
@@ -1332,6 +1593,90 @@ final class AnalysisStopTest extends TestCase
         );
     }
 
+    public function testWhatTheCodeNotAnalysedDoesNotUseIsUnused(): void
+    {
+        $this->project_analyzer->getCodebase()->reportUnusedCode();
+
+        $issues = $this->getIssues(
+            '<?php
+                final class Caller {
+                    private int $written = 1;
+                    public function run(object $o, string $n): void {
+                        Missing::go();
+                        $o->load();
+                        echo $o->title;
+                        $this->written = 2;
+                    }
+                    private function recursive(): void {
+                        Missing::go();
+                        $this->recursive();
+                    }
+                }
+                final class Unrelated {
+                    private int $title = 1;
+                    private function load(): int { return 1; }
+                    public function run(): void {}
+                }
+                final class ReturnValue {
+                    private function load(): int { return 1; }
+                    public function run(): void { $this->load(); }
+                }
+                final class DynamicMethod {
+                    private int $name = 1;
+                    private function method(): void {}
+                    public function run(string $n): void { Missing::go(); $this->{"me" . $n}(); }
+                }
+                final class DynamicProperty {
+                    private int $property = 1;
+                    private function method(): void {}
+                    public function run(string $n): void { Missing::go(); echo $this->{"pr" . $n}; }
+                }
+                (new Caller())->run(new stdClass(), "a");
+                (new Unrelated())->run();
+                (new ReturnValue())->run();
+                (new DynamicMethod())->run("a");
+                (new DynamicProperty())->run("a");',
+        );
+
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        self::assertSame(
+            [
+                ...$issues,
+                'UnusedMethod 10',
+                'UnusedProperty 3',
+                'UnusedMethod 17',
+                'UnusedProperty 16',
+                'UnusedReturnValue 21',
+                'UnusedProperty 25',
+                'UnusedMethod 31',
+            ],
+            $this->getReportedIssues(),
+        );
+    }
+
+    public function testWhatTheCodeOfAFileNotAnalysedUsesIsNotUnused(): void
+    {
+        $this->project_analyzer->getCodebase()->reportUnusedCode();
+
+        $issues = $this->getIssues(
+            '<?php
+                final class A { public static function a(): void {} }
+                final class B { public function __construct() {} public function b(): void {} }
+                final class C { public static function c(): void {} }
+                final class D {}
+                Missing::go();
+                A::a();
+                (new B())->b();
+                function f(): void { C::c(); }
+                f();',
+        );
+
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        self::assertSame([...$issues, 'UnusedClass 5'], $this->getReportedIssues());
+    }
+
     public function testWhatTheCodeNotAnalysedUsesIsNotUnused(): void
     {
         $this->project_analyzer->getCodebase()->reportUnusedCode();
@@ -1427,6 +1772,7 @@ final class AnalysisStopTest extends TestCase
                 ...$stops,
                 'PossiblyUnusedMethod 7',
                 'UnusedMethod 20',
+                'UnusedProperty 40',
                 'UnusedMethod 50',
             ],
             $this->getReportedIssues(),
