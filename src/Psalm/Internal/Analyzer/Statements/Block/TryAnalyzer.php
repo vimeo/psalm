@@ -165,9 +165,7 @@ final class TryAnalyzer
 
         // the finally is entered from anywhere in the body only by an exception no catch takes: when they take every
         // one, it is entered from where the body ends and from the catches
-        $catches_all = in_array('throwable', $try_scope->catch_classes, true)
-            || (in_array('exception', $try_scope->catch_classes, true)
-                && in_array('error', $try_scope->catch_classes, true));
+        $catches_all = TryScope::areCatchingEveryException($try_scope->catch_classes);
         // a statement of the body that leaves it for the finally takes the variables as they are there
         $enters_finally_from_body_end = $catches_all && !self::leavesThroughFinally($stmt->stmts);
         $try_end_vars_in_scope = $context->vars_in_scope;
