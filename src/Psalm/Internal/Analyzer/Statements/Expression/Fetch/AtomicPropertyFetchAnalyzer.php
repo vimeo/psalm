@@ -228,12 +228,16 @@ final class AtomicPropertyFetchAnalyzer
                 $interface_exists,
                 $fq_class_name,
                 $override_property_visibility,
-                $context->inside_isset,
+                $context,
                 $intersected_with_class,
                 $property_var_id !== null && $context->hasFoundProperty($property_var_id),
             );
 
             if (!$class_exists && !$interface_exists) {
+                $has_valid_fetch_type = $has_valid_fetch_type
+                    || $context->isPhantomClass($lhs_type_part->value)
+                    || PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types);
+
                 return;
             }
         } else {
@@ -1671,7 +1675,7 @@ final class AtomicPropertyFetchAnalyzer
         bool &$interface_exists,
         string &$fq_class_name,
         bool &$override_property_visibility,
-        bool $inside_isset,
+        Context $context,
         bool $intersected_with_class,
         bool $property_was_found,
     ): void {
@@ -1731,17 +1735,42 @@ final class AtomicPropertyFetchAnalyzer
                 ? null
                 : self::findInterfaceWithPropertyHook($codebase, $lhs_type_part, $prop_name, false);
 
+            // In PHP Core enum interfaces have properties
+            $is_enum_interface = in_array($fq_class_name, ['UnitEnum', 'BackedEnum'], true)
+                || in_array('UnitEnum', $codebase->getParentInterfaces($fq_class_name), true)
+                || $intersects_with_enum;
+
+            $intersects_with_phantom_class = PropertyAccessAnalyzer::intersectsWithPhantomClass(
+                $context,
+                $intersection_types,
+            );
+
+            $pseudo_property_class = $intersects_with_phantom_class
+                ? self::findClassWithPseudoProperty($codebase, $intersection_types, $prop_name, false)
+                : null;
+
+            $first_class_type = $pseudo_property_class ?? $first_class_type;
+
+            // the class `class_exists()` found may have the property
+            if ($hook_interface === null
+                && !$is_enum_interface
+                && !$intersects_with_shape_property
+                && $pseudo_property_class === null
+                && $intersects_with_phantom_class
+                && self::findMixinWithProperty($codebase, $lhs_type_part, $prop_name) === null
+            ) {
+                $interface_exists = false;
+                self::setTypeOfPhantomClassProperty($statements_analyzer, $stmt);
+
+                return;
+            }
+
             if ($hook_interface === null && $first_class_type !== null) {
                 $lhs_type_part = $first_class_type;
                 $fq_class_name = $first_class_type->value;
                 $class_exists = true;
                 return;
             }
-
-            // In PHP Core enum interfaces have properties
-            $is_enum_interface = in_array($fq_class_name, ['UnitEnum', 'BackedEnum'], true)
-                || in_array('UnitEnum', $codebase->getParentInterfaces($fq_class_name), true)
-                || $intersects_with_enum;
 
             if ($hook_interface !== null) {
                 $lhs_type_part = $hook_interface;
@@ -1758,7 +1787,7 @@ final class AtomicPropertyFetchAnalyzer
                 }
 
                 // isset() and ?? only test whether the property is there, one that property_exists() found is
-                if (!$inside_isset && !$property_was_found && IssueBuffer::accepts(
+                if (!$context->inside_isset && !$property_was_found && IssueBuffer::accepts(
                     new NoInterfaceProperties(
                         'Interfaces cannot have properties',
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
@@ -1776,8 +1805,38 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         if (!$class_exists && !$interface_exists) {
-            PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, false);
+            if (!$context->isPhantomClass($lhs_type_part->value)) {
+                PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, false);
+
+                return;
+            }
+
+            $declaring_class = self::findClassWithProperty($codebase, $intersection_types, $prop_name)
+                ?? self::findClassWithPseudoProperty($codebase, $intersection_types, $prop_name, false);
+
+            if ($declaring_class === null) {
+                self::setTypeOfPhantomClassProperty($statements_analyzer, $stmt);
+
+                return;
+            }
+
+            $lhs_type_part = $declaring_class;
+            $fq_class_name = $declaring_class->value;
+            $class_exists = true;
         }
+    }
+
+    /**
+     * Nothing is known of the properties of a class `class_exists()` found
+     */
+    private static function setTypeOfPhantomClassProperty(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+    ): void {
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            self::combineWithTypeOfEarlierParts($statements_analyzer, $stmt, Type::getMixed()),
+        );
     }
 
     /**
@@ -1792,6 +1851,39 @@ final class AtomicPropertyFetchAnalyzer
             if ($type instanceof TNamedObject
                 && $codebase->classExists($type->value)
                 && isset($codebase->classlike_storage_provider->get($type->value)->declaring_property_ids[$prop_name])
+            ) {
+                return $type;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The first of the types that is a class whose `@property` stands for the property
+     *
+     * @param array<Atomic> $types
+     */
+    public static function findClassWithPseudoProperty(
+        Codebase $codebase,
+        array $types,
+        string $prop_name,
+        bool $is_write,
+    ): ?TNamedObject {
+        foreach ($types as $type) {
+            if (!$type instanceof TNamedObject || !$codebase->classExists($type->value)) {
+                continue;
+            }
+
+            $class_storage = $codebase->classlike_storage_provider->get($type->value);
+            $pseudo_property_types = $is_write
+                ? $class_storage->pseudo_property_set_types
+                : $class_storage->pseudo_property_get_types;
+
+            if (isset($pseudo_property_types['$' . $prop_name])
+                && (isset($class_storage->declaring_method_ids[$is_write ? '__set' : '__get'])
+                    || $codebase->config->use_phpdoc_property_without_magic_or_parent
+                    || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase))
             ) {
                 return $type;
             }
