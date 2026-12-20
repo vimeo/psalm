@@ -4098,7 +4098,7 @@ class Reconciler
      * The shape with the type of the offset, a list with the items up to the offset. Null for a list spelled out up
      * to an offset past the size of a shaped array.
      *
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props
      */
     private static function setOffsetOfShape(
         TKeyedArray $shape,
