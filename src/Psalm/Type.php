@@ -767,9 +767,12 @@ abstract class Type
         }
 
         if ($type_1->isVanillaMixed() && $type_2->isVanillaMixed()) {
-            $combined_type = $type_1->had_template && $type_2->had_template
-                ? self::getMixed()->setProperties(['had_template' => true])
+            $combined_type = $type_1->isMixedNumber() && $type_2->isMixedNumber()
+                ? new Union([TMixed::number()])
                 : self::getMixed();
+            if ($type_1->had_template && $type_2->had_template) {
+                $combined_type->had_template = true;
+            }
         } else {
             $both_failed_reconciliation = false;
 

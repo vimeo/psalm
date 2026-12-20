@@ -34,6 +34,7 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_diff;
+use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
@@ -84,7 +85,7 @@ final class IfConditionalAnalyzer
                     [],
                     $outer_context->inside_loop,
                     new CodeLocation(
-                        $statements_analyzer->getSource(),
+                        $statements_analyzer,
                         $cond instanceof PhpParser\Node\Expr\BooleanNot
                             ? $cond->expr
                             : $cond,
@@ -129,6 +130,8 @@ final class IfConditionalAnalyzer
 
         $pre_assigned_var_ids = $outer_context->assigned_var_ids;
         $outer_context->assigned_var_ids = [];
+
+        $pre_remove_vars = $outer_context->parent_remove_vars;
 
         $if_context = null;
 
@@ -185,6 +188,8 @@ final class IfConditionalAnalyzer
         // the condition may have been analysed on a copy of the context it was given
         $condition_context->phantom_classes += $outer_context->phantom_classes;
         $condition_context->negated_phantom_classes += $outer_context->negated_phantom_classes;
+        $condition_context->phantom_files = $outer_context->phantom_files;
+        $condition_context->negated_phantom_files = $outer_context->negated_phantom_files;
 
         // where a negated condition about a class holds, the class is missing
         $if_context->demoteNegatedPhantomClasses($negated_phantom_classes_before_cond);
@@ -294,7 +299,7 @@ final class IfConditionalAnalyzer
             if (isset($true_states['earlier']) || isset($false_states['earlier'])) {
                 $post_if_context->vars_in_scope[$assigned_var_id] = Type::combineUnionTypeArray(
                     [$post_if_context->vars_in_scope[$assigned_var_id], ...array_values($assigned_types)],
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                 );
                 $outer_context->vars_in_scope[$assigned_var_id] = $post_if_context->vars_in_scope[$assigned_var_id];
             }
@@ -313,7 +318,7 @@ final class IfConditionalAnalyzer
             if ($body_type !== null
                 && isset($if_context->vars_in_scope[$assigned_var_id])
                 && UnionTypeComparator::isContainedBy(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                     $body_type,
                     $if_context->vars_in_scope[$assigned_var_id],
                 )
@@ -341,8 +346,13 @@ final class IfConditionalAnalyzer
             $report_negation_at_operand,
         );
 
-        // get all the var ids that were referenced in the conditional, but not assigned in it
-        $cond_referenced_var_ids = array_diff_key($cond_referenced_var_ids, $assigned_in_conditional_var_ids);
+        // get all the var ids that were referenced in the conditional, but not assigned or otherwise changed in it (a
+        // write to an offset of theirs): the operands after the change checked them against the new type already
+        $cond_referenced_var_ids = array_diff_key(
+            $cond_referenced_var_ids,
+            $assigned_in_conditional_var_ids,
+            array_diff_assoc($outer_context->parent_remove_vars, $pre_remove_vars),
+        );
 
         $cond_referenced_var_ids = [...$newish_var_ids, ...$cond_referenced_var_ids];
 
@@ -393,17 +403,36 @@ final class IfConditionalAnalyzer
 
         $entry_clauses = $context->clauses;
 
+        // the clauses the condition's own assignments added are about the new value, even one that was there before
+        $cond_added_clauses = $assigned_in_conditional_var_ids === []
+            ? []
+            : self::getClausesAddedByCondition($cond, $pre_cond_clauses, $entry_clauses);
+
+        $kept_pre_cond_hashes = [];
+
+        foreach ([
+            ...$cond_added_clauses,
+            ...FormulaGenerator::withoutClausesOfVarsAssignedIn(
+                $pre_cond_clauses,
+                $cond,
+                $context->self,
+                $statements_analyzer->node_data,
+            ),
+        ] as $kept_clause) {
+            $kept_pre_cond_hashes[$kept_clause->hash] = true;
+        }
+
+        foreach ($pre_cond_clauses as $pre_cond_clause) {
+            if (!isset($kept_pre_cond_hashes[$pre_cond_clause->hash])) {
+                $if_scope->clause_hashes_staled_by_condition[$pre_cond_clause->hash] = true;
+            }
+        }
+
         // what the earlier conditions said of a variable the condition assigns is not true of the new value: the
-        // body does not get those clauses (the paradox check below drops them per operand by itself). The clauses
-        // the condition's own assignments added are about the new value.
+        // body does not get those clauses (the paradox check below drops them per operand by itself)
         if ($assigned_in_conditional_var_ids === []) {
             $body_entry_clauses = $entry_clauses;
         } else {
-            $cond_added_clauses = self::getClausesAddedByCondition(
-                $cond,
-                $pre_cond_clauses,
-                $entry_clauses,
-            );
             $body_entry_clauses = [];
 
             foreach ($entry_clauses as $c) {
@@ -846,7 +875,7 @@ final class IfConditionalAnalyzer
             }
         }
 
-        return $types === [] ? null : Type::combineUnionTypeArray($types, $statements_analyzer->getCodebase());
+        return $types === [] ? null : Type::combineUnionTypeArray($types, $statements_analyzer->codebase);
     }
 
     /**

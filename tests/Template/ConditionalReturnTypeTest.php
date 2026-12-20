@@ -61,6 +61,8 @@ final class ConditionalReturnTypeTest extends TestCase
                 '10:UndefinedDocblockClass:Docblock-defined class, interface or enum named MissBranch does not exist',
                 '16:UndefinedDocblockClass:Docblock-defined class, interface or enum named MissInf does not exist',
                 '16:UndefinedDocblockClass:Docblock-defined class, interface or enum named MissNan does not exist',
+                '18:UnanalyzedCode:The code from here to the end of the function is not analyzed, as a type of its'
+                    . ' signature is not valid',
             ],
             $issues,
         );
@@ -1125,6 +1127,126 @@ final class ConditionalReturnTypeTest extends TestCase
                         public function keyBy($keyBy);
                     }',
                 'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intsInAListAreOutsideAnArrayOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int|float>
+                     * @param T $a
+                     * @return (T is array<float> ? float : int)
+                     */
+                    function total(array $a): int|float {
+                        return (int) array_sum($a);
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    $total = total($ints);',
+                'assertions' => [
+                    '$total===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intsInAShapeAreOutsideAShapeOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a: int|float}
+                     * @param T $a
+                     * @return (T is array{a: float} ? float : int)
+                     */
+                    function shaped(array $a): int|float {
+                        return 1;
+                    }
+
+                    /** @var array{a: int} $shape */
+                    $shape = ["a" => 1];
+                    $total = shaped($shape);',
+                'assertions' => [
+                    '$total===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intsInAMapAreOutsideAShapeOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<"a", int|float>
+                     * @param T $a
+                     * @return (T is array{a?: float} ? float : int)
+                     */
+                    function fromMap(array $a): int|float {
+                        return 1;
+                    }
+
+                    /** @var array<"a", int> $map */
+                    $map = [];
+                    $total = fromMap($map);',
+                'assertions' => [
+                    '$total===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intsAnUnsealedShapeMayHoldAreOutsideAnUnsealedShapeOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int|float|string>
+                     * @param T $a
+                     * @return (T is array{a?: float, ...<string, mixed>} ? float : int)
+                     */
+                    function fromMap(array $a): int|float {
+                        return 1;
+                    }
+
+                    /** @var array{b: string, ...<string, int>} $map */
+                    $map = ["b" => "x"];
+                    $total = fromMap($map);',
+                'assertions' => [
+                    '$total===' => 'float|int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'floatsInAListAreInsideAnArrayOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int|float>
+                     * @param T $a
+                     * @return (T is array<float> ? float : int)
+                     */
+                    function total(array $a): int|float {
+                        return (int) array_sum($a);
+                    }
+
+                    /** @var list<float> $floats */
+                    $floats = [];
+                    $total = total($floats);',
+                'assertions' => [
+                    '$total===' => 'float',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intsOrFloatsInAListAreOutsideAnArrayOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int|float>
+                     * @param T $a
+                     * @return (T is array<float> ? float : int)
+                     */
+                    function total(array $a): int|float {
+                        return (int) array_sum($a);
+                    }
+
+                    /** @var list<int|float> $mixed */
+                    $mixed = [];
+                    $total = total($mixed);',
+                'assertions' => [
+                    '$total===' => 'int',
+                ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
@@ -3825,6 +3947,34 @@ final class ConditionalReturnTypeTest extends TestCase
                 ],
                 'ignored_issues' => ['InvalidArgument'],
                 'php_version' => '8.0',
+            ],
+            'paramConditionalOnClosureWrittenInATraitIsDecided' => [
+                'code' => '<?php
+                    final class Proxy {}
+
+                    trait Tappable {
+                        /**
+                         * @param (callable(static): mixed)|null $callback
+                         * @return ($callback is null ? Proxy : static)
+                         */
+                        public function tap($callback = null) {
+                            return $callback === null ? new Proxy() : $this;
+                        }
+
+                        public function run(): void {
+                            $inline = $this->tap(function (self $_x): void {});
+                            /** @psalm-check-type-exact $inline = Json */;
+                            $f = function (self $_x): void {};
+                            $variable = $this->tap($f);
+                            /** @psalm-check-type-exact $variable = Json */;
+                            $proxy = $this->tap();
+                            /** @psalm-check-type-exact $proxy = Proxy */;
+                        }
+                    }
+
+                    final class Json {
+                        use Tappable;
+                    }',
             ],
             'paramConditionalOnClosureOfSupertypeParamInLoopKeepsMastersResult' => [
                 'code' => '<?php

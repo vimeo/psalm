@@ -34,12 +34,15 @@ use function str_starts_with;
  */
 final class SwitchAnalyzer
 {
+    /**
+     * @return null|false false when the analysis stopped
+     */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Switch_ $stmt,
         Context $context,
-    ): void {
-        $codebase = $statements_analyzer->getCodebase();
+    ): ?bool {
+        $codebase = $statements_analyzer->codebase;
 
         $was_inside_conditional = $context->inside_conditional;
 
@@ -48,7 +51,7 @@ final class SwitchAnalyzer
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->cond, $context) === false) {
             $context->inside_conditional = $was_inside_conditional;
 
-            return;
+            return false;
         }
 
         $context->inside_conditional = $was_inside_conditional;
@@ -158,8 +161,11 @@ final class SwitchAnalyzer
                 $i === $l - 1,
                 $switch_scope,
             ) === false
+                || $statements_analyzer->analysis_stopped
             ) {
-                return;
+                $statements_analyzer->node_data->cache_assertions = $was_caching_assertions;
+
+                return false;
             }
         }
 
@@ -357,6 +363,8 @@ final class SwitchAnalyzer
         if ($context->has_returned && $context->case_scope && in_array('leave', $case_exit_types->toArray(), true)) {
             $context->case_scope->has_nested_switch_leaving_it = true;
         }
+
+        return null;
     }
 
     /**
@@ -405,11 +413,11 @@ final class SwitchAnalyzer
         // a case that only checked the variable leaves it what it was: a narrowed `ArrayObject::class` does not
         // widen a `class-string<T>` to `ArrayObject::class|class-string<T>`. A write at an offset of a mixed variable
         // leaves it mixed, but `$a['n'] = 5` changes an `array{n: float}`
-        if ((IfAnalyzer::isNarrowedMixed($statements_analyzer->getCodebase(), $case_type, $type)
+        if ((IfAnalyzer::isNarrowedMixed($statements_analyzer->codebase, $case_type, $type)
                 && !IfAnalyzer::mayAssignAsAWhole($stmt->cases, $var_id, $statements_analyzer))
             || (!$case_type->possibly_undefined
                 && !$type->possibly_undefined
-                && UnionTypeComparator::isContainedBy($statements_analyzer->getCodebase(), $case_type, $type)
+                && UnionTypeComparator::isContainedBy($statements_analyzer->codebase, $case_type, $type)
                 && !IfAnalyzer::mayAssignAsAWhole($stmt->cases, $var_id, $statements_analyzer, true))
         ) {
             return $type->addParentNodes($case_type->parent_nodes);

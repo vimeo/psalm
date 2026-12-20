@@ -19,6 +19,7 @@ use function str_starts_with;
 final class PendingReturn
 {
     /**
+     * @param FunctionLikeAnalyzer<*>|null $source
      * @param array<string, Union> $vars_in_scope
      * @param array<string, bool> $vars_possibly_in_scope
      * @psalm-mutation-free

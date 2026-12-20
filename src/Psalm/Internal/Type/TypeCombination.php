@@ -56,8 +56,8 @@ final class TypeCombination
      */
     public array $object_member_counts = [];
 
-    /** @var array<string, array<int, int>> */
-    public array $object_omitted_counts = [];
+    /** @var array<string, array<int, array<string, int>>> how many types have each projection that isn't unknown */
+    public array $object_known_counts = [];
 
     /** @var array<string, bool> */
     public array $object_static = [];
@@ -142,6 +142,9 @@ final class TypeCombination
     public bool $non_empty_mixed = false;
 
     public ?bool $mixed_from_loop_isset = null;
+
+    /** Whether every mixed type combined is a number */
+    public bool $mixed_is_number = true;
 
     /** @var array<string, TLiteralString>|null */
     public ?array $strings = [];
@@ -261,8 +264,8 @@ final class TypeCombination
     }
 
     /**
-     * The projections of the generic object combined under a key: an argument left out stays so only when every
-     * object combined under the key left it out
+     * The projections of the generic object combined under a key: an argument left out, or inferred, stays so only
+     * when it is in every object combined under the key
      *
      * @return array<int, TypeArgumentProjection>
      * @psalm-mutation-free
@@ -272,9 +275,9 @@ final class TypeCombination
         $projections = $this->object_projections[$key] ?? [];
 
         foreach ($projections as $offset => $projection) {
-            if ($projection === TypeArgumentProjection::Omitted
-                && ($this->object_omitted_counts[$key][$offset] ?? 0) !== ($this->object_member_counts[$key] ?? 0)
-            ) {
+            $count = $this->object_known_counts[$key][$offset][$projection->name] ?? 0;
+
+            if (!$projection->isUnknown() && $count !== ($this->object_member_counts[$key] ?? 0)) {
                 unset($projections[$offset]);
             }
         }
