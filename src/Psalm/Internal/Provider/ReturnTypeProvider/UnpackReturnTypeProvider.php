@@ -14,14 +14,14 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Union;
 
-use function array_key_first;
 use function array_pop;
 use function count;
 use function end;
 use function explode;
 use function is_int;
+use function ltrim;
 use function preg_match;
-use function str_contains;
+use function strlen;
 
 /**
  * @internal
@@ -29,8 +29,8 @@ use function str_contains;
 final class UnpackReturnTypeProvider implements FunctionReturnTypeProviderInterface
 {
     /**
-     * A code, its repeater and the name of its values. `<` and `>` are the start of a name or, in later PHP versions,
-     * the byte order of the code.
+     * A code, its repeater and the name of its values. `<` and `>` give the byte order of the code in the PHP versions
+     * that support it, and start the name in the others.
      */
     private const ELEMENT = '~^([aAZhHcCsSnviIlLNVqQJPfgGdeExX@])(\*|\d+)?((?![<>])[^/]{0,200})$~D';
 
@@ -64,28 +64,28 @@ final class UnpackReturnTypeProvider implements FunctionReturnTypeProviderInterf
             return null;
         }
 
-        $max_shape_size = $statements_source->getCodebase()->config->max_shaped_array_size;
-        $return_type = new Union([new TFalse()]);
+        $config = $statements_source->getCodebase()->config;
+        $return_type = null;
 
         foreach ($format_type->getAtomicTypes() as $format) {
-            $array = $format instanceof TLiteralString ? self::getArray($format->value, $max_shape_size) : null;
+            $array = $format instanceof TLiteralString
+                ? self::getArray($format->value, $config->max_shaped_array_size)
+                : null;
 
             if ($array === null) {
                 return null;
             }
 
-            $return_type = Type::combineUnionTypes($return_type, new Union([$array]));
+            $return_type = Type::combineUnionTypes($return_type, $array);
         }
 
-        // it only returns false when the data is too short for the format
-        return $return_type->setProperties(['ignore_falsable_issues' => true]);
+        return $return_type?->setProperties(['ignore_falsable_issues' => $config->ignore_internal_falsable_issues]);
     }
 
     /**
-     * @return TKeyedArray|TArray|null null if the format is invalid
-     * @psalm-pure
+     * @return Union|null null if the format is invalid
      */
-    private static function getArray(string $format, int $max_shape_size): TKeyedArray|TArray|null
+    private static function getArray(string $format, int $max_shape_size): ?Union
     {
         $elements = explode('/', $format);
 
@@ -96,6 +96,7 @@ final class UnpackReturnTypeProvider implements FunctionReturnTypeProviderInterf
         $properties = [];
         $other_keys = null;
         $other_values = null;
+        $may_fail = false;
 
         foreach ($elements as $element) {
             if (!preg_match(self::ELEMENT, $element, $matches)) {
@@ -104,20 +105,34 @@ final class UnpackReturnTypeProvider implements FunctionReturnTypeProviderInterf
 
             [, $code, $repeater, $name] = $matches;
 
-            // these move in the data
-            if (str_contains('xX@', $code)) {
-                continue;
+            // the data may be too short for the values, and a repeater past the largest integer fails
+            if ($repeater !== '*'
+                && (strlen(ltrim($repeater, '0')) > 9
+                    || ($code !== 'X' && $code !== '@' && ($repeater === '' || (int) $repeater !== 0)))
+            ) {
+                $may_fail = true;
             }
 
-            // the repeater of these is the length of their only value
-            $is_string = str_contains('aAZhH', $code);
-            $value_type = match (true) {
-                $is_string => Type::getString(),
-                str_contains('fgGdeE', $code) => Type::getFloat(),
+            $value_type = match ($code) {
+                // these move in the data
+                'x', 'X', '@' => null,
+                // the repeater of these is the length of their only value
+                'a', 'A', 'Z', 'h', 'H' => Type::getString(),
+                'f', 'g', 'G', 'd', 'e', 'E' => Type::getFloat(),
+                'C' => Type::getIntRange(0, 255),
+                'c' => Type::getIntRange(-128, 127),
+                'n', 'v', 'S' => Type::getIntRange(0, 65_535),
+                's' => Type::getIntRange(-32_768, 32_767),
+                'N', 'V', 'L', 'I' => Type::getIntRange(0, 4_294_967_295),
+                'l', 'i' => Type::getIntRange(-2_147_483_648, 2_147_483_647),
                 default => Type::getInt(),
             };
 
-            if ($is_string || $repeater === '' || ($repeater !== '*' && (int) $repeater === 1)) {
+            if ($value_type === null) {
+                continue;
+            }
+
+            if ($value_type->hasString() || $repeater === '' || ($repeater !== '*' && (int) $repeater === 1)) {
                 $properties[$name === '' ? 1 : $name] = $value_type;
                 continue;
             }
@@ -129,25 +144,33 @@ final class UnpackReturnTypeProvider implements FunctionReturnTypeProviderInterf
                 continue;
             }
 
-            // as in any array, `-` followed by 1 is the integer -1
-            $has_int_keys = is_int(array_key_first([$name . '1' => true]));
+            // as in any array, a name and a number make an integer key when they read as one: `-` and 1 make -1
+            // past the largest integer, the keys are strings
+            $may_pass_the_largest_int = (bool) preg_match('~^-?[1-9]\d{8,}$~D', $name);
+            $int_keys = $may_pass_the_largest_int || preg_match('~^-?([1-9]\d{0,7})?$~D', $name);
+            $string_keys = !$int_keys || $may_pass_the_largest_int;
 
             foreach ($properties as $key => $type) {
-                if (is_int($key) === $has_int_keys) {
+                if (is_int($key) ? $int_keys : $string_keys) {
                     $properties[$key] = Type::combineUnionTypes($type, $value_type);
                 }
             }
 
-            $other_keys = Type::combineUnionTypes($other_keys, $has_int_keys ? Type::getInt() : Type::getString());
+            $other_keys = Type::combineUnionTypes(
+                $other_keys,
+                $string_keys ? ($int_keys ? Type::getArrayKey() : Type::getString()) : Type::getInt(),
+            );
             $other_values = Type::combineUnionTypes($other_values, $value_type);
         }
 
         $others = $other_keys !== null && $other_values !== null ? [$other_keys, $other_values] : null;
 
-        if ($properties === []) {
-            return $others === null ? Type::getEmptyArrayAtomic() : new TArray($others);
-        }
+        $array = match (true) {
+            $properties !== [] => TKeyedArray::make($properties, null, $others),
+            $others !== null => new TArray($others),
+            default => Type::getEmptyArrayAtomic(),
+        };
 
-        return TKeyedArray::make($properties, null, $others);
+        return new Union($may_fail ? [$array, new TFalse()] : [$array]);
     }
 }

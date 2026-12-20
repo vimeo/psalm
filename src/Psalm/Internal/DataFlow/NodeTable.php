@@ -8,6 +8,7 @@ use Psalm\CodeLocation;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 
 use function array_flip;
+use function assert;
 use function count;
 use function is_bool;
 use function is_int;
@@ -238,6 +239,7 @@ final class NodeTable
     private static function flags(string $row): int
     {
         $values = unpack('C', $row);
+        assert($values !== false);
 
         return $values[1];
     }
@@ -248,6 +250,7 @@ final class NodeTable
     private static function int32(string $row, int $offset): int
     {
         $values = unpack('l', $row, $offset);
+        assert($values !== false);
 
         return $values[1];
     }
@@ -258,6 +261,7 @@ final class NodeTable
     private static function uint32(string $row, int $offset): int
     {
         $values = unpack('V', $row, $offset);
+        assert($values !== false);
 
         return $values[1];
     }
@@ -286,6 +290,7 @@ final class NodeTable
         }
 
         $values = unpack('q', $row, strlen($row) - 8);
+        assert($values !== false);
 
         return $values[1];
     }
