@@ -2220,7 +2220,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
     /**
      * The body of a stubbed constructor isn't what runs: the properties of its class-like, and of the stubbed classes
-     * it extends, are taken as initialized by it
+     * it extends, the traits they use included, are taken as initialized by it
      *
      * @return array<string, true>
      * @psalm-capabilities read-props
@@ -2234,16 +2234,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $stubbed_class_storage = $constructor_class_storage;
         while ($stubbed_class_storage->stubbed) {
-            foreach ($stubbed_class_storage->properties as $property_name => $property_storage) {
-                $declaring_class = $storage->declaring_property_ids[$property_name] ?? null;
+            $declaring_storages = self::getWithUsedTraits($codebase, $stubbed_class_storage);
+            foreach ($declaring_storages as $declaring_storage_lc => $declaring_storage) {
+                foreach ($declaring_storage->properties as $property_name => $property_storage) {
+                    $declaring_class = $storage->declaring_property_ids[$property_name] ?? null;
 
-                // a property shadowing a private one of the stubbed class is another property
-                if (!$property_storage->is_static
-                    && $declaring_class !== null
-                    && (strtolower($declaring_class) === strtolower($stubbed_class_storage->name)
-                        || $property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE)
-                ) {
-                    $initialized[$property_name] = true;
+                    // a property shadowing a private one of the stubbed class is another property
+                    if (!$property_storage->is_static
+                        && $declaring_class !== null
+                        && (strtolower($declaring_class) === $declaring_storage_lc
+                            || $property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE)
+                    ) {
+                        $initialized[$property_name] = true;
+                    }
                 }
             }
 
@@ -2255,6 +2258,34 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         return $initialized;
+    }
+
+    /**
+     * The class-like and the traits it uses, theirs included, which declare the properties it gets
+     *
+     * @return non-empty-array<lowercase-string, ClassLikeStorage>
+     * @psalm-capabilities read-props
+     * @internal
+     */
+    public static function getWithUsedTraits(Codebase $codebase, ClassLikeStorage $storage): array
+    {
+        $storages = [strtolower($storage->name) => $storage];
+        $traits = $storage->used_traits;
+
+        while ($traits) {
+            $trait_lc = array_key_first($traits);
+            unset($traits[$trait_lc]);
+
+            if (isset($storages[$trait_lc]) || !$codebase->classlike_storage_provider->has($trait_lc)) {
+                continue;
+            }
+
+            $trait_storage = $codebase->classlike_storage_provider->get($trait_lc);
+            $storages[$trait_lc] = $trait_storage;
+            $traits += $trait_storage->used_traits;
+        }
+
+        return $storages;
     }
 
     /**
