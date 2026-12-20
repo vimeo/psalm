@@ -2142,6 +2142,30 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['InvalidArgument 4', 'UndefinedTrait 8'],
             ],
+            'hookOfATraitUsedBeforeAMissingTraitIsNotAnalysed' => [
+                '<?php
+                    trait T {
+                        public int $h { get => strlen([]); }
+                    }
+                    final class A {
+                        use T, Missing;
+                    }',
+                ['UndefinedTrait 6', 'UnanalyzedCode 6'],
+                '8.4',
+            ],
+            'traitWithAMissingTraitAtItsEndIsAnalysed' => [
+                '<?php
+                    trait T {
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                        use Missing;
+                    }
+                    final class A {
+                        use T;
+                    }',
+                ['InvalidArgument 4', 'UndefinedTrait 6'],
+            ],
             'traitUsedWithAMissingTraitIsNotAnalysed' => [
                 '<?php
                     trait T {
