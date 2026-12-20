@@ -233,6 +233,38 @@ final class AnalysisStopTest extends TestCase
                     'UnanalyzedCode 13',
                 ],
             ],
+            'endOfALoopWhoseBodyStopsKeepsItsOwnIssues' => [
+                '<?php
+                    function f(int $n): void {
+                        for ($i = 0; $i < 3; $i += strlen([])) {
+                            if ($n < $i) { continue; }
+                            Missing::make($i);
+                        }
+                    }
+                    function g(): void {
+                        do {
+                            $i = 1;
+                            Missing::make();
+                        } while (strlen([]) < $i);
+                    }
+                    function h(int $n): void {
+                        for ($i = 0; $i < 3; $i += $undefined) {
+                            for ($j = 0; $j < 3; $j += strlen([])) {
+                                if ($n < $j) { continue 2; }
+                                Missing::make();
+                            }
+                        }
+                    }',
+                [
+                    'InvalidArgument 3',
+                    'UndefinedClass 5',
+                    'UndefinedClass 11',
+                    'InvalidArgument 12',
+                    'InvalidArgument 16',
+                    'UndefinedVariable 15',
+                    'UndefinedClass 18',
+                ],
+            ],
             'branchesNotAnalysedAfterAStopAreReported' => [
                 '<?php
                     function catches(): void {
@@ -1511,9 +1543,6 @@ final class AnalysisStopTest extends TestCase
         );
     }
 
-    /**
-     * @return list<string> the type and the line of each issue
-     */
     public function testWhatAnIncludedFileWhoseAnalysisStopsDefinesIsNotUndefined(): void
     {
         $this->addFile(self::$src_dir_path . 'included.php', '<?php
@@ -1532,18 +1561,12 @@ final class AnalysisStopTest extends TestCase
     public function testCodeAPluginDoesNotWantAnalysedIsNotReported(): void
     {
         $plugin = new class implements BeforeStatementAnalysisInterface, AfterStatementAnalysisInterface {
-            /**
-             * @psalm-capabilities read-props
-             */
             #[Override]
             public static function beforeStatementAnalysis(BeforeStatementAnalysisEvent $event): ?bool
             {
                 return $event->getStmt()->getLine() === 3 ? false : null;
             }
 
-            /**
-             * @psalm-capabilities read-props
-             */
             #[Override]
             public static function afterStatementAnalysis(AfterStatementAnalysisEvent $event): ?bool
             {
@@ -1563,6 +1586,9 @@ final class AnalysisStopTest extends TestCase
             }'));
     }
 
+    /**
+     * @return list<string> the type and the line of each issue
+     */
     private function getIssues(string $code): array
     {
         $this->testConfig->throw_exception = false;
