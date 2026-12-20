@@ -2274,6 +2274,23 @@ final class ClosureTest extends TestCase
                         return $count();
                     }',
             ],
+            'emptyArrayCapturedByRefThenGivenAnOffsetReference' => [
+                'code' => '<?php
+                    function total(): int {
+                        $items = [];
+                        $y = 1;
+                        $count = function () use (&$items): int {
+                            if ($items !== []) {
+                                return count($items);
+                            }
+
+                            return 0;
+                        };
+                        $items["k"] = &$y;
+
+                        return $count();
+                    }',
+            ],
             'emptyArrayCapturedByRefThenPassedByReference' => [
                 'code' => '<?php
                     /** @param-out non-empty-list<int> $out */
@@ -2303,6 +2320,21 @@ final class ClosureTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedArgument'],
+            ],
+            'emptyArrayCapturedByRefThenWrittenThroughAnOffsetAlias' => [
+                'code' => '<?php
+                    function f(): void {
+                        $x = [];
+                        $c = function () use (&$x): void {
+                            if (is_string($x)) {
+                                echo $x;
+                            }
+                        };
+                        $holder = [];
+                        $holder["k"] = &$x;
+                        $holder["k"] = "str";
+                        $c();
+                    }',
             ],
             'byRefCaptureChangedAfterTheClosureIsMadeGivesTheDeclaredReturnType' => [
                 'code' => '<?php
@@ -2734,6 +2766,21 @@ final class ClosureTest extends TestCase
                         $alias = 5;
 
                         return $get();
+                    }',
+            ],
+            'nullCapturedByRefThenWrittenThroughAnOffsetAlias' => [
+                'code' => '<?php
+                    function f(): void {
+                        $x = null;
+                        $c = function () use (&$x): void {
+                            if (is_string($x)) {
+                                echo $x;
+                            }
+                        };
+                        $holder = [];
+                        $holder["k"] = &$x;
+                        $holder["k"] = "str";
+                        $c();
                     }',
             ],
             'nullCapturedByRefThenAssignedAnArrayGivenMoreOffsets' => [
