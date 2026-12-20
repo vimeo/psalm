@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AfterStatementAnalysisInterface;
+use Psalm\Plugin\EventHandler\BeforeStatementAnalysisInterface;
+use Psalm\Plugin\EventHandler\Event\AfterStatementAnalysisEvent;
+use Psalm\Plugin\EventHandler\Event\BeforeStatementAnalysisEvent;
 
 use function array_map;
 
@@ -185,7 +190,7 @@ final class AnalysisStopTest extends TestCase
             'incrementTheAnalysisStopsInDoesNotHideTheOtherIssues' => [
                 '<?php
                     function f(): void {
-                        for ($i = 0; $i < 3; $i = $i + Missing::A) {
+                        for ($i = 0; $i < 3; $i = $i + Missing::a()) {
                             echo $i;
                         }
                         echo strlen([]);
@@ -196,7 +201,7 @@ final class AnalysisStopTest extends TestCase
             'incrementBeforeTheOneTheAnalysisStopsInIsAnalysed' => [
                 '<?php
                     function f(): void {
-                        for ($i = 0, $j = 1; $i < 3; $j = 2, $i = $i + Missing::A) {
+                        for ($i = 0, $j = 1; $i < 3; $j = 2, $i = $i + Missing::a()) {
                             if ($j === 3) { echo 1; }
                         }
                     }',
@@ -266,7 +271,7 @@ final class AnalysisStopTest extends TestCase
                     function f(array $l): void {
                         $previous = null;
                         foreach ($l as $i) {
-                            new Missing($previous ?? 1);
+                            Missing::make($previous ?? 1);
                             $previous = $i;
                         }
                     }
@@ -281,7 +286,7 @@ final class AnalysisStopTest extends TestCase
                             }
                         }
                     }',
-                ['UndefinedClass 6', 'UnanalyzedCode 7', 'UndefinedClass 16'],
+                ['UndefinedClass 6', 'UnanalyzedCode 7', 'UndefinedClass 16', 'UnanalyzedCode 17'],
             ],
             'propertyOfAClassThatClassExistsFoundDoesNotStop' => [
                 '<?php
@@ -336,7 +341,7 @@ final class AnalysisStopTest extends TestCase
                         foreach ($l as $x) {
                             $n = $n + $x;
                             if ($g !== null) { echo 1; }
-                            new Missing();
+                            Missing::make();
                             set();
                         }
                     }',
@@ -356,13 +361,215 @@ final class AnalysisStopTest extends TestCase
                                 $n = $n + $x;
                                 if ($this->p !== null) { echo 1; }
                                 if ($m !== []) { echo 1; }
-                                new Missing();
+                                Missing::make();
                                 $this->set();
                                 preg_match("/a/", "a", $m);
                             }
                         }
                     }',
                 ['UndefinedClass 14', 'UnanalyzedCode 15'],
+            ],
+            'propertyWrittenAfterAStopInALoop' => [
+                '<?php
+                    final class A {
+                        private ?int $t = null;
+                        private ?int $u = null;
+                        private static ?int $s = null;
+                        private function other(): void { $this->u = 1; }
+                        /** @param list<int> $l */
+                        public function f(array $l): void {
+                            $this->t = null;
+                            $this->u = null;
+                            self::$s = null;
+                            foreach ($l as $x) {
+                                if ($this->t !== null) { echo 1; }
+                                if ($this->u !== null) { echo 1; }
+                                if (self::$s !== null) { echo 1; }
+                                Missing::make();
+                                $this->t = $x;
+                                self::$s = $x;
+                                $this->other();
+                            }
+                        }
+                    }',
+                ['UndefinedClass 16', 'UnanalyzedCode 17'],
+            ],
+            'variableFirstAssignedAfterAStopInALoop' => [
+                '<?php
+                    /** @param list<int> $l */
+                    function f(array $l): void {
+                        foreach ($l as $x) {
+                            echo $prev ?? "none";
+                            if (isset($prev)) { echo $prev; }
+                            Missing::make();
+                            $prev = $x;
+                        }
+                    }
+                    /** @param list<int> $l */
+                    function g(array $l): void {
+                        foreach ($l as $x) {
+                            if ($x > 1) { echo $prev; }
+                            Missing::make();
+                            $prev = $x;
+                        }
+                    }
+                    function h(array $l): void {
+                        foreach ($l as $x) {
+                            $y = $x;
+                            echo $y;
+                            Missing::make();
+                            $y = 1;
+                        }
+                    }',
+                [
+                    'UndefinedClass 7',
+                    'UnanalyzedCode 8',
+                    'PossiblyUndefinedVariable 14',
+                    'UndefinedClass 15',
+                    'UnanalyzedCode 16',
+                    'MixedAssignment 20',
+                    'MixedAssignment 21',
+                    'MixedArgument 22',
+                    'UndefinedClass 23',
+                    'UnanalyzedCode 24',
+                ],
+            ],
+            'matchOfAValueAssignedBeforeAStopInALoop' => [
+                '<?php
+                    /** @param list<int> $l */
+                    function f(array $l): void {
+                        $s = "a";
+                        foreach ($l as $_) {
+                            echo match ($s) { "a" => 1 };
+                            $s = "b";
+                            Missing::make();
+                        }
+                    }',
+                ['UnhandledMatchCondition 6', 'UndefinedClass 8'],
+            ],
+            'endOfALoopWhoseBodyStopsIsNotReported' => [
+                '<?php
+                    function f(): void {
+                        for ($i = 0; $i < 3; $i++) { Missing::make($i); }
+                    }
+                    function g(): void {
+                        $i = 0;
+                        do { Missing::make($i); } while ($i + 1 < 3);
+                    }
+                    function h(): void {
+                        for ($i = 0; $i < 3; $i++) { echo strlen($i); Missing::make($i); }
+                    }
+                    function j(): void {
+                        for ($i = 0; $i < 3; $i += $step) { Missing::make(); $step = 1; }
+                    }',
+                [
+                    'UndefinedClass 3',
+                    'UndefinedClass 7',
+                    'InvalidScalarArgument 10',
+                    'UndefinedClass 10',
+                    'UndefinedClass 13',
+                    'UnanalyzedCode 13',
+                ],
+            ],
+            'endOfALoopWhoseBodyStopsKeepsItsOwnIssues' => [
+                '<?php
+                    function f(int $n): void {
+                        for ($i = 0; $i < 3; $i += strlen([])) {
+                            if ($n < $i) { continue; }
+                            Missing::make($i);
+                        }
+                    }
+                    function g(): void {
+                        do {
+                            $i = 1;
+                            Missing::make();
+                        } while (strlen([]) < $i);
+                    }
+                    function h(int $n): void {
+                        for ($i = 0; $i < 3; $i += $undefined) {
+                            for ($j = 0; $j < 3; $j += strlen([])) {
+                                if ($n < $j) { continue 2; }
+                                Missing::make();
+                            }
+                        }
+                    }',
+                [
+                    'InvalidArgument 3',
+                    'UndefinedClass 5',
+                    'UndefinedClass 11',
+                    'InvalidArgument 12',
+                    'InvalidArgument 16',
+                    'UndefinedVariable 15',
+                    'UndefinedClass 18',
+                ],
+            ],
+            'branchesNotAnalysedAfterAStopAreReported' => [
+                '<?php
+                    function catches(): void {
+                        try {
+                            echo random_int(0, 1);
+                        } catch (LogicException $_) {
+                            Missing::make();
+                        } catch (Exception $_) {
+                            echo 1;
+                        }
+                    }
+                    function finallyOfATry(): void {
+                        try {
+                            Missing::make();
+                        } finally {
+                            echo 1;
+                        }
+                    }
+                    function elses(int $i): void {
+                        if ($i === 1) {
+                            echo 1;
+                        } elseif ($i === 2) {
+                            Missing::make();
+                        } elseif ($i === 3) {
+                            echo 3;
+                        } else {
+                            echo 4;
+                        }
+                    }
+                    function condition(int $i): void {
+                        if ($i === 1) {
+                            echo 1;
+                        } elseif (Missing::make()) {
+                            echo 2;
+                        }
+                    }
+                    function cases(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                echo 1;
+                                break;
+                            case Missing::make():
+                            default:
+                                echo 2;
+                        }
+                    }
+                    function loop(): void {
+                        foreach (Missing::make() as $_) {
+                            echo 1;
+                        }
+                    }
+                    function nothingLeft(int $i): void {
+                        if ($i === 1) {
+                            echo 1;
+                        } else {
+                            Missing::make();
+                        }
+                    }',
+                [
+                    'UndefinedClass 6', 'UnanalyzedCode 8',
+                    'UndefinedClass 13', 'UnanalyzedCode 15',
+                    'UndefinedClass 22', 'UnanalyzedCode 24',
+                    'UndefinedClass 32', 'UnanalyzedCode 33',
+                    'UndefinedClass 41', 'UnanalyzedCode 43',
+                    'UndefinedClass 47', 'UnanalyzedCode 48',
+                    'UndefinedClass 55',
+                ],
             ],
             'variableWrittenByExtractAfterAStopInALoop' => [
                 '<?php
@@ -373,7 +580,7 @@ final class AnalysisStopTest extends TestCase
                         foreach ($l as $x) {
                             $n = $n + $x;
                             if ($a !== null) { echo 1; }
-                            new Missing();
+                            Missing::make();
                             extract($vars);
                         }
                     }',
@@ -388,7 +595,7 @@ final class AnalysisStopTest extends TestCase
                         foreach ($l as $x) {
                             $n = $n + $x;
                             echo match ($s) { "a" => 1, "b" => 2 };
-                            new Missing();
+                            Missing::make();
                             $s = "b";
                         }
                     }',
@@ -398,7 +605,7 @@ final class AnalysisStopTest extends TestCase
                 '<?php
                     function f(): void {
                         foreach ([] as $_) {
-                            new Missing();
+                            Missing::make();
                             echo 1;
                         }
                         echo strlen([]);
@@ -504,7 +711,7 @@ final class AnalysisStopTest extends TestCase
                     function f(bool $b): void {
                         $m = null;
                         if ($b) {
-                            $m = new Missing();
+                            $m = Missing::make();
                         }
                         if ($m !== null) {
                             echo strlen([]);
@@ -516,7 +723,7 @@ final class AnalysisStopTest extends TestCase
                 '<?php
                     function f(bool $b): void {
                         if ($b) {
-                            throw new Missing();
+                            throw Missing::make();
                         }
                         echo strlen([]);
                     }',
@@ -577,10 +784,26 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 3', 'ForbiddenCode 3', 'UnanalyzedCode 4'],
             ],
+            'callOfAMissingClassInAnArrayStops' => [
+                '<?php
+                    function f(): void {
+                        $a = [Missing::make(), 1];
+                        echo strlen([]);
+                    }',
+                ['UndefinedClass 3', 'UnanalyzedCode 4'],
+            ],
+            'callOfAMissingClassInAnArgumentStops' => [
+                '<?php
+                    function f(): void {
+                        var_dump(1, Missing::make());
+                        echo strlen([]);
+                    }',
+                ['UndefinedClass 3', 'ForbiddenCode 3', 'UnanalyzedCode 4'],
+            ],
             'callWithAnArgumentOfAMissingClassIsNotChecked' => [
                 '<?php
                     function f(): int {
-                        return strlen(new Missing(), []);
+                        return strlen(Missing::make(), []);
                     }',
                 ['UndefinedClass 3'],
             ],
@@ -588,7 +811,7 @@ final class AnalysisStopTest extends TestCase
                 '<?php
                     /** @param callable(string): int $c */
                     function f(callable $c): int {
-                        return $c(new Missing(), []);
+                        return $c(Missing::make(), []);
                     }',
                 ['UndefinedClass 4'],
             ],
@@ -602,15 +825,15 @@ final class AnalysisStopTest extends TestCase
                         public function __call(string $name, array $args): int { return count($args); }
                         public static function __callStatic(string $name, array $args): int { return count($args); }
                     }
-                    function f(): int { return (new A())->m(new Missing(), []); }
-                    function g(): int { return A::s(new Missing(), []); }',
+                    function f(): int { return (new A())->m(Missing::make(), []); }
+                    function g(): int { return A::s(Missing::make(), []); }',
                 ['UndefinedClass 10', 'UndefinedClass 11'],
             ],
             'returnOfAnArrayWithAnItemOfAMissingClassIsNotChecked' => [
                 '<?php
                     /** @return array<string, int> */
                     function f(): array {
-                        return ["a" => new Missing(), "b" => ""];
+                        return ["a" => Missing::make(), "b" => ""];
                     }',
                 ['UndefinedClass 4'],
             ],
@@ -618,7 +841,7 @@ final class AnalysisStopTest extends TestCase
                 '<?php
                     function f(bool $b): ?object {
                         if ($b) {
-                            return new Missing();
+                            return Missing::make();
                         }
                         echo strlen([]);
                         return null;
@@ -713,7 +936,7 @@ final class AnalysisStopTest extends TestCase
                                 echo $i;
                             }
                             $n++;
-                            new Missing();
+                            Missing::make();
                             $previous = 1;
                             $n = 5;
                         }
@@ -727,7 +950,7 @@ final class AnalysisStopTest extends TestCase
                         if ($a === 1) {
                             echo 1;
                         }
-                        new Missing();
+                        Missing::make();
                         $a = 1;
                     };
                     $f();',
@@ -736,7 +959,7 @@ final class AnalysisStopTest extends TestCase
             'unanalyzedCodeIsSuppressedWhereItIsReported' => [
                 '<?php
                     function f(): void {
-                        new Missing();
+                        Missing::make();
                         /** @psalm-suppress UnanalyzedCode */
                         echo strlen([]);
                     }',
@@ -747,7 +970,7 @@ final class AnalysisStopTest extends TestCase
                     /** @psalm-suppress InvalidArgument */
                     final class A {
                         public function a(): void {
-                            new Missing();
+                            Missing::make();
                             echo strlen([]);
                         }
                     }',
@@ -769,14 +992,14 @@ final class AnalysisStopTest extends TestCase
                         }
                         return 0;
                     }',
-                ['UndefinedClass 6', 'UnanalyzedCode 9'],
+                ['UndefinedClass 6', 'UnanalyzedCode 7'],
             ],
             'switchTheAnalysisStopsInStopsTheCodeAfterIt' => [
                 '<?php
                     function f(int $i): int {
                         switch ($i) {
                             case 1:
-                                $a = new Missing();
+                                $a = Missing::make();
                                 $b = 1;
                                 break;
                             default:
@@ -792,7 +1015,7 @@ final class AnalysisStopTest extends TestCase
                         try {
                             $a = random_int(1, 2);
                         } catch (Exception $_) {
-                            $m = new Missing();
+                            $m = Missing::make();
                             $a = 3;
                         }
                         return $a;
@@ -805,7 +1028,7 @@ final class AnalysisStopTest extends TestCase
                         $a = random_int(1, 2);
                         $c = 5;
                         if ($b) {
-                            $m = new Missing($a);
+                            $m = Missing::make($a);
                             return $m->run($c);
                         }
                         return 1;
@@ -1088,7 +1311,7 @@ final class AnalysisStopTest extends TestCase
                 '<?php
                     function f(int $p): void {
                         $a = 2;
-                        throw (new Missing())->run($a, $p);
+                        throw Missing::make()->run($a, $p);
                     }',
                 ['UndefinedClass 4'],
             ],
@@ -1099,7 +1322,7 @@ final class AnalysisStopTest extends TestCase
                         private int $b;
                         private object $m;
                         public function __construct() {
-                            $this->m = new Missing();
+                            $this->m = Missing::make();
                             $this->a = 1;
                             $this->setB();
                         }
@@ -1116,7 +1339,7 @@ final class AnalysisStopTest extends TestCase
                             $this->setA();
                         }
                         private function setA(): void {
-                            new Missing();
+                            Missing::make();
                             $this->a = 2;
                         }
                         public function get(): int { return $this->a; }
@@ -1191,10 +1414,10 @@ final class AnalysisStopTest extends TestCase
                 '<?php
                     function f(int $i): int {
                         if ($i === 1) {
-                            $m = new Missing();
+                            $m = Missing::make();
                             return $m->run();
                         } elseif ($i === 2) {
-                            $m = new Missing();
+                            $m = Missing::make();
                             throw $m->getException();
                         } else {
                             $i = 4;
@@ -1210,7 +1433,7 @@ final class AnalysisStopTest extends TestCase
                         if ($i === 1) {
                             $i = 4;
                         } else {
-                            $m = new Missing();
+                            $m = Missing::make();
                             return $m->run();
                         }
                         echo $i;
@@ -1223,7 +1446,7 @@ final class AnalysisStopTest extends TestCase
                     function f(int $i): int {
                         switch ($i) {
                             case 1:
-                                $m = new Missing();
+                                $m = Missing::make();
                                 return $m->run();
                             default:
                                 $b = 2;
@@ -1239,7 +1462,7 @@ final class AnalysisStopTest extends TestCase
                         try {
                             $a = random_int(1, 2);
                         } catch (Exception $_) {
-                            $m = new Missing();
+                            $m = Missing::make();
                             return $m->run();
                         }
                         echo $a;
@@ -1335,7 +1558,7 @@ final class AnalysisStopTest extends TestCase
                         foreach ($l as $x) {
                             echo strlen([]);
                             $n = $n + $x;
-                            $m = new Missing($n);
+                            $m = Missing::make($n);
                             $m->run();
                         }
                         echo strlen([]);
@@ -1349,7 +1572,7 @@ final class AnalysisStopTest extends TestCase
                         do {
                             echo strlen([]);
                             $n = $n + $x;
-                            $m = new Missing($n);
+                            $m = Missing::make($n);
                             $m->run();
                         } while ($n < 10);
                         echo $n;
@@ -1361,7 +1584,7 @@ final class AnalysisStopTest extends TestCase
                     function f(): void {
                         $found = false;
                         while (!$found) {
-                            $m = new Missing();
+                            $m = Missing::make();
                             $found = true;
                         }
                         echo strlen([]);
@@ -1376,14 +1599,14 @@ final class AnalysisStopTest extends TestCase
                         }
                         echo strlen([]);
                     }',
-                ['UndefinedClass 3', 'UnanalyzedCode 6'],
+                ['UndefinedClass 3', 'UnanalyzedCode 4'],
             ],
             'caseAfterTheOneTheAnalysisStopsInDoesNotResumeIt' => [
                 '<?php
                     function f(int $i): int {
                         switch ($i) {
                             case 1:
-                                new Missing();
+                                Missing::make();
                                 $b = 1;
                                 break;
                             case 2:
@@ -1400,7 +1623,7 @@ final class AnalysisStopTest extends TestCase
                 '<?php
                     function f(int $i): int {
                         switch ($i) {
-                            case Missing::A:
+                            case Missing::a():
                                 $b = 1;
                                 break;
                             default:
@@ -1408,7 +1631,7 @@ final class AnalysisStopTest extends TestCase
                         }
                         return $b;
                     }',
-                ['UndefinedClass 4', 'UnanalyzedCode 10'],
+                ['UndefinedClass 4', 'UnanalyzedCode 5'],
             ],
             'finallyIsNotAnalysedAfterAStop' => [
                 '<?php
@@ -1416,7 +1639,7 @@ final class AnalysisStopTest extends TestCase
                         $a = null;
                         try {
                             if ($b) {
-                                $m = new Missing();
+                                $m = Missing::make();
                                 $a = "x";
                                 return $m->run();
                             }
@@ -1433,7 +1656,7 @@ final class AnalysisStopTest extends TestCase
                 '<?php
                     function f(): void {
                         {
-                            $m = new Missing();
+                            $m = Missing::make();
                             $m->run();
                         }
                         echo strlen([]);
@@ -1475,7 +1698,7 @@ final class AnalysisStopTest extends TestCase
                     function f(): void {
                         $v = 1;
                         $c = function () use (&$v): void {
-                            $m = new Missing();
+                            $m = Missing::make();
                             $v = 3;
                             $m->run();
                         };
@@ -1490,7 +1713,7 @@ final class AnalysisStopTest extends TestCase
                 '<?php
                     /** @param-out int $o */
                     function f(?int &$o): void {
-                        $m = new Missing();
+                        $m = Missing::make();
                         $o = 1;
                     }',
                 ['UndefinedClass 4', 'UnanalyzedCode 5'],
@@ -1499,14 +1722,14 @@ final class AnalysisStopTest extends TestCase
                 '<?php
                     /** @return Generator<int, int> */
                     function f(): Generator {
-                        $m = new Missing();
+                        $m = Missing::make();
                         yield 1;
                     }',
                 ['UndefinedClass 4', 'UnanalyzedCode 5'],
             ],
             'functionsDeclaredAfterAStopAreAnalysed' => [
                 '<?php
-                    $app = new Missing();
+                    $app = Missing::make();
                     $app->run();
                     function f(): void {
                         echo strlen([]);
@@ -1518,7 +1741,7 @@ final class AnalysisStopTest extends TestCase
             ],
             'conditionalFunctionsDeclaredAfterAStopAreAnalysed' => [
                 '<?php
-                    $app = new Missing();
+                    $app = Missing::make();
                     $app->run();
                     if (!function_exists("f")) {
                         function f(): void {
@@ -1531,7 +1754,7 @@ final class AnalysisStopTest extends TestCase
                 '<?php
                     /** @psalm-suppress InvalidArgument */
                     function f(): void {
-                        $m = new Missing();
+                        $m = Missing::make();
                         echo strlen([]);
                     }',
                 ['UndefinedClass 4', 'UnanalyzedCode 5'],
@@ -1540,7 +1763,7 @@ final class AnalysisStopTest extends TestCase
                 '<?php
                     function f(): void {
                         echo 1;
-                        new Missing();
+                        Missing::make();
                     }',
                 ['UndefinedClass 4'],
             ],
@@ -1703,7 +1926,7 @@ final class AnalysisStopTest extends TestCase
                     private static function staticCallback(): void {}
                     private function neverCalled(): void {}
                     public function run(): void {
-                        $m = new Missing();
+                        $m = Missing::make();
                         $m->go();
                         $this->m();
                         self::s();
@@ -1716,29 +1939,29 @@ final class AnalysisStopTest extends TestCase
                         usleep(...[$this, \'callback\']);
                         usleep(\'Service::staticCallback\');
                     }
-                    public function inReturn(): int { return (new Missing())->go($this->calledInReturn()); }
+                    public function inReturn(): int { return Missing::go($this->calledInReturn()); }
                     private function calledInReturn(): int { return 1; }
                 }
                 final class ByName {
                     private const NAME = \'inAConstant\';
                     private int $property = 1;
-                    public function run(): void { new Missing(); $this->{self::NAME}(); }
+                    public function run(): void { Missing::make(); $this->{self::NAME}(); }
                     private function inAConstant(): void {}
                 }
                 final class NotByName {
                     public function run(): void {
                         echo \'neverCalled\';
-                        new Missing();
+                        Missing::make();
                         echo count([1, 2]), count([\'a\' => 1, \'b\' => 2]);
                     }
                     private function neverCalled(): void {}
                 }
                 final class ByAVariable {
-                    public function run(object $o): void { $n = \'calledByName\'; new Missing(); $o->$n(); }
+                    public function run(object $o): void { $n = \'calledByName\'; Missing::make(); $o->$n(); }
                     private function calledByName(): void {}
                 }
                 final class OnItsOwnClass {
-                    public function run(self $o, string $s): void { new Missing(); $o->{\'get\' . $s}(); }
+                    public function run(self $o, string $s): void { Missing::make(); $o->{\'get\' . $s}(); }
                     private function getName(): void {}
                 }
                 (new Service())->run();
@@ -1777,6 +2000,49 @@ final class AnalysisStopTest extends TestCase
             ],
             $this->getReportedIssues(),
         );
+    }
+
+    public function testWhatAnIncludedFileWhoseAnalysisStopsDefinesIsNotUndefined(): void
+    {
+        $this->addFile(self::$src_dir_path . 'included.php', '<?php
+            switch (random_int(1, 2)) {
+                case 1:
+                    Missing::make();
+                    break;
+            }
+            $included = "a";');
+
+        self::assertSame(['MixedArgument 3'], $this->getIssues('<?php
+            require __DIR__ . "/included.php";
+            echo $included;'));
+    }
+
+    public function testCodeAPluginDoesNotWantAnalysedIsNotReported(): void
+    {
+        $plugin = new class implements BeforeStatementAnalysisInterface, AfterStatementAnalysisInterface {
+            #[Override]
+            public static function beforeStatementAnalysis(BeforeStatementAnalysisEvent $event): ?bool
+            {
+                return $event->getStmt()->getLine() === 3 ? false : null;
+            }
+
+            #[Override]
+            public static function afterStatementAnalysis(AfterStatementAnalysisEvent $event): ?bool
+            {
+                return $event->getStmt()->getLine() === 7 ? false : null;
+            }
+        };
+        $this->testConfig->eventDispatcher->registerClass($plugin::class);
+
+        self::assertSame(['InvalidArgument 7'], $this->getIssues('<?php
+            function before(): void {
+                echo strlen([]);
+                echo strlen([]);
+            }
+            function after(): void {
+                echo strlen([]);
+                echo strlen([]);
+            }'));
     }
 
     /**
