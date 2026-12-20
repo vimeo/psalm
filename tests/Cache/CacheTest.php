@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Cache;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Codebase\Analyzer;
+use Psalm\Internal\Fork\ShutdownAnalyzerTask;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FakeFileProvider;
@@ -368,6 +369,24 @@ final class CacheTest extends TestCase
                 self::assertSame($interaction['analyzed_files'], $analyzed_files);
             }
         }
+    }
+
+    public function testMethodsThatAWorkerRemovedAreNotAnalyzedAnymore(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->analyzer->setAnalyzedMethod('src/B.php', 'b::g');
+        $codebase->analyzer->setAnalyzedMethod('src/B.php', 'b::h');
+        $data_of_another_worker = ShutdownAnalyzerTask::collect($codebase);
+
+        $codebase->analyzer->removeAnalyzedMethod('src/B.php', 'b::g');
+        $data = ShutdownAnalyzerTask::collect($codebase);
+
+        // the parent process still has it
+        $codebase->analyzer->setAnalyzedMethod('src/B.php', 'b::g');
+        $codebase->analyzer->mergeWorkerData($codebase, $data);
+        $codebase->analyzer->mergeWorkerData($codebase, $data_of_another_worker);
+
+        self::assertSame(['src/B.php' => ['b::h' => 1]], $codebase->analyzer->getAnalyzedMethods());
     }
 
     #[DataProvider('provideSaveItemRetention')]

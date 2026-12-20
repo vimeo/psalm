@@ -198,7 +198,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     private const UNANALYZED_MEMBERS = 'The code from here to the end of the class is not analyzed, as ';
 
     /**
-     * Whether the analysis of a `use` that stops leaves out other traits, or a part of one
+     * Whether the analysis leaves out code of a trait that exists if it stops at a missing one
      */
     private bool $skipped_code_of_traits = false;
 
@@ -2466,7 +2466,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         foreach ($stmt->traits as $trait_offset => $trait_name) {
             $trait_location = new CodeLocation($this, $trait_name, null, true);
-            $this->skipped_code_of_traits = isset($stmt->traits[$trait_offset + 1]);
             $class_context->include_location = new CodeLocation($this, $trait_name, null, true);
 
             $fq_trait_name = self::getFQCLNFromNameObject(
@@ -2487,6 +2486,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $storage->suppressed_issues + $this->getSuppressedIssues(),
                 );
 
+                $this->skipped_code_of_traits = $this->skipped_code_of_traits
+                    || isset($stmt->traits[$trait_offset + 1]);
+
                 return false;
             }
 
@@ -2498,6 +2500,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     ),
                     $storage->suppressed_issues + $this->getSuppressedIssues(),
                 )) {
+                    $this->skipped_code_of_traits = $this->skipped_code_of_traits
+                        || isset($stmt->traits[$trait_offset + 1]);
+
                     return false;
                 }
 
@@ -2611,7 +2616,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $trait_node->getEndFilePos(),
             );
 
-            foreach ($trait_node->stmts as $trait_stmt) {
+            $this->skipped_code_of_traits = $this->skipped_code_of_traits || self::hasHook($trait_node->stmts);
+
+            foreach ($trait_node->stmts as $trait_stmt_offset => $trait_stmt) {
                 if ($trait_stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
                     $trait_method_analyzer = $this->analyzeClassMethod(
                         $trait_stmt,
@@ -2636,7 +2643,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $trait_analyzer,
                         $using_traits + [$fq_trait_name_lc => true],
                     ) === false) {
-                        $this->skipped_code_of_traits = true;
+                        $this->skipped_code_of_traits = $this->skipped_code_of_traits
+                            || isset($stmt->traits[$trait_offset + 1])
+                            || array_filter(
+                                array_slice($trait_node->stmts, $trait_stmt_offset + 1),
+                                static fn(PhpParser\Node\Stmt $next_stmt): bool
+                                    => $next_stmt instanceof PhpParser\Node\Stmt\ClassMethod
+                                        || $next_stmt instanceof PhpParser\Node\Stmt\TraitUse,
+                            ) !== [];
 
                         return false;
                     }
@@ -3386,7 +3400,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     /**
-     * @param array<PhpParser\Node\Stmt> $stmts the members of the class
+     * @param array<int, PhpParser\Node\Stmt> $stmts the members of the class
      * @param int $offset that of the `use` of a trait that can't be loaded
      */
     private function skipMembersAfterTrait(
@@ -3416,6 +3430,23 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             'The values of the constants and the properties of the class, and what comes after its first trait that'
                 . ' cannot be loaded, are not analyzed',
         );
+    }
+
+    /**
+     * Hooks are analysed after the methods and the traits
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @psalm-capabilities read-props
+     */
+    private static function hasHook(array $stmts): bool
+    {
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Property && $stmt->hooks !== []) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function checkUnimplementedAbstractMethods(Context $class_context): bool
