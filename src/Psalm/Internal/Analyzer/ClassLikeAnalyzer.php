@@ -644,7 +644,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         $method_name_lc = strtolower($method_name);
 
         return isset($storage->declaring_method_ids[$method_name_lc])
-            || isset($storage->pseudo_methods[$method_name_lc]);
+            || isset($storage->pseudo_methods[$method_name_lc])
+            || isset($storage->pseudo_static_methods[$method_name_lc]);
     }
 
     /**

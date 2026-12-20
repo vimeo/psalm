@@ -1651,7 +1651,8 @@ final class ClassConstAnalyzer
                     $codebase,
                     $atomic_type,
                     static fn(ClassLikeStorage $storage): bool => !$name instanceof PhpParser\Node\Identifier
-                        || isset($storage->constants[$name->name]),
+                        || isset($storage->constants[$name->name])
+                        || isset($storage->enum_cases[$name->name]),
                 );
             }
 
