@@ -96,21 +96,20 @@ final class MemoryStreamTaints
             return $stmt_type;
         }
 
-        $written_node = DataFlowNode::getForAssignment(
-            'written to ' . $var_id,
-            new CodeLocation($statements_analyzer, $stmt),
-        );
-        $has_taints = false;
+        $written_node = null;
 
         foreach (array_slice($args, $written_offset, $written_count) as $arg) {
             foreach ($statements_analyzer->node_data->getType($arg->value)->parent_nodes ?? [] as $parent_node) {
-                $has_taints = true;
+                $written_node ??= DataFlowNode::getForAssignment(
+                    'written to ' . $var_id,
+                    new CodeLocation($statements_analyzer, $stmt),
+                );
                 $graph->addNode($written_node);
                 $graph->addPath($parent_node, $written_node, '=');
             }
         }
 
-        if ($has_taints) {
+        if ($written_node !== null) {
             $context->vars_in_scope[$var_id]
                 = $context->vars_in_scope[$var_id]->addParentNodes([$written_node->id => $written_node]);
 
