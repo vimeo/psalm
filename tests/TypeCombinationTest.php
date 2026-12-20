@@ -39,6 +39,7 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
 use function array_column;
+use function array_fill;
 use function array_keys;
 use function array_map;
 use function array_reverse;
@@ -184,6 +185,91 @@ final class TypeCombinationTest extends TestCase
             new Union([new TLiteralString('b')]),
         );
         $this->assertSame('string', $with_string->getId());
+    }
+
+    public function testValuesOfAShapeOfManyLiteralsAreThoseOfCombiningThemOneAtATime(): void
+    {
+        $location = new Raw('$a = 1;', 'somefile.php', 'somefile.php', 0, 2);
+        $node_1 = DataFlowNode::getForAssignment('$a', $location);
+        $node_2 = DataFlowNode::getForAssignment('$b', $location);
+        $node_3 = DataFlowNode::getForAssignment('$c', $location);
+
+        $properties = [];
+        foreach (range(0, 20) as $i) {
+            // each literal is held several times, by strings and ints in turn
+            $properties[] = new Union([$i % 2 ? new TLiteralInt($i % 9) : new TLiteralString('s' . ($i % 7))]);
+        }
+
+        $properties[3] = $properties[3]->setPossiblyUndefined(true)->setParentNodes([$node_1->id => $node_1]);
+        $properties[4] = new Union([new TLiteralString('docblock', true)]);
+        $properties[12] = $properties[12]->setProperties(['initialized' => false, 'ignore_nullable_issues' => true]);
+        $properties[17] = $properties[17]->setParentNodes([$node_2->id => $node_2]);
+
+        $shapes = array_map(
+            static fn(string $type): Union => Type::parseString($type),
+            ['array{}', 'array{a: 1}', 'array{}', ...array_fill(0, 13, 'array{b: 2}')],
+        );
+
+        $with_failed_reconciliation = $properties;
+        $with_failed_reconciliation[10] = $properties[10]->setProperties([
+            'failed_reconciliation' => true,
+            'parent_nodes' => [$node_3->id => $node_3],
+        ]);
+
+        $with_type_variable = $properties;
+        $with_type_variable[10] = $properties[10]->setFromTypeVariable(true);
+
+        // 4 and 1 are not both bits of either mask
+        $with_masks = [
+            new Union([new TLiteralInt(4)], ['int_mask_bits' => 4]),
+            new Union([new TLiteralInt(4)]),
+            new Union([new TLiteralInt(1)]),
+            new Union([new TLiteralInt(1)], ['int_mask_bits' => 1]),
+            ...array_map(static fn(): Union => new Union([new TLiteralInt(1)]), range(1, 16)),
+        ];
+
+        // less than the limit of different literals
+        $more_than_the_limit = array_map(
+            static fn(int $i): Union => new Union([new TLiteralInt($i)]),
+            [...range(1, 500), ...range(1, 100)],
+        );
+
+        foreach ([
+            $properties,
+            $shapes,
+            $with_failed_reconciliation,
+            $with_type_variable,
+            $with_masks,
+            $more_than_the_limit,
+        ] as $shape_properties) {
+            $expected = null;
+            foreach ($shape_properties as $property) {
+                $expected = Type::combineUnionTypes($property, $expected);
+            }
+
+            $shape = TKeyedArray::make($shape_properties);
+            $this->assertInstanceOf(TKeyedArray::class, $shape);
+
+            $value_types = [
+                $shape->getGenericValueType($expected->possibly_undefined),
+                $shape->getGenericArrayType()->type_params[1]->setPossiblyUndefined($expected->possibly_undefined),
+            ];
+
+            foreach ($value_types as $value_type) {
+                $this->assertSame($expected->getId(), $value_type->getId());
+                $this->assertSame(
+                    array_keys($expected->getAtomicTypes()),
+                    array_keys($value_type->getAtomicTypes()),
+                );
+                $this->assertSame(array_keys($expected->parent_nodes), array_keys($value_type->parent_nodes));
+                $this->assertSame($expected->from_docblock, $value_type->from_docblock);
+                $this->assertSame($expected->initialized, $value_type->initialized);
+                $this->assertSame($expected->ignore_nullable_issues, $value_type->ignore_nullable_issues);
+                $this->assertSame($expected->failed_reconciliation, $value_type->failed_reconciliation);
+                $this->assertSame($expected->int_mask_bits, $value_type->int_mask_bits);
+                $this->assertSame($expected->isFromTypeVariable(), $value_type->isFromTypeVariable());
+            }
+        }
     }
 
     /**

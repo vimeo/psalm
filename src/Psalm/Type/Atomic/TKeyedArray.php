@@ -21,6 +21,8 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 use Throwable;
 
+use function array_all;
+use function array_chunk;
 use function array_key_first;
 use function array_map;
 use function array_values;
@@ -35,6 +37,7 @@ use function min;
 use function ord;
 use function preg_match;
 use function preg_replace_callback;
+use function reset;
 use function sort;
 use function sprintf;
 use function str_replace;
@@ -51,6 +54,11 @@ use function strtr;
 final class TKeyedArray extends Atomic
 {
     use UnserializeMemoryUsageSuppressionTrait;
+
+    /**
+     * The number of literals from which they are combined in groups
+     */
+    private const GROUPED_MIN_LITERALS = 16;
 
     /**
      * Constructs a new instance of a generic type
@@ -574,21 +582,62 @@ final class TKeyedArray extends Atomic
 
     public function getGenericValueType(bool $possibly_undefined = false): Union
     {
-        $value_type = null;
-
-        foreach ($this->properties as $property) {
-            $value_type = Type::combineUnionTypes($property, $value_type);
-        }
-
         return Type::combineUnionTypes(
             $this->fallback_params[1] ?? null,
-            $value_type,
+            $this->combinePropertyTypes(),
             null,
             false,
             true,
             TypeCombiner::LITERAL_LIMIT,
             $possibly_undefined,
         );
+    }
+
+    private function combinePropertyTypes(): Union
+    {
+        if ($this->holdsManyLiterals()) {
+            $types = $this->properties;
+
+            // adding the literals one at a time would recombine all those already held for each of them
+            while (count($types) > 1) {
+                $combined_types = [];
+                foreach (array_chunk($types, 2) as $pair) {
+                    $combined_types[] = Type::combineUnionTypes($pair[1] ?? null, $pair[0]);
+                }
+                $types = $combined_types;
+            }
+
+            return reset($types);
+        }
+
+        $value_type = null;
+
+        foreach ($this->properties as $property) {
+            $value_type = Type::combineUnionTypes($property, $value_type);
+        }
+
+        return $value_type;
+    }
+
+    /**
+     * Whether the properties are many literal strings and ints, which give the same type in whatever groups they are
+     * combined
+     */
+    private function holdsManyLiterals(): bool
+    {
+        $count = count($this->properties);
+
+        return $count >= self::GROUPED_MIN_LITERALS
+            // the combiner widens the literals that reach the limit
+            && $count < TypeCombiner::LITERAL_LIMIT
+            && array_all($this->properties, static function (Union $property): bool {
+                $type = $property->getSingleAtomic();
+
+                return ($type::class === TLiteralString::class || $type::class === TLiteralInt::class)
+                    && $property->isSingleAtomic()
+                    && !$property->failed_reconciliation
+                    && $property->int_mask_bits === null;
+            });
     }
 
     /**
@@ -626,7 +675,7 @@ final class TKeyedArray extends Atomic
     private function getUnmarkedGenericArrayType(?string $list_var_id): TArray
     {
         $key_types = [];
-        $value_type = null;
+        $value_type = $this->combinePropertyTypes();
 
         $has_defined_keys = false;
 
@@ -641,8 +690,6 @@ final class TKeyedArray extends Atomic
                 /** @psalm-suppress ImpureMethodCall let's assume string interpreters are pure */
                 $key_types[] = Type::getAtomicStringFromLiteral($key);
             }
-
-            $value_type = Type::combineUnionTypes($property, $value_type);
 
             if (!$property->possibly_undefined) {
                 $has_defined_keys = true;
