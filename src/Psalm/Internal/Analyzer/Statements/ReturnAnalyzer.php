@@ -62,6 +62,7 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
@@ -305,29 +306,8 @@ final class ReturnAnalyzer
 
             $storage = $source->getFunctionLikeStorage($statements_analyzer);
 
-            if ($storage->signature_return_type
-                && $storage->signature_return_type->by_ref
-                && $stmt->expr !== null
-                && !($stmt->expr instanceof PhpParser\Node\Expr\Variable
-                    || (($stmt->expr instanceof PhpParser\Node\Expr\PropertyFetch
-                            || $stmt->expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
-                            || $stmt->expr instanceof PhpParser\Node\Expr\ArrayDimFetch)
-                        && !self::isNullsafeChain($stmt->expr))
-                    // the result of a call keeps being a reference if the function returns one
-                    || (($stmt->expr instanceof PhpParser\Node\Expr\FuncCall
-                            || $stmt->expr instanceof PhpParser\Node\Expr\MethodCall
-                            || $stmt->expr instanceof PhpParser\Node\Expr\StaticCall)
-                        && !self::isNullsafeChain($stmt->expr)
-                        && $statements_analyzer->node_data->getType($stmt->expr)?->by_ref)
-                )
-            ) {
-                IssueBuffer::maybeAdd(
-                    new NonVariableReferenceReturn(
-                        'Only variable references should be returned by reference',
-                        new CodeLocation($source, $stmt->expr),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
+            if ($storage->signature_return_type?->by_ref && $stmt->expr !== null) {
+                self::checkReferenceReturned($statements_analyzer, $stmt->expr);
             }
 
             $cased_method_id = $source->getCorrectlyCasedMethodId();
@@ -1384,6 +1364,84 @@ final class ReturnAnalyzer
             return $parent_return_type;
         }
         return $return_type;
+    }
+
+    private static function checkReferenceReturned(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+    ): void {
+        if (!self::isReferenceable($statements_analyzer, $expr)) {
+            IssueBuffer::maybeAdd(
+                new NonVariableReferenceReturn(
+                    'Only variable references should be returned by reference',
+                    new CodeLocation($statements_analyzer->getSource(), $expr),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
+
+    /**
+     * Whether a function that returns by reference returns a reference to what the expression gives
+     */
+    private static function isReferenceable(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): bool
+    {
+        if ($expr instanceof PhpParser\Node\Expr\Variable) {
+            return true;
+        }
+
+        if (self::isNullsafeChain($expr)) {
+            return false;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\PropertyFetch
+            || $expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
+        ) {
+            return true;
+        }
+
+        // the result of a call keeps being a reference if the function returns one
+        if ($expr instanceof PhpParser\Node\Expr\FuncCall
+            || $expr instanceof PhpParser\Node\Expr\MethodCall
+            || $expr instanceof PhpParser\Node\Expr\StaticCall
+        ) {
+            return (bool) $statements_analyzer->node_data->getType($expr)?->by_ref;
+        }
+
+        if (!$expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            return false;
+        }
+
+        // the item of what a call returns is one too, while that of a constant or a literal array is a temporary
+        if (!$expr->var instanceof PhpParser\Node\Expr\CallLike
+            && !self::isReferenceable($statements_analyzer, $expr->var)
+        ) {
+            return false;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        foreach ($statements_analyzer->node_data->getType($expr->var)?->getAtomicTypes() ?? [] as $atomic_type) {
+            // no reference points to a character of a string
+            if ($atomic_type instanceof TString) {
+                return false;
+            }
+
+            // an object of a class of the code gives a reference to an item only through an offsetGet() that returns
+            // one, while the native ArrayObject gives one itself
+            if ($atomic_type instanceof TNamedObject
+                && $codebase->classlikes->classImplements($atomic_type->value, 'ArrayAccess')
+                && ($offset_get_id = $codebase->methods->getDeclaringMethodId(
+                    new MethodIdentifier($atomic_type->value, 'offsetget'),
+                ))
+                && $codebase->classlike_storage_provider->get($offset_get_id->fq_class_name)->user_defined
+                && !$codebase->methods->getMethodReturnsByRef($offset_get_id)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

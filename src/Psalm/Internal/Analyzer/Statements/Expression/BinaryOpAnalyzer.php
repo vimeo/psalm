@@ -45,6 +45,7 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -70,9 +71,6 @@ use function strtolower;
  */
 final class BinaryOpAnalyzer
 {
-    /** Whether an operation gives a number, set by addDataFlow() */
-    private const NUMBER_ATTRIBUTE = 'givesANumber';
-
     /**
      * The number of operations an operation is an operand of, which ExpressionAnalyzer passes back to analyze()
      */
@@ -778,16 +776,18 @@ final class BinaryOpAnalyzer
         $is_number = $stmt instanceof PhpParser\Node\Expr\BinaryOp
             && self::isArithmetic($stmt)
             // `$a++` and `$a--` leave a string that isn't numeric as text
-            && $stmt->getAttribute(IncDecExpressionAnalyzer::INC_DEC_ATTRIBUTE) !== true
-            && self::givesANumber(
-                $stmt,
-                self::isNumber($left) ? Type::getFloat() : $stmt_left_type,
-                self::isNumber($right) ? Type::getFloat() : $stmt_right_type,
-            );
-        $stmt->setAttribute(self::NUMBER_ATTRIBUTE, $is_number);
+            && ($stmt->getAttribute(IncDecExpressionAnalyzer::INC_DEC_ATTRIBUTE) !== true
+                || self::isNeverAString($stmt_left_type))
+            && self::givesANumber($stmt, $stmt_left_type, $stmt_right_type);
 
         if ($is_number) {
-            // also when the analysis doesn't know the type of the result, such as with a mixed operand
+            // also when the analysis doesn't know the type of the result, such as with a mixed operand: the type then
+            // says so to the next operations on the value
+            $mixed = $result_type->getAtomicTypes()['mixed'] ?? null;
+            if ($mixed instanceof TMixed && $result_type->isMixed()) {
+                $result_type = new Union([TMixed::number($mixed->from_loop_isset)]);
+            }
+
             $removed_taints |= Type::getFloat()->getTaintsToRemove(
                 $statements_analyzer->getCodebase()->getInputTaints(),
             );
@@ -870,13 +870,11 @@ final class BinaryOpAnalyzer
     }
 
     /**
-     * Whether an operand is an operation that gives a number, though its type may be mixed
+     * @psalm-pure
      */
-    private static function isNumber(PhpParser\Node\Expr $operand): bool
+    private static function isNeverAString(?Union $type): bool
     {
-        return $operand instanceof PhpParser\Node\Expr\UnaryMinus
-            || $operand instanceof PhpParser\Node\Expr\UnaryPlus
-            || $operand->getAttribute(self::NUMBER_ATTRIBUTE) === true;
+        return $type !== null && !$type->isFromTypeVariable() && !CastAnalyzer::mayBeString($type);
     }
 
     /**
@@ -901,12 +899,7 @@ final class BinaryOpAnalyzer
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
         ) {
-            return ($left_type !== null
-                    && !$left_type->isFromTypeVariable()
-                    && !CastAnalyzer::mayBeString($left_type))
-                || ($right_type !== null
-                    && !$right_type->isFromTypeVariable()
-                    && !CastAnalyzer::mayBeString($right_type));
+            return self::isNeverAString($left_type) || self::isNeverAString($right_type);
         }
 
         return true;
@@ -926,7 +919,11 @@ final class BinaryOpAnalyzer
                 if (self::mayBeArray($atomic->as)) {
                     return true;
                 }
-            } elseif (!$atomic instanceof Scalar && !$atomic instanceof TNull && !$atomic instanceof TNamedObject) {
+            } elseif (!$atomic instanceof Scalar
+                && !$atomic instanceof TNull
+                && !$atomic instanceof TNamedObject
+                && !($atomic instanceof TMixed && $atomic->is_number)
+            ) {
                 return true;
             }
         }
