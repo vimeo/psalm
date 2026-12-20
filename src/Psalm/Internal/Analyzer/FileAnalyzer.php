@@ -22,6 +22,7 @@ use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Issue\InvalidTypeImport;
 use Psalm\Issue\UncaughtThrowInGlobalScope;
@@ -348,6 +349,15 @@ class FileAnalyzer extends SourceAnalyzer
                         'Type alias ' . $alias->alias_name
                         . ' imported from ' . $fq_source_classlike
                         . ' is not defined on the source class',
+                        $location,
+                    ),
+                );
+            } elseif (TypeExpander::isCircularTypeAlias($codebase, $source_classlike, $alias->alias_name)) {
+                IssueBuffer::maybeAdd(
+                    new InvalidTypeImport(
+                        'Type alias ' . $alias->alias_name
+                        . ' imported from ' . $fq_source_classlike
+                        . ' is circular',
                         $location,
                     ),
                 );

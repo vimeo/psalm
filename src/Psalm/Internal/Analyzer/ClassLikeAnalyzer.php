@@ -298,7 +298,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $trait_analyzer = new TraitAnalyzer(
                 $trait_node,
                 $trait_file_analyzer,
-                $fq_trait_name,
+                $trait_storage->name,
                 $trait_aliases,
                 $this->parent_fq_class_name,
                 $this->fq_class_name,
