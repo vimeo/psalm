@@ -43,6 +43,19 @@ final class TemplateBound
     }
 
     /**
+     * Whether the bound is a value an argument gave, which leaves the template open to any wider type: an invariant
+     * argument (`Box<T>`) pins it, and one that didn't bind it says nothing about it
+     *
+     * @psalm-mutation-free
+     */
+    public function isFromValue(): bool
+    {
+        return $this->arg_offset !== null
+            && $this->equality_bound_classlike === null
+            && !$this->from_constraint_fallback;
+    }
+
+    /**
      * True for a lower bound that only mirrors an invariant argument's upper
      * bound (e.g. `Box<`_0>` passed to `Box<string>`): a requirement, not a
      * value the variable holds, so reconciliation ignores it as content.
