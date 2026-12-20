@@ -1822,7 +1822,7 @@ final class TypeCombiner
         if ($type instanceof TCallable && $type_key === 'callable[impure]') {
             if (($combination->value_types['string'] ?? null) instanceof TCallableString) {
                 unset($combination->value_types['string']);
-            } elseif (!empty($combination->objectlike_entries) && $combination->all_arrays_callable) {
+            } elseif ($combination->objectlike_entries !== [] && $combination->all_arrays_callable) {
                 $combination->objectlike_entries = [];
                 $combination->objectlike_entry_literals = [];
                 $combination->objectlike_unsettled_keys = [];
