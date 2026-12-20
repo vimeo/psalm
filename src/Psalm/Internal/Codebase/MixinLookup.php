@@ -378,7 +378,8 @@ final class MixinLookup
         }
 
         foreach ($type->type_params as $type_param) {
-            foreach ($type_param->getAtomicTypes() as $atomic_type) {
+            // the aliases of a recursive type are left as they are: unfolded, they hold the type again
+            foreach ($type_param->getRecursiveParts() ?? $type_param->getAtomicTypes() as $atomic_type) {
                 if ($atomic_type->getId() === $id || self::isTypeArgumentOf($id, $atomic_type)) {
                     return true;
                 }
