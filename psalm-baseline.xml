@@ -975,7 +975,6 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$prop_name]]></code>
       <code><![CDATA[$context->calling_method_id]]></code>
-      <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
@@ -1702,14 +1701,6 @@
       <code><![CDATA[empty(self::$method_param_uses[$method_id][$offset])]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Provider/FileStorageCacheProvider.php">
-    <InvalidReturnStatement>
-      <code><![CDATA[$this->cache->getItem(strtolower($file_path), hash('xxh128', $file_contents))]]></code>
-    </InvalidReturnStatement>
-    <InvalidReturnType>
-      <code><![CDATA[?FileStorage]]></code>
-    </InvalidReturnType>
-  </file>
   <file src="src/Psalm/Internal/Provider/FileStorageProvider.php">
     <ImpureStaticProperty>
       <code><![CDATA[self::$new_storage]]></code>
@@ -1835,14 +1826,14 @@
   </file>
   <file src="src/Psalm/Internal/Provider/StatementsProvider.php">
     <ImpureStaticProperty>
-      <code><![CDATA[self::$parser]]></code>
+      <code><![CDATA[self::$parsers]]></code>
     </ImpureStaticProperty>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$existing_file_contents]]></code>
       <code><![CDATA[$existing_statements]]></code>
       <code><![CDATA[$file_changes]]></code>
-      <code><![CDATA[self::$parser->parse($file_contents, $error_handler)]]></code>
-      <code><![CDATA[self::$parser->parse($file_contents, $error_handler)]]></code>
+      <code><![CDATA[$parser->parse($file_contents, $error_handler)]]></code>
+      <code><![CDATA[$parser->parse($file_contents, $error_handler)]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Scanner/DocblockParser.php">

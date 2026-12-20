@@ -9,6 +9,7 @@ use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
@@ -320,6 +321,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $moved_call = false;
         $has_existing_method = false;
         $args_analyzed = false;
+        $has_missing_class = false;
 
         // `$a?->b()::c()` short-circuits the whole chain: null is not a class to call, it is the result
         $class_state = $stmt->class instanceof PhpParser\Node\Expr && $lhs_type->isNullable()
@@ -337,7 +339,17 @@ final class StaticCallAnalyzer extends CallAnalyzer
             $has_existing_method,
             $args_analyzed,
             $template_result,
+            $has_missing_class,
         );
+
+        if ($has_missing_class) {
+            // the class of an object exists when the code runs, unlike one the code names
+            if (!$args_analyzed && !$stmt->class instanceof PhpParser\Node\Name && !$stmt->isFirstClassCallable()) {
+                ArgumentsAnalyzer::analyze($statements_analyzer, $stmt->getArgs(), null, null, $context);
+            }
+
+            return false;
+        }
 
         if ($class_state !== NullsafeChainState::None) {
             $stmt_type = $statements_analyzer->node_data->getType($stmt);
@@ -465,6 +477,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         bool &$has_existing_method,
         bool &$args_analyzed,
         ?TemplateResult $template_result,
+        bool &$has_missing_class,
     ): void {
         // `A::$name()` with `$name` one of known strings calls each of those methods
         $name = $stmt->name;
@@ -494,6 +507,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $stmt->name = $method_name;
                 $had_existing_method = $has_existing_method;
                 $has_existing_method = false;
+                $class_is_missing = false;
 
                 try {
                     AtomicStaticCallAnalyzer::analyze(
@@ -507,10 +521,13 @@ final class StaticCallAnalyzer extends CallAnalyzer
                         $has_existing_method,
                         $args_analyzed,
                         $template_result,
+                        $class_is_missing,
                     );
                 } finally {
                     $stmt->name = $name;
                 }
+
+                $has_missing_class = $has_missing_class || $class_is_missing;
 
                 $found_method = $has_existing_method;
                 $has_existing_method = $had_existing_method || $found_method;
@@ -603,14 +620,22 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         // the constructor of a stubbed class isn't analysed (a stub has no body, and the real constructor is in
         // another file): the properties of its class, and of the stubbed classes it extends, are taken as initialized
-        // by it
-        $stubbed_class_storage = $construct_class_storage;
-        while ($stubbed_class_storage->stubbed) {
-            foreach ($stubbed_class_storage->properties as $property_name => $property_storage) {
+        // by it. A stubbed userland constructor may also initialize properties of non-stubbed ancestors.
+        if (!$construct_class_storage->stubbed) {
+            return;
+        }
+
+        $userland_constructor = ClassAnalyzer::hasStubbedUserlandConstructor(
+            $construct_class_storage,
+            $codebase->config,
+        );
+        $ancestor_class_storage = $construct_class_storage;
+        while (true) {
+            foreach ($ancestor_class_storage->properties as $property_name => $property_storage) {
                 $context_type = $context->vars_in_scope['$this->' . $property_name] ?? null;
                 if (!$property_storage->is_static
                     && (!$context_type || !$context_type->initialized)
-                    && self::isPropertyOf($self_storage, $property_name, $stubbed_class_storage)
+                    && self::isPropertyOf($self_storage, $property_name, $ancestor_class_storage)
                 ) {
                     $context->vars_in_scope['$this->' . $property_name]
                         = ($property_storage->type ?? Type::getMixed())->setProperties([
@@ -620,11 +645,17 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 }
             }
 
-            if ($stubbed_class_storage->parent_class === null) {
+            if ($ancestor_class_storage->parent_class === null) {
                 break;
             }
 
-            $stubbed_class_storage = $codebase->classlike_storage_provider->get($stubbed_class_storage->parent_class);
+            $ancestor_class_storage = $codebase->classlike_storage_provider->get(
+                $ancestor_class_storage->parent_class,
+            );
+
+            if (!$userland_constructor && !$ancestor_class_storage->stubbed) {
+                break;
+            }
         }
     }
 

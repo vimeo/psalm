@@ -33,6 +33,7 @@ use Psalm\Issue\PossiblyInvalidPropertyFetch;
 use Psalm\Issue\PossiblyNullPropertyFetch;
 use Psalm\Issue\UninitializedProperty;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
@@ -337,6 +338,7 @@ final class InstancePropertyFetchAnalyzer
         // a static fetch is analysed in parts: the other types of the variable it is on may be objects
         $has_valid_fetch_type = $other_parts_are_valid;
         $missing_in_isset = false;
+        $has_missing_class = false;
 
         // a name that is one of several literals reads the property of each of them
         foreach ($prop_names as $prop_name) {
@@ -354,6 +356,18 @@ final class InstancePropertyFetchAnalyzer
                     continue;
                 }
 
+                if ($lhs_type_part instanceof TNamedObject) {
+                    $lhs_type_part = ClassLikeAnalyzer::putExistingClassFirst(
+                        $codebase,
+                        $lhs_type_part,
+                        static fn(ClassLikeStorage $storage): bool
+                            => isset($storage->declaring_property_ids[$prop_name])
+                            || isset($storage->pseudo_property_get_types['$' . $prop_name]),
+                    );
+                }
+
+                $receiver_is_missing = false;
+
                 AtomicPropertyFetchAnalyzer::analyze(
                     $statements_analyzer,
                     $stmt,
@@ -368,11 +382,19 @@ final class InstancePropertyFetchAnalyzer
                     $invalid_fetch_types,
                     $is_static_access,
                     $missing_in_isset,
+                    has_missing_class: $receiver_is_missing,
                 );
+
+                $has_missing_class = $has_missing_class || $receiver_is_missing;
             }
         }
 
         $stmt_type = $statements_analyzer->node_data->getType($stmt);
+
+        // one missing class is enough for what the property holds to be unknown
+        if ($has_missing_class && !$in_assignment && !$context->inside_isset && !$context->inside_unset) {
+            return false;
+        }
 
         // the value of an enum of a template type is one of the values of that type
         if ($prop_names === ['value']
