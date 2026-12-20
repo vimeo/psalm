@@ -860,6 +860,36 @@ final class ArgTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'objectWithPropertiesAcceptsAGenericObjectWithTheTypeOfItsSecondTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    final class Pair {
+                        /** @var K */
+                        public $k;
+                        /** @var V */
+                        public $v;
+
+                        /**
+                         * @param K $k
+                         * @param V $v
+                         */
+                        public function __construct($k, $v) {
+                            $this->k = $k;
+                            $this->v = $v;
+                        }
+                    }
+
+                    /** @param object{k: int, v: string} $o */
+                    function takesObject(object $o): void {}
+
+                    /** @param Pair<int, string> $p */
+                    function f(Pair $p): void {
+                        takesObject($p);
+                    }',
+            ],
             'unpackArrayOrTemplateBoundToTraversable' => [
                 'code' => '<?php
                     function foo(int $a, int $b): void {}
@@ -2492,6 +2522,37 @@ final class ArgTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'objectWithPropertiesRejectsAGenericObjectWhoseSecondTemplateHasAnotherType' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    final class Pair {
+                        /** @var K */
+                        public $k;
+                        /** @var V */
+                        public $v;
+
+                        /**
+                         * @param K $k
+                         * @param V $v
+                         */
+                        public function __construct($k, $v) {
+                            $this->k = $k;
+                            $this->v = $v;
+                        }
+                    }
+
+                    /** @param object{v: int} $o */
+                    function takesObject(object $o): void {}
+
+                    /** @param Pair<int, string> $p */
+                    function f(Pair $p): void {
+                        takesObject($p);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'objectWithPropertiesRejectsAMissingPseudoProperty' => [
                 'code' => '<?php
