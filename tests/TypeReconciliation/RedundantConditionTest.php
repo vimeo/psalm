@@ -1829,7 +1829,7 @@ final class RedundantConditionTest extends TestCase
                     PHP,
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.3',
+                'php_version' => '8.0',
             ],
             'itemKeyAssignedInAFinallyMayHoldAnotherValueAfterIt' => [
                 'code' => <<<'PHP'
@@ -1854,9 +1854,32 @@ final class RedundantConditionTest extends TestCase
                         }
                     }
                     PHP,
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.3',
+            ],
+            'itemKeyAssignedInAnIfInAFinallyMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, bool $b): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = 'q';
+
+                        try {
+                            echo 1;
+                        } finally {
+                            if ($b) {
+                                $k = $j;
+                            }
+                        }
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
             ],
             'itemKeyAssignedInAThreeArmMatchMayHoldAnotherValueAfterIt' => [
                 'code' => <<<'PHP'
@@ -1881,7 +1904,7 @@ final class RedundantConditionTest extends TestCase
                     PHP,
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.3',
+                'php_version' => '8.0',
             ],
             'itemKeyAssignedInAChainedCoalesceMayHoldAnotherValueAfterIt' => [
                 'code' => <<<'PHP'
@@ -1942,7 +1965,7 @@ final class RedundantConditionTest extends TestCase
                     PHP,
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.3',
+                'php_version' => '8.0',
             ],
             'itemKeyPossiblyAssignedInACatchMayHoldAnotherValueAfterIt' => [
                 'code' => <<<'PHP'
@@ -1969,7 +1992,7 @@ final class RedundantConditionTest extends TestCase
                     PHP,
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.3',
+                'php_version' => '8.0',
             ],
             'invalidateAfterAssign' => [
                 'code' => '<?php
@@ -4360,8 +4383,6 @@ final class RedundantConditionTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'TypeDoesNotContainType',
-                'error_levels' => [],
-                'php_version' => '8.3',
             ],
             'countOfANonEmptyArrayIsStillRedundantWithoutAnObject' => [
                 'code' => '<?php

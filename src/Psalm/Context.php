@@ -3283,27 +3283,6 @@ final class Context
     }
 
     /**
-     * Removes what a branch forgot because an assignment made it stale, an offset or property named by an assigned
-     * variable (`$a[$k]` for `$k`, see removeDescendents()), from a context the branch was not analysed in
-     *
-     * @internal
-     * @param array<string, Union> $vars_in_scope_after the variables left after the branch
-     * @param array<string, mixed> $assigned_var_ids
-     */
-    public function forgetWhatAssignmentsMadeStale(array $vars_in_scope_after, array $assigned_var_ids): void
-    {
-        foreach ($assigned_var_ids as $assigned_var_id => $_) {
-            foreach ($this->vars_in_scope as $var_id => $_) {
-                if (!isset($vars_in_scope_after[$var_id])
-                    && ExpressionIdentifier::dependsOnVar($var_id, $assigned_var_id)
-                ) {
-                    $this->remove($var_id, false);
-                }
-            }
-        }
-    }
-
-    /**
      * A variable an `extract()` or an include of the branch may have defined can be read after it
      *
      * @psalm-external-mutation-free
