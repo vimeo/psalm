@@ -715,6 +715,37 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Reports the first of the statements (of a function, or the members of a class) that are skipped altogether
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @param 'class'|'function' $unanalyzed_part
+     * @param array<array-key, string> $suppressed_issues
+     */
+    public static function reportSkippedStatements(
+        SourceAnalyzer $source,
+        array $stmts,
+        string $unanalyzed_part,
+        string $reason,
+        array $suppressed_issues,
+    ): void {
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Nop) {
+                continue;
+            }
+
+            IssueBuffer::maybeAdd(
+                new UnanalyzedCode(
+                    'The code from here to the end of the ' . $unanalyzed_part . ' is not analyzed, as ' . $reason,
+                    new CodeLocation($source, $stmt),
+                ),
+                $suppressed_issues + self::getDocblockSuppressions($stmt),
+            );
+
+            return;
+        }
+    }
+
+    /**
      * The first expression of a node that the analysis didn't reach, as it stopped before
      */
     private function findUnanalyzedExpr(PhpParser\Node $node): ?PhpParser\Node\Expr
