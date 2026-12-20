@@ -606,6 +606,7 @@ final class TryAnalyzer
             }
 
             if ($catch_doesnt_leave_parent_scope) {
+                $context->mergeVariableChecks($catch_context);
                 $context->intersectNullArrayOffsets($catch_context);
                 $context->intersectReleasedReferences($catch_context);
 
@@ -745,13 +746,12 @@ final class TryAnalyzer
 
                 if ($finally_assigned_var_ids !== []) {
                     $statements_analyzer->node_data->startTrial();
-                    IssueBuffer::startRecording();
+                    $edits_before = IssueBuffer::startDiscardedRecording();
 
                     try {
                         $statements_analyzer->analyze($stmt->finally->stmts, $post_try_context);
                     } finally {
-                        IssueBuffer::clearRecordingLevel();
-                        IssueBuffer::stopRecording();
+                        IssueBuffer::stopDiscardedRecording($edits_before);
                         $statements_analyzer->node_data->rollbackTrial();
                     }
                 }
@@ -768,6 +768,7 @@ final class TryAnalyzer
                 }
 
                 // the code after the try runs after the finally
+                $context->mergeVariableChecks($finally_context);
                 $context->intersectNullArrayOffsets($finally_context);
                 $context->intersectReleasedReferences($finally_context);
                 $context->removeClausesOfVarsChangedIn($finally_context);

@@ -811,10 +811,10 @@ abstract class Atomic implements TypeNode, Stringable
     }
 
     /**
-     * @return list<'as'|'as_type'|'as_unknown_type'|'callable'|'classlike_type'|'conditional_type'|'disjoint_shapes'
-     *     |'disjoint_shapes_beside_empty'|'else_type'|'extra_types'|'fallback_params'|'if_type'|'offset'|'params'
-     *     |'properties'|'purity'|'return_type'|'subject_type'|'templates'|'type'|'type_params'|'types'|'value'
-     *     |'value_param'|'values'>
+     * @return list<'array_type'|'as'|'as_type'|'as_unknown_type'|'callable'|'classlike_type'|'conditional_type'
+     *     |'constant_keys'|'disjoint_shapes'|'disjoint_shapes_beside_empty'|'else_type'|'extra_types'
+     *     |'fallback_params'|'if_type'|'offset'|'params'|'properties'|'purity'|'return_type'|'subject_type'
+     *     |'templates'|'type'|'type_params'|'types'|'value'|'value_param'|'values'>
      * @psalm-pure
      */
     protected function getChildNodeKeys(): array
@@ -940,6 +940,52 @@ abstract class Atomic implements TypeNode, Stringable
     public function equals(Atomic $other_type, bool $ensure_source_equality): bool
     {
         return $other_type::class === static::class;
+    }
+
+    /**
+     * Whether the other type is this one, or an array made of the same types. Two other objects that say the same may
+     * be said to differ
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isSameAs(self $other): bool
+    {
+        if ($this === $other) {
+            return true;
+        }
+
+        if ($this::class !== $other::class
+            || $this->from_docblock !== $other->from_docblock
+            || $this->from_type_variable !== $other->from_type_variable
+        ) {
+            return false;
+        }
+
+        if ($this instanceof TString && $other instanceof TString) {
+            return $this->is_php_binary === $other->is_php_binary
+                && ($this::class === TString::class
+                    || $this::class === TNonEmptyString::class
+                    || $this::class === TNonFalsyString::class
+                    || ($this::class === TLiteralString::class
+                        && $other instanceof TLiteralString
+                        && $this->value === $other->value));
+        }
+
+        if ($this instanceof TLiteralInt && $other instanceof TLiteralInt) {
+            return $this->value === $other->value;
+        }
+
+        if ($this instanceof TMixed && $other instanceof TMixed) {
+            return $this::class === TMixed::class && $this->from_loop_isset === $other->from_loop_isset;
+        }
+
+        return $this::class === TInt::class
+            || $this::class === TFloat::class
+            || $this::class === TBool::class
+            || $this::class === TTrue::class
+            || $this::class === TFalse::class
+            || $this::class === TNull::class;
     }
 
     /**

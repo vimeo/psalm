@@ -30,6 +30,7 @@ use Psalm\Issue\UndefinedThisPropertyAssignment;
 use Psalm\Issue\UndefinedThisPropertyFetch;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
 
 use function count;
@@ -325,16 +326,33 @@ final class PropertyAccessAnalyzer
         PropertyFetch $stmt,
         TNamedObject $lhs_type_part,
         bool $is_write,
-    ): void {
+    ): bool {
         $message = 'Cannot ' . ($is_write ? 'set' : 'get') . ' properties of undefined '
             . ($lhs_type_part->from_docblock ? 'docblock ' : '') . 'class ' . $lhs_type_part->value;
         $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
-        IssueBuffer::maybeAdd(
+        return IssueBuffer::acceptsOrRecords(
             $lhs_type_part->from_docblock
                 ? new UndefinedDocblockClass($message, $code_location, $lhs_type_part->value)
                 : new UndefinedClass($message, $code_location, $lhs_type_part->value),
             $statements_analyzer->getSuppressedIssues(),
         );
+    }
+
+    /**
+     * Whether the object is also of a class `class_exists()` found, which may have any property
+     *
+     * @param array<Atomic> $intersection_types
+     * @psalm-pure
+     */
+    public static function intersectsWithPhantomClass(Context $context, array $intersection_types): bool
+    {
+        foreach ($intersection_types as $intersection_type) {
+            if ($intersection_type instanceof TNamedObject && $context->isPhantomClass($intersection_type->value)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
