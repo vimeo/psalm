@@ -8,13 +8,19 @@ use PhpParser;
 use PhpParser\Node\Expr;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
+use Psalm\Storage\ClassLikeStorage;
 
+use function array_intersect_key;
+use function array_pop;
 use function count;
+use function explode;
 use function in_array;
-use function is_string;
 use function preg_match;
+use function spl_object_id;
 use function str_starts_with;
 use function strtolower;
 
@@ -31,48 +37,83 @@ final class UnanalyzedCodeReferences
     private const PREFIX = '?';
 
     /**
-     * An expression that a `return` or a `throw` takes, and that isn't analysed: the variables it reads are used, and
-     * the analysis goes on
+     * @param array<PhpParser\Node> $nodes the code of the function
      */
-    public static function addExitExpression(
-        StatementsAnalyzer $statements_analyzer,
-        Expr $expr,
+    public static function getReadVariables(array $nodes): ReadVariablesVisitor
+    {
+        $visitor = new ReadVariablesVisitor(self::getWrittenNodes($nodes));
+        $traverser = new PhpParser\NodeTraverser();
+        $traverser->addVisitor($visitor);
+        $traverser->traverse($nodes);
+
+        return $visitor;
+    }
+
+    /**
+     * The values that the variables have where the analysis stops are used if the function reads these variables: the
+     * code that reads them may be after the stop, or after the block that stopped
+     */
+    public static function addVariables(
+        VariableUseGraph $graph,
+        ReadVariablesVisitor $variables,
         Context $context,
     ): void {
-        // nothing runs after it in its scope, so its value doesn't have to be known
-        $statements_analyzer->analysis_stopped = false;
-        $statements_analyzer->unanalyzed_exit_expressions[] = $expr;
+        $used_variables = $variables->reads_every_variable ? $context->vars_in_scope : $variables->read_variables;
 
-        if ($statements_analyzer->variable_use_graph === null) {
-            return;
-        }
+        // what is written to a reference is read elsewhere
+        $used_variables += array_intersect_key(
+            $variables->written_variables,
+            $context->references_in_scope
+                + $context->references_to_external_scope
+                + $context->referenced_globals,
+        );
 
-        foreach ((new PhpParser\NodeFinder())->find([$expr], self::mayNameAVariable(...)) as $node) {
-            $name = $node instanceof PhpParser\Node\Scalar\String_
-                ? $node->value
-                : ($node instanceof Expr\Variable ? $node->name : null);
-
-            if (!is_string($name)) {
-                continue;
-            }
-
-            foreach ($context->vars_in_scope['$' . $name]->parent_nodes ?? [] as $parent_node) {
-                $statements_analyzer->variable_use_graph->addPath(
-                    $parent_node,
-                    DataFlowNode::getForVariableUse(),
-                    'variable-use',
-                );
+        foreach ($used_variables as $var_id => $_) {
+            foreach ($context->vars_in_scope[$var_id]->parent_nodes ?? [] as $parent_node) {
+                $graph->addPath($parent_node, DataFlowNode::getForVariableUse(), 'variable-use');
             }
         }
     }
 
     /**
-     * @psalm-pure
+     * The variables and properties that the code writes, and doesn't read, by object id
+     *
+     * @param array<PhpParser\Node> $nodes
+     * @return array<int, true>
      */
-    private static function mayNameAVariable(PhpParser\Node $node): bool
+    private static function getWrittenNodes(array $nodes): array
     {
-        // a string does in `compact('name')`
-        return $node instanceof Expr\Variable || $node instanceof PhpParser\Node\Scalar\String_;
+        $node_finder = new PhpParser\NodeFinder();
+        $targets = [];
+
+        foreach ($node_finder->findInstanceOf($nodes, Expr\Assign::class) as $assignment) {
+            $targets[] = $assignment->var;
+        }
+
+        foreach ($node_finder->findInstanceOf($nodes, PhpParser\Node\Stmt\Foreach_::class) as $foreach) {
+            $targets[] = $foreach->keyVar;
+            $targets[] = $foreach->valueVar;
+        }
+
+        foreach ($node_finder->findInstanceOf($nodes, PhpParser\Node\Stmt\Catch_::class) as $catch) {
+            $targets[] = $catch->var;
+        }
+
+        $written_nodes = [];
+
+        while ($targets) {
+            $target = array_pop($targets);
+
+            if ($target instanceof Expr\List_ || $target instanceof Expr\Array_) {
+                foreach ($target->items as $item) {
+                    $targets[] = $item?->value;
+                }
+            } elseif ($target !== null) {
+                $written_nodes[spl_object_id($target)] = true;
+            }
+        }
+
+        return $written_nodes;
     }
 
     /**
@@ -84,6 +125,8 @@ final class UnanalyzedCodeReferences
         $aliases = $statements_analyzer->getAliases();
         $caller = $context->calling_method_id ?? $statements_analyzer->getFileName();
 
+        $written_nodes = self::getWrittenNodes($nodes);
+
         foreach ((new PhpParser\NodeFinder())->find($nodes, self::isReference(...)) as $node) {
             $member = null;
 
@@ -93,6 +136,7 @@ final class UnanalyzedCodeReferences
                         strtolower(ClassLikeAnalyzer::getFQCLNFromNameObject($node, $aliases)),
                         null,
                         $context,
+                        $statements_analyzer->getFilePath(),
                     );
                 }
             } elseif ($node instanceof Expr\New_) {
@@ -115,10 +159,9 @@ final class UnanalyzedCodeReferences
                 && $node->name instanceof PhpParser\Node\Identifier
             ) {
                 $member = $node->name->toLowerString();
-            } elseif (($node instanceof Expr\PropertyFetch
-                    || $node instanceof Expr\NullsafePropertyFetch
-                    || $node instanceof Expr\StaticPropertyFetch)
+            } elseif (self::isPropertyFetch($node)
                 && $node->name instanceof PhpParser\Node\Identifier
+                && !isset($written_nodes[spl_object_id($node)])
             ) {
                 $member = '$' . $node->name->name;
             }
@@ -134,12 +177,15 @@ final class UnanalyzedCodeReferences
             return;
         }
 
+        $prefixes = [];
+
         foreach ($dynamic_references as $node) {
+            $prefix = self::isPropertyFetch($node) ? '$' : '';
+            $prefixes[$prefix] = true;
             $fq_class_name = self::getClassOfDynamicReference($node, $statements_analyzer, $context);
 
             if ($fq_class_name !== null) {
-                self::addMember($codebase, strtolower($fq_class_name) . '::', $caller);
-                self::addMember($codebase, strtolower($fq_class_name) . '::$', $caller);
+                self::addMember($codebase, strtolower($fq_class_name) . '::' . $prefix, $caller);
             }
         }
 
@@ -148,11 +194,29 @@ final class UnanalyzedCodeReferences
             $statements_analyzer->getOutermostStatements(),
             PhpParser\Node\Scalar\String_::class,
         ) as $string) {
-            if (preg_match('/^\w+$/D', $string->value) === 1) {
-                self::addMember($codebase, strtolower($string->value), $caller);
-                self::addMember($codebase, '$' . $string->value, $caller);
+            if (preg_match('/^\w+$/D', $string->value) !== 1) {
+                continue;
+            }
+
+            foreach ($prefixes as $prefix => $_) {
+                self::addMember(
+                    $codebase,
+                    $prefix === '' ? strtolower($string->value) : '$' . $string->value,
+                    $caller,
+                );
             }
         }
+    }
+
+    /**
+     * @psalm-assert-if-true Expr\PropertyFetch|Expr\NullsafePropertyFetch|Expr\StaticPropertyFetch $node
+     * @psalm-pure
+     */
+    private static function isPropertyFetch(PhpParser\Node $node): bool
+    {
+        return $node instanceof Expr\PropertyFetch
+            || $node instanceof Expr\NullsafePropertyFetch
+            || $node instanceof Expr\StaticPropertyFetch;
     }
 
     private static function addMember(Codebase $codebase, string $member, string $caller): void
@@ -263,12 +327,31 @@ final class UnanalyzedCodeReferences
      * @param string $member a method name in lower case, or a property name with its `$`
      * @psalm-capabilities read-props
      */
-    public static function mayUse(Codebase $codebase, string $fq_class_name, string $member): bool
-    {
-        return $codebase->analyzer->hasMixedMemberName(self::PREFIX . $member)
-            || $codebase->analyzer->hasMixedMemberName(
-                self::PREFIX . strtolower($fq_class_name) . (str_starts_with($member, '$') ? '::$' : '::'),
-            );
+    public static function mayUse(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $member,
+        int $visibility,
+    ): bool {
+        $names = $codebase->analyzer->getMixedMemberNames();
+        $any_member = strtolower($class_storage->name) . (str_starts_with($member, '$') ? '::$' : '::');
+        $callers = ($names[self::PREFIX . $member] ?? []) + ($names[self::PREFIX . $any_member] ?? []);
+
+        if ($visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+            return $callers !== [];
+        }
+
+        foreach ($callers as $caller => $_) {
+            $calling_class = strtolower(explode('::', $caller)[0]);
+
+            if ($calling_class === strtolower($class_storage->name)
+                || isset($class_storage->used_traits[$calling_class])
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function addReferenceToConstructor(
@@ -291,7 +374,13 @@ final class UnanalyzedCodeReferences
         $constructor_id = $codebase->methods->getDeclaringMethodId(new MethodIdentifier($fq_class_name, '__construct'));
 
         if ($constructor_id !== null) {
-            $codebase->addReferenceToFunctionLike(strtolower((string) $constructor_id), null, $context, true);
+            $codebase->addReferenceToFunctionLike(
+                strtolower((string) $constructor_id),
+                null,
+                $context,
+                true,
+                $statements_analyzer->getFilePath(),
+            );
         }
     }
 

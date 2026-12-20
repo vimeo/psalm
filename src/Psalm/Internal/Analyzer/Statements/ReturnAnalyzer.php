@@ -27,7 +27,6 @@ use Psalm\Internal\Analyzer\Statements\TypeMismatch\ReturnTypeMismatchReporter;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
-use Psalm\Internal\Analyzer\UnanalyzedCodeReferences;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
@@ -1255,7 +1254,7 @@ final class ReturnAnalyzer
         }
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context) === false) {
-            UnanalyzedCodeReferences::addExitExpression($statements_analyzer, $expr, $context);
+            $statements_analyzer->addUnanalyzedExit($expr, $context);
             $context->has_returned = true;
 
             return false;

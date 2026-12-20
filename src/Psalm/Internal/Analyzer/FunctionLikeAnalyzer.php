@@ -947,7 +947,19 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $statements_analyzer->analyze($function_stmts, $context, $global_context);
         $this->analysis_stopped = $statements_analyzer->analysis_stopped;
 
-        if ($this->analysis_stopped || $statements_analyzer->unanalyzed_exit_expressions) {
+        if ($this->analysis_stopped) {
+            if ($context->constructor_exits !== null) {
+                $context->constructor_exits->analysis_stopped = true;
+            }
+
+            // nor is what it writes known
+            foreach ($byref_vars as $var_id => $_) {
+                $byref_vars[$var_id] = Type::getMixed();
+                $context->vars_in_scope[$var_id] = Type::getMixed();
+            }
+        }
+
+        if ($statements_analyzer->hasUnanalyzedCode()) {
             // the code that wasn't analysed may need them, those of its class included
             $used_suppressions = [];
 
@@ -960,18 +972,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             IssueBuffer::addUsedSuppressions([
                 $storage->location->file_path ?? $this->getFilePath() => $used_suppressions,
             ]);
-        }
-
-        if ($this->analysis_stopped) {
-            if ($context->constructor_exits !== null) {
-                $context->constructor_exits->analysis_stopped = true;
-            }
-
-            // nor is what it writes known
-            foreach ($byref_vars as $var_id => $_) {
-                $byref_vars[$var_id] = Type::getMixed();
-                $context->vars_in_scope[$var_id] = Type::getMixed();
-            }
         }
 
         if ($cli_instance_guard !== null) {
