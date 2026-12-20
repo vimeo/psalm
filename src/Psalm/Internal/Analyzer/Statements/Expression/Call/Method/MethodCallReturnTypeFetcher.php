@@ -947,7 +947,7 @@ final class MethodCallReturnTypeFetcher
             ? self::getReceiverParentNodes($statements_analyzer, $var_expr, $context)
             : [];
 
-        if ($specialize_call && $taint_flow_graph) {
+        if ($specialize_call) {
             // the receiver is only tracked through calls explicitly specialized: see FunctionLikeAnalyzer
             // a receiver without a variable, like `(new A())->m()`, enters the body through its own type
             $receiver_type = $var_id !== null && isset($context->vars_in_scope[$var_id])
