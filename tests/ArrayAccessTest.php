@@ -3774,6 +3774,32 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
                 'php_version' => '8.0',
             ],
+            'checkOfAnArrayAccessOffsetKeepsAConditionalReturnTypeOfOffsetGetToTheRead' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, int|string> */
+                    final class Cfg implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        /** @return ($offset is "n" ? int : string) */
+                        public function offsetGet(mixed $offset): int|string { return $offset === "n" ? 1 : ""; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function takesInt(int $_i): void {}
+
+                    function f(Cfg $cfg): void {
+                        takesInt($cfg["n"]);
+                        if ($cfg["n"] !== 0) {
+                            takesInt($cfg["n"]);
+                        }
+                        if ($cfg["n"]) {
+                            takesInt($cfg["n"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.0',
+            ],
             'destructureNullableShapeByKey' => [
                 'code' => '<?php
                     /** @return array{x: int}|null */
