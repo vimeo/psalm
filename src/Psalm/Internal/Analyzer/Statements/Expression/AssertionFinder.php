@@ -2461,6 +2461,8 @@ final class AssertionFinder
 
     /**
      * Whether the expression is the literal `true` or `false` (either if `$value` is null)
+     *
+     * @psalm-pure
      */
     public static function isBoolLiteral(PhpParser\Node\Expr $expr, ?bool $value = null): bool
     {

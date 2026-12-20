@@ -170,6 +170,11 @@ class Name extends NodeAbstract {
      * @return non-empty-string
      */
     public function toString(): string {}
+
+    /**
+     * @return non-empty-lowercase-string
+     */
+    public function toLowerString(): string {}
 }
 
 class AttributeGroup extends NodeAbstract {
