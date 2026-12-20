@@ -97,8 +97,8 @@ final class MissingTypeArgumentsTest extends TestCase
                     'MissingTypeArguments: The type of $a of f names Coll without its type arguments: Coll<TKey, TValue>',
                     'MissingIterableValueType: The type of $b of f does not say what the array holds',
                     'MissingIterableValueType: The type of $c of f does not say what the iterable holds',
-                    'MissingIterableValueType: The type of $d of f does not say what the array holds',
                     'MissingTypeArguments: The type of $d of f names Coll without its type arguments: Coll<TKey, TValue>',
+                    'MissingIterableValueType: The type of $d of f does not say what the array holds',
                 ],
             ],
             'properties' => [
@@ -124,6 +124,58 @@ final class MissingTypeArgumentsTest extends TestCase
                  class A { use T; }
                  class B { use T; }',
                 ['MissingIterableValueType: The type of T::$items does not say what the array holds'],
+            ],
+            'methodOfATrait' => [
+                'trait T { public function f(array $a): Coll { throw new Exception(); } }
+                 class A { use T; }
+                 class B { use T; }',
+                [
+                    'MissingIterableValueType: The type of $a of T::f does not say what the array holds',
+                    'MissingTypeArguments: The type of what T::f returns names Coll without its type arguments: Coll<TKey, TValue>',
+                ],
+            ],
+            'inheritedConstructor' => [
+                'class A {
+                    public int $count;
+                    public function __construct(array $a) { $this->count = count($a); }
+                 }
+                 class B extends A {}
+                 class C extends A {}',
+                ['MissingIterableValueType: The type of $a of A::__construct does not say what the array holds'],
+            ],
+            'importedAliasIsReportedInItsClass' => [
+                '/** @psalm-type Rows = array */
+                 class A {
+                    /** @param Rows $r */
+                    public function f($r): void {}
+                 }
+                 /** @psalm-import-type Rows from A */
+                 class B {
+                    /** @param Rows $r */
+                    public function f($r): void {}
+                 }',
+                ['MissingIterableValueType: The type of $r of A::f does not say what the array holds'],
+            ],
+            'onlyPurityArguments' => [
+                '/**
+                  * @template T
+                  * @psalm-purity-template P
+                  */
+                 class Both {}
+                 /**
+                  * @param iterable[pure] $a
+                  * @param Iterator[pure] $b
+                  * @param Both[pure] $c
+                  * @param iterable[pure]<string> $d
+                  * @param Iterator[pure]<string> $e
+                  * @param Both[pure]<string> $f
+                  */
+                 function f(iterable $a, Iterator $b, Both $c, iterable $d, Iterator $e, Both $f): void {}',
+                [
+                    'MissingIterableValueType: The type of $a of f does not say what the iterable holds',
+                    'MissingTypeArguments: The type of $b of f names Iterator without its type arguments: Iterator<TKey, TValue>',
+                    'MissingTypeArguments: The type of $c of f names Both without its type arguments: Both<T>',
+                ],
             ],
             'builtinClassWithTemplatesAndPurity' => [
                 'function f(Traversable $t): void {}',
@@ -210,6 +262,14 @@ final class MissingTypeArgumentsTest extends TestCase
                  class A { public function f(): static { return $this; } }
                  $f = function (array $a): array { return $a; };
                  $g = fn(Coll $c): Coll => $c;',
+                [],
+            ],
+            'suppressedOnTheClass' => [
+                '/** @psalm-suppress MissingIterableValueType, MissingTypeArguments */
+                 class A {
+                    public array $p = [];
+                    public function f(array $a): Coll { throw new Exception(); }
+                 }',
                 [],
             ],
             'suppressed' => [

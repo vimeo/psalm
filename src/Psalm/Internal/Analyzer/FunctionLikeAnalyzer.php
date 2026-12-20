@@ -619,8 +619,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         $this->checkDeprecatedSignature();
 
-        if ($cased_method_id !== null) {
-            $this->checkMissingTypeArguments($codebase, $storage, $params, $cased_method_id);
+        if ($cased_method_id !== null && !$context->collect_initializations) {
+            $this->checkMissingTypeArguments(
+                $codebase,
+                $storage,
+                $params,
+                // an inherited constructor and the method of a trait are analyzed for each class that has them
+                $storage instanceof MethodStorage && $storage->defining_fqcln !== null
+                    ? $storage->defining_fqcln . '::' . (string) $storage->cased_name
+                    : $cased_method_id,
+            );
         }
 
         $check_stmts = $this->processParams(
@@ -2852,7 +2860,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         Codebase $codebase,
         FunctionLikeStorage $storage,
         array $params,
-        string $cased_method_id,
+        string $name,
     ): void {
         $own_params = ($storage instanceof MethodStorage ? $storage->own_signature?->params : null) ?? $storage->params;
 
@@ -2870,9 +2878,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             MissingTypeArgumentsChecker::check(
                 $codebase,
                 $param->type,
-                '$' . $param->name . ' of ' . $cased_method_id,
+                '$' . $param->name . ' of ' . $name,
                 $param->type_location,
-                $storage->suppressed_issues,
+                $this->getSuppressedIssues(),
             );
         }
 
@@ -2883,9 +2891,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             MissingTypeArgumentsChecker::check(
                 $codebase,
                 $storage->return_type,
-                'what ' . $cased_method_id . ' returns',
+                'what ' . $name . ' returns',
                 $storage->return_type_location,
-                $storage->suppressed_issues,
+                $this->getSuppressedIssues(),
             );
         }
     }
