@@ -1904,6 +1904,12 @@ final class TypeCombiner
      */
     private static function hasTheWidestPurityArguments(TGenericObject $atomic, Codebase $codebase): bool
     {
+        foreach ($atomic->type_params as $type_param) {
+            if (!Capabilities::isPurityArgument($type_param)) {
+                return false;
+            }
+        }
+
         if (!$codebase->classlike_storage_provider->has($atomic->value)) {
             return false;
         }
@@ -1915,9 +1921,7 @@ final class TypeCombiner
         }
 
         foreach ($atomic->type_params as $i => $type_param) {
-            if (!Capabilities::isPurityArgument($type_param)
-                || $type_param->getId() !== array_values($templates[$i])[0]->getId()
-            ) {
+            if ($type_param->getId() !== array_values($templates[$i])[0]->getId()) {
                 return false;
             }
         }
