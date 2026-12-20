@@ -2552,6 +2552,43 @@ final class CacheTest extends TestCase
             ],
         ];
 
+        $class_using_a_trait = <<<'PHP'
+            <?php
+            final class A {
+                use T;
+                public function g(): void {
+                    echo strlen([]);
+                    $this->t();
+                }
+            }
+            PHP;
+        $trait = "<?php\ntrait T { public function t(): void {} }\n";
+
+        yield 'classUsingATraitThatIsRemovedThenAddedIsAnalysedEachTime' => [
+            [
+                [
+                    'files' => ['src/A.php' => $class_using_a_trait, 'src/T.php' => $trait],
+                    'issues' => ['src/A.php' => $invalid_argument],
+                ],
+                [
+                    'files' => ['src/T.php' => "<?php\nfinal class C {}\n"],
+                    'new_storage_caches' => true,
+                    'issues' => [
+                        'src/A.php' => [
+                            'UndefinedTrait: Trait T does not exist',
+                            ...$invalid_argument,
+                            'UndefinedMethod: Method A::t does not exist',
+                        ],
+                    ],
+                ],
+                [
+                    'files' => ['src/T.php' => $trait],
+                    'new_storage_caches' => true,
+                    'issues' => ['src/A.php' => $invalid_argument],
+                ],
+            ],
+        ];
+
         yield 'methodOfAClassThatWasSkippedByAChangeOfItsParentIsAnalysedAgain' => [
             [
                 [
