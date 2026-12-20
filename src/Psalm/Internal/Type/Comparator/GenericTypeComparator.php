@@ -18,6 +18,7 @@ use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
 
+use function array_diff_key;
 use function count;
 use function strtolower;
 
@@ -35,6 +36,7 @@ final class GenericTypeComparator
         Atomic $container_type_part,
         bool $allow_interface_equality = false,
         ?TypeComparisonResult $atomic_comparison_result = null,
+        bool $allow_float_int_equality = true,
     ): bool {
         $all_types_contain = true;
         $container_was_iterable = false;
@@ -65,6 +67,7 @@ final class GenericTypeComparator
         $input_star_offsets = [];
         $container_type_params_contravariant = null;
         $input_unbound_offsets = [];
+        $input_offsets = [];
 
         $input_type_params = TemplateStandinTypeReplacer::getMappedGenericTypeParams(
             $codebase,
@@ -74,6 +77,7 @@ final class GenericTypeComparator
             $input_star_offsets,
             $container_type_params_contravariant,
             $input_unbound_offsets,
+            $input_offsets,
         );
 
         $atomic_comparison_result_type_params = null;
@@ -86,10 +90,14 @@ final class GenericTypeComparator
                 $atomic_comparison_result_type_params = $atomic_comparison_result->replacement_atomic_type->type_params;
             }
         }
+        $settled_offsets = [];
+
         foreach ($input_type_params as $i => $input_param) {
             if (!isset($container_type_part->type_params[$i])) {
                 break;
             }
+
+            $input_offset = $input_offsets[$i] ?? null;
 
             $container_param = $container_type_part->type_params[$i];
             $container_projection = $container_type_part instanceof TGenericObject
@@ -185,8 +193,8 @@ final class GenericTypeComparator
                         && ($input_variable = $input_param->getSingleAtomic()) instanceof TTypeVariable
                         && $input_variable->isNeverBound()))
             ) {
-                if ($atomic_comparison_result_type_params !== null) {
-                    $atomic_comparison_result_type_params[$i] = $container_param;
+                if ($atomic_comparison_result_type_params !== null && $input_offset !== null) {
+                    $atomic_comparison_result_type_params[$input_offset] = $container_param;
                 }
 
                 $input_variable = $input_param->getSingleAtomic();
@@ -220,6 +228,7 @@ final class GenericTypeComparator
                 $input_param->ignore_falsable_issues,
                 $param_comparison_result,
                 $allow_interface_equality,
+                $allow_float_int_equality,
             )) {
                 if ($contravariant) {
                     // what is mixed is the param the container asks for, not the value given
@@ -289,16 +298,27 @@ final class GenericTypeComparator
                     // the receiver may give a mutable object any value of the container's argument, so the object is
                     // then known by that argument; a covariant argument or an immutable object keeps its literal
                     if ($atomic_comparison_result_type_params !== null
+                        && $input_offset !== null
                         && !($container_type_params_covariant[$i] ?? false)
                         && !self::isMutationFree($codebase, $input_type_part)
                     ) {
-                        $atomic_comparison_result_type_params[$i] = $container_param;
+                        $atomic_comparison_result_type_params[$input_offset] = $container_param;
+                        $settled_offsets[$input_offset] = true;
                     }
                 } else {
                     if (!($container_type_params_covariant[$i] ?? false)
                         && !$contravariant
                         && !$container_param->had_template
                     ) {
+                        $is_inferred = $input_offset !== null
+                            && $input_type_part instanceof TGenericObject
+                            && $input_type_part->getProjection($input_offset) === TypeArgumentProjection::Inferred;
+
+                        // as for a literal, the object is then known by the container's argument unless it is immutable
+                        if ($is_inferred && !self::isMutationFree($codebase, $input_type_part)) {
+                            $settled_offsets[$input_offset] = true;
+                        }
+
                         foreach ($param_comparison_result->type_variable_upper_bounds as [$_, $upper_bound]) {
                             $upper_bound->from_invariant_argument = !$upper_bound->from_union_part;
                         }
@@ -314,6 +334,7 @@ final class GenericTypeComparator
                             $container_param->ignore_falsable_issues,
                             $param_comparison_result,
                             $allow_interface_equality,
+                            $allow_float_int_equality,
                         );
 
                         // lower bounds this reverse check recorded are mirrors
@@ -333,6 +354,12 @@ final class GenericTypeComparator
                                 && $input_param->isStaticObject()
                             ) {
                                 // do nothing
+                            } elseif ($is_inferred) {
+                                if ($atomic_comparison_result_type_params !== null
+                                    && isset($settled_offsets[$input_offset])
+                                ) {
+                                    $atomic_comparison_result_type_params[$input_offset] = $container_param;
+                                }
                             } else {
                                 $all_types_contain = false;
 
@@ -368,10 +395,11 @@ final class GenericTypeComparator
             && $atomic_comparison_result->replacement_atomic_type instanceof TGenericObject
             && $atomic_comparison_result_type_params
         ) {
+            $replacement = $atomic_comparison_result->replacement_atomic_type;
             /** @psalm-suppress ArgumentTypeCoercion Psalm bug */
-            $atomic_comparison_result->replacement_atomic_type =
-                $atomic_comparison_result->replacement_atomic_type
-                    ->setTypeParams($atomic_comparison_result_type_params);
+            $atomic_comparison_result->replacement_atomic_type = $replacement
+                ->setProjections(array_diff_key($replacement->getProjections(), $settled_offsets))
+                ->setTypeParams($atomic_comparison_result_type_params);
         }
 
         if ($all_types_contain) {

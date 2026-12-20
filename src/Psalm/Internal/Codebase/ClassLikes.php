@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Analyzer\UnanalyzedCodeReferences;
 use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
 use Psalm\Internal\FileManipulation\CodeMigration;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -64,6 +65,7 @@ use ReflectionProperty;
 use UnexpectedValueException;
 
 use function array_filter;
+use function array_key_exists;
 use function array_merge;
 use function array_pop;
 use function array_values;
@@ -408,8 +410,10 @@ final class ClassLikes
     ): bool {
         $fq_class_name_lc = strtolower($fq_class_name);
 
-        if (!($this->existing_classlikes_lc[$fq_class_name_lc] ?? false)) {
-            $fq_class_name_lc = strtolower($this->getUnAliasedName($fq_class_name));
+        if (!($this->existing_classlikes_lc[$fq_class_name_lc] ?? false)
+            && isset($this->classlike_aliases_map[$fq_class_name_lc])
+        ) {
+            $fq_class_name_lc = $this->getUnAliasedNameLc($fq_class_name);
         }
 
         $found_kinds = $this->classlike_kinds_lc[$fq_class_name_lc] ?? 0;
@@ -617,7 +621,7 @@ final class ClassLikes
         // only an alias can resolve to another name than the one checked above
         foreach ($class_storage->class_implements as $implementing_interface_lc => $_) {
             if (isset($this->classlike_aliases_map[$implementing_interface_lc])
-                && strtolower($this->getUnAliasedName($implementing_interface_lc)) === $interface_id
+                && $this->getUnAliasedNameLc($implementing_interface_lc) === $interface_id
             ) {
                 return true;
             }
@@ -786,6 +790,21 @@ final class ClassLikes
     }
 
     /**
+     * Forgets the class_alias() of a file that is scanned again or deleted, unless another file gave the name to
+     * another class since.
+     *
+     * @psalm-external-mutation-free
+     */
+    public function removeClassAlias(string $fq_class_name, string $alias_name): void
+    {
+        $alias_name_lc = strtolower($alias_name);
+
+        if (($this->classlike_aliases_map[$alias_name_lc] ?? null) === $fq_class_name) {
+            unset($this->classlike_aliases_map[$alias_name_lc], $this->existing_classlike_aliases[$alias_name]);
+        }
+    }
+
+    /**
      * @param lowercase-string $fq_class_name_lc
      * @psalm-external-mutation-free
      */
@@ -865,6 +884,21 @@ final class ClassLikes
         return $this->existing_classlikes_lc[strtolower($alias_name)] ?? false
             ? $alias_name
             : $never_declared_name ?? $alias_name;
+    }
+
+    /**
+     * getUnAliasedName() in lowercase, lowercasing a name that is no alias only once
+     *
+     * @return lowercase-string
+     * @psalm-mutation-free
+     */
+    public function getUnAliasedNameLc(string $alias_name): string
+    {
+        $alias_name_lc = strtolower($alias_name);
+
+        return isset($this->classlike_aliases_map[$alias_name_lc])
+            ? strtolower($this->getUnAliasedName($alias_name))
+            : $alias_name_lc;
     }
 
     public function consolidateAnalyzedData(Methods $methods, ?Progress $progress, bool $find_unused_code): void
@@ -2217,7 +2251,7 @@ final class ClassLikes
         bool $late_static_binding = false,
         bool $in_value_of_context = false,
     ): ?Union {
-        $class_name = strtolower($this->getUnAliasedName($class_name));
+        $class_name = $this->getUnAliasedNameLc($class_name);
 
         if (!$this->classlike_storage_provider->has($class_name)) {
             return null;
@@ -2270,10 +2304,11 @@ final class ClassLikes
      * be reached if both the call site and receiver class are reachable.
      *
      * @param array<string, array<string, bool>> $mixed_member_names
+     * @param array<string, mixed>|null $method_nodes the only targets to collect calls of, if not all
      * @return array<string, array<string, array<string, true>>>
      * @psalm-capabilities read-props
      */
-    public function getPotentialDynamicMethodCalls(array $mixed_member_names): array
+    public function getPotentialDynamicMethodCalls(array $mixed_member_names, ?array $method_nodes = null): array
     {
         if ($mixed_member_names === []) {
             return [];
@@ -2342,6 +2377,9 @@ final class ClassLikes
                 }
 
                 $method_node = CodeUseGraph::functionLikeNode(strtolower((string) $method_id));
+                if ($method_nodes !== null && !array_key_exists($method_node, $method_nodes)) {
+                    continue;
+                }
 
                 foreach ($references as $reference => $_) {
                     $is_method_caller = str_contains($reference, '::');
@@ -2385,10 +2423,14 @@ final class ClassLikes
                     }
 
                     // Non-method references are file-level calls (or free functions,
-                    // which are roots for unused-code analysis).
-                    $source_node = $is_method_caller
-                        ? CodeUseGraph::functionLikeNode(strtolower($reference))
-                        : CodeUseGraph::PUBLIC_API;
+                    // which are roots for unused-code analysis). `A::` is a class that isn't analysed.
+                    $source_node = match (true) {
+                        !$is_method_caller => CodeUseGraph::PUBLIC_API,
+                        str_ends_with($reference, '::') => CodeUseGraph::classNode(
+                            strtolower(substr($reference, 0, -2)),
+                        ),
+                        default => CodeUseGraph::functionLikeNode(strtolower($reference)),
+                    };
 
                     $potential_calls[$source_node][$class_node][$method_node] = true;
                 }
@@ -2485,6 +2527,19 @@ final class ClassLikes
                 ) {
                     continue;
                 }
+            }
+
+            // a private method that the code of its class may call is possibly used, see above
+            if (!$method_referenced
+                && $method_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                && UnanalyzedCodeReferences::mayUse(
+                    $codebase,
+                    $classlike_storage,
+                    $method_name,
+                    $method_storage->visibility,
+                )
+            ) {
+                continue;
             }
 
             if (!$method_referenced
@@ -2633,6 +2688,11 @@ final class ClassLikes
                 ) {
                     $method_return_referenced = $codebase->code_use_graph->isUsed(
                         CodeUseGraph::functionLikeReturnNode(strtolower((string) $method_id)),
+                    ) || UnanalyzedCodeReferences::mayUse(
+                        $codebase,
+                        $classlike_storage,
+                        $method_id->method_name,
+                        $method_storage->visibility,
                     );
 
                     if (!$method_return_referenced) {
@@ -3040,6 +3100,15 @@ final class ClassLikes
             // UnusedProperty for a private property, and PossiblyUnusedProperty
             // would claim that no reference was found, so report nothing.
             if ($codebase->code_use_graph->isPossiblyUsed($property_node)) {
+                continue;
+            }
+
+            if (UnanalyzedCodeReferences::mayUse(
+                $codebase,
+                $classlike_storage,
+                '$' . $property_name,
+                $property_storage->visibility,
+            )) {
                 continue;
             }
 

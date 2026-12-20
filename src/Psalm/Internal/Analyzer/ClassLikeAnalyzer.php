@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer;
 
+use Closure;
 use InvalidArgumentException;
 use Override;
 use PhpParser;
@@ -297,7 +298,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $trait_analyzer = new TraitAnalyzer(
                 $trait_node,
                 $trait_file_analyzer,
-                $fq_trait_name,
+                $trait_storage->name,
                 $trait_aliases,
                 $this->parent_fq_class_name,
                 $this->fq_class_name,
@@ -408,7 +409,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         if (!$deprecated && $class_node instanceof PhpParser\Node\Name) {
             $written_name = self::getFQCLNFromNameObject($class_node, $statements_analyzer->getAliases());
 
-            if ($statements_analyzer->getCodebase()->classlikes->isDeprecatedAlias($written_name)) {
+            if ($statements_analyzer->codebase->classlikes->isDeprecatedAlias($written_name)) {
                 $deprecated = true;
                 $fq_class_name = $written_name;
             }
@@ -460,7 +461,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         string $fq_class_name,
         PhpParser\Node $class_node,
     ): bool {
-        if (!$statements_analyzer->getCodebase()->classlikes->traitExists($fq_class_name)) {
+        if (!$statements_analyzer->codebase->classlikes->traitExists($fq_class_name)) {
             return false;
         }
 
@@ -592,6 +593,81 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * `Missing&A` as `A&Missing`: what `A` declares is known, whatever the order of the intersection
+     *
+     * @param (Closure(ClassLikeStorage): bool)|null $has_member whether a class has the member used: the missing class
+     *     may have one the others don't
+     */
+    public static function putExistingClassFirst(
+        Codebase $codebase,
+        TNamedObject $type,
+        ?Closure $has_member = null,
+    ): TNamedObject {
+        $intersection_types = $type->getIntersectionTypes();
+
+        if ($intersection_types === []
+            || $type->value === 'static'
+            || $codebase->classOrInterfaceOrEnumExists($type->value)
+        ) {
+            return $type;
+        }
+
+        foreach ($intersection_types as $key => $intersection_type) {
+            if ($intersection_type instanceof TNamedObject
+                && $codebase->classOrInterfaceOrEnumExists($intersection_type->value)
+                && ($has_member === null
+                    || $has_member($codebase->classlike_storage_provider->get(
+                        $codebase->classlikes->getUnAliasedName($intersection_type->value),
+                    )))
+            ) {
+                $missing_type = $type->setIntersectionTypes([]);
+                unset($intersection_types[$key]);
+
+                return $intersection_type->setIntersectionTypes([
+                    ...$intersection_type->getIntersectionTypes(),
+                    $missing_type->getKey() => $missing_type,
+                    ...$intersection_types,
+                ]);
+            }
+        }
+
+        return $type;
+    }
+
+    /**
+     * Whether a class has a method or a `@method`
+     *
+     * @psalm-mutation-free
+     */
+    public static function declaresMethod(ClassLikeStorage $storage, string $method_name): bool
+    {
+        $method_name_lc = strtolower($method_name);
+
+        return isset($storage->declaring_method_ids[$method_name_lc])
+            || isset($storage->pseudo_methods[$method_name_lc])
+            || isset($storage->pseudo_static_methods[$method_name_lc]);
+    }
+
+    /**
+     * Whether the class of an object is missing, which is reported
+     */
+    public static function isOfAMissingClass(
+        StatementsSource $statements_source,
+        Context $context,
+        CodeLocation $location,
+        TNamedObject $type,
+    ): bool {
+        return self::checkFullyQualifiedClassLikeName(
+            $statements_source,
+            $type->value,
+            $location,
+            $context,
+            $statements_source->getSuppressedIssues(),
+            new ClassLikeNameOptions(true, from_docblock: $type->from_docblock, context: $context),
+        ) === false;
+    }
+
+    /**
      * @param  array<string>    $suppressed_issues
      */
     public static function checkFullyQualifiedClassLikeName(
@@ -679,7 +755,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 )
             ) {
                 if ($options->from_docblock) {
-                    if (IssueBuffer::accepts(
+                    if (IssueBuffer::acceptsOrRecords(
                         new UndefinedDocblockClass(
                             'Docblock-defined class, interface or enum named ' . $fq_class_name . ' does not exist',
                             $code_location,
@@ -701,7 +777,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                         return false;
                     }
                 } else {
-                    if (IssueBuffer::accepts(
+                    if (IssueBuffer::acceptsOrRecords(
                         new UndefinedClass(
                             'Class, interface or enum named ' . $fq_class_name . ' does not exist',
                             $code_location,
@@ -851,7 +927,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         $fq_class_name = self::getFQCLNFromNameObject($class_name, $statements_analyzer->getAliases());
 
         if ($context->calling_method_id !== null && !$class_name instanceof PhpParser\Node\Name\FullyQualified) {
-            $statements_analyzer->getCodebase()->addReferenceToUseAlias(
+            $statements_analyzer->codebase->addReferenceToUseAlias(
                 $class_name->getFirst(),
                 $statements_analyzer->getFilePath(),
                 $context,
@@ -868,7 +944,6 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         PhpParser\Node\Name $class_name,
         Aliases $aliases,
     ): string {
-        /** @var string|null */
         $resolved_name = $class_name->getAttribute('resolvedName');
 
         if ($resolved_name) {

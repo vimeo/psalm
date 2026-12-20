@@ -312,7 +312,7 @@ final class ConcatAnalyzer
             $statements_analyzer,
             $context,
             $type->parent_nodes,
-            $type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints()),
+            $type->getTaintsToRemove($statements_analyzer->codebase->getInputTaints()),
             new CodeLocation($statements_analyzer, $expr),
         );
     }
@@ -413,7 +413,7 @@ final class ConcatAnalyzer
         $right_type = $statements_analyzer->node_data->getType($right);
 
         if ($left_type && $right_type) {
-            $codebase = $statements_analyzer->getCodebase();
+            $codebase = $statements_analyzer->codebase;
 
             $left_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $left_type);
             $right_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $right_type);
@@ -497,7 +497,7 @@ final class ConcatAnalyzer
             $known_operand = $right_type ?? $left_type;
 
             $result_type = self::getResultTypeFromKnownOperand(
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
                 $known_operand,
             ) ?? $result_type;
         }
@@ -742,7 +742,7 @@ final class ConcatAnalyzer
     ): void {
         $statements_analyzer->countMixed($context, true);
 
-        $arg_location = new CodeLocation($statements_analyzer->getSource(), $operand);
+        $arg_location = new CodeLocation($statements_analyzer, $operand);
         $origin_locations = [];
 
         if ($statements_analyzer->variable_use_graph) {
@@ -805,7 +805,7 @@ final class ConcatAnalyzer
             );
         }
 
-        return self::getResultTypeFromKnownOperand($statements_analyzer->getCodebase(), $other_operand_type);
+        return self::getResultTypeFromKnownOperand($statements_analyzer->codebase, $other_operand_type);
     }
 
     private static function analyzeOperand(
@@ -815,14 +815,14 @@ final class ConcatAnalyzer
         string $side,
         Context $context,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $config = Config::getInstance();
 
         if ($operand_type->isNull()) {
             IssueBuffer::maybeAdd(
                 new NullOperand(
                     'Cannot concatenate with a ' . $operand_type,
-                    new CodeLocation($statements_analyzer->getSource(), $operand),
+                    new CodeLocation($statements_analyzer, $operand),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -834,7 +834,7 @@ final class ConcatAnalyzer
             IssueBuffer::maybeAdd(
                 new FalseOperand(
                     'Cannot concatenate with a ' . $operand_type,
-                    new CodeLocation($statements_analyzer->getSource(), $operand),
+                    new CodeLocation($statements_analyzer, $operand),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -846,7 +846,7 @@ final class ConcatAnalyzer
             IssueBuffer::maybeAdd(
                 new PossiblyNullOperand(
                     'Cannot concatenate with a possibly null ' . $operand_type,
-                    new CodeLocation($statements_analyzer->getSource(), $operand),
+                    new CodeLocation($statements_analyzer, $operand),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -856,7 +856,7 @@ final class ConcatAnalyzer
             IssueBuffer::maybeAdd(
                 new PossiblyFalseOperand(
                     'Cannot concatenate with a possibly false ' . $operand_type,
-                    new CodeLocation($statements_analyzer->getSource(), $operand),
+                    new CodeLocation($statements_analyzer, $operand),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -878,7 +878,7 @@ final class ConcatAnalyzer
                 $statements_analyzer->type_variable_tracker->addBounds(
                     [],
                     [[$operand_type_part->name, new TemplateBound(Type::getArrayKey())]],
-                    new CodeLocation($statements_analyzer->getSource(), $operand),
+                    new CodeLocation($statements_analyzer, $operand),
                 );
 
                 $has_valid_operand = true;
@@ -890,7 +890,7 @@ final class ConcatAnalyzer
                 IssueBuffer::maybeAdd(
                     new MixedOperand(
                         "$side operand cannot be a non-string template param",
-                        new CodeLocation($statements_analyzer->getSource(), $operand),
+                        new CodeLocation($statements_analyzer, $operand),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -926,7 +926,7 @@ final class ConcatAnalyzer
                 IssueBuffer::maybeAdd(
                     new ImplicitToStringCast(
                         "$side side of concat op expects string, '$operand_type' provided with a __toString method",
-                        new CodeLocation($statements_analyzer->getSource(), $operand),
+                        new CodeLocation($statements_analyzer, $operand),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -952,7 +952,7 @@ final class ConcatAnalyzer
                 IssueBuffer::maybeAdd(
                     new PossiblyInvalidOperand(
                         'Cannot concatenate with a ' . $operand_type,
-                        new CodeLocation($statements_analyzer->getSource(), $operand),
+                        new CodeLocation($statements_analyzer, $operand),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -960,7 +960,7 @@ final class ConcatAnalyzer
                 IssueBuffer::maybeAdd(
                     new InvalidOperand(
                         'Cannot concatenate with a ' . $operand_type,
-                        new CodeLocation($statements_analyzer->getSource(), $operand),
+                        new CodeLocation($statements_analyzer, $operand),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );

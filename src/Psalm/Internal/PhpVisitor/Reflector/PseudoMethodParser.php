@@ -351,7 +351,7 @@ final class PseudoMethodParser
 
         $statements[0]->stmts[0]->setAttribute('startLine', $node_doc_comment->getStartLine() + $method_offset);
         $statements[0]->stmts[0]->setAttribute('startFilePos', $node_doc_comment->getStartFilePos());
-        $statements[0]->stmts[0]->setAttribute('endFilePos', $node->getAttribute('startFilePos'));
+        $statements[0]->stmts[0]->setAttribute('endFilePos', (int) $node->getAttribute('startFilePos'));
 
         if ($doc_comment = $statements[0]->stmts[0]->getDocComment()) {
             $statements[0]->stmts[0]->setDocComment(

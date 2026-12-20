@@ -92,21 +92,21 @@ final class ExistingAtomicStaticCallAnalyzer
     ): void {
         $fq_class_name = $method_id->fq_class_name;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         MethodCallProhibitionAnalyzer::analyze(
             $statements_analyzer,
             $context,
             $method_id,
             $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName(),
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            new CodeLocation($statements_analyzer, $stmt),
             $statements_analyzer->getSuppressedIssues(),
         );
 
         MethodCallProhibitionAnalyzer::checkDeprecatedStaticCall(
             $statements_analyzer,
             $method_id,
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            new CodeLocation($statements_analyzer, $stmt),
         );
 
         $found_generic_params = self::collectClassTemplateParams(
@@ -208,7 +208,7 @@ final class ExistingAtomicStaticCallAnalyzer
             $args,
             $template_result,
             $context,
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            new CodeLocation($statements_analyzer, $stmt),
             $statements_analyzer,
             $static_is_called_class,
             $overload,
@@ -245,7 +245,7 @@ final class ExistingAtomicStaticCallAnalyzer
             ) {
                 $old_context_include_location = $context->include_location;
                 $old_self = $context->self;
-                $context->include_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+                $context->include_location = new CodeLocation($statements_analyzer, $stmt);
                 $context->self = $appearing_method_class_name;
 
                 $local_this_type = $context->vars_in_scope['$this'] ?? null;
@@ -380,7 +380,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $stmt_name->name,
                 $stmt,
                 $context,
-                new CodeLocation($statements_analyzer->getSource(), $stmt_name),
+                new CodeLocation($statements_analyzer, $stmt_name),
             );
         }
 
@@ -400,7 +400,7 @@ final class ExistingAtomicStaticCallAnalyzer
                     $declaring_method_name,
                     $stmt,
                     $context,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt_name),
+                    new CodeLocation($statements_analyzer, $stmt_name),
                     null,
                     $fq_class_name,
                     $stmt_name->name,
@@ -445,7 +445,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 IssueBuffer::maybeAdd(
                     new AbstractMethodCall(
                         'Cannot call an abstract static method ' . $method_id . ' directly',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -741,13 +741,14 @@ final class ExistingAtomicStaticCallAnalyzer
             $return_type_candidate = $return_type_candidate->setProperties(['reference_free' => true]);
         }
 
-        $stmt_type = Type::combineUnionTypes(
-            $statements_analyzer->node_data->getType($stmt),
-            $return_type_candidate,
+        $previous_stmt_type = $statements_analyzer->node_data->getType($stmt);
+        $stmt_type = Type::combineUnionTypes($previous_stmt_type, $return_type_candidate);
+        // a call on several classes returns a reference only if the method of each does
+        $stmt_type = $stmt_type->setByRef(
+            $method_storage !== null
+                && $method_storage->returns_by_ref
+                && ($previous_stmt_type === null || $previous_stmt_type->by_ref),
         );
-        if ($method_storage?->returns_by_ref) {
-            $stmt_type = $stmt_type->setByRef(true);
-        }
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
         if ($codebase->store_node_types

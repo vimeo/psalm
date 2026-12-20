@@ -84,6 +84,17 @@ final class ScopeAnalyzer
     }
 
     /**
+     * Whether no path through statements with these control actions reaches the code after them
+     *
+     * @param array<string> $control_actions
+     * @psalm-pure
+     */
+    public static function leavesScope(array $control_actions): bool
+    {
+        return $control_actions && !in_array(self::ACTION_NONE, $control_actions, true);
+    }
+
+    /**
      * @param array<PhpParser\Node> $stmts
      * @param list<'loop'|'switch'|'outer_switch'> $break_types an outer switch is one around the switch whose
      *                                                         case actions these are
@@ -100,7 +111,7 @@ final class ScopeAnalyzer
         bool $return_is_exit = true,
         bool $skip_impossible_else = false,
     ): array {
-        if (empty($stmts)) {
+        if ($stmts === []) {
             return [self::ACTION_NONE];
         }
 
@@ -218,24 +229,22 @@ final class ScopeAnalyzer
 
                 $all_elseif_actions = [];
 
-                if ($stmt->elseifs) {
-                    foreach ($stmt->elseifs as $elseif) {
-                        $elseif_control_actions = self::getControlActions(
-                            $elseif->stmts,
-                            $nodes,
-                            $break_types,
-                            $return_is_exit,
-                            $skip_impossible_else,
+                foreach ($stmt->elseifs as $elseif) {
+                    $elseif_control_actions = self::getControlActions(
+                        $elseif->stmts,
+                        $nodes,
+                        $break_types,
+                        $return_is_exit,
+                        $skip_impossible_else,
+                    );
+
+                    $all_leave = $all_leave
+                        && !array_any(
+                            $elseif_control_actions,
+                            static fn(string $action): bool => $action === self::ACTION_NONE,
                         );
 
-                        $all_leave = $all_leave
-                            && !array_any(
-                                $elseif_control_actions,
-                                static fn(string $action): bool => $action === self::ACTION_NONE,
-                            );
-
-                        $all_elseif_actions = [...$elseif_control_actions, ...$all_elseif_actions];
-                    }
+                    $all_elseif_actions = [...$elseif_control_actions, ...$all_elseif_actions];
                 }
 
                 if ($all_leave) {
@@ -536,7 +545,7 @@ final class ScopeAnalyzer
      */
     public static function onlyThrowsOrExits(NodeTypeProvider $type_provider, array $stmts): bool
     {
-        if (empty($stmts)) {
+        if ($stmts === []) {
             return false;
         }
 
