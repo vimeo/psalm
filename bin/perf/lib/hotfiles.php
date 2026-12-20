@@ -438,7 +438,12 @@ function hotRow(array $r, bool $isFile): string
     );
 }
 
-/** "No hot-files data for: symfony (head: invalid JSON), laravel (base: --help failed)"; '' without failures. */
+/**
+ * One line per reason, with the projects it applies to: "No profile, so no hot files, caps or work, for 2 projects
+ * (head: invalid JSON): symfony, laravel."; '' without failures.
+ *
+ * @param list<array{project: string, side: string, reason: string}> $failures
+ */
 function hotFailuresLine(array $failures): string
 {
     $byProject = [];
@@ -446,12 +451,22 @@ function hotFailuresLine(array $failures): string
         $byProject[$f['project']][] = "{$f['side']}: {$f['reason']}";
     }
 
-    $items = [];
+    $byReasons = [];
     foreach ($byProject as $name => $reasons) {
-        $items[] = "{$name} (" . implode(', ', $reasons) . ')';
+        $byReasons[implode(', ', $reasons)][] = $name;
     }
 
-    return $items === [] ? '' : "\nNo hot-files data for: " . implode(', ', $items) . ".\n";
+    $lines = '';
+    foreach ($byReasons as $reasons => $names) {
+        $lines .= sprintf(
+            "\nNo profile, so no hot files, caps or work, for %s (%s): %s.\n",
+            count($names) === 1 ? '1 project' : count($names) . ' projects',
+            $reasons,
+            implode(', ', $names),
+        );
+    }
+
+    return $lines;
 }
 
 function hotFilesFailed(string $message): string
