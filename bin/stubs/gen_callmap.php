@@ -175,9 +175,11 @@ $excludes = json_decode(
 
 $previous = null;
 $previousExtensions = [];
+$extensionsByVersion = [];
 foreach ($baseMaps as $version => &$baseMap) {
     /** @var array<string, string> $extensions */
     $extensions = require __DIR__ . "/../../dictionaries/autogen/CallMapExtensions_$version.php";
+    $extensionsByVersion[(int) $version] = $extensions;
     if ($previous !== null) {
         $unbuilt = $excludes[intdiv((int) $version, 10) . '.' . ((int) $version % 10)] ?? [];
         foreach ($baseMaps[$previous] as $func => $params) {
@@ -195,6 +197,7 @@ foreach ($baseMaps as $version => &$baseMap) {
     $previous = $version;
     $previousExtensions = $extensions;
 } unset($baseMap);
+writeCallMap(__DIR__."/../../dictionaries/CallMapExtensions.php", getExtensionChanges($extensionsByVersion));
 
 // Load+normalize hand-written diff maps
 $customMaps = [
@@ -334,19 +337,8 @@ foreach ($customMaps as $version => $data) {
     writeCallMap(__DIR__."/../../dictionaries/CallMap_$version.php", $data);
     $finalMaps[(int) $version] = array_fill_keys(array_keys($data), true);
 }
-
-$extensionsByVersion = [];
-foreach (array_keys($baseMaps) as $version) {
-    $extensionsByVersion[(int) $version] =
-        require __DIR__ . "/../../dictionaries/autogen/CallMapExtensions_$version.php";
-}
-writeCallMapIntroductions(
-    __DIR__."/../../dictionaries/CallMapIntroductions.php",
-    $finalMaps,
-    $extensionsByVersion,
-);
-writeCallMap(__DIR__."/../../dictionaries/CallMapExtensions.php", getExtensionChanges($extensionsByVersion));
-unset($finalMaps, $extensionsByVersion);
+writeCallMapIntroductions(__DIR__."/../../dictionaries/CallMapIntroductions.php", $finalMaps);
+unset($finalMaps);
 
 // Overwrite custom diff maps
 writeCallMap(__DIR__."/../../dictionaries/override/CallMap.php", $customMaps[$last]);
