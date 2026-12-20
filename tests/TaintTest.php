@@ -19438,6 +19438,43 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintOfATotalInAnArrayThatALoopReplaces' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(array $a): void {
+                        $totals = ["a" => 1 + input()];
+                        foreach ($a as $_) {
+                            $totals = ["a" => input()];
+                        }
+                        $total = $totals["a"] + input();
+                        echo $total["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfATotalThatIsMadeMixedAfterAClosureCapturesIt' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(): void {
+                        $total = 1 + input();
+                        $f = function () use (&$total): void {
+                            $next = $total + input();
+                            echo $next["x"];
+                        };
+                        $total = input();
+                        $f();
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintOfATotalThatTheLoopMakesMixedAfterwards' => [
                 'code' => '<?php
                     /** @psalm-taint-source input */

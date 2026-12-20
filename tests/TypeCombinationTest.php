@@ -270,15 +270,17 @@ final class TypeCombinationTest extends TestCase
     public function testMixedItemsAreANumberOnlyWhenBothArraysHoldNumbers(): void
     {
         $array = static fn(TMixed $item): Union => new Union([new TArray([Type::getInt(), new Union([$item])])]);
-        $holds_a_number = static function (Union $type_1, Union $type_2): bool {
-            $combined = Type::combineUnionTypes($type_1, $type_2)->getArray();
 
-            return $combined instanceof TArray && $combined->type_params[1]->isMixedNumber();
-        };
+        foreach ([
+            [TMixed::number(), TMixed::number(), true],
+            [TMixed::number(), new TMixed(), false],
+            [new TMixed(), TMixed::number(), false],
+        ] as [$item_1, $item_2, $is_number]) {
+            $combined = Type::combineUnionTypes($array($item_1), $array($item_2))->getArray();
 
-        $this->assertTrue($holds_a_number($array(TMixed::number()), $array(TMixed::number())));
-        $this->assertFalse($holds_a_number($array(TMixed::number()), $array(new TMixed())));
-        $this->assertFalse($holds_a_number($array(new TMixed()), $array(TMixed::number())));
+            $this->assertInstanceOf(TArray::class, $combined);
+            $this->assertSame($is_number, $combined->type_params[1]->isMixedNumber());
+        }
     }
 
     public function testTheSameTypesOfAUnionThatWasNotCombinedAreCombined(): void

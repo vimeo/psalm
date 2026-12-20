@@ -869,6 +869,9 @@ final class BinaryOpAnalyzer
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftRight;
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function isNeverAString(?Union $type): bool
     {
         return $type !== null && !$type->isFromTypeVariable() && !CastAnalyzer::mayBeString($type);

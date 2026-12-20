@@ -588,6 +588,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 $atomic = new TBool($atomic->from_docblock);
             } elseif ($atomic instanceof TEnumCase) {
                 $atomic = new TNamedObject($atomic->value, false, false, [], $atomic->from_docblock);
+            } elseif ($atomic instanceof TMixed && $atomic->is_number) {
+                $atomic = new TMixed($atomic->from_loop_isset, $atomic->from_docblock);
             } elseif ($atomic instanceof TKeyedArray) {
                 $properties = [];
                 $properties_changed = false;
