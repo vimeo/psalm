@@ -148,6 +148,7 @@ abstract class CallAnalyzer
      */
     public const STATIC_MIXIN_ATTRIBUTE = 'psalmStaticMixin';
 
+    /** @param FunctionLikeAnalyzer<*> $source */
     public static function collectSpecialInformation(
         FunctionLikeAnalyzer $source,
         string $method_name,
