@@ -1803,16 +1803,23 @@ final class ArrayFunctionArgumentsAnalyzer
             }
         }
 
-        if ($first_type === null || $other_type === null) {
+        if ($first_type === null) {
             return null;
         }
 
-        if ($is_key_callback || !str_ends_with($method_id, 'assoc')) {
-            $first_type = $other_type = Type::combineUnionTypes($first_type, $other_type, $codebase);
+        $any_type = Type::combineUnionTypes($first_type, $other_type, $codebase);
+
+        if ($any_type->isNever()) {
+            return null;
         }
 
-        if ($first_type->isNever() || $other_type->isNever()) {
-            return null;
+        if ($is_key_callback
+            || !str_ends_with($method_id, 'assoc')
+            || $first_type->isNever()
+            || $other_type === null
+            || $other_type->isNever()
+        ) {
+            $first_type = $other_type = $any_type;
         }
 
         return new TCallable([

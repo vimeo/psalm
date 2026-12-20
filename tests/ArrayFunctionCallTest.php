@@ -3679,6 +3679,12 @@ final class ArrayFunctionCallTest extends TestCase
                             return $a->name <=> (string) $b;
                         });
                         array_uintersect_assoc($tags, $names, fn($a, $b) => $a->name <=> $b);
+                        array_udiff_assoc($tags, $names, function (...$items): int {
+                            /** @psalm-check-type-exact $items = array<array-key, Tag|string> */
+                            return count($items);
+                        });
+                        array_udiff_assoc($tags, [], fn($a, $b) => $a->name <=> $b->name);
+                        array_udiff_assoc([], $tags, fn($a, $b) => $a->name <=> $b->name);
                         array_udiff_uassoc($tags, $names, fn($a, $b) => $a->name <=> $b, "strcmp");
                         array_uintersect_uassoc($tags, $names, fn($a, $b) => $a->name <=> $b, "strcmp");
                     }',
@@ -3712,6 +3718,7 @@ final class ArrayFunctionCallTest extends TestCase
                     function f(callable $values, callable $keys): void {
                         array_udiff(names(), names(), $values);
                         array_diff_ukey(names(), names(), $keys);
+                        array_diff_ukey(names(), $keys);
                         Array_Diff_Ukey(names(), names(), $keys);
                         Array_Diff_Ukey(names(), names(), fn($a, $b) => $a - $b);
                         array_udiff_uassoc(names(), names(), $values, $keys);
