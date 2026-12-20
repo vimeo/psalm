@@ -190,14 +190,6 @@ final class Properties
     }
 
     /**
-     * @psalm-mutation-free
-     */
-    public function hasStorage(string $property_id): bool
-    {
-        return $this->findStorage($property_id) !== null;
-    }
-
-    /**
      * The storage of the property where it is declared, if the class declares or inherits it. The class must exist.
      *
      * @psalm-mutation-free
