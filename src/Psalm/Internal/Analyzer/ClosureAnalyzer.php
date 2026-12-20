@@ -949,7 +949,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             }
         }
 
-        // in a static method, where `$this` has no type, a suppressed InvalidScope still reads the declared types
+        // in a static method or closure, where `$this` has no type, a suppressed InvalidScope still reads the declared
+        // types
         $takes_this_properties = !$stmt->static || $statements_analyzer->isStatic();
 
         if ($bound_self === null && $takes_this_properties) {
