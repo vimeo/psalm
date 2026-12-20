@@ -1943,6 +1943,14 @@ final class Analyzer
     }
 
     /**
+     * @psalm-external-mutation-free
+     */
+    public function removeAnalyzedMethod(string $file_path, string $method_id): void
+    {
+        unset($this->analyzed_methods[$file_path][$method_id]);
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function isMethodAlreadyAnalyzed(string $file_path, string $method_id, bool $is_constructor = false): bool

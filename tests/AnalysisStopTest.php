@@ -41,7 +41,7 @@ final class AnalysisStopTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{string, list<string>}>
+     * @return iterable<string, array{0: string, 1: list<string>, 2?: string}>
      * @psalm-pure
      */
     public static function providerCode(): iterable
@@ -2121,6 +2121,27 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedTrait 4', 'UnanalyzedCode 3'],
             ],
+            'propertyBeforeAMissingTraitAndAMethodIsNotAnalysed' => [
+                '<?php
+                    final class A {
+                        public int $a = "a";
+                        use Missing;
+                        public function g(): void {}
+                    }',
+                ['UndefinedTrait 4', 'UnanalyzedCode 3'],
+            ],
+            'traitUsedBeforeAMissingTraitIsAnalysed' => [
+                '<?php
+                    trait T {
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }
+                    final class A {
+                        use T, Missing;
+                    }',
+                ['InvalidArgument 4', 'UndefinedTrait 8'],
+            ],
             'traitUsedWithAMissingTraitIsNotAnalysed' => [
                 '<?php
                     trait T {
@@ -2767,15 +2788,30 @@ final class AnalysisStopTest extends TestCase
             }
             function f(Missing $m, A $a): void { $a->ofFunction(); }
             f(new B(), new A());
-            echo B::class . C::class;');
+            echo B::class . C::class;
+            final class D extends Missing {
+                private int $read = 1;
+                public function f(): void { $this->called(); echo $this->read; }
+                private function called(): void {}
+                private function unused(): void {}
+            }
+            echo D::class;');
         $this->project_analyzer->consolidateAnalyzedData();
 
         $unused_methods = array_filter(
             $this->getReportedIssues(),
-            static fn(string $issue): bool => str_starts_with($issue, 'PossiblyUnusedMethod'),
+            static fn(string $issue): bool => str_starts_with($issue, 'PossiblyUnused')
+                || str_starts_with($issue, 'UnusedMethod')
+                || str_starts_with($issue, 'UnusedProperty'),
         );
         self::assertSame(
-            ['PossiblyUnusedMethod 6', 'PossiblyUnusedMethod 9', 'PossiblyUnusedMethod 13'],
+            [
+                'PossiblyUnusedMethod 6',
+                'PossiblyUnusedMethod 9',
+                'PossiblyUnusedMethod 13',
+                'PossiblyUnusedMethod 20',
+                'UnusedMethod 22',
+            ],
             array_values($unused_methods),
         );
     }

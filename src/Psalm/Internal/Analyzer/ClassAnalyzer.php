@@ -150,6 +150,8 @@ use function substr;
 use function substr_count;
 use function var_export;
 
+use const ARRAY_FILTER_USE_BOTH;
+
 /**
  * @internal
  */
@@ -194,6 +196,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     public const PROPERTY_HOOK_ATTRIBUTE = 'psalm-property-hook';
 
     private const UNANALYZED_MEMBERS = 'The code from here to the end of the class is not analyzed, as ';
+
+    /**
+     * Whether the analysis of a `use` that stops leaves out other traits, or a part of one
+     */
+    private bool $skipped_code_of_traits = false;
 
     /**
      * @var array<string, Union>
@@ -2457,8 +2464,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $previous_context_include_location = $class_context->include_location;
 
-        foreach ($stmt->traits as $trait_name) {
+        foreach ($stmt->traits as $trait_offset => $trait_name) {
             $trait_location = new CodeLocation($this, $trait_name, null, true);
+            $this->skipped_code_of_traits = isset($stmt->traits[$trait_offset + 1]);
             $class_context->include_location = new CodeLocation($this, $trait_name, null, true);
 
             $fq_trait_name = self::getFQCLNFromNameObject(
@@ -2628,6 +2636,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $trait_analyzer,
                         $using_traits + [$fq_trait_name_lc => true],
                     ) === false) {
+                        $this->skipped_code_of_traits = true;
+
                         return false;
                     }
                 }
@@ -3363,6 +3373,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $this->storage->location->file_path ?? $this->getFilePath(),
             $this->storage->docblock_suppressed_issues + $this->getSuppressedIssues(),
         );
+
+        // the next run would replay the issues of these methods instead of analysing them
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
+                $this->getCodebase()->analyzer->removeAnalyzedMethod(
+                    $this->getFilePath(),
+                    strtolower($this->fq_class_name . '::' . $stmt->name->name),
+                );
+            }
+        }
     }
 
     /**
@@ -3375,43 +3395,27 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         PhpParser\Node\Stmt\TraitUse $trait_use,
         Context $class_context,
     ): void {
-        $reason = 'a trait it uses cannot be loaded';
-        $next_stmts = array_slice($stmts, $offset + 1);
-        $has_next_stmts = array_filter(
-            $next_stmts,
-            static fn(PhpParser\Node\Stmt $stmt): bool => !$stmt instanceof PhpParser\Node\Stmt\Nop,
-        ) !== [];
-
-        $this->skipMembers($next_stmts, $class_context, self::UNANALYZED_MEMBERS . $reason);
-
-        // their values and hooks are analysed after the methods and the traits
-        $earlier_stmts = array_filter(
-            array_slice($stmts, 0, $offset),
-            static fn(PhpParser\Node\Stmt $stmt): bool => $stmt instanceof PhpParser\Node\Stmt\ClassConst
-                || ($stmt instanceof PhpParser\Node\Stmt\Property
-                    && ($stmt->hooks !== [] || $stmt->props[0]->default !== null)),
+        // the values and the hooks are analysed after the methods and the traits
+        $skipped_stmts = array_filter(
+            $stmts,
+            static fn(PhpParser\Node\Stmt $stmt, int $stmt_offset): bool => $stmt_offset > $offset
+                ? !$stmt instanceof PhpParser\Node\Stmt\Nop
+                : $stmt instanceof PhpParser\Node\Stmt\ClassConst
+                    || ($stmt instanceof PhpParser\Node\Stmt\Property
+                        && ($stmt->hooks !== [] || $stmt->props[0]->default !== null)),
+            ARRAY_FILTER_USE_BOTH,
         );
 
-        if ($earlier_stmts !== []) {
-            $this->skipMembers(
-                $earlier_stmts,
-                $class_context,
-                $has_next_stmts
-                    ? null
-                    : 'The constants and the properties of the class are not analyzed from here, as ' . $reason,
-            );
-        } elseif (!$has_next_stmts
-            && (count($trait_use->traits) > 1
-                || $this->getCodebase()->classlikes->hasFullyQualifiedTraitName(
-                    self::getFQCLNFromNameObject($trait_use->traits[0], $this->source->getAliases()),
-                ))
-        ) {
-            $this->skipMembers(
-                [$trait_use],
-                $class_context,
-                'The traits used here are not fully analyzed, as ' . $reason,
-            );
+        if ($skipped_stmts === [] && $this->skipped_code_of_traits) {
+            $skipped_stmts = [$trait_use];
         }
+
+        $this->skipMembers(
+            $skipped_stmts,
+            $class_context,
+            'The values of the constants and the properties of the class, and what comes after its first trait that'
+                . ' cannot be loaded, are not analyzed',
+        );
     }
 
     private function checkUnimplementedAbstractMethods(Context $class_context): bool
