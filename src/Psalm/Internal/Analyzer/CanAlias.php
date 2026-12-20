@@ -220,6 +220,7 @@ trait CanAlias
         return $this->aliases;
     }
 
+    /** @psalm-capabilities read-props|write-this-props|write-refs */
     private function refreshAliases(): void
     {
         $this->aliases = new Aliases(

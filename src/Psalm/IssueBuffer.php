@@ -278,6 +278,7 @@ final class IssueBuffer
      *
      * @internal
      * @param array<int, string> $suppressed_issues
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public static function addUnusedDocblockSuppressions(
         Codebase $codebase,
