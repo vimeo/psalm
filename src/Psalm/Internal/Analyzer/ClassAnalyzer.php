@@ -122,6 +122,7 @@ use function array_keys;
 use function array_map;
 use function array_pop;
 use function array_shift;
+use function array_slice;
 use function array_unique;
 use function array_values;
 use function assert;
@@ -473,6 +474,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $this->fq_class_name,
             $this->parent_fq_class_name,
             true,
+            true,
         );
 
         // the constructor has to be analysed again when what such a closure uses changes: only analysing the closure as
@@ -621,7 +623,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         $statements_analyzer = new StatementsAnalyzer($this, new NodeDataProvider(), true);
-        $statements_analyzer->analyze($member_stmts, $class_context, $global_context);
+
+        // no member depends on the value of another one
+        while ($statements_analyzer->analyze($member_stmts, $class_context, $global_context) === false) {
+            $member_stmts = array_slice($statements_analyzer->unanalyzed_statements, 1);
+        }
 
         CliOutput::checkCliOnlyInstancesClass(
             $storage,
@@ -1049,6 +1055,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     /**
      * @param bool $check_declarations whether to report the issues of the declarations of the properties too: the
      *                                 analysis of the class does it once, a closure in it only takes their types
+     * @param bool $with_instance_properties false for a static closure, which has no `$this`
      */
     public static function addContextProperties(
         StatementsSource $statements_source,
@@ -1057,6 +1064,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $fq_class_name,
         ?string $parent_fq_class_name,
         bool $check_declarations,
+        bool $with_instance_properties,
     ): void {
         $codebase = $statements_source->getCodebase();
 
@@ -1073,6 +1081,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $property_class_storage = $codebase->classlike_storage_provider->get($property_class_name);
 
             $property_storage = $property_class_storage->properties[$property_name];
+
+            if (!$with_instance_properties && !$property_storage->is_static) {
+                continue;
+            }
 
             if ($check_declarations) {
                 if ($property_class_storage->isPure() && $property_storage->location) {
@@ -2062,6 +2074,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $global_context,
                 true,
             );
+
+            // what the statements that weren't analysed assign isn't known
+            if ($method_context->constructor_exits->analysis_stopped) {
+                $uninitialized_properties = [];
+            }
 
             foreach ($uninitialized_properties as $property_id => $property_storage) {
                 [, $property_name] = explode('::$', $property_id);

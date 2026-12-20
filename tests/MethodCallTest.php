@@ -387,7 +387,13 @@ final class MethodCallTest extends TestCase
         $this->analyzeFile($file_path, new Context(), false);
 
         self::assertSame(
-            ['4: MixedMethodCall', '4: InvalidScope', '11: InvalidScope'],
+            [
+                '4: MixedMethodCall',
+                '4: InvalidScope',
+                '5: UnanalyzedCode',
+                '11: InvalidScope',
+                '12: UnanalyzedCode',
+            ],
             array_map(
                 static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type,
                 IssueBuffer::getIssuesDataForFile($file_path),
@@ -594,6 +600,16 @@ final class MethodCallTest extends TestCase
                     }
                 }
 
+                function fProperty(): void {
+                    static::$p = 1;
+                }
+
+                function gProperty(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = self::$p;
+                    }
+                }
+
                 function fSuppressed(): void {
                     /** @psalm-suppress NonStaticSelfCall */
                     $x = self::C;
@@ -651,14 +667,16 @@ final class MethodCallTest extends TestCase
                 'NonStaticSelfCall:18',
                 'NonStaticSelfCall:23',
                 'NonStaticSelfCall:28',
-                'MixedAssignment:34',
-                'MixedAssignment:40',
-                'ParentNotFound:46',
-                'ParentNotFound:51',
+                'NonStaticSelfCall:33',
+                'NonStaticSelfCall:38',
+                'MixedAssignment:44',
+                'MixedAssignment:50',
                 'ParentNotFound:56',
                 'ParentNotFound:61',
                 'ParentNotFound:66',
                 'ParentNotFound:71',
+                'ParentNotFound:76',
+                'ParentNotFound:81',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,

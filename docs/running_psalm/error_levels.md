@@ -95,6 +95,7 @@ These issues have very low false-positive rates and indicate definite problems. 
  - [ParentNotFound](issues/ParentNotFound.md)
  - [ParseError](issues/ParseError.md)
  - [TooFewArguments](issues/TooFewArguments.md)
+ - [UnanalyzedCode](issues/UnanalyzedCode.md)
  - [UndefinedAttributeClass](issues/UndefinedAttributeClass.md)
  - [UndefinedClass](issues/UndefinedClass.md)
  - [UndefinedConstant](issues/UndefinedConstant.md)

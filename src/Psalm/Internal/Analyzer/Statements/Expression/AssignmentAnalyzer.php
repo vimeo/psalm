@@ -2076,6 +2076,10 @@ final class AssignmentAnalyzer
                 ?? Type::getMixed();
         }
 
+        $rhs_offset_is_set = $stmt->expr instanceof ArrayDimFetch
+            ? self::getOffsetSetState($statements_analyzer, $stmt->expr)
+            : null;
+
         $rhs_type = $context->vars_in_scope[$rhs_var_id];
         $rhs_possibly_undefined = $rhs_type->possibly_undefined || $rhs_type->possibly_undefined_from_try
             || $rhs_was_possibly_undefined
@@ -2084,7 +2088,7 @@ final class AssignmentAnalyzer
             || ($context->inside_conditional
                 && $stmt->expr instanceof ArrayDimFetch
                 && !$rhs_was_set
-                && !self::isOffsetSet($statements_analyzer, $stmt->expr));
+                && $rhs_offset_is_set !== true);
 
         // binding a reference to a variable or an offset that is not set creates it as null (a superglobal read
         // is taken as defined)
@@ -2100,13 +2104,17 @@ final class AssignmentAnalyzer
             && !$rhs_was_set
             && !$rhs_type->isNullable()
             && !$rhs_type->hasMixed()
-            && !self::isOffsetSet($statements_analyzer, $stmt->expr)
+            && !self::getOffsetSetState($statements_analyzer, $stmt->expr)
             && $statements_analyzer->node_data->getType($stmt->expr->var)?->isArray() === true
         ) {
             // an offset of unknown key outside a condition is taken as set, as a read of it is, but the binding
             // creates it as null when it is not: a check against null is no contradiction
             $context->vars_in_scope[$rhs_var_id] = $rhs_type->getBuilder()->addType(new TNull())->freeze()
                 ->setProperties(['ignore_nullable_issues' => true]);
+        }
+
+        if ($stmt->expr instanceof ArrayDimFetch && $rhs_offset_is_set === false) {
+            self::createBoundOffsetInShape($statements_analyzer, $stmt->expr, $context, $rhs_var_id);
         }
 
         FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->getCodebase(), $context, $lhs_var_id);
@@ -2270,7 +2278,7 @@ final class AssignmentAnalyzer
                 // for an item known to be possibly unset, or of unknown key in a condition)
                 if ($stmt->expr instanceof ArrayDimFetch
                     && ($rhs_possibly_undefined
-                        || (!$rhs_was_set && !self::isOffsetSet($statements_analyzer, $stmt->expr)))
+                        || (!$rhs_was_set && !self::getOffsetSetState($statements_analyzer, $stmt->expr)))
                 ) {
                     if (!$referenced_type->isNullable() && !$referenced_type->hasMixed()) {
                         IssueBuffer::maybeAdd(
@@ -2565,42 +2573,123 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * Whether the type of the array $expr fetches an item of says the item is set
+     * The shape of a local array holds the offset a reference bound to it created (a property keeps its declared type).
+     * The chain is analysed again to write it, so it must not have side effects.
+     */
+    private static function createBoundOffsetInShape(
+        StatementsAnalyzer $statements_analyzer,
+        ArrayDimFetch $expr,
+        Context $context,
+        string $var_id,
+    ): void {
+        if (!self::isLocalArrayWithPlainOffsets($expr)) {
+            return;
+        }
+
+        $created_type = $context->vars_in_scope[$var_id];
+
+        ArrayAssignmentAnalyzer::updateArrayType(
+            $statements_analyzer,
+            $expr,
+            null,
+            $created_type,
+            $context,
+            true,
+            false,
+        );
+
+        $context->vars_in_scope[$var_id] = $created_type;
+    }
+
+    /**
+     * Whether $expr fetches an offset of a variable through keys that are a literal, a constant or a variable, which
+     * can be analysed again without evaluating anything twice
      *
      * @psalm-capabilities read-props
      */
-    private static function isOffsetSet(StatementsAnalyzer $statements_analyzer, ArrayDimFetch $expr): bool
+    private static function isLocalArrayWithPlainOffsets(ArrayDimFetch $expr): bool
+    {
+        while ($expr->var instanceof ArrayDimFetch) {
+            if (!self::isPlainOffset($expr->dim)) {
+                return false;
+            }
+
+            $expr = $expr->var;
+        }
+
+        return $expr->var instanceof PhpParser\Node\Expr\Variable && self::isPlainOffset($expr->dim);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isPlainOffset(?Expr $dim): bool
+    {
+        return $dim instanceof PhpParser\Node\Scalar\String_
+            || $dim instanceof PhpParser\Node\Scalar\Int_
+            || $dim instanceof PhpParser\Node\Expr\ConstFetch
+            || $dim instanceof PhpParser\Node\Expr\ClassConstFetch
+            || $dim instanceof PhpParser\Node\Expr\Variable;
+    }
+
+    /**
+     * Whether the type of the array $expr fetches an item of says the item is set: false when a shape says it may be
+     * missing, null when the type doesn't tell
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getOffsetSetState(StatementsAnalyzer $statements_analyzer, ArrayDimFetch $expr): ?bool
     {
         $array_type = $statements_analyzer->node_data->getType($expr->var);
         $key_type = $expr->dim ? $statements_analyzer->node_data->getType($expr->dim) : null;
 
         if ($array_type === null || $key_type === null) {
-            return false;
+            return null;
         }
 
         $keys = [];
 
         foreach ($key_type->getAtomicTypes() as $key_atomic_type) {
             if (!$key_atomic_type instanceof TLiteralInt && !$key_atomic_type instanceof TLiteralString) {
-                return false;
+                return null;
             }
 
             $keys[] = $key_atomic_type->value;
         }
 
+        $is_set = true;
+
         foreach ($array_type->getAtomicTypes() as $atomic_type) {
+            // the binding makes a null array one that holds the offset ({@see self::makeReferencedArrayNonNull()})
+            if (($atomic_type instanceof TArray && $atomic_type->isEmptyArray()) || $atomic_type instanceof TNull) {
+                $is_set = false;
+                continue;
+            }
+
             if (!$atomic_type instanceof TKeyedArray) {
-                return false;
+                return null;
             }
 
             foreach ($keys as $key) {
-                if (!isset($atomic_type->properties[$key]) || $atomic_type->properties[$key]->possibly_undefined) {
-                    return false;
+                if (!isset($atomic_type->properties[$key])) {
+                    // a list or another unsealed shape holds items it doesn't name
+                    if ($atomic_type->fallback_params !== null) {
+                        return null;
+                    }
+
+                    $is_set = false;
+                } elseif ($atomic_type->properties[$key]->possibly_undefined) {
+                    // a list keeps its shape, its optional items are those of its type
+                    if ($atomic_type->fallback_params !== null && $atomic_type->is_list) {
+                        return null;
+                    }
+
+                    $is_set = false;
                 }
             }
         }
 
-        return true;
+        return $is_set;
     }
 
     /**

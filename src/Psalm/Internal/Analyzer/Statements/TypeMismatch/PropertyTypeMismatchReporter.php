@@ -27,6 +27,7 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
      * @param string $name the property as written at the assignment
      * @param bool $defers_mismatch a mismatch is reported by reportDeferredMismatch(), once the other properties the
      *                              assignment may write are checked
+     * @param bool $can_fit false when no part of the value fits, whatever the types say
      * @psalm-capabilities read-props
      */
     public function __construct(
@@ -38,8 +39,9 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
         private readonly string $property_id,
         private readonly bool $strict_types,
         private readonly bool $defers_mismatch = false,
+        bool $can_fit = true,
     ) {
-        parent::__construct($statements_analyzer, $value_type, $expected_type, $location);
+        parent::__construct($statements_analyzer, $value_type, $expected_type, $location, $can_fit);
     }
 
     public function reportDeferredMismatch(bool $possibly): void
