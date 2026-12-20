@@ -12,19 +12,17 @@ use Psalm\Progress\DebugProgress;
 use Psalm\Progress\LongProgress;
 use Psalm\Progress\VoidProgress;
 use Psalm\Tests\EndToEnd\PsalmRunnerTrait;
+use Psalm\Tests\TemporaryDirectory;
 
 use function array_keys;
 use function chdir;
 use function file_put_contents;
 use function getcwd;
 use function getenv;
-use function mkdir;
 use function putenv;
 use function realpath;
 use function rmdir;
 use function stream_isatty;
-use function sys_get_temp_dir;
-use function tempnam;
 use function unlink;
 
 use const DIRECTORY_SEPARATOR;
@@ -410,9 +408,7 @@ final class CliUtilsTest extends TestCase
 
     public function testEverythingAfterTheTerminatorIsAPath(): void
     {
-        $dir = (string)tempnam(sys_get_temp_dir(), 'CliUtilsTest_');
-        unlink($dir);
-        mkdir($dir);
+        $dir = TemporaryDirectory::create('CliUtilsTest_');
         $file = $dir . DIRECTORY_SEPARATOR . '--target.php';
         file_put_contents($file, "<?php\n");
         $cwd = (string)getcwd();
