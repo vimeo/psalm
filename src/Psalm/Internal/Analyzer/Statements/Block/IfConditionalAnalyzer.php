@@ -34,6 +34,7 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_diff;
+use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
@@ -129,6 +130,8 @@ final class IfConditionalAnalyzer
 
         $pre_assigned_var_ids = $outer_context->assigned_var_ids;
         $outer_context->assigned_var_ids = [];
+
+        $pre_remove_vars = $outer_context->parent_remove_vars;
 
         $if_context = null;
 
@@ -341,8 +344,13 @@ final class IfConditionalAnalyzer
             $report_negation_at_operand,
         );
 
-        // get all the var ids that were referenced in the conditional, but not assigned in it
-        $cond_referenced_var_ids = array_diff_key($cond_referenced_var_ids, $assigned_in_conditional_var_ids);
+        // get all the var ids that were referenced in the conditional, but not assigned or otherwise changed in it (a
+        // write to an offset of theirs): the operands after the change checked them against the new type already
+        $cond_referenced_var_ids = array_diff_key(
+            $cond_referenced_var_ids,
+            $assigned_in_conditional_var_ids,
+            array_diff_assoc($outer_context->parent_remove_vars, $pre_remove_vars),
+        );
 
         $cond_referenced_var_ids = [...$newish_var_ids, ...$cond_referenced_var_ids];
 
