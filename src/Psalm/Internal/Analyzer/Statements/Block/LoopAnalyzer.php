@@ -32,6 +32,14 @@ use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\KnownArraySizesCollector;
+use Psalm\Issue\CodeIssue;
+use Psalm\Issue\MissingDependency;
+use Psalm\Issue\MixedIssue;
+use Psalm\Issue\PossiblyUndefinedVariable;
+use Psalm\Issue\UndefinedClass;
+use Psalm\Issue\UndefinedDocblockClass;
+use Psalm\Issue\UndefinedVariable;
+use Psalm\Issue\UnhandledMatchCondition;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
 use Psalm\Storage\Assertion;
@@ -53,6 +61,7 @@ use UnexpectedValueException;
 
 use function array_any;
 use function array_diff_key;
+use function array_fill_keys;
 use function array_filter;
 use function array_flip;
 use function array_intersect_key;
@@ -69,6 +78,7 @@ use function is_numeric;
 use function is_string;
 use function max;
 use function min;
+use function preg_match_all;
 use function reset;
 use function sort;
 use function spl_object_id;
@@ -76,8 +86,10 @@ use function str_contains;
 use function str_starts_with;
 use function strcspn;
 use function strrpos;
+use function strtolower;
 use function substr;
 
+use const ARRAY_FILTER_USE_KEY;
 use const PHP_INT_MAX;
 
 /**
@@ -91,7 +103,6 @@ final class LoopAnalyzer
      * @param  list<PhpParser\Node\Stmt>    $stmts
      * @param  list<PhpParser\Node\Expr>    $pre_conditions
      * @param  PhpParser\Node\Expr[]        $post_expressions
-     * @return false|null
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -103,7 +114,7 @@ final class LoopAnalyzer
         bool $is_do = false,
         bool $always_enters_loop = false,
         bool $only_last_condition_decides = false,
-    ): ?bool {
+    ): void {
         $traverser = new PhpParser\NodeTraverser;
 
         $loop_context = $loop_scope->loop_context;
@@ -203,6 +214,8 @@ final class LoopAnalyzer
         }
 
         if ($assignment_depth === 0 || $does_always_break) {
+            $statements_analyzer->resumeAnalysis();
+
             $continue_context = clone $loop_context;
             $continue_context->loop_scope = $loop_scope;
 
@@ -230,6 +243,7 @@ final class LoopAnalyzer
 
             self::forgetBranchAssignmentsInTheLoop($continue_context, $stmts, $loop_scope);
             $statements_analyzer->analyze($stmts, $continue_context, null, $loop_scope->body_start);
+            self::forgetWhatTheCodeNotAnalysedWrites($statements_analyzer, $continue_context);
             // the conditions and the next pass don't run right after what the body assigned
             $loop_scope->pass_assigned_types = [];
             self::updateLoopScopeContexts(
@@ -241,7 +255,7 @@ final class LoopAnalyzer
             );
 
             // a body that always breaks never gets to the condition or the post-expressions
-            if (self::analyzeLoopEnd(
+            self::analyzeLoopEnd(
                 $statements_analyzer,
                 $pre_conditions,
                 $pre_condition_clauses,
@@ -252,9 +266,7 @@ final class LoopAnalyzer
                 $inner_do_context,
                 $condition_written_var_ids,
                 $forgets_mixed_items,
-            ) === false) {
-                return false;
-            }
+            );
 
             $loop_parent_context->vars_possibly_in_scope += $continue_context->vars_possibly_in_scope;
 
@@ -322,6 +334,7 @@ final class LoopAnalyzer
 
             $edits_before_loop = FileManipulationBuffer::getEdits();
             IssueBuffer::startRecording();
+            $statements_analyzer->resumeAnalysis();
 
             // what the condition writes is recorded by the passes below, which start with the values before the loop
             // too: in a loop, this first evaluation does not know the bounds of what it computes, so it is only kept
@@ -356,6 +369,10 @@ final class LoopAnalyzer
 
             self::forgetBranchAssignmentsInTheLoop($continue_context, $stmts, $loop_scope);
             $statements_analyzer->analyze($stmts, $continue_context, null, $loop_scope->body_start);
+            $first_assigned_after_stop = array_diff_key(
+                self::forgetWhatTheCodeNotAnalysedWrites($statements_analyzer, $continue_context),
+                $pre_loop_context->vars_in_scope,
+            );
             // the conditions and the next pass don't run right after what the body assigned
             $loop_scope->pass_assigned_types = [];
 
@@ -382,16 +399,15 @@ final class LoopAnalyzer
                 $forgets_mixed_items,
             );
 
-            if ($assigned_by_condition === false) {
-                return false;
-            }
-
             $always_assigned_before_loop_body_vars = array_unique(
                 [...$assigned_by_condition, ...$always_assigned_before_loop_body_vars],
             );
 
             $recorded_issues = IssueBuffer::clearRecordingLevel();
             IssueBuffer::stopRecording();
+
+            $first_pass_issues = $recorded_issues;
+            $issues_at_stops = self::getIssuesAtStop($statements_analyzer, $recorded_issues);
 
             // the data flow of the last pass is linked to the reads of the first one by one more pass
             $max_passes = $assignment_depth;
@@ -406,7 +422,8 @@ final class LoopAnalyzer
             $bitwise_var_ids = $assignment_mapper->getBitwiseVarIds();
             $bitwise_passes = 0;
             $widening_bounds = null;
-            $force_pass = false;
+            // what the code not analysed writes may no longer be in the context, which is no change of its own
+            $force_pass = $statements_analyzer->analysis_stopped;
             // what the variables held where the pass being checked started, before the conditions
             $pass_start_types = self::copyWithoutReferences($pre_loop_context->vars_in_scope);
             $settled = false;
@@ -684,6 +701,7 @@ final class LoopAnalyzer
                 // like their issues, the edits of the passes before the last one are dropped
                 FileManipulationBuffer::restoreEdits($edits_before_loop);
                 IssueBuffer::startRecording();
+                $statements_analyzer->resumeAnalysis();
 
                 // what a pass computed of the condition (the assertions of its operands too) and of the body is no
                 // longer true of the next one
@@ -745,6 +763,7 @@ final class LoopAnalyzer
 
                 self::forgetBranchAssignmentsInTheLoop($continue_context, $stmts, $loop_scope);
                 $statements_analyzer->analyze($stmts, $continue_context, null, $loop_scope->body_start);
+                self::forgetWhatTheCodeNotAnalysedWrites($statements_analyzer, $continue_context);
                 // the conditions and the next pass don't run right after what the body assigned
                 $loop_scope->pass_assigned_types = [];
 
@@ -758,7 +777,7 @@ final class LoopAnalyzer
 
                 $continue_context->protected_var_ids = $original_protected_var_ids;
 
-                if (self::analyzeLoopEnd(
+                self::analyzeLoopEnd(
                     $statements_analyzer,
                     $pre_conditions,
                     $pre_condition_clauses,
@@ -769,13 +788,13 @@ final class LoopAnalyzer
                     $inner_do_context,
                     $condition_written_var_ids,
                     $forgets_mixed_items,
-                ) === false) {
-                    return false;
-                }
+                );
 
                 $recorded_issues = IssueBuffer::clearRecordingLevel();
 
                 IssueBuffer::stopRecording();
+
+                $issues_at_stops += self::getIssuesAtStop($statements_analyzer, $recorded_issues);
 
                 // a range the passes keep shifting (`$i += rand(1, 3)`) would go further on the iterations not
                 // analysed: its bound is moved to the next int the loop compares it with (`if ($i < 10) $i++`) and
@@ -902,6 +921,12 @@ final class LoopAnalyzer
                     && !$data_flow_pass_added
                     && $statements_analyzer->data_flow_graph
                     && self::hasNewParentNodes($vars_at_pass_start, $continue_context->vars_in_scope)
+                    // the variables each pass starts over are the same at the start of the next one
+                    && self::hasChangesBesides(
+                        $always_assigned_before_loop_body_vars,
+                        $vars_at_pass_start,
+                        $continue_context->vars_in_scope,
+                    )
                 ) {
                     ++$max_passes;
                     $data_flow_pass_added = true;
@@ -955,8 +980,31 @@ final class LoopAnalyzer
                 $bounds_at_kept_pass_start,
             );
 
+            $stopping_node = $statements_analyzer->stopping_node;
+
+            if ($stopping_node !== null) {
+                $recorded_issues = self::mergeIssuesAtStop(
+                    $issues_at_stops[spl_object_id($stopping_node)] ?? [],
+                    $recorded_issues,
+                    $stopping_node,
+                );
+            }
+
             if ($recorded_issues) {
+                $first_pass_mixed_issues = $statements_analyzer->analysis_stopped
+                    ? self::getMixedIssues($first_pass_issues)
+                    : [];
+
                 foreach ($recorded_issues as $recorded_issue) {
+                    // a value only mixed because the code that assigns it isn't analysed
+                    if ($statements_analyzer->analysis_stopped
+                        && self::isDueToAMixedValue($recorded_issue)
+                        && (!isset($first_pass_mixed_issues[self::getIssueKey($recorded_issue)])
+                            || self::isAboutOneOf($recorded_issue, $first_assigned_after_stop))
+                    ) {
+                        continue;
+                    }
+
                     // if we're not in any loops then this will just result in the issue being emitted
                     IssueBuffer::bubbleUp($recorded_issue);
                 }
@@ -1296,8 +1344,6 @@ final class LoopAnalyzer
             [...$pre_conditions, ...$post_expressions],
             $always_enters_loop,
         );
-
-        return null;
     }
 
     /**
@@ -1431,6 +1477,22 @@ final class LoopAnalyzer
     }
 
     /**
+     * Whether a variable other than $var_ids has another type, or a new data flow node, in $after than in $before
+     *
+     * @param array<string> $var_ids
+     * @param array<string, Union> $before
+     * @param array<string, Union> $after
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function hasChangesBesides(array $var_ids, array $before, array $after): bool
+    {
+        $after = array_diff_key($after, array_flip($var_ids));
+
+        return self::hasNewParentNodes($before, $after)
+            || self::getChangedVarIds(array_fill_keys(array_keys($after), true), $before, $after) !== [];
+    }
+
+    /**
      * Whether a loop condition is a literal that is always truthy (`true`, `1`): the loop is then only left by a break
      */
     public static function isAlwaysTruthyCondition(
@@ -1471,7 +1533,6 @@ final class LoopAnalyzer
      * @param array<string, int> $assigned_var_ids
      * @param list<PhpParser\Node\Expr> $pre_conditions
      * @param PhpParser\Node\Expr[] $post_expressions
-     * @return false|null
      */
     public static function analyzeForOrWhile(
         StatementsAnalyzer $statements_analyzer,
@@ -1482,7 +1543,7 @@ final class LoopAnalyzer
         array $assigned_var_ids,
         array $pre_conditions,
         array $post_expressions,
-    ): ?bool {
+    ): void {
         $pre_context = null;
 
         if ($while_true) {
@@ -1520,7 +1581,7 @@ final class LoopAnalyzer
             $context->protected_var_ids,
         );
 
-        if (self::analyze(
+        self::analyze(
             $statements_analyzer,
             $stmt->stmts,
             $pre_conditions,
@@ -1530,9 +1591,7 @@ final class LoopAnalyzer
             false,
             false,
             $stmt instanceof PhpParser\Node\Stmt\For_,
-        ) === false) {
-            return false;
-        }
+        );
 
         if (!$inner_loop_context) {
             throw new UnexpectedValueException('There should be an inner loop context');
@@ -1657,8 +1716,6 @@ final class LoopAnalyzer
             $context->mergeExceptions($for_context);
             $context->mergeExceptions($inner_loop_context);
         }
-
-        return null;
     }
 
     /**
@@ -2729,8 +2786,7 @@ final class LoopAnalyzer
      * @param  array<int, list<Clause>> $pre_condition_clauses
      * @param  PhpParser\Node\Expr[] $post_expressions
      * @param  array<string, Union> $written_var_ids
-     * @return list<string>|false the variables the condition of a do-while always assigns, false when an expression
-     *                            can't be analysed
+     * @return list<string> the variables the condition of a do-while always assigns
      */
     private static function analyzeLoopEnd(
         StatementsAnalyzer $statements_analyzer,
@@ -2743,8 +2799,14 @@ final class LoopAnalyzer
         ?Context &$inner_do_context,
         array &$written_var_ids,
         bool $forgets_mixed_items,
-    ): array|false {
+    ): array {
         $assigned_var_ids = [];
+
+        $body_stopped = $statements_analyzer->analysis_stopped;
+
+        if ($body_stopped) {
+            IssueBuffer::startRecording();
+        }
 
         if ($is_do) {
             $inner_do_context = clone $context;
@@ -2768,9 +2830,33 @@ final class LoopAnalyzer
             }
         }
 
-        foreach ($post_expressions as $post_expression) {
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $post_expression, $context) === false) {
-                return false;
+        foreach (array_values($post_expressions) as $offset => $post_expression) {
+            $analysed = ExpressionAnalyzer::analyze($statements_analyzer, $post_expression, $context);
+
+            if ($statements_analyzer->stopsAt($post_expression, $analysed === false)) {
+                $statements_analyzer->analysis_stopped = true;
+                self::forgetWhatIsWrittenIn(array_slice($post_expressions, $offset), $context);
+
+                break;
+            }
+        }
+
+        if ($body_stopped) {
+            $issues = IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+            $forgotten_var_ids = self::getWrittenVarIds(
+                $statements_analyzer->unanalyzed_statements,
+                $context->self,
+            );
+
+            foreach ($issues as $issue) {
+                // what the code not analysed assigns isn't known here
+                if (!self::isDueToAMixedValue($issue)
+                    && !(($issue instanceof UndefinedVariable || $issue instanceof PossiblyUndefinedVariable)
+                        && self::isAboutOneOf($issue, $forgotten_var_ids))
+                ) {
+                    IssueBuffer::bubbleUp($issue);
+                }
             }
         }
 
@@ -2830,7 +2916,9 @@ final class LoopAnalyzer
         $loop_context->assigned_var_ids += $assigned_by_previous_evaluation;
         $loop_context->inside_conditional = $was_inside_conditional;
 
-        if ($analysed === false) {
+        if ($statements_analyzer->stopsAt($pre_condition, $analysed === false)) {
+            $statements_analyzer->analysis_stopped = true;
+
             return [];
         }
 
@@ -3830,5 +3918,233 @@ final class LoopAnalyzer
         $collector->traverse($type);
 
         return $collector->getSizes();
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isDueToAMixedValue(CodeIssue $issue): bool
+    {
+        return $issue instanceof MixedIssue
+            || ($issue instanceof UnhandledMatchCondition && str_contains($issue->message, 'mixed'));
+    }
+
+    /**
+     * @param array<CodeIssue> $issues
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getMixedIssues(array $issues): array
+    {
+        $mixed_issues = [];
+
+        foreach ($issues as $issue) {
+            if (self::isDueToAMixedValue($issue)) {
+                $mixed_issues[self::getIssueKey($issue)] = true;
+            }
+        }
+
+        return $mixed_issues;
+    }
+
+    /**
+     * The issues of the node a pass stopped at, by the object id of that node
+     *
+     * @param array<CodeIssue> $issues
+     * @return array<int, list<CodeIssue>>
+     */
+    private static function getIssuesAtStop(StatementsAnalyzer $statements_analyzer, array $issues): array
+    {
+        $stopping_node = $statements_analyzer->stopping_node;
+
+        if ($stopping_node === null) {
+            return [];
+        }
+
+        $issues_at_stop = [];
+
+        foreach ($issues as $issue) {
+            if (self::isIssueIn($issue, $stopping_node)) {
+                $issues_at_stop[] = $issue;
+            }
+        }
+
+        return [spl_object_id($stopping_node) => $issues_at_stop];
+    }
+
+    /**
+     * The value the analysis stopped for may be another one in the last pass, which then reports what isn't wrong
+     * with the first one. Of the node it stopped at, the first pass that did gives the missing classes, and the other
+     * issues are those both passes report.
+     *
+     * @param list<CodeIssue> $issues_at_stop the issues of the first pass that stopped there
+     * @param array<CodeIssue> $issues
+     * @return list<CodeIssue>
+     */
+    private static function mergeIssuesAtStop(
+        array $issues_at_stop,
+        array $issues,
+        PhpParser\Node $stopping_node,
+    ): array {
+        $keys_at_stop = array_map(self::getIssueKey(...), $issues_at_stop);
+        $issues_before = [];
+        $other_issues = [];
+
+        foreach ($issues as $issue) {
+            if ($issue->code_location->raw_file_start < $stopping_node->getStartFilePos()) {
+                $issues_before[] = $issue;
+            } elseif (!self::isIssueIn($issue, $stopping_node)
+                || (!self::isOfAMissingClass($issue) && in_array(self::getIssueKey($issue), $keys_at_stop, true))
+            ) {
+                $other_issues[] = $issue;
+            }
+        }
+
+        return [
+            ...$issues_before,
+            ...array_values(array_filter($issues_at_stop, self::isOfAMissingClass(...))),
+            ...$other_issues,
+        ];
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isOfAMissingClass(CodeIssue $issue): bool
+    {
+        return $issue instanceof UndefinedClass
+            || $issue instanceof UndefinedDocblockClass
+            || $issue instanceof MissingDependency;
+    }
+
+    private static function isIssueIn(CodeIssue $issue, PhpParser\Node $node): bool
+    {
+        return $issue->code_location->raw_file_start >= $node->getStartFilePos()
+            && $issue->code_location->raw_file_end <= $node->getEndFilePos() + 1;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function getIssueKey(CodeIssue $issue): string
+    {
+        return $issue::class . ':' . $issue->code_location->raw_file_start . '-' . $issue->code_location->raw_file_end;
+    }
+
+    /**
+     * The next iteration starts with what the code after the one the analysis stopped at leaves
+     *
+     * @return array<string, true> the variables that this code may assign, and that the body doesn't assign before it
+     */
+    private static function forgetWhatTheCodeNotAnalysedWrites(
+        StatementsAnalyzer $statements_analyzer,
+        Context $continue_context,
+    ): array {
+        if (!$statements_analyzer->analysis_stopped) {
+            return [];
+        }
+
+        return self::forgetWhatIsWrittenIn($statements_analyzer->unanalyzed_statements, $continue_context);
+    }
+
+    /**
+     * @param array<PhpParser\Node> $nodes
+     * @return array<string, true> the variables that the nodes may assign, and that nothing assigned in the context
+     */
+    private static function forgetWhatIsWrittenIn(array $nodes, Context $context): array
+    {
+        $written_var_ids = self::getWrittenVarIds($nodes, $context->self);
+
+        $node_finder = new PhpParser\NodeFinder();
+
+        if ($node_finder->findFirst($nodes, self::mayWriteAnyVariable(...)) !== null) {
+            $written_var_ids += array_filter(
+                $context->vars_in_scope,
+                static fn(string $var_id): bool => $var_id !== '$this',
+                ARRAY_FILTER_USE_KEY,
+            );
+        }
+
+        $calls = $node_finder->findFirst(
+            $nodes,
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\CallLike,
+        ) !== null;
+
+        if ($calls) {
+            // the globals among them
+            $written_var_ids += $context->references_to_external_scope;
+        }
+
+        foreach ($context->references_in_scope as $reference_id => $referenced_id) {
+            // a closure that is called may write what it captured by reference
+            if ($calls || isset($written_var_ids[$reference_id]) || isset($written_var_ids[$referenced_id])) {
+                $written_var_ids[$reference_id] = true;
+                $written_var_ids[$referenced_id] = true;
+            }
+        }
+
+        $first_assigned_var_ids = [];
+
+        foreach ($written_var_ids as $var_id => $_) {
+            if (isset($context->vars_in_scope[$var_id])) {
+                $context->removeDescendents($var_id, $context->vars_in_scope[$var_id]);
+                $context->vars_in_scope[$var_id] = Type::getMixed();
+            } elseif ($var_id !== '$this' && self::isLoopVar($var_id)) {
+                $context->vars_in_scope[$var_id] = Type::getMixed()->setPossiblyUndefined(true);
+                $context->vars_possibly_in_scope[$var_id] = true;
+            }
+
+            if (!isset($context->assigned_var_ids[$var_id])) {
+                $first_assigned_var_ids[$var_id] = true;
+            }
+        }
+
+        if ($calls) {
+            $context->removeMutableObjectVars();
+        }
+
+        return $first_assigned_var_ids;
+    }
+
+    /**
+     * @param array<PhpParser\Node> $nodes
+     * @return array<string, true> the variables that the nodes may write
+     */
+    private static function getWrittenVarIds(array $nodes, ?string $this_class_name): array
+    {
+        $visitor = new AssignmentMapVisitor($this_class_name);
+        $traverser = new PhpParser\NodeTraverser;
+        $traverser->addVisitor($visitor);
+        $traverser->traverse($nodes);
+
+        return $visitor->getWrittenVarIds() + $visitor->getDefinedVarIds() + $visitor->getByRefArgVarIds();
+    }
+
+    /**
+     * @param array<string, true> $var_ids
+     * @psalm-capabilities read-props
+     */
+    private static function isAboutOneOf(CodeIssue $issue, array $var_ids): bool
+    {
+        if ($var_ids === []) {
+            return false;
+        }
+
+        preg_match_all('/\$\w+/', $issue->code_location->getSelectedText(), $matches);
+
+        return array_intersect_key($var_ids, array_flip($matches[0] ?? [])) !== [];
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function mayWriteAnyVariable(PhpParser\Node $node): bool
+    {
+        return $node instanceof PhpParser\Node\Expr\Include_
+            || $node instanceof PhpParser\Node\Expr\Eval_
+            || ($node instanceof PhpParser\Node\Expr\FuncCall
+                && $node->name instanceof PhpParser\Node\Name
+                && strtolower($node->name->name) === 'extract')
+            || ($node instanceof PhpParser\Node\Expr\Variable && !is_string($node->name));
     }
 }

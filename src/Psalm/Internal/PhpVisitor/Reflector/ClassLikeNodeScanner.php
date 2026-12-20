@@ -1793,7 +1793,9 @@ final class ClassLikeNodeScanner
         ClassLikeStorage $storage,
         string $fq_classlike_name,
     ): void {
-        if ($storage->is_trait && $this->codebase->analysis_php_version_id < 8_02_00) {
+        if ($storage->is_trait
+            && TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path) < 8_02_00
+        ) {
             $this->file_storage->scan_issues[] = new ConstantDeclarationInTrait(
                 'Traits cannot declare constants until PHP 8.2.0',
                 new CodeLocation($this->file_scanner, $stmt),
@@ -1881,6 +1883,12 @@ final class ClassLikeNodeScanner
                 continue;
             }
 
+            ExpressionResolver::registerConstantExpressionDependencies(
+                $const->value,
+                $this->aliases,
+                $this->file_storage,
+            );
+
             $inferred_type = SimpleTypeInferer::infer(
                 $this->codebase,
                 new NodeDataProvider(),
@@ -1900,7 +1908,7 @@ final class ClassLikeNodeScanner
                 $this->file_storage,
                 $storage,
                 $this->aliases,
-                $this->codebase->analysis_php_version_id,
+                TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
             );
 
             if ($inferred_type) {
@@ -2114,6 +2122,12 @@ final class ClassLikeNodeScanner
         $case_location = new CodeLocation($this->file_scanner, $stmt);
 
         if ($stmt->expr !== null) {
+            ExpressionResolver::registerConstantExpressionDependencies(
+                $stmt->expr,
+                $this->aliases,
+                $this->file_storage,
+            );
+
             $case_type = SimpleTypeInferer::infer(
                 $this->codebase,
                 new NodeDataProvider(),
@@ -2353,7 +2367,7 @@ final class ClassLikeNodeScanner
                 $this->file_storage,
                 $this->storage,
                 $this->aliases,
-                $this->codebase->analysis_php_version_id,
+                TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
             );
         }
 
@@ -2513,7 +2527,9 @@ final class ClassLikeNodeScanner
 
             $property_id = $fq_classlike_name . '::$' . $property->name->name;
 
-            if ($signature_type_location !== null && $this->codebase->analysis_php_version_id < 7_04_00) {
+            if ($signature_type_location !== null
+                && TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path) < 7_04_00
+            ) {
                 $storage->docblock_issues[] = new ParseError(
                     'Typed properties are only available in PHP 7.4 and later, but ' . $property_id . ' uses one',
                     $signature_type_location,
@@ -2521,7 +2537,7 @@ final class ClassLikeNodeScanner
             }
 
             PropertyVisibilityResolver::resolve(
-                $this->codebase,
+                TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
                 $storage,
                 $property_storage,
                 $stmt->flags,
@@ -2610,7 +2626,7 @@ final class ClassLikeNodeScanner
                             $this->file_storage,
                             $this->storage,
                             $this->aliases,
-                            $this->codebase->analysis_php_version_id,
+                            TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
                         );
                     }
                     $hook_storage = new PropertyHookStorage(
@@ -2841,6 +2857,8 @@ final class ClassLikeNodeScanner
 
             $this->codebase->scanner->queueClassLikeForScanning($declaring_fq_classlike_name);
             $this->file_storage->referenced_classlikes[strtolower($declaring_fq_classlike_name)]
+                = $declaring_fq_classlike_name;
+            $this->file_storage->classlikes_used_in_declarations[strtolower($declaring_fq_classlike_name)]
                 = $declaring_fq_classlike_name;
 
             $results[$as_alias_name] = new LinkableTypeAlias(

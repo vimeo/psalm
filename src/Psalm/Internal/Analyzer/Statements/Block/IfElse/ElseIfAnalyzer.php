@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
@@ -255,7 +256,7 @@ final class ElseIfAnalyzer
 
             [$elseif_context->vars_in_scope, $elseif_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_elseif_types,
-                $active_elseif_types,
+                AndAnalyzer::removeAssertionsCheckedByTheAnd($elseif->cond, $active_elseif_types),
                 $elseif_context->vars_in_scope,
                 $elseif_context->references_in_scope,
                 $newly_reconciled_var_ids,

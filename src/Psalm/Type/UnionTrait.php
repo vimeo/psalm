@@ -98,18 +98,12 @@ trait UnionTrait
      */
     public function __construct(array $types, array $properties = [])
     {
-        // Without properties, the type maps, cached ids and $checked already hold their defaults.
         if ($properties !== []) {
             foreach ($properties as $key => $value) {
                 $this->{$key} = $value;
             }
-            $this->literal_int_types = [];
-            $this->literal_string_types = [];
-            $this->literal_float_types = [];
-            $this->typed_class_strings = [];
+            // a new union is always unchecked, whatever $properties say
             $this->checked = false;
-            $this->id = null;
-            $this->exact_id = null;
         }
 
         $keyed_types = [];
@@ -144,8 +138,8 @@ trait UnionTrait
      * The properties that the constructor takes and that differ from their defaults, to make a union of the same
      * atomic types with the same flags.
      *
-     * Handing get_object_vars() to the constructor instead makes it assign every property dynamically, only to
-     * overwrite most of them again: the type maps, the cached ids and $checked are reset there.
+     * Don't hand get_object_vars() to the constructor instead: it would also copy the type maps and the cached ids,
+     * which the constructor does not reset.
      *
      * @return TProperties
      * @psalm-mutation-free
@@ -919,7 +913,7 @@ trait UnionTrait
         }
 
         foreach ($this->types as $type) {
-            if ($type instanceof TTemplateParam && $type->as->isNullable()) {
+            if ($type instanceof TTemplateParam && $type->canBeNull()) {
                 return true;
             }
         }
@@ -937,7 +931,7 @@ trait UnionTrait
         }
 
         foreach ($this->types as $type) {
-            if ($type instanceof TTemplateParam && $type->as->isFalsable()) {
+            if ($type instanceof TTemplateParam && $type->canBeFalse()) {
                 return true;
             }
         }
@@ -1893,6 +1887,44 @@ trait UnionTrait
             if (!$atomic_type->equals($other_atomic_types[$key], $ensure_source_equality)
                 || $atomic_type->from_type_variable !== $other_atomic_types[$key]->from_type_variable
             ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether the other union, possibly another object, has the same atomic types, flags and data-flow nodes
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isSameAs(self $other): bool
+    {
+        return $this === $other
+            || ($this->getNonDefaultProperties() === $other->getNonDefaultProperties()
+                && $this->hasSameTypesAs($other));
+    }
+
+    /**
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function hasSameTypesAs(self $other): bool
+    {
+        if ($this->types === $other->types) {
+            return true;
+        }
+
+        if (count($this->types) !== count($other->types)) {
+            return false;
+        }
+
+        foreach ($this->types as $key => $type) {
+            $other_type = $other->types[$key] ?? null;
+
+            if ($other_type === null || !$type->isSameAs($other_type)) {
                 return false;
             }
         }

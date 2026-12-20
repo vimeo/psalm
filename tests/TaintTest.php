@@ -48,6 +48,7 @@ use Psalm\Type;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_count_values;
 use function array_diff;
 use function array_fill;
@@ -1828,6 +1829,36 @@ final class TaintTest extends TestCase
             [13, 16],
             array_map(static fn(IssueData $issue): int => $issue->line_from, $issues),
         );
+    }
+
+    /** The name of a constant is case-sensitive, its namespace is not */
+    public function testConstantFlagsWhoseNamesDifferOnlyInCase(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            namespace App;
+
+            const FLAGS = JSON_HEX_TAG | JSON_HEX_AMP;
+            const flags = 0;
+
+            function f(): void {
+                echo json_encode($_GET["a"], \App\FLAGS);
+                echo json_encode($_GET["b"], \APP\FLAGS);
+                echo json_encode($_GET["c"], \App\flags);
+            }
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => $issue->type === 'TaintedHtml',
+        ));
+
+        self::assertSame([10], array_map(static fn(IssueData $issue): int => $issue->line_from, $issues));
     }
 
     /**
@@ -4791,6 +4822,52 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * A `yield from` only passes on what its own generator is sent: the graph is searched for the generators it
+     * delegates to only if the code sends something to a generator.
+     */
+    #[DataProvider('providerDelegatedGeneratorsAreLinkedOnlyWithASend')]
+    public function testDelegatedGeneratorsAreLinkedOnlyWithASend(string $send, bool $linked): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function inner(): Generator { $sent = yield 1; echo $sent; }
+                function outer(): Generator { yield from inner(); }
+                $values = outer();
+                ' . $send,
+        );
+        $this->project_analyzer->trackTaintedInputs();
+
+        $graph = $this->project_analyzer->getCodebase()->taint_flow_graph;
+        $this->assertNotNull($graph);
+        $graph->keep_edges = true;
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $links = array_filter(
+            $graph->summarizeEdges(),
+            static fn(array $edge): bool => str_starts_with($edge[0], 'outer sent')
+                && array_any($edge, static fn(string $id): bool => str_starts_with($id, 'inner sent')),
+        );
+        $this->assertSame($linked, $links !== []);
+    }
+
+    /**
+     * @return array<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function providerDelegatedGeneratorsAreLinkedOnlyWithASend(): array
+    {
+        return [
+            'noSend' => ['foreach ($values as $value) { echo $value; }', false],
+            'send' => ['$values->send((string) $_GET["value"]);', true],
+            'sendOfALiteral' => ['$values->send("literal");', true],
+        ];
+    }
+
+    /**
      * A helper that is never specialized, called in the body of a specialized call, with many callers each echoing its
      * result, keeps the memory of the analysis bounded and still reports every sink.
      */
@@ -5413,6 +5490,21 @@ final class TaintTest extends TestCase
                 $holder = new Holder();
                 $holder->value = (string) $_GET["a"];
                 if ($value === (rand(0, 1) ? $header : $holder->value)) {} // TaintedTimingComparison',
+            // nor is one compared in a generator another one delegates to, when nothing is sent to them
+            'hashesComparedWithETagsInADelegatedGenerator' => '
+                /** @return Generator<int, int, string|null, void> */
+                function inner(string $value): Generator {
+                    $sent = yield 1;
+                    $etag = $sent ?? (string) ($_SERVER["HTTP_IF_NONE_MATCH"] ?? "");
+                    if (md5("a") === $etag) {}
+                }
+                /** @return Generator<int, int, string|null, void> */
+                function outer(): Generator {
+                    yield from inner("x");
+                }
+                foreach (outer() as $value) {
+                    echo $value;
+                }',
             'incrementalMacs' => '
                 $hmac = hash_init("sha256", HASH_HMAC, "key");
                 hash_update($hmac, "a");
@@ -6588,6 +6680,19 @@ final class TaintTest extends TestCase
                     echo openssl_encrypt("data", "aes-256-cbc", $key, 0, random_bytes(16)); // TaintedHardcodedSecret
                 }
                 $encrypter = encrypter();
+                $encrypter->current();
+                $encrypter->send("0123456789abcdef0123456789abcdef");',
+            'sendsToAGeneratorDelegatingToAnother' => '
+                /** @return Generator<int, int, string, void> */
+                function encrypter(): Generator {
+                    $key = yield 1;
+                    echo openssl_encrypt("data", "aes-256-cbc", $key, 0, random_bytes(16)); // TaintedHardcodedSecret
+                }
+                /** @return Generator<int, int, string, void> */
+                function delegating(): Generator {
+                    yield from encrypter();
+                }
+                $encrypter = delegating();
                 $encrypter->current();
                 $encrypter->send("0123456789abcdef0123456789abcdef");',
             // what a call returns only takes paths no other taint does
@@ -11986,6 +12091,26 @@ final class TaintTest extends TestCase
                     }
 
                     echo store_get("other");',
+            ],
+            'keyedStoreKeyOfMagicConstantsKeepsTheCaseOfAMagicMethod' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    final class Cached {
+                        public function __Construct(string $id) {
+                            self::remember(__METHOD__ . $id, (string) $_GET["x"]);
+                        }
+
+                        private static function remember(string $key, string $value): void {
+                            store_set($key, $value);
+                        }
+                    }
+
+                    echo store_get("Cached::__construct1");',
             ],
             'keyedStoreKeyStartOfEveryReturnOfAMethodDoesNotReachOtherKeys' => [
                 'code' => '<?php
@@ -36643,6 +36768,49 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedInputAClosureCopiesInALoopAssigningTheForeachValue' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function f(array $list): void {
+                        $a = "";
+                        $b = "";
+                        foreach ($list as $value) {
+                            $name = (string) $_GET["name"];
+                            echo $a;
+                            if (rand(0, 1)) {
+                                (function () use (&$a, &$b): void { $a = $b; })();
+                            }
+                            $b = $name;
+                            $value = trim($value);
+                            echo strlen($value);
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputAssignedToAForeachReferenceInALaterIteration' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, string> $names
+                     * @param list<bool> $flags
+                     */
+                    function f(array $names, array $flags): void {
+                        $depth = 0;
+                        foreach ($names as &$name) {
+                            if (!array_pop($flags)) {
+                                $depth++;
+                            } elseif ($depth === 0) {
+                                echo $depth;
+                            } else {
+                                $depth--;
+                                echo $depth;
+                                $name = (string) $_GET["name"];
+                                echo strlen($name);
+                            }
+                        }
+                        echo implode($names);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedInputOfABranchReachedInALaterIterationOfNestedLoops' => [
                 'code' => '<?php
                     /** @param list<list<bool>> $flags */
@@ -40299,6 +40467,43 @@ final class TaintTest extends TestCase
                         OptionalLibrary::$name();
                     }',
                 'error_message' => 'TaintedCallable',
+            ],
+            'taintPropertyOfAClassIntersectedWithAPhantomClass' => [
+                'code' => '<?php
+                    class A {}
+
+                    function f(A $o): void {
+                        if (class_exists(OptionalLibrary::class) && $o instanceof OptionalLibrary) {
+                            $o->p = (string) $_GET["p"];
+                            echo $o->p;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPropertyOfAnInterfaceIntersectedWithAPhantomClass' => [
+                'code' => '<?php
+                    function f(Countable $o): void {
+                        if (class_exists(OptionalLibrary::class) && $o instanceof OptionalLibrary) {
+                            $o->p = (string) $_GET["p"];
+                            echo $o->p;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPropertyOfAnInterfaceAndAClassIntersectedWithAPhantomClass' => [
+                'code' => '<?php
+                    class A {}
+
+                    function f(Countable $o): void {
+                        if (class_exists(OptionalLibrary::class)
+                            && $o instanceof A
+                            && $o instanceof OptionalLibrary
+                        ) {
+                            $o->p = (string) $_GET["p"];
+                            echo $o->p;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
             ],
             'taintCallingAStaticMethodNamedByInputOnAnUndefinedClass' => [
                 'code' => '<?php

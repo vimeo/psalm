@@ -7,7 +7,7 @@ namespace Psalm\Internal\Type;
 /**
  * @internal
  */
-class ParseTree
+abstract class ParseTree
 {
     /**
      * @var list<ParseTree>

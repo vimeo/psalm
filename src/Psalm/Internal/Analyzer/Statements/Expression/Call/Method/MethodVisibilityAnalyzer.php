@@ -54,7 +54,7 @@ final class MethodVisibilityAnalyzer
             );
 
             if ($method_visible === false) {
-                if (IssueBuffer::accepts(
+                if (IssueBuffer::acceptsOrRecords(
                     new InaccessibleMethod(
                         'Cannot access method ' . $codebase_methods->getCasedMethodId($method_id) .
                             ($context->self !== null ? ' from context ' . $context->self : ''),
@@ -65,7 +65,7 @@ final class MethodVisibilityAnalyzer
                     return false;
                 }
             } elseif ($method_visible === true) {
-                return false;
+                return null;
             }
         }
 
@@ -149,7 +149,7 @@ final class MethodVisibilityAnalyzer
 
             case ClassLikeAnalyzer::VISIBILITY_PRIVATE:
                 if (!$context->self || $appearing_method_class !== $context->self) {
-                    if (IssueBuffer::accepts(
+                    if (IssueBuffer::acceptsOrRecords(
                         new InaccessibleMethod(
                             'Cannot access private method ' . $codebase_methods->getCasedMethodId($method_id) .
                                 ($context->self !== null ? ' from context ' . $context->self : ''),
@@ -165,7 +165,7 @@ final class MethodVisibilityAnalyzer
 
             case ClassLikeAnalyzer::VISIBILITY_PROTECTED:
                 if (!$context->self) {
-                    if (IssueBuffer::accepts(
+                    if (IssueBuffer::acceptsOrRecords(
                         new InaccessibleMethod(
                             'Cannot access protected method ' . $method_id,
                             $code_location,
@@ -188,7 +188,7 @@ final class MethodVisibilityAnalyzer
                     && !$codebase_classlikes->classExtends($context->self, $oldest_ancestor_declaring_method_class)
                     && !$codebase_classlikes->classExtends($declaring_method_class, $context->self)
                 ) {
-                    if (IssueBuffer::accepts(
+                    if (IssueBuffer::acceptsOrRecords(
                         new InaccessibleMethod(
                             'Cannot access protected method ' . $codebase_methods->getCasedMethodId($method_id) .
                                 ' from context ' . $context->self,
