@@ -1185,8 +1185,9 @@ final class ClassLikes
 
                 $parent_method_ids = $classlike_storage->overridden_method_ids[$method_name] ?? [];
 
-                foreach ($classlike_storage->class_implements as $fq_interface_name_lc => $_) {
-                    if (!isset($parent_method_ids[$fq_interface_name_lc])) {
+                // the method ids are keyed by the cased name of the class declaring them
+                foreach ($classlike_storage->class_implements as $fq_interface_name_lc => $fq_interface_name) {
+                    if (!isset($parent_method_ids[$fq_interface_name])) {
                         try {
                             $interface_storage = $this->classlike_storage_provider->get($fq_interface_name_lc);
                         } catch (InvalidArgumentException) {

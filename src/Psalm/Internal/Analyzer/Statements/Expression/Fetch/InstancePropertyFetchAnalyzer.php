@@ -755,8 +755,7 @@ final class InstancePropertyFetchAnalyzer
                     // writing an offset creates an uninitialized property that accepts an array, unless it is readonly
                     || ($in_assignment
                         && ($stmt_type->hasArray() || $stmt_type->hasIterable())
-                        && $codebase->properties->hasStorage($property_id)
-                        && !$codebase->properties->getStorage($property_id)->native_readonly
+                        && $codebase->properties->findStorage($property_id)?->native_readonly === false
                     )
                     || ($context->inside_assignment
                         && isset($context->vars_in_scope[$var_id])

@@ -2150,9 +2150,7 @@ final class InstancePropertyAssignmentAnalyzer
             new CodeLocation($statements_analyzer, $stmt),
         )
         // when property existence is asserted by a plugin it doesn't necessarily has storage
-        || ($codebase->properties->hasStorage($property_id)
-            && $codebase->properties->getStorage($property_id)->is_static
-        )
+        || $codebase->properties->findStorage($property_id)?->is_static === true
         ) {
             // a property that isset() or property_exists() found is there, declared or not
             $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
