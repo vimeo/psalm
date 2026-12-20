@@ -2119,8 +2119,6 @@ final class NewAnalyzer extends CallAnalyzer
         array $params,
         array $templates,
     ): bool {
-        $last_param = $params ? $params[count($params) - 1] : null;
-
         foreach ($args as $offset => $arg) {
             if ($arg->value instanceof PhpParser\Node\Expr\CallLike
                 || !array_any(
@@ -2132,7 +2130,7 @@ final class NewAnalyzer extends CallAnalyzer
                 continue;
             }
 
-            $param_type = ArgumentsAnalyzer::getParamOfArg($params, $last_param, $arg, $offset)?->type;
+            $param_type = ByRefArgumentAnalyzer::getParam($params, $arg, $offset)?->type;
 
             foreach ($param_type?->getAtomicTypes() ?? [] as $param_atomic_type) {
                 if ($param_atomic_type instanceof TGenericObject
