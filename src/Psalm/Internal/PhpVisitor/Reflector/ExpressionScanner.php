@@ -273,7 +273,9 @@ final class ExpressionScanner
         ) {
             $fq_classlike_name = ClassLikeAnalyzer::getFQCLNFromNameObject($node->class, $aliases);
 
-            if (!in_array(strtolower($fq_classlike_name), ['self', 'static', 'parent'], true)) {
+            $fq_classlike_name_lc = strtolower($fq_classlike_name);
+
+            if (!in_array($fq_classlike_name_lc, ['self', 'static', 'parent'], true)) {
                 $codebase->scanner->queueClassLikeForScanning(
                     $fq_classlike_name,
                     false,
@@ -281,7 +283,7 @@ final class ExpressionScanner
                         || !($node->name instanceof PhpParser\Node\Identifier)
                         || strtolower($node->name->name) !== 'class',
                 );
-                $file_storage->referenced_classlikes[strtolower($fq_classlike_name)] = $fq_classlike_name;
+                $file_storage->referenced_classlikes[$fq_classlike_name_lc] = $fq_classlike_name;
             }
         } elseif ($node instanceof PhpParser\Node\Expr\FuncCall && $node->name instanceof PhpParser\Node\Name) {
             $function_id = $node->name->toString();

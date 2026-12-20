@@ -2454,13 +2454,15 @@ final class NewAnalyzer extends CallAnalyzer
         while ($pending) {
             $template_type = array_pop($pending);
 
-            if (strtolower($template_type->defining_class) === $class_lc) {
+            $defining_class_lc = strtolower($template_type->defining_class);
+
+            if ($defining_class_lc === $class_lc) {
                 unset($unconstrainable[$template_type->param_name]);
 
                 continue;
             }
 
-            $seen_key = strtolower($template_type->defining_class) . '::' . $template_type->param_name;
+            $seen_key = $defining_class_lc . '::' . $template_type->param_name;
 
             if (isset($seen[$seen_key])) {
                 continue;

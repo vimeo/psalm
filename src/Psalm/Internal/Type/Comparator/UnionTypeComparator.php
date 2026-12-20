@@ -1968,8 +1968,10 @@ final class UnionTypeComparator
 
         [$by_key, $parts] = $container_parts_by_key[$enum_cases];
 
-        if (isset($by_key[$input_type_part->getKey()])) {
-            $parts[] = $by_key[$input_type_part->getKey()];
+        $input_key = $input_type_part->getKey();
+
+        if (isset($by_key[$input_key])) {
+            $parts[] = $by_key[$input_key];
         }
 
         return $parts;
