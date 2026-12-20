@@ -753,6 +753,32 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'closureParamTypedByOneReceiverOfAnEarlierLoopPassIsNotTypedForAnother' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param Closure(int): void $c */
+                        public function run(Closure $c): void {}
+                    }
+
+                    final class B {
+                        public function run(Closure $c): void {}
+                    }
+
+                    function f(bool $flag): void {
+                        $x = new A();
+                        while ($flag) {
+                            $x->run(function ($q): void {
+                                if (is_string($q)) {
+                                    echo $q;
+                                }
+                            });
+                            $x = new B();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
+                'php_version' => '8.0',
+            ],
             'closureGivenToAUnionOfGenericObjectsIsRedundantOnlyIfItIsForEachOfThem' => [
                 'code' => '<?php
                     /** @template T */
@@ -7757,6 +7783,67 @@ final class ClosureTest extends TestCase
                 'error_message' => 'MissingClosureParamType',
                 'error_levels' => [],
                 'php_version' => '8.4',
+            ],
+            'inferredClosureParamTypeDoesNotLeakToTheNextLoopPass' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param Closure(int): void $c */
+                        public function run(Closure $c): void {}
+                    }
+
+                    final class B {
+                        public function run(Closure $c): void {}
+                    }
+
+                    function f(bool $flag): void {
+                        $x = new A();
+                        while ($flag) {
+                            $x->run(function ($q): void {
+                                $_ = $q;
+                            });
+                            $x = new B();
+                        }
+                    }',
+                'error_message' => 'MissingClosureParamType',
+            ],
+            'inferredClosureParamTypeDoesNotLeakToAnotherReceiverOfTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param Closure(int): void $c */
+                        public function run(Closure $c): void {}
+                    }
+
+                    final class B {
+                        public function run(Closure $c): void {}
+                    }
+
+                    function f(B|A $x): void {
+                        $x->run(function ($q): void {
+                            $_ = $q;
+                        });
+                    }',
+                'error_message' => 'MissingClosureParamType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'inferredClosureParamTypeDoesNotLeakToAnotherCalleeOfTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param Closure(int): void $c */
+                        public function run(Closure $c): void {}
+                    }
+
+                    final class B {
+                        public function run(Closure $c): void {}
+                    }
+
+                    /** @param Closure(Closure(int): void): void|Closure(Closure): void $f */
+                    function f(Closure $f): void {
+                        $f(function ($q): void {
+                            $_ = $q;
+                        });
+                    }',
+                'error_message' => 'MissingClosureParamType',
             ],
             'wrongArg' => [
                 'code' => '<?php

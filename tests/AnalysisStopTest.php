@@ -2016,7 +2016,7 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 2', 'MissingDependency 3', 'UnanalyzedCode 4'],
             ],
-            'classWithoutAnAbstractMethodIsNotAnalysed' => [
+            'classWithoutAnAbstractMethodIsAnalysed' => [
                 '<?php
                     abstract class A {
                         abstract public function f(): void;
@@ -2026,7 +2026,93 @@ final class AnalysisStopTest extends TestCase
                             echo strlen([]);
                         }
                     }',
-                ['UnimplementedAbstractMethod 5', 'UnanalyzedCode 6'],
+                ['UnimplementedAbstractMethod 5', 'InvalidArgument 7'],
+            ],
+            'classWithoutSeveralAbstractMethodsIsReportedOnce' => [
+                '<?php
+                    abstract class A {
+                        abstract public function f(): int;
+                        abstract public function h(): void;
+                    }
+                    final class B extends A {
+                        public function g(): string {
+                            $this->h();
+                            return $this->f();
+                        }
+                    }',
+                ['UnimplementedAbstractMethod 6', 'InvalidReturnStatement 9', 'InvalidReturnType 7'],
+            ],
+            'classWithoutSeveralInterfaceMethodsIsReportedOnce' => [
+                '<?php
+                    interface A {
+                        public function f(): int;
+                        public function h(): void;
+                    }
+                    final class B implements A {
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }',
+                ['UnimplementedInterfaceMethod 6', 'InvalidArgument 8'],
+            ],
+            'propertyOfAClassWithoutAnAbstractMethodIsInitialized' => [
+                '<?php
+                    abstract class A {
+                        abstract protected function f(): int;
+                    }
+                    final class B extends A {
+                        private int $a;
+                        private int $b;
+                        public function __construct() {
+                            $this->a = $this->f();
+                        }
+                        public function g(): int {
+                            return $this->a + $this->b;
+                        }
+                    }',
+                ['UnimplementedAbstractMethod 5', 'PropertyNotSetInConstructor 7'],
+            ],
+            'anonymousClassWithoutAnAbstractMethodIsAnalysed' => [
+                '<?php
+                    abstract class A {
+                        abstract public function f(): int;
+                    }
+                    $a = new class extends A {
+                        public function g(): int {
+                            echo strlen([]);
+                            return $this->f();
+                        }
+                    };
+                    echo $a->g();',
+                ['UnimplementedAbstractMethod 5', 'InvalidArgument 7'],
+            ],
+            'enumWithoutAnAbstractMethodOfATraitIsAnalysed' => [
+                '<?php
+                    trait T {
+                        abstract public function f(): int;
+                        abstract public static function s(): string;
+                    }
+                    enum E {
+                        use T;
+                        case A;
+                        public function g(): int {
+                            echo strlen([]);
+                            return $this->f() + strlen(self::s());
+                        }
+                    }',
+                ['UnimplementedAbstractMethod 6', 'InvalidArgument 10'],
+                '8.1',
+            ],
+            'classThatDeclaresAnAbstractMethodWithoutBeingAbstractIsAnalysed' => [
+                '<?php
+                    final class A {
+                        abstract public function f(): int;
+                        public function g(): int {
+                            echo strlen([]);
+                            return $this->f();
+                        }
+                    }',
+                ['UnimplementedAbstractMethod 2', 'InvalidArgument 5'],
             ],
             'classWithAMissingTraitIsNotAnalysedAfterIt' => [
                 '<?php
