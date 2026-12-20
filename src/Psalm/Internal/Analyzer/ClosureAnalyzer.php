@@ -949,7 +949,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             }
         }
 
-        if ($bound_self === null) {
+        // in a static method or closure, where `$this` has no type, a suppressed InvalidScope still reads the declared
+        // types
+        $takes_this_properties = !$stmt->static || $statements_analyzer->isStatic();
+
+        if ($bound_self === null && $takes_this_properties) {
             foreach ($context->vars_in_scope as $var => $type) {
                 if (str_starts_with($var, '$this->')) {
                     $use_context->vars_in_scope[$var] = $type;
@@ -970,10 +974,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 $context->self,
                 $statements_analyzer->getParentFQCLN(),
                 false,
+                $takes_this_properties,
             );
         }
 
-        if ($bound_self === null) {
+        if ($bound_self === null && $takes_this_properties) {
             foreach ($context->vars_possibly_in_scope as $var => $_) {
                 if (str_starts_with($var, '$this->')) {
                     $use_context->vars_possibly_in_scope[$var] = true;
