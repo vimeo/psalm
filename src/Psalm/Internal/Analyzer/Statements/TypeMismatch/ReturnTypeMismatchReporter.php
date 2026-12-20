@@ -6,7 +6,9 @@ namespace Psalm\Internal\Analyzer\Statements\TypeMismatch;
 
 use Override;
 use Psalm\CodeLocation;
+use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\CodeIssue;
@@ -37,9 +39,24 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
         CodeLocation $location,
         private readonly Union $returned_type,
         private readonly string $cased_method_id,
-        private readonly bool $strict_types,
+        private readonly Context $context,
     ) {
         parent::__construct($statements_analyzer, $value_type, $expected_type, $location);
+    }
+
+    /**
+     * PHP checks a callable where it is returned
+     */
+    #[Override]
+    protected function isMatchAccepted(bool $type_match_found): bool
+    {
+        return $type_match_found
+            && CallableTypeComparator::getNonStaticMethodsNotCallableInScope(
+                $this->statements_analyzer,
+                $this->value_type,
+                $this->expected_type,
+                $this->context,
+            ) === [];
     }
 
     #[Override]
@@ -125,7 +142,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     #[Override]
     protected function isStrict(): bool
     {
-        return $this->strict_types && !$this->expected_type->from_docblock;
+        return $this->context->strict_types && !$this->expected_type->from_docblock;
     }
 
     /**

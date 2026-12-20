@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
@@ -255,7 +256,7 @@ final class ElseIfAnalyzer
 
             [$elseif_context->vars_in_scope, $elseif_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_elseif_types,
-                $active_elseif_types,
+                AndAnalyzer::removeAssertionsCheckedByTheAnd($elseif->cond, $active_elseif_types),
                 $elseif_context->vars_in_scope,
                 $elseif_context->references_in_scope,
                 $newly_reconciled_var_ids,
@@ -402,39 +403,18 @@ final class ElseIfAnalyzer
         }
 
         if (!$has_ending_statements) {
-            $vars_possibly_in_scope = array_diff_key(
-                $elseif_context->vars_possibly_in_scope,
-                $outer_context->vars_possibly_in_scope,
+            self::recordVarsPossiblyInScope(
+                $if_scope,
+                $outer_context,
+                $elseif_context,
+                $new_stmts_possibly_assigned_var_ids,
+                $has_leaving_statements,
+                $has_continue_statement || $has_break_statement,
             );
+        }
 
-            $possibly_assigned_var_ids = $new_stmts_possibly_assigned_var_ids;
-
-            if ($has_leaving_statements && $elseif_context->loop_scope) {
-                if (!$has_continue_statement && !$has_break_statement) {
-                    $if_scope->new_vars_possibly_in_scope = [
-                        ...$vars_possibly_in_scope,
-                        ...$if_scope->new_vars_possibly_in_scope,
-                    ];
-                    $if_scope->possibly_assigned_var_ids = array_merge(
-                        $possibly_assigned_var_ids,
-                        $if_scope->possibly_assigned_var_ids,
-                    );
-                }
-
-                $elseif_context->loop_scope->vars_possibly_in_scope = [
-                    ...$vars_possibly_in_scope,
-                    ...$elseif_context->loop_scope->vars_possibly_in_scope,
-                ];
-            } elseif (!$has_leaving_statements) {
-                $if_scope->new_vars_possibly_in_scope = [
-                    ...$vars_possibly_in_scope,
-                    ...$if_scope->new_vars_possibly_in_scope,
-                ];
-                $if_scope->possibly_assigned_var_ids = array_merge(
-                    $possibly_assigned_var_ids,
-                    $if_scope->possibly_assigned_var_ids,
-                );
-            }
+        if (!$has_leaving_statements) {
+            $outer_context->mergeVariableChecks($elseif_context);
         }
 
         if ($outer_context->collect_exceptions) {
@@ -462,6 +442,52 @@ final class ElseIfAnalyzer
         );
 
         return null;
+    }
+
+    /**
+     * @param array<string, bool> $new_stmts_possibly_assigned_var_ids
+     */
+    private static function recordVarsPossiblyInScope(
+        IfScope $if_scope,
+        Context $outer_context,
+        Context $elseif_context,
+        array $new_stmts_possibly_assigned_var_ids,
+        bool $has_leaving_statements,
+        bool $leaves_by_break_or_continue,
+    ): void {
+        $vars_possibly_in_scope = array_diff_key(
+            $elseif_context->vars_possibly_in_scope,
+            $outer_context->vars_possibly_in_scope,
+        );
+
+        $possibly_assigned_var_ids = $new_stmts_possibly_assigned_var_ids;
+
+        if ($has_leaving_statements && $elseif_context->loop_scope) {
+            if (!$leaves_by_break_or_continue) {
+                $if_scope->new_vars_possibly_in_scope = [
+                    ...$vars_possibly_in_scope,
+                    ...$if_scope->new_vars_possibly_in_scope,
+                ];
+                $if_scope->possibly_assigned_var_ids = array_merge(
+                    $possibly_assigned_var_ids,
+                    $if_scope->possibly_assigned_var_ids,
+                );
+            }
+
+            $elseif_context->loop_scope->vars_possibly_in_scope = [
+                ...$vars_possibly_in_scope,
+                ...$elseif_context->loop_scope->vars_possibly_in_scope,
+            ];
+        } elseif (!$has_leaving_statements) {
+            $if_scope->new_vars_possibly_in_scope = [
+                ...$vars_possibly_in_scope,
+                ...$if_scope->new_vars_possibly_in_scope,
+            ];
+            $if_scope->possibly_assigned_var_ids = array_merge(
+                $possibly_assigned_var_ids,
+                $if_scope->possibly_assigned_var_ids,
+            );
+        }
     }
 
     /**

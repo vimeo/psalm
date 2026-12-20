@@ -25,7 +25,6 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 use WeakMap;
 
 use function array_pop;
@@ -458,11 +457,7 @@ final class GlobalAnalyzer
         $parts = explode('::', $function_like_id, 2);
 
         if (!isset($parts[1])) {
-            try {
-                return $codebase->functions->getStorage($statements_analyzer, $function_like_id);
-            } catch (UnexpectedValueException) {
-                return null;
-            }
+            return $codebase->functions->findStorage($statements_analyzer, $function_like_id);
         }
 
         [$fq_class_name, $method_name] = $parts;
