@@ -85,6 +85,24 @@ final class ReferenceTest extends TestCase
                     '$list===' => 'list{int|null}',
                 ],
             ],
+            'referenceToAnOffsetThreeLevelsDeepOfAnEmptyArrayCreatesTheArraysAboveIt' => [
+                'code' => '<?php
+                    $index = [];
+                    $entry = &$index["a"]["b"]["c"];
+                    $entry = "x";
+                    unset($entry);',
+                'assertions' => [
+                    '$index===' => 'array{a: array{b: array{c: \'x\'}}}',
+                ],
+            ],
+            'referenceToAnOffsetUnderANullItemTurnsItIntoAnArray' => [
+                'code' => '<?php
+                    /** @param array{a: array{b: array{z: int}}|null} $index */
+                    function f(array $index): void {
+                        $entry = &$index["a"]["b"]["c"];
+                        /** @psalm-check-type-exact $index = array{a: array{b: array{c: null, z?: int}}} */
+                    }',
+            ],
             'referenceToAnOffsetMissingInOneShapeOfAUnionCreatesItInTheShape' => [
                 'code' => '<?php
                     /** @return array{x?: int}|array{y: string} */
