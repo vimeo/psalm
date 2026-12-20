@@ -27,6 +27,8 @@ use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\VirtualArg;
 use Psalm\Type;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -43,6 +45,7 @@ use function array_keys;
 use function array_merge;
 use function count;
 use function in_array;
+use function is_int;
 use function preg_match;
 use function spl_object_id;
 use function str_contains;
@@ -676,6 +679,14 @@ final class IfAnalyzer
                 // (see Reconciler) would get them back
                 $possibly_redefined_vars[$var_id] = $outer_context->vars_in_scope[$var_id]
                     ->setParentNodes($type->parent_nodes);
+            } elseif (isset($outer_context->vars_in_scope[$var_id])) {
+                $possibly_redefined_vars[$var_id] = self::widenCheckedMixedItems(
+                    $statements_analyzer,
+                    $type,
+                    $outer_context->vars_in_scope[$var_id],
+                    $var_id,
+                    $branch_nodes,
+                );
             }
         }
 
@@ -735,6 +746,67 @@ final class IfAnalyzer
         return $outer_type->hasMixed()
             && (!$branch_type->possibly_undefined || $outer_type->possibly_undefined)
             && UnionTypeComparator::isContainedBy($codebase, $branch_type, $outer_type);
+    }
+
+    /**
+     * Gives the mixed items of a shape that the branch only narrowed the type they had before it, as isNarrowedMixed()
+     * does for a variable: `array{i: string}` is `array{i: mixed}` again
+     *
+     * @param array<PhpParser\Node> $branch_nodes
+     */
+    private static function widenCheckedMixedItems(
+        StatementsAnalyzer $statements_analyzer,
+        Union $branch_type,
+        Union $outer_type,
+        string $var_id,
+        array $branch_nodes,
+    ): Union {
+        $outer_atomics = $outer_type->getAtomicTypes();
+        $types = $branch_type->getAtomicTypes();
+
+        foreach ($types as $type_key => $atomic) {
+            $outer_atomic = $outer_atomics[$type_key] ?? null;
+
+            if (!($atomic instanceof TKeyedArray
+                    && $outer_atomic instanceof TKeyedArray
+                    && !$atomic->hasDisjointMembers())
+                && !($atomic instanceof TObjectWithProperties && $outer_atomic instanceof TObjectWithProperties)
+            ) {
+                continue;
+            }
+
+            $properties = $atomic->properties;
+
+            foreach ($properties as $key => $item_type) {
+                $outer_item_type = $outer_atomic->properties[$key] ?? null;
+
+                if ($outer_item_type === null || $item_type === $outer_item_type || $item_type->isMixed()) {
+                    continue;
+                }
+
+                $item_id = $atomic instanceof TKeyedArray
+                    ? $var_id . '[' . (is_int($key) ? $key : ExpressionIdentifier::quoteOffset($key)) . ']'
+                    : $var_id . '->' . $key;
+
+                if (!self::isNarrowedMixed($statements_analyzer->getCodebase(), $item_type, $outer_item_type)) {
+                    $properties[$key] = self::widenCheckedMixedItems(
+                        $statements_analyzer,
+                        $item_type,
+                        $outer_item_type,
+                        $item_id,
+                        $branch_nodes,
+                    );
+                } elseif (!self::mayAssignAsAWhole($branch_nodes, $item_id, $statements_analyzer, or_holder: true)) {
+                    $properties[$key] = $outer_item_type->setParentNodes($item_type->parent_nodes);
+                }
+            }
+
+            if ($properties !== $atomic->properties) {
+                $types[$type_key] = $atomic->setProperties($properties);
+            }
+        }
+
+        return $types === $branch_type->getAtomicTypes() ? $branch_type : $branch_type->setTypes($types);
     }
 
     /**
