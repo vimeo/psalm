@@ -59,11 +59,12 @@ final class MemoryStreamTaints
             return $stmt_type;
         }
 
-        $location = new CodeLocation($statements_analyzer, $stmt);
-
         if (!isset(self::WRITERS[$function_id])) {
             if ($function_id === 'tmpfile' || self::opensMemory($statements_analyzer, $args[0] ?? null)) {
-                $stream_node = DataFlowNode::getForAssignment('memory stream', $location);
+                $stream_node = DataFlowNode::getForAssignment(
+                    'memory stream',
+                    new CodeLocation($statements_analyzer, $stmt),
+                );
                 $graph->addNode($stream_node);
                 $graph->addMemoryStream($stream_node);
 
@@ -95,7 +96,10 @@ final class MemoryStreamTaints
             return $stmt_type;
         }
 
-        $written_node = DataFlowNode::getForAssignment('written to ' . $var_id, $location);
+        $written_node = DataFlowNode::getForAssignment(
+            'written to ' . $var_id,
+            new CodeLocation($statements_analyzer, $stmt),
+        );
         $has_taints = false;
 
         foreach (array_slice($args, $written_offset, $written_count) as $arg) {

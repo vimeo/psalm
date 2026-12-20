@@ -718,20 +718,22 @@ final class VariableFetchAnalyzer
         $taints |= $added_taints;
         $taints &= ~$removed_taints;
 
-        $taint_location = new CodeLocation($statements_analyzer, $stmt);
-
-        if ($var_name === '$_FILES' && $taints === 0) {
-            $type = self::taintFiles($graph, $taint_location, $type, $codebase->getInputTaints());
-            return;
-        }
-
         if ($taints === 0) {
+            if ($var_name === '$_FILES') {
+                $type = self::taintFiles(
+                    $graph,
+                    new CodeLocation($statements_analyzer, $stmt),
+                    $type,
+                    $codebase->getInputTaints(),
+                );
+            }
+
             return;
         }
 
         $taint_source = DataFlowNode::getForTaint(
             $var_name,
-            $taint_location,
+            new CodeLocation($statements_analyzer, $stmt),
             $taints,
         );
         $graph->addSource($taint_source);

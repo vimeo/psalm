@@ -16,7 +16,6 @@ use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\ConstructorExits;
-use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
@@ -366,12 +365,7 @@ final class ReturnAnalyzer
                 // against what PHP enforces
                 if ($storage->signature_return_type
                     && ($declared_return_type?->hasUnconstrainedMixed()
-                        || ReturnTypeAnalyzer::isDocblockReturnTypeRejected(
-                            $codebase,
-                            $storage,
-                            $context->self,
-                            $source instanceof ClosureAnalyzer,
-                        ))
+                        || $source->isDocblockReturnTypeRejected($storage, $context->self))
                 ) {
                     $declared_return_type = $storage->signature_return_type;
                 }

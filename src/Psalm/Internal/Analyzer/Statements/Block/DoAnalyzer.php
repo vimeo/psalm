@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\UndefinedGlobalVariable;
@@ -307,6 +308,9 @@ final class DoAnalyzer
 
         IssueBuffer::startRecording();
 
+        if (Perf\Collector::$enabled) {
+            Perf\Collector::work('loop.body_passes');
+        }
         $statements_analyzer->analyze($stmt->stmts, $do_context);
         // the conditions and the next pass don't run right after what the body assigned
         $loop_scope->pass_assigned_types = [];
