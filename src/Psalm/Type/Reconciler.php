@@ -383,7 +383,6 @@ class Reconciler
 
             $has_object_array_access = false;
             $object_offset_type = null;
-            $has_unknown_object_offset = false;
 
             $offsets_are_set = false;
 
@@ -400,7 +399,6 @@ class Reconciler
                 $inside_loop,
                 $has_object_array_access,
                 $object_offset_type,
-                $has_unknown_object_offset,
                 $offsets_are_set,
                 $types_before_reconciling,
                 $statements_analyzer,
@@ -1137,13 +1135,26 @@ class Reconciler
                     }
                 }
 
+                // a check of the value of an offset isset() leaves untracked narrows what a read of it gives, as it
+                // does after the isset() (`isset($a["k"]) && is_string($a["k"])`)
+                $value_checks = array_values(array_filter(
+                    $new_type_parts,
+                    static fn(array $assertions): bool => !array_any(
+                        $assertions,
+                        static fn(Assertion $assertion): bool => $assertion instanceof IsIsset
+                            || $assertion instanceof IsEqualIsset
+                            || $assertion instanceof ArrayKeyExists
+                            || $assertion instanceof HasStringArrayAccess,
+                    ),
+                ));
+
                 if ($offset_is_asserted_alone
                     && $has_isset
+                    && $value_checks === []
                     && !$has_inverted_isset
                     && !$has_inverted_key_exists
                     && !$has_empty
                     && $object_offset_type !== null
-                    && !$has_unknown_object_offset
                     && !$result_type->possibly_undefined
                     && !$result_type->hasMixed()
                     && !$object_offset_type->hasTemplate()
@@ -1151,19 +1162,6 @@ class Reconciler
                     $existing_types[$key] = Type::combineUnionTypes($result_type, $object_offset_type, $codebase);
                 } else {
                     unset($existing_types[$key]);
-
-                    // isset() leaves the offset untracked: a check of its value narrows what a read of it gives, as
-                    // it does after the isset() (`isset($a["k"]) && is_string($a["k"])`)
-                    $value_checks = array_values(array_filter(
-                        $new_type_parts,
-                        static fn(array $assertions): bool => !array_any(
-                            $assertions,
-                            static fn(Assertion $assertion): bool => $assertion instanceof IsIsset
-                                || $assertion instanceof IsEqualIsset
-                                || $assertion instanceof ArrayKeyExists
-                                || $assertion instanceof HasStringArrayAccess,
-                        ),
-                    ));
 
                     if ($value_checks !== [] && count($value_checks) < count($new_type_parts)) {
                         [$existing_types, $existing_references] = self::reconcileKeyedTypes(
@@ -2412,7 +2410,6 @@ class Reconciler
         bool $inside_loop,
         bool &$has_object_array_access,
         ?Union &$object_offset_type,
-        bool &$has_unknown_object_offset,
         bool &$offsets_are_set,
         array $types_before_reconciling,
         ?StatementsAnalyzer $statements_analyzer = null,
@@ -2646,15 +2643,11 @@ class Reconciler
                                     $statements_analyzer,
                                 );
 
-                                if ($declared_offset_type === null || $declared_offset_type->hasMixed()) {
-                                    $has_unknown_object_offset = true;
-                                } else {
-                                    $object_offset_type = Type::combineUnionTypes(
-                                        $object_offset_type,
-                                        $declared_offset_type,
-                                        $codebase,
-                                    );
-                                }
+                                $object_offset_type = Type::combineUnionTypes(
+                                    $object_offset_type,
+                                    $declared_offset_type ?? Type::getMixed(),
+                                    $codebase,
+                                );
                             }
 
                             if ($key_parts !== []) {
