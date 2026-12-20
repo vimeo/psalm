@@ -922,7 +922,7 @@ final class ArgumentsAnalyzer
      * @param array<int, FunctionLikeParameter> $function_params
      * @psalm-capabilities read-props
      */
-    private static function getParamOfArg(
+    public static function getParamOfArg(
         array $function_params,
         ?FunctionLikeParameter $last_param,
         PhpParser\Node\Arg $arg,
@@ -951,7 +951,7 @@ final class ArgumentsAnalyzer
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function isBuiltinOnlyReadingCallable(?string $method_id, ?FunctionLikeParameter $param): bool
+    public static function isBuiltinOnlyReadingCallable(?string $method_id, ?FunctionLikeParameter $param): bool
     {
         if ($method_id === null
             || $param?->type === null
