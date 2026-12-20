@@ -123,7 +123,8 @@ final class UnanalyzedCodeReferences
     {
         $codebase = $statements_analyzer->getCodebase();
         $aliases = $statements_analyzer->getAliases();
-        $caller = $context->calling_method_id ?? $statements_analyzer->getFileName();
+        $caller = $context->calling_method_id
+            ?? ($context->self !== null ? $context->self . '::' : $statements_analyzer->getFileName());
 
         $written_nodes = self::getWrittenNodes($nodes);
 
