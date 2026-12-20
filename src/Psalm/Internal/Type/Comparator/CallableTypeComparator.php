@@ -1383,7 +1383,7 @@ final class CallableTypeComparator
     }
 
     /**
-     * The class a template's bound of a single object or class-string names
+     * The class named by a template's bound, when the bound is a single object or class-string
      *
      * @psalm-pure
      */
