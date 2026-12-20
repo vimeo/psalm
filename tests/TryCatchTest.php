@@ -285,6 +285,33 @@ final class TryCatchTest extends TestCase
                         return $h;
                     }',
             ],
+            'variableAssignedInAForeachAlwaysEnteredInATryIsDefinedAfterIt' => [
+                'code' => '<?php
+                    function withALeavingCatch(): int {
+                        try {
+                            foreach ([1, 2] as $i) {
+                                $h = $i;
+                            }
+                        } catch (Exception $e) {
+                            return 0;
+                        }
+
+                        return $h + $i;
+                    }
+
+                    /** @param non-empty-list<int> $a */
+                    function withFinally(array $a): int {
+                        try {
+                            foreach ($a as $i) {
+                                $h = $i;
+                            }
+                        } finally {
+                            echo 1;
+                        }
+
+                        return $h + $i;
+                    }',
+            ],
             'finallySeesAVariableSetBeforeAReturnInTheTry' => [
                 'code' => '<?php
                     function foo(int $a): bool

@@ -299,6 +299,8 @@ final class ForeachAnalyzer
             );
         }
 
+        $entry_vars_in_scope = $context->vars_in_scope;
+
         $foreach_context = clone $context;
 
         if ($var_id && $foreach_context->hasVariable($var_id)) {
@@ -515,6 +517,8 @@ final class ForeachAnalyzer
             $loop_scope,
             $vars_possibly_in_scope_before_loop,
         );
+
+        LoopAnalyzer::addVarsDefinedByTheLoop($context, $entry_vars_in_scope, $stmt);
 
         $context->mergeVariableChecks($inner_loop_context);
 
