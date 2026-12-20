@@ -2231,6 +2231,130 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedDocblockClass 2', 'UnanalyzedCode 4'],
             ],
+            'functionWithAMissingClassInItsReturnTypeIsAnalysed' => [
+                '<?php
+                    /** @return list<Missing> */
+                    function ofADocblock(): array {
+                        echo strlen([]);
+                        return [];
+                    }
+                    /** @return Missing|null */
+                    function ofBoth(): ?Missing2 {
+                        echo strlen([]);
+                        return null;
+                    }
+                    /** @return list<Missing> */
+                    function withoutNativeType() {
+                        echo strlen([]);
+                        return [];
+                    }',
+                [
+                    'UndefinedDocblockClass 2', 'InvalidArgument 4',
+                    'UndefinedClass 8', 'InvalidArgument 9',
+                    'UndefinedDocblockClass 12', 'InvalidArgument 14',
+                ],
+            ],
+            'returnsOfAFunctionWithAMissingClassInItsReturnTypeAreCheckedAsWithoutANativeType' => [
+                '<?php
+                    /** @return list<Missing> */
+                    function native(array $rows, bool $b): array {
+                        if ($b) { return [1]; }
+                        return $rows;
+                    }
+                    /** @return list<Missing> */
+                    function docblock(array $rows, bool $b) {
+                        if ($b) { return [1]; }
+                        return $rows;
+                    }',
+                [
+                    'UndefinedDocblockClass 2',
+                    'InvalidReturnStatement 4', 'LessSpecificReturnStatement 5', 'MoreSpecificReturnType 2',
+                    'UndefinedDocblockClass 7',
+                    'InvalidReturnStatement 9', 'LessSpecificReturnStatement 10', 'MoreSpecificReturnType 7',
+                ],
+            ],
+            'returnsOfAFunctionWhoseMissingClassIsRuledOutByItsNativeTypeAreCheckedAgainstTheNativeType' => [
+                '<?php
+                    /** @return Missing */
+                    function valid(): stdClass {
+                        return new stdClass();
+                    }
+                    /** @return Missing */
+                    function invalid(): stdClass {
+                        return new ArrayObject();
+                    }',
+                [
+                    'UndefinedDocblockClass 2',
+                    'UndefinedDocblockClass 6', 'InvalidReturnStatement 8', 'InvalidReturnType 6',
+                ],
+            ],
+            'methodInheritingAReturnTypeWithAMissingClassIsAnalysed' => [
+                '<?php
+                    class A {
+                        /** @return list<Missing> */
+                        public function m(): array { return []; }
+                    }
+                    final class B extends A {
+                        public function m(): array {
+                            echo strlen([]);
+                            return [];
+                        }
+                    }',
+                ['UndefinedDocblockClass 3', 'InvalidArgument 8'],
+            ],
+            'generatorWithAMissingClassInItsReturnTypeIsAnalysed' => [
+                '<?php
+                    /** @return Generator<int, Missing> */
+                    function f(array $rows): Generator {
+                        echo strlen([]);
+                        yield 1 => $rows;
+                    }',
+                ['UndefinedDocblockClass 2', 'InvalidArgument 4', 'InvalidReturnType 2'],
+            ],
+            'closuresWithAMissingClassInTheirReturnTypeAreAnalysed' => [
+                '<?php
+                    $f =
+                        /** @return Missing|null */
+                        function (): ?Missing {
+                            echo strlen([]);
+                            return null;
+                        };
+                    $g =
+                        /** @return Missing|int */
+                        fn(): Missing|int => strlen([]);
+                    $f();
+                    $g();',
+                ['UndefinedClass 4', 'InvalidArgument 5', 'UndefinedClass 10', 'InvalidArgument 10'],
+            ],
+            'functionWithAnUndefinedConstantInItsReturnTypeIsAnalysed' => [
+                '<?php
+                    /** @return array{a: MISSING_*} */
+                    function f(): array {
+                        echo strlen([]);
+                        throw new Exception();
+                    }',
+                ['UndefinedConstant 2', 'InvalidArgument 4'],
+            ],
+            'functionWithAMissingClassInItsReturnTypeAndInAParameterIsNotAnalysed' => [
+                '<?php
+                    /** @return list<Missing> */
+                    function f(Missing $m): array {
+                        echo strlen([]);
+                        return [];
+                    }',
+                ['UndefinedClass 3', 'UndefinedDocblockClass 2', 'UnanalyzedCode 4'],
+            ],
+            'methodOfAClassWithAContravariantTemplateAssertingAMissingClassIsAnalysed' => [
+                '<?php
+                    /** @template-contravariant T */
+                    final class A {
+                        /** @psalm-assert Missing $o */
+                        public function check(object $o): void {
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedDocblockClass 5', 'InvalidArgument 6'],
+            ],
             'functionWithAMissingClassThatIsSuppressedIsAnalysed' => [
                 '<?php
                     /** @psalm-suppress UndefinedClass */
