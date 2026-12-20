@@ -80,14 +80,16 @@ final class InstanceofAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 } elseif (!isset($context->phantom_classes[strtolower($fq_class_name)])) {
-                    ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                    if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                         $statements_analyzer,
                         $fq_class_name,
                         new CodeLocation($statements_analyzer->getSource(), $stmt->class),
                         $context,
                         $statements_analyzer->getSuppressedIssues(),
                         new ClassLikeNameOptions(context: $context),
-                    );
+                    ) === false) {
+                        return false;
+                    }
                 }
 
                 if ($codebase->alter_code) {

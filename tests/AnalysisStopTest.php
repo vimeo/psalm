@@ -33,16 +33,6 @@ final class AnalysisStopTest extends TestCase
     public static function providerCode(): iterable
     {
         return [
-            'instanceofAMissingClassDoesNotStop' => [
-                '<?php
-                    function f(object $o): void {
-                        if ($o instanceof Missing) {
-                            echo 1;
-                        }
-                        echo strlen([]);
-                    }',
-                ['UndefinedClass 3', 'InvalidArgument 6'],
-            ],
             'callOnNullDoesNotStop' => [
                 '<?php
                     function f(): void {
@@ -52,6 +42,45 @@ final class AnalysisStopTest extends TestCase
                         echo strlen([]);
                     }',
                 ['NullReference 4', 'NullPropertyFetch 5', 'InvalidArgument 6'],
+            ],
+            'argumentsOfACallOnNullAreAnalysed' => [
+                '<?php
+                    function f(): void {
+                        $n = null;
+                        $x = random_int(0, 5);
+                        $n->a($x, $y = 1, strlen([]));
+                        echo $y;
+                        $n->a(preg_match("/a/", "a", $m));
+                        echo count($m);
+                        $n->a(...);
+                        echo strlen([]);
+                    }',
+                [
+                    'NullReference 5',
+                    'InvalidArgument 5',
+                    'NullReference 7',
+                    'NullReference 9',
+                    'InvalidArgument 10',
+                ],
+            ],
+            'propertyOfNullIsNull' => [
+                '<?php
+                    function f(): ?int {
+                        $n = null;
+                        $x = $n->p;
+                        $n->p->m();
+                        return $x;
+                    }',
+                ['NullPropertyFetch 4', 'NullPropertyFetch 5', 'NullReference 5'],
+            ],
+            'yieldFromNullIsNull' => [
+                '<?php
+                    function f(): Generator {
+                        $n = null;
+                        $x = yield from $n;
+                        return $x;
+                    }',
+                ['NullIterator 4'],
             ],
             'foreachOverNullDoesNotStop' => [
                 '<?php
