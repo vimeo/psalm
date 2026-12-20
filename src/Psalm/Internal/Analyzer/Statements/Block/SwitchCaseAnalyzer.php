@@ -102,9 +102,7 @@ final class SwitchCaseAnalyzer
         self::checkCaseSeparator($statements_analyzer, $case);
 
         // has a return/throw at end
-        $has_ending_statements = $case_actions === [ScopeAnalyzer::ACTION_END];
-        $has_leaving_statements = $has_ending_statements
-            || (count($case_actions) && !in_array(ScopeAnalyzer::ACTION_NONE, $case_actions, true));
+        $has_leaving_statements = $case_actions !== [] && !in_array(ScopeAnalyzer::ACTION_NONE, $case_actions, true);
 
         $case_context = clone $original_context;
 

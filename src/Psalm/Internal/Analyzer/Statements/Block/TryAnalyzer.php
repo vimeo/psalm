@@ -158,9 +158,9 @@ final class TryAnalyzer
         );
 
         // the try body and each catch going on may leave a mixed variable with the value of another assignment
-        $mixed_assignment_offsets = in_array(ScopeAnalyzer::ACTION_NONE, $try_block_control_actions, true)
-            ? StatementsAnalyzer::getMixedAssignmentOffsets($context)
-            : [];
+        $mixed_assignment_offsets = $try_block_never_completes
+            ? []
+            : StatementsAnalyzer::getMixedAssignmentOffsets($context);
 
         $checks_of_try = [];
 
@@ -844,8 +844,7 @@ final class TryAnalyzer
             }
         }
 
-        $body_has_returned = !in_array(ScopeAnalyzer::ACTION_NONE, $try_block_control_actions, true);
-        $context->has_returned = ($body_has_returned && $all_catches_leave) || $finally_has_returned;
+        $context->has_returned = ($try_block_never_completes && $all_catches_leave) || $finally_has_returned;
 
         return null;
     }

@@ -101,8 +101,8 @@ final class IfElseAnalyzer
                 [],
             );
 
-            $has_leaving_statements = $final_actions === [ScopeAnalyzer::ACTION_END]
-                || (count($final_actions) && !in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true));
+            $has_leaving_statements = $final_actions !== []
+                && !in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true);
 
             if ($has_leaving_statements) {
                 $if_scope->post_leaving_if_context = clone $context;
