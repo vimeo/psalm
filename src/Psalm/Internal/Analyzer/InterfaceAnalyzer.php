@@ -78,69 +78,67 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
 
         $class_context = $this->createClassLikeContext($global_context);
 
-        if ($this->class->extends) {
-            foreach ($this->class->extends as $extended_interface) {
-                $extended_interface_name = self::getFQCLNFromNameObject(
-                    $extended_interface,
-                    $this->getAliases(),
+        foreach ($this->class->extends as $extended_interface) {
+            $extended_interface_name = self::getFQCLNFromNameObject(
+                $extended_interface,
+                $this->getAliases(),
+            );
+
+            $parent_reference_location = new CodeLocation($this, $extended_interface);
+
+            if (self::checkFullyQualifiedClassLikeName(
+                $this,
+                $extended_interface_name,
+                $parent_reference_location,
+                $class_context,
+                $class_storage->suppressed_issues + $this->getSuppressedIssues(),
+                new ClassLikeNameOptions(required_at_runtime: true),
+            ) === false) {
+                continue;
+            }
+
+            try {
+                $extended_interface_storage = $codebase->classlike_storage_provider->get(
+                    $codebase->classlikes->getUnAliasedName($extended_interface_name),
                 );
+            } catch (InvalidArgumentException) {
+                continue;
+            }
 
-                $parent_reference_location = new CodeLocation($this, $extended_interface);
+            $code_location = new CodeLocation(
+                $this,
+                $extended_interface,
+            );
 
-                if (self::checkFullyQualifiedClassLikeName(
-                    $this,
-                    $extended_interface_name,
-                    $parent_reference_location,
-                    $class_context,
-                    $class_storage->suppressed_issues + $this->getSuppressedIssues(),
-                    new ClassLikeNameOptions(required_at_runtime: true),
-                ) === false) {
-                    continue;
-                }
-
-                try {
-                    $extended_interface_storage = $codebase->classlike_storage_provider->get(
-                        $codebase->classlikes->getUnAliasedName($extended_interface_name),
-                    );
-                } catch (InvalidArgumentException) {
-                    continue;
-                }
-
-                $code_location = new CodeLocation(
-                    $this,
-                    $extended_interface,
-                );
-
-                if (!$extended_interface_storage->is_interface) {
-                    IssueBuffer::maybeAdd(
-                        new UndefinedInterface(
-                            $extended_interface_name . ' is not an interface',
-                            $code_location,
-                            $extended_interface_name,
-                        ),
-                        $this->getSuppressedIssues(),
-                    );
-                }
-
-                if ($codebase->store_node_types && $extended_interface_name) {
-                    $bounds = $parent_reference_location->getSelectionBounds();
-
-                    $codebase->analyzer->addOffsetReference(
-                        $this->getFilePath(),
-                        $bounds[0],
-                        $bounds[1],
+            if (!$extended_interface_storage->is_interface) {
+                IssueBuffer::maybeAdd(
+                    new UndefinedInterface(
+                        $extended_interface_name . ' is not an interface',
+                        $code_location,
                         $extended_interface_name,
-                    );
-                }
-
-                $this->checkTemplateParams(
-                    $codebase,
-                    $class_storage,
-                    $extended_interface_storage,
-                    $code_location,
-                    $class_storage->template_type_extends_count[strtolower($extended_interface_storage->name)] ?? 0,
+                    ),
+                    $this->getSuppressedIssues(),
                 );
             }
+
+            if ($codebase->store_node_types && $extended_interface_name) {
+                $bounds = $parent_reference_location->getSelectionBounds();
+
+                $codebase->analyzer->addOffsetReference(
+                    $this->getFilePath(),
+                    $bounds[0],
+                    $bounds[1],
+                    $extended_interface_name,
+                );
+            }
+
+            $this->checkTemplateParams(
+                $codebase,
+                $class_storage,
+                $extended_interface_storage,
+                $code_location,
+                $class_storage->template_type_extends_count[strtolower($extended_interface_storage->name)] ?? 0,
+            );
         }
 
         $class_union = new Union([new TNamedObject($fq_interface_name)]);
@@ -236,7 +234,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
                 // PHP 8.4+ allows interface properties with hooks
-                if ($codebase->analysis_php_version_id >= 8_04_00 && !empty($stmt->hooks)) {
+                if ($codebase->analysis_php_version_id >= 8_04_00 && $stmt->hooks !== []) {
                     continue;
                 }
 

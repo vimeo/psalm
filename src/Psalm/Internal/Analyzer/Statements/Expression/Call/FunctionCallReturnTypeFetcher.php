@@ -2756,7 +2756,7 @@ final class FunctionCallReturnTypeFetcher
 
                     $delimiter = substr($first_arg_value, 0, 1);
                     $pattern = substr($first_arg_value, 1, -1);
-                    if (strlen(trim($pattern)) > 0) {
+                    if (trim($pattern) !== '') {
                         $pattern = trim($pattern);
                         if (str_starts_with($pattern, '[^')
                             && str_ends_with($pattern, ']')

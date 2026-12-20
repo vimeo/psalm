@@ -1199,7 +1199,7 @@ final class Populator
 
                         continue 2;
                     }
-                } while (!empty($dependencies));
+                } while ($dependencies !== []);
 
                 $dependency->populated = false;
                 unset($dependency->invalid_dependencies[$fq_classlike_name_lc]);

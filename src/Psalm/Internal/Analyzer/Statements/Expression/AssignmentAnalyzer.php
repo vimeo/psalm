@@ -1982,7 +1982,7 @@ final class AssignmentAnalyzer
         if ($doc_comment) {
             $var_comments = self::getVarComments($statements_analyzer, $doc_comment, $stmt);
 
-            if (!empty($var_comments) && $var_comments[0]->type !== null && $var_comments[0]->var_id === null) {
+            if ($var_comments !== [] && $var_comments[0]->type !== null && $var_comments[0]->var_id === null) {
                 IssueBuffer::maybeAdd(
                     new InvalidDocblock(
                         "Docblock type cannot be used for reference assignment",
