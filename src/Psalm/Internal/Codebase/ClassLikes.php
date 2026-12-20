@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Analyzer\UnanalyzedCodeReferences;
 use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
 use Psalm\Internal\FileManipulation\CodeMigration;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -783,6 +784,21 @@ final class ClassLikes
     {
         $this->classlike_aliases_map[strtolower($alias_name)] = $fq_class_name;
         $this->existing_classlike_aliases[$alias_name] = true;
+    }
+
+    /**
+     * Forgets the class_alias() of a file that is scanned again or deleted, unless another file gave the name to
+     * another class since.
+     *
+     * @psalm-external-mutation-free
+     */
+    public function removeClassAlias(string $fq_class_name, string $alias_name): void
+    {
+        $alias_name_lc = strtolower($alias_name);
+
+        if (($this->classlike_aliases_map[$alias_name_lc] ?? null) === $fq_class_name) {
+            unset($this->classlike_aliases_map[$alias_name_lc], $this->existing_classlike_aliases[$alias_name]);
+        }
     }
 
     /**
@@ -2487,6 +2503,19 @@ final class ClassLikes
                 }
             }
 
+            // a private method that the code of its class may call is possibly used, see above
+            if (!$method_referenced
+                && $method_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                && UnanalyzedCodeReferences::mayUse(
+                    $codebase,
+                    $classlike_storage,
+                    $method_name,
+                    $method_storage->visibility,
+                )
+            ) {
+                continue;
+            }
+
             if (!$method_referenced
                 && $method_storage->location
             ) {
@@ -2633,6 +2662,11 @@ final class ClassLikes
                 ) {
                     $method_return_referenced = $codebase->code_use_graph->isUsed(
                         CodeUseGraph::functionLikeReturnNode(strtolower((string) $method_id)),
+                    ) || UnanalyzedCodeReferences::mayUse(
+                        $codebase,
+                        $classlike_storage,
+                        $method_id->method_name,
+                        $method_storage->visibility,
                     );
 
                     if (!$method_return_referenced) {
@@ -2802,40 +2836,44 @@ final class ClassLikes
     }
 
     /**
-     * The statements of the properties that code references, as in `public $a, $b;` for a used `$b`
+     * The statements of the properties that used code reads, or that any code writes,
+     * as in `public $a, $b;` for a used `$b`
      *
      * @return array<string, true>
      * @psalm-capabilities read-props
      */
-    private static function getUsedPropertyStatements(Codebase $codebase, ClassLikeStorage $classlike_storage): array
+    private static function getPropertyStatementsToKeep(Codebase $codebase, ClassLikeStorage $classlike_storage): array
     {
-        $used_property_statements = [];
+        $property_statements_to_keep = [];
 
         foreach ($classlike_storage->properties as $property_name => $property_storage) {
+            $property_node = CodeUseGraph::propertyNode(strtolower($classlike_storage->name), $property_name);
+
             if ($property_storage->stmt_location !== null
-                && $codebase->code_use_graph->isUsed(
-                    CodeUseGraph::propertyNode(strtolower($classlike_storage->name), $property_name),
-                )
+                && ($codebase->code_use_graph->isUsed($property_node)
+                    || $codebase->code_use_graph->getReferencingNodes($property_node, CodeUseGraph::EDGE_WRITE) !== [])
             ) {
-                $used_property_statements[$property_storage->stmt_location->getHash()] = true;
+                $property_statements_to_keep[$property_storage->stmt_location->getHash()] = true;
             }
         }
 
-        return $used_property_statements;
+        return $property_statements_to_keep;
     }
 
     /**
      * Removing the statement of a property removes the others declared in it, and the statement of a promoted
      * property is a constructor parameter
      *
-     * @param array<string, true> $used_property_statements
+     * @param array<string, true> $property_statements_to_keep
      * @psalm-capabilities read-props
      */
-    private static function canRemoveStatement(PropertyStorage $property_storage, array $used_property_statements): bool
-    {
+    private static function canRemoveStatement(
+        PropertyStorage $property_storage,
+        array $property_statements_to_keep,
+    ): bool {
         return $property_storage->stmt_location !== null
             && !$property_storage->is_promoted
-            && !isset($used_property_statements[$property_storage->stmt_location->getHash()]);
+            && !isset($property_statements_to_keep[$property_storage->stmt_location->getHash()]);
     }
 
     /**
@@ -3016,7 +3054,7 @@ final class ClassLikes
         $project_analyzer = ProjectAnalyzer::getInstance();
         $codebase = $project_analyzer->getCodebase();
 
-        $used_property_statements = null;
+        $property_statements_to_keep = null;
 
         foreach ($classlike_storage->properties as $property_name => $property_storage) {
             if ($this->isPublicApiMember(
@@ -3034,6 +3072,15 @@ final class ClassLikes
             // UnusedProperty for a private property, and PossiblyUnusedProperty
             // would claim that no reference was found, so report nothing.
             if ($codebase->code_use_graph->isPossiblyUsed($property_node)) {
+                continue;
+            }
+
+            if (UnanalyzedCodeReferences::mayUse(
+                $codebase,
+                $classlike_storage,
+                '$' . $property_name,
+                $property_storage->visibility,
+            )) {
                 continue;
             }
 
@@ -3106,7 +3153,7 @@ final class ClassLikes
                             !$has_variable_calls
                                 && self::canRemoveStatement(
                                     $property_storage,
-                                    $used_property_statements ??= self::getUsedPropertyStatements(
+                                    $property_statements_to_keep ??= self::getPropertyStatementsToKeep(
                                         $codebase,
                                         $classlike_storage,
                                     ),
@@ -3133,7 +3180,7 @@ final class ClassLikes
                             && !$has_variable_calls
                             && self::canRemoveStatement(
                                 $property_storage,
-                                $used_property_statements ??= self::getUsedPropertyStatements(
+                                $property_statements_to_keep ??= self::getPropertyStatementsToKeep(
                                     $codebase,
                                     $classlike_storage,
                                 ),

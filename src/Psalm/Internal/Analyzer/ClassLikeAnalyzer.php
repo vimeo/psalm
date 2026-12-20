@@ -679,7 +679,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 )
             ) {
                 if ($options->from_docblock) {
-                    if (IssueBuffer::accepts(
+                    if (IssueBuffer::acceptsOrRecords(
                         new UndefinedDocblockClass(
                             'Docblock-defined class, interface or enum named ' . $fq_class_name . ' does not exist',
                             $code_location,
@@ -701,7 +701,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                         return false;
                     }
                 } else {
-                    if (IssueBuffer::accepts(
+                    if (IssueBuffer::acceptsOrRecords(
                         new UndefinedClass(
                             'Class, interface or enum named ' . $fq_class_name . ' does not exist',
                             $code_location,
