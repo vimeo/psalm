@@ -1955,7 +1955,9 @@ class Reconciler
         string $var_id,
         string $descendant_id,
     ): bool {
-        return self::narrowingKeepsOffsetOfMixed($before, $after, $var_id, $descendant_id)
+        // a redundant assertion (`isset()` of an object holding the offset) leaves the value as it was
+        return ($before !== null && $after !== null && $after->equals($before, false, false))
+            || self::narrowingKeepsOffsetOfMixed($before, $after, $var_id, $descendant_id)
             || self::narrowingKeepsProperty($codebase, $before, $after, $var_id, $descendant_id);
     }
 

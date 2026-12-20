@@ -5022,6 +5022,36 @@ final class IssetTest extends TestCase
                         return !isset($v["bar"]) || !is_string($v["bar"]) ? "x" : $v["bar"];
                     }',
             ],
+            'issetOfAnOffsetOfAPropertyChainKeepsThePropertiesWhereTheConditionIsFalse' => [
+                'code' => '<?php
+                    interface HI {}
+
+                    final class H {
+                        public HI $handler;
+
+                        public function __construct(HI $handler) {
+                            $this->handler = $handler;
+                        }
+
+                        public function notIsset(string $r): string {
+                            if (!isset($this->handler->query->rels[$r])) {
+                                return "";
+                            } else {
+                                return (string) $this->handler->query->rels[$r];
+                            }
+                        }
+
+                        public function emptyOffset(): string {
+                            if (empty($this->handler->query->rels["base"])) {
+                                return "";
+                            } else {
+                                return (string) $this->handler->query->rels["base"];
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedPropertyFetch'],
+            ],
             'issetAndTypeOfOffsetOfMixedValueNarrowItAfterALoop' => [
                 'code' => '<?php
                     /** @return mixed */
