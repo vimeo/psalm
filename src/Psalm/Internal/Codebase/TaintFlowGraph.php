@@ -2305,7 +2305,6 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $forward_edges = [];
-        /** @var array<int, int> $ints */
         $ints = $data['edges'] === '' ? [] : unpack('V*', $data['edges']);
         $count = count($ints);
 
@@ -2357,7 +2356,6 @@ final class TaintFlowGraph extends DataFlowGraph
             return $rows;
         }
 
-        /** @var array<int, int> $id_indexes */
         $id_indexes = unpack('V*', $packed);
 
         foreach ($list as $index => $row) {
