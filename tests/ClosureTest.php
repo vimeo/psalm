@@ -1672,6 +1672,54 @@ final class ClosureTest extends TestCase
                         return "";
                     }',
             ],
+            'staticMethodOfTheBoundOfAClassStringOfATemplateNarrowedInBranches' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public static function base(): void {}
+                    }
+                    final class First extends Base {}
+                    final class Second extends Base {}
+
+                    /**
+                     * @template T of Base
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c, bool $flag): void {
+                        if ($flag) {
+                            if (!is_a($c, First::class, true)) {
+                                return;
+                            }
+                        } else {
+                            if (!is_a($c, Second::class, true)) {
+                                return;
+                            }
+                        }
+
+                        $c::base();
+                    }',
+            ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedInOneBranchOnly' => [
+                'code' => '<?php
+                    class A {
+                        public static function name(): string { return "a"; }
+                    }
+                    class B {
+                        public static function name(): string { return "b"; }
+                    }
+                    final class ChildOfA extends A {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c, bool $flag): string {
+                        if ($flag && !is_a($c, ChildOfA::class, true)) {
+                            return "";
+                        }
+
+                        return $c::name();
+                    }',
+            ],
             'closureGivenToAStaticMethodOfAClassStringOfATemplateBoundedByAUnionIsRedundantOnlyIfItIsForEachOfTheBounds' => [
                 'code' => '<?php
                     final class Ints {
@@ -6893,6 +6941,69 @@ final class ClosureTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:29 - Method HasI::b does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedInBranchesIsLookedUpOnEach' => [
+                'code' => '<?php
+                    class A {
+                        public static function a(): void {}
+                    }
+                    class B {
+                        public static function b(): void {}
+                    }
+                    final class ChildOfA extends A {}
+                    final class ChildOfB extends B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c, bool $flag): void {
+                        if ($flag) {
+                            if (!is_a($c, ChildOfA::class, true)) {
+                                return;
+                            }
+                        } else {
+                            if (!is_a($c, ChildOfB::class, true)) {
+                                return;
+                            }
+                        }
+
+                        $c::a();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:25 - Method ChildOfB::a does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfAClassStringOfATemplateNarrowedInBranchesIsLookedUpOnEach' => [
+                'code' => '<?php
+                    abstract class Base {}
+                    final class First extends Base {
+                        public static function first(): void {}
+                    }
+                    final class Second extends Base {
+                        public static function second(): void {}
+                    }
+
+                    /**
+                     * @template T of Base
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c, bool $flag): void {
+                        if ($flag) {
+                            if (!is_a($c, First::class, true)) {
+                                return;
+                            }
+                        } else {
+                            if (!is_a($c, Second::class, true)) {
+                                return;
+                            }
+                        }
+
+                        $c::first();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:25:25 - Method Second::first does not exist',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
