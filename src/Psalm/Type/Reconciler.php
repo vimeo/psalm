@@ -377,6 +377,7 @@ class Reconciler
             $has_object_array_access = false;
             $object_offset_type = null;
             $has_unknown_object_offset = false;
+            $has_string_container = false;
 
             $offsets_are_set = false;
 
@@ -394,6 +395,7 @@ class Reconciler
                 $has_object_array_access,
                 $object_offset_type,
                 $has_unknown_object_offset,
+                $has_string_container,
                 $offsets_are_set,
                 $types_before_reconciling,
                 $statements_analyzer,
@@ -1136,9 +1138,10 @@ class Reconciler
                     && !$result_type->possibly_undefined
                 ) {
                     if ($has_unknown_object_offset) {
-                        // a read of the offset gives what offsetGet() gives, which isn't known
-                        if ($value_checks === []) {
-                            $offset_type = Type::getMixed();
+                        // a read of the offset gives what offsetGet() gives, which isn't known; one from a string is
+                        // checked where it is read
+                        if ($value_checks === [] && !$has_string_container) {
+                            $offset_type = Type::combineUnionTypes($result_type, Type::getMixed(), $codebase);
                         }
                     } elseif ($object_offset_type !== null
                         && !$result_type->hasMixed()
@@ -2355,6 +2358,7 @@ class Reconciler
         bool &$has_object_array_access,
         ?Union &$object_offset_type,
         bool &$has_unknown_object_offset,
+        bool &$has_string_container,
         bool &$offsets_are_set,
         array $types_before_reconciling,
         ?StatementsAnalyzer $statements_analyzer = null,
@@ -2563,6 +2567,10 @@ class Reconciler
                             return Type::getMixed($inside_loop);
                         } elseif ($existing_key_type_part instanceof TString) {
                             $new_base_type_candidate = Type::getString();
+
+                            if ($key_parts === []) {
+                                $has_string_container = true;
+                            }
                         } elseif ($existing_key_type_part instanceof TCallableObject
                             && ($has_isset || $has_inverted_isset || $has_inverted_key_exists)
                         ) {
