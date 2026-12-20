@@ -987,8 +987,6 @@ final class InstancePropertyAssignmentAnalyzer
         if ($class_storage->specialize_instance) {
             $codebase = $statements_analyzer->codebase;
 
-            $data_flow_graph = $statements_analyzer->data_flow_graph;
-
             $var_id = ExpressionIdentifier::getExtendedVarId(
                 $stmt->var,
                 null,
@@ -1043,21 +1041,14 @@ final class InstancePropertyAssignmentAnalyzer
                     $removed_taints,
                 );
 
-                if ($assignment_value_type->parent_nodes) {
-                    // what the assigned value cannot hold, given its type, which the property's may not tell
-                    $value_removed_taints = $removed_taints
-                        | $assignment_value_type->getTaintsToRemove($codebase->getInputTaints());
-
-                    foreach ($assignment_value_type->parent_nodes as $parent_node) {
-                        $data_flow_graph->addPath(
-                            $parent_node,
-                            $property_node,
-                            '=',
-                            $added_taints,
-                            $value_removed_taints,
-                        );
-                    }
-                }
+                self::addAssignedValuePaths(
+                    $codebase,
+                    $graph,
+                    $assignment_value_type,
+                    $property_node,
+                    $added_taints,
+                    $removed_taints,
+                );
 
                 if (isset($context->vars_in_scope[$var_id])) {
                     $stmt_var_type = $context->vars_in_scope[$var_id]->setParentNodes(
@@ -1066,7 +1057,7 @@ final class InstancePropertyAssignmentAnalyzer
 
                     if ($context->vars_in_scope[$var_id]->parent_nodes) {
                         foreach ($context->vars_in_scope[$var_id]->parent_nodes as $parent_node) {
-                            $data_flow_graph->addPath($parent_node, $var_node, '=', $added_taints, $removed_taints);
+                            $graph->addPath($parent_node, $var_node, '=', $added_taints, $removed_taints);
                         }
                     }
 
@@ -1164,21 +1155,14 @@ final class InstancePropertyAssignmentAnalyzer
             $removed_taints,
         );
 
-        if ($assignment_value_type->parent_nodes) {
-            // what the assigned value cannot hold, given its type, which the property's may not tell
-            $value_removed_taints = $removed_taints
-                | $assignment_value_type->getTaintsToRemove($codebase->getInputTaints());
-
-            foreach ($assignment_value_type->parent_nodes as $parent_node) {
-                $graph->addPath(
-                    $parent_node,
-                    $localized_property_node,
-                    '=',
-                    $added_taints,
-                    $value_removed_taints,
-                );
-            }
-        }
+        self::addAssignedValuePaths(
+            $codebase,
+            $graph,
+            $assignment_value_type,
+            $localized_property_node,
+            $added_taints,
+            $removed_taints,
+        );
 
         if ($statements_analyzer->taint_flow_graph
             && $stmt instanceof PropertyFetch
@@ -1200,18 +1184,15 @@ final class InstancePropertyAssignmentAnalyzer
             return;
         }
 
-        $declaring_property_class = $codebase->properties->getDeclaringClassForProperty(
-            $property_id,
-            false,
-            $statements_analyzer,
-        );
-
         if ($statements_analyzer->taint_flow_graph
-            && $declaring_property_class
-            && $declaring_property_class !== $class_storage->name
-            && ($stmt instanceof PhpParser\Node\Expr\PropertyFetch
-                || $stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch)
+            && $stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch
             && $stmt->name instanceof PhpParser\Node\Identifier
+            && ($declaring_property_class = $codebase->properties->getDeclaringClassForProperty(
+                $property_id,
+                false,
+                $statements_analyzer,
+            ))
+            && $declaring_property_class !== $class_storage->name
         ) {
             $declaring_property_node = DataFlowNode::getForPropertyFetch(
                 $declaring_property_class . '::$' . $stmt->name,
@@ -1226,6 +1207,36 @@ final class InstancePropertyAssignmentAnalyzer
                 'property-assignment',
                 $added_taints,
                 $removed_taints,
+            );
+        }
+    }
+
+    /**
+     * Links the value assigned to a property to the node of the assignment, without the taints its type tells it
+     * cannot hold, which the property's type may not tell
+     */
+    private static function addAssignedValuePaths(
+        Codebase $codebase,
+        DataFlowGraph $graph,
+        Union $assignment_value_type,
+        DataFlowNode $assignment_node,
+        int $added_taints,
+        int $removed_taints,
+    ): void {
+        if (!$assignment_value_type->parent_nodes) {
+            return;
+        }
+
+        $value_removed_taints = $removed_taints
+            | $assignment_value_type->getTaintsToRemove($codebase->getInputTaints());
+
+        foreach ($assignment_value_type->parent_nodes as $parent_node) {
+            $graph->addPath(
+                $parent_node,
+                $assignment_node,
+                '=',
+                $added_taints,
+                $value_removed_taints,
             );
         }
     }
