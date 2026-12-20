@@ -1515,6 +1515,7 @@ final class ArrayAssignmentAnalyzer
         Union $child_stmt_type,
         Union $current_type,
         array $key_values,
+        bool $item_may_be_missing = false,
     ): Union {
         foreach ($key_values as $key_value) {
             // the key written may be another one, and so may be what is there
@@ -1537,7 +1538,8 @@ final class ArrayAssignmentAnalyzer
         $has_unwritten_array = false;
 
         $changed = false;
-        $had_null = false;
+        // an item that may be missing becomes, like null, an array holding only the assigned offset
+        $had_null = $item_may_be_missing;
         $types = [];
         foreach ($child_stmt_type->getAtomicTypes() as $type) {
             $old_type = $type;
@@ -2941,6 +2943,9 @@ final class ArrayAssignmentAnalyzer
                     $child_stmt_type,
                     $current_type,
                     $key_values,
+                    // an item under a computed key, or under one of several keys, is taken as one the array has
+                    $child_stmt_type->possibly_undefined
+                        && count(self::getDimKeyValues($statements_analyzer, $child_stmt->dim)) === 1,
                 );
             } else {
                 $item_var_id = $root_var_id !== null && $current_dim
