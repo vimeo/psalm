@@ -1269,6 +1269,8 @@ final class ReturnTypeAnalyzer
 
     /**
      * Replaces the templates of the classes $class_storage extends with the types it gives them
+     *
+     * @param lowercase-string $method_name_lc
      */
     private static function replaceClassTemplates(
         Codebase $codebase,
@@ -1285,7 +1287,7 @@ final class ReturnTypeAnalyzer
             true,
         );
 
-        if (!$class_template_params) {
+        if ($class_template_params === null || $class_template_params === []) {
             return $type;
         }
 
@@ -1319,6 +1321,9 @@ final class ReturnTypeAnalyzer
             && !$signature_type->isNever());
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function isDocblockOnlyFix(
         ProjectAnalyzer $project_analyzer,
         bool $unsafe_return_type,

@@ -72,7 +72,6 @@ final class ReturnTypeCollector
      * @param array<PhpParser\Node\Stmt> $stmts
      * @param list<Union>                $yield_types
      * @param list<Union>                $return_types
-     * @psalm-suppress ComplexMethod to be refactored
      */
     private static function collectReturnTypes(
         NodeDataProvider $nodes,
