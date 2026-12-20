@@ -331,7 +331,9 @@ final class TypeCombiner
         }
 
         if ($combination->empty_mixed && $combination->non_empty_mixed) {
-            $combination->value_types['mixed'] = new TMixed((bool) $combination->mixed_from_loop_isset);
+            $combination->value_types['mixed'] = $combination->mixed_is_number
+                ? TMixed::number((bool) $combination->mixed_from_loop_isset)
+                : new TMixed((bool) $combination->mixed_from_loop_isset);
         }
 
         $new_types = [];
@@ -1001,6 +1003,8 @@ final class TypeCombiner
         int $literal_limit,
     ): ?Union {
         if ($type instanceof TMixed) {
+            $combination->mixed_is_number = $combination->mixed_is_number && $type->is_number;
+
             if ($type->from_loop_isset) {
                 if ($combination->mixed_from_loop_isset === null) {
                     $combination->mixed_from_loop_isset = true;

@@ -16,7 +16,7 @@ final class TemplateBound
      * @psalm-mutation-free
      */
     public function __construct(
-        public Union $type,
+        Union $type,
         /**
          * This is the depth at which the template appears in a given type.
          *
@@ -40,7 +40,11 @@ final class TemplateBound
          */
         public ?CodeLocation $pos = null,
     ) {
+        // an object that holds a number typed `mixed` may be given any other value
+        $this->type = $type->forgetMixedNumber();
     }
+
+    public Union $type;
 
     /**
      * True for a lower bound that only mirrors an invariant argument's upper

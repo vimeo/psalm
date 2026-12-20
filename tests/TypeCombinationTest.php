@@ -267,6 +267,20 @@ final class TypeCombinationTest extends TestCase
         $this->assertTrue($combined->properties['k']->ignore_nullable_issues);
     }
 
+    public function testMixedItemsAreANumberOnlyWhenBothArraysHoldNumbers(): void
+    {
+        $array = static fn(TMixed $item): Union => new Union([new TArray([Type::getInt(), new Union([$item])])]);
+        $holds_a_number = static function (Union $type_1, Union $type_2): bool {
+            $combined = Type::combineUnionTypes($type_1, $type_2)->getArray();
+
+            return $combined instanceof TArray && $combined->type_params[1]->isMixedNumber();
+        };
+
+        $this->assertTrue($holds_a_number($array(TMixed::number()), $array(TMixed::number())));
+        $this->assertFalse($holds_a_number($array(TMixed::number()), $array(new TMixed())));
+        $this->assertFalse($holds_a_number($array(new TMixed()), $array(TMixed::number())));
+    }
+
     public function testTheSameTypesOfAUnionThatWasNotCombinedAreCombined(): void
     {
         $union = static fn(): Union => new Union([new TLiteralString(''), new TString()]);

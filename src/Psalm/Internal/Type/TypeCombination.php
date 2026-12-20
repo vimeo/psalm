@@ -143,6 +143,9 @@ final class TypeCombination
 
     public ?bool $mixed_from_loop_isset = null;
 
+    /** Whether every mixed type combined is a number */
+    public bool $mixed_is_number = true;
+
     /** @var array<string, TLiteralString>|null */
     public ?array $strings = [];
 

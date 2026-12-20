@@ -8567,6 +8567,102 @@ final class TaintTest extends TestCase
                         echo $m;
                     }',
             ],
+            'runningTotalOfMixedValuesIsANumber' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(): void {
+                        $total = 0;
+                        foreach ([1, 2] as $_) {
+                            $total += input();
+                        }
+                        echo $total;
+                    }',
+            ],
+            'mixedValuesAddedOneAfterTheOtherToANumberAreANumber' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(): void {
+                        $t = 0;
+                        $t += input();
+                        $t += input();
+                        echo $t;
+
+                        $u = input() * 2;
+                        $u = $u + input();
+                        echo $u;
+
+                        $minus = -input();
+                        echo $minus + input();
+
+                        $bits = input() & 1;
+                        $bits |= input();
+                        echo $bits;
+                    }',
+            ],
+            'runningTotalIncrementedIsANumber' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(): void {
+                        $total = 0;
+                        foreach ([1, 2] as $_) {
+                            $total += input();
+                            $total++;
+                        }
+                        echo $total;
+                    }',
+            ],
+            'runningTotalInABranchIsANumber' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(): void {
+                        $total = null;
+                        foreach ([1, 2] as $i) {
+                            if ($i === 1) {
+                                $total = 0;
+                            } else {
+                                $total = ($total ?? 0) + input();
+                            }
+                            $total += input();
+                        }
+                        echo $total;
+                    }',
+            ],
+            'runningTotalInAnArrayItemIsANumber' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(): void {
+                        $totals = ["a" => 0];
+                        foreach ([1, 2] as $_) {
+                            $totals["a"] += input();
+                        }
+                        echo $totals["a"];
+                    }',
+            ],
             'additionToATemplateBoundByANumberIsANumber' => [
                 'code' => '<?php
                     /** @psalm-taint-source input */
@@ -19283,6 +19379,313 @@ final class TaintTest extends TestCase
                     function compute(): void {
                         $a = input() + input();
                         echo $a["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfATotalThatABranchMakesAnArray' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(bool $b): void {
+                        $total = 0;
+                        $total += input();
+                        if ($b) {
+                            $total = [];
+                        }
+                        $total += input();
+                        echo $total["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfATotalThatABranchMakesMixed' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(bool $b): void {
+                        $total = 0;
+                        $total += input();
+                        if ($b) {
+                            $total = input();
+                        }
+                        $total += input();
+                        echo $total["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfATotalInAnArrayThatABranchReplaces' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(bool $b): void {
+                        $totals = ["a" => 1 + input()];
+                        if ($b) {
+                            $totals = ["a" => input()];
+                        }
+                        $total = $totals["a"] + input();
+                        echo $total["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfATotalThatTheLoopMakesMixedAfterwards' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(): void {
+                        $total = 1 + input();
+                        foreach ([1, 2] as $_) {
+                            $next = $total + input();
+                            echo $next["x"];
+                            $total = input();
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfAnArrayThatALoopMayReplaceWithANumber' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(array $a): void {
+                        $total = ["y" => 1];
+                        foreach ($a as $_) {
+                            $total = 1 + input();
+                        }
+                        $total += input();
+                        echo $total["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfATotalThatATernaryMakesMixed' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(bool $b): void {
+                        $total = 1 + input();
+                        $b ? $total = input() : null;
+                        $total += input();
+                        echo $total["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfATotalThatATryMakesMixed' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(bool $b): void {
+                        $total = 1 + input();
+                        try {
+                            $total = input();
+                            if ($b) {
+                                throw new Exception();
+                            }
+                            $total = 1;
+                        } catch (Exception $_) {
+                        }
+                        $total += input();
+                        echo $total["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfATotalThatAClosureMakesMixed' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(): void {
+                        $total = 1 + input();
+                        $f = function () use (&$total): void {
+                            $total = input();
+                        };
+                        $f();
+                        $total += input();
+                        echo $total["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfATotalThatAReferenceMakesMixed' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(): void {
+                        $total = 1 + input();
+                        $r = &$total;
+                        $r = input();
+                        $total += input();
+                        echo $total["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfAMixedValueXoredWithATotalMadeMixed' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(bool $b): void {
+                        $total = 1 + input();
+                        if ($b) {
+                            $total = input();
+                        }
+                        echo $total ^ input();
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfATotalInAGenericObjectThatIsGivenAnArray' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(private mixed $v) {}
+
+                        /** @param T $v */
+                        public function set($v): void {
+                            $this->v = $v;
+                        }
+
+                        /** @return T */
+                        public function get() {
+                            return $this->v;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return Box<T>
+                     */
+                    function box($v): Box {
+                        return new Box($v);
+                    }
+
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(): void {
+                        $b = new Box(1 + input());
+                        $b->set(input());
+                        $r = $b->get() + input();
+                        echo $r["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfATotalInAGenericObjectAFunctionMakes' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(private mixed $v) {}
+
+                        /** @param T $v */
+                        public function set($v): void {
+                            $this->v = $v;
+                        }
+
+                        /** @return T */
+                        public function get() {
+                            return $this->v;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return Box<T>
+                     */
+                    function box($v): Box {
+                        return new Box($v);
+                    }
+
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(): void {
+                        $b = box(1 + input());
+                        $b->set(input());
+                        $r = $b->get() + input();
+                        echo $r["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfATotalInAListOfAGenericObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(private mixed $v) {}
+
+                        /** @param T $v */
+                        public function set($v): void {
+                            $this->v = $v;
+                        }
+
+                        /** @return T */
+                        public function get() {
+                            return $this->v;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return Box<T>
+                     */
+                    function box($v): Box {
+                        return new Box($v);
+                    }
+
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand, MixedAssignment, MixedArgument, MixedArrayAssignment */
+                    function compute(): void {
+                        $b = new Box([1 + input()]);
+                        $b->set([input()]);
+                        $r = $b->get()[0] + input();
+                        echo $r["x"];
                     }',
                 'error_message' => 'TaintedHtml',
             ],
