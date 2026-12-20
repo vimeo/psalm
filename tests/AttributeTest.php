@@ -125,6 +125,19 @@ final class AttributeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'getAttributesWithAClassNameAsNamedFlags' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_PROPERTY)]
+                    class Attr {}
+
+                    class Foo {}
+
+                    $r = new ReflectionClass(Foo::class);
+                    $r->getAttributes(flags: Attr::class);',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScalarArgument'],
+                'php_version' => '8.0',
+            ],
             'attributeOfTheClassConstantTargetOnClassConstants' => [
                 'code' => '<?php
                     #[Attribute(Attribute::TARGET_CLASS_CONSTANT)]
