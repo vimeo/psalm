@@ -1349,9 +1349,15 @@ final class ArrayFunctionCallTest extends TestCase
                     function f(stdClass $o): void {
                         array_walk($o, "var_dump");
                     }
-
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+            ],
+            'arrayWalkOverAPossibleObjectSuppressedInTheDocblock' => [
+                'code' => <<<'PHP'
+                    <?php
                     /** @psalm-suppress PossibleRawObjectIteration */
-                    function g(stdClass|array $o): void {
+                    function f(stdClass|array $o): void {
                         array_walk($o, "var_dump");
                     }
                     PHP,
@@ -7979,6 +7985,15 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [
                     '$i===' => '2',
                     '$a===' => 'list{0, 1, 1}',
+                ],
+            ],
+            'arrayUnshiftEvaluatesEachUnpackedValueOnce' => [
+                'code' => '<?php
+                    $a = [1];
+                    $i = 0;
+                    array_unshift($a, ...[$i++]);',
+                'assertions' => [
+                    '$i===' => '1',
                 ],
             ],
             'arrayUnshiftOfMixedAndOtherValuesOnEmptyArray' => [

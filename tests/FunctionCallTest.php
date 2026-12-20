@@ -8840,17 +8840,41 @@ final class FunctionCallTest extends TestCase
                     function f(string $name): bool {
                         return is_a($name, Exception::class);
                     }
-
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+            ],
+            'isAWithADocblockStringSuppressedInTheDocblock' => [
+                'code' => <<<'PHP'
+                    <?php
                     /**
                      * @param string $name
                      * @psalm-suppress RedundantFunctionCallGivenDocblockType
                      */
-                    function g($name): bool {
+                    function f($name): bool {
                         return is_a($name, Exception::class);
                     }
                     PHP,
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedFunction'],
+            ],
+            'propertyPassedToAnUnknownCallableKeepsItsDeclaredType' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?int $n = null;
+                    }
+
+                    function getCallable(): callable {
+                        return "strlen";
+                    }
+
+                    $c = getCallable();
+                    $o = new Box();
+                    $c($o->n);
+                    $w = $o->n;',
+                'assertions' => [
+                    '$w===' => 'int|null',
+                ],
             ],
         ];
     }
