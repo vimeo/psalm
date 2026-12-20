@@ -27,6 +27,7 @@ use Psalm\Issue\TypeDoesNotContainType;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\ArrayKeyExists;
+use Psalm\Storage\Assertion\DoesNotHaveExactCount;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\HasArrayValue;
 use Psalm\Storage\Assertion\HasAtLeastCount;
@@ -187,6 +188,15 @@ final class AssertionReconciler extends Reconciler
 
         $result_type = null;
         $shapes = $array_type->getDisjointMembers();
+        if ($assertion instanceof DoesNotHaveExactCount) {
+            // the value is none of the shapes that always have that many items, unless they all do
+            $shapes = array_values(array_filter(
+                $shapes,
+                static fn(TKeyedArray|TArray $shape): bool => !$shape instanceof TKeyedArray
+                    || $shape->getMinCount() !== $assertion->count
+                    || $shape->getMaxCount() !== $assertion->count,
+            )) ?: $shapes;
+        }
         $changed = false;
         $asserted_shapes = self::getAssertedSealedShapes($assertion);
 

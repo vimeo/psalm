@@ -7,9 +7,11 @@ namespace Psalm\Internal\Diff;
 use PhpParser;
 use Psalm\Internal\Codebase\CodeUseGraph;
 
+use function array_filter;
 use function array_unique;
 use function array_values;
 use function end;
+use function is_array;
 use function max;
 use function preg_match;
 use function spl_object_id;
@@ -175,7 +177,7 @@ final class FileStatementsDiffer extends AstDiffer
                 ) {
                     $keep_signature[] = self::getFunctionId($diff_elem->old, $namespace);
 
-                    // the body may declare constants and functions
+                    // the body may declare constants, functions and classes
                     foreach ([
                         ...self::getDeclaredIds($diff_elem->old->stmts, $namespace),
                         ...self::getDeclaredIds($diff_elem->new->stmts, $namespace),
@@ -279,8 +281,8 @@ final class FileStatementsDiffer extends AstDiffer
     }
 
     /**
-     * The ids of the constants and functions declared in $nodes, at any depth: a function in
-     * `if (!function_exists(...))` is declared too
+     * The ids of the constants, functions and class members declared in $nodes, at any depth: a function in
+     * `if (!function_exists(...))` is declared too, and so is a class in `if (!class_exists(...))`
      *
      * @param PhpParser\Node|array<PhpParser\Node> $nodes
      * @return list<string>
@@ -315,6 +317,34 @@ final class FileStatementsDiffer extends AstDiffer
             $declared_ids[] = self::getFunctionId($function, $namespace);
         }
 
+        // a class-like that is itself a statement of the file or of a namespace is diffed by name, only those
+        // declared inside another statement need their members here
+        $statements = $nodes instanceof PhpParser\Node\Stmt\Namespace_ ? $nodes->stmts : $nodes;
+
+        if (is_array($statements)) {
+            if ($nodes instanceof PhpParser\Node\Stmt\Namespace_) {
+                $statements = array_filter(
+                    $statements,
+                    static fn(PhpParser\Node $stmt): bool => !$stmt instanceof PhpParser\Node\Stmt\ClassLike,
+                );
+            }
+        } else {
+            $statements = $statements instanceof PhpParser\Node\Stmt\ClassLike ? [] : [$statements];
+        }
+
+        foreach ($node_finder->findInstanceOf($statements, PhpParser\Node\Stmt\ClassLike::class) as $class_like) {
+            if ($class_like->name === null) {
+                continue;
+            }
+
+            foreach (ClassStatementsDiffer::getMemberIds(
+                $prefix . (string) $class_like->name,
+                $class_like->stmts,
+            ) as $member_id) {
+                $declared_ids[] = $member_id;
+            }
+        }
+
         return array_values(array_unique($declared_ids));
     }
 
@@ -334,6 +364,7 @@ final class FileStatementsDiffer extends AstDiffer
         return (new PhpParser\NodeFinder())->findFirst(
             $stmt,
             static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\Function_
+                || ($node instanceof PhpParser\Node\Stmt\ClassLike && $node->name !== null)
                 || ($node instanceof PhpParser\Node\Expr\FuncCall && self::getDefinedConstantName($node) !== null),
         ) !== null;
     }

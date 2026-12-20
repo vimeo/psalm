@@ -1213,6 +1213,20 @@ trait UnionTrait
     }
 
     /**
+     * Whether the type is the `mixed` of a value known to be a number
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isMixedNumber(): bool
+    {
+        return isset($this->types['mixed'])
+            && $this->types['mixed'] instanceof TMixed
+            && $this->types['mixed']->is_number
+            && count($this->types) === 1;
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function isArrayKey(): bool

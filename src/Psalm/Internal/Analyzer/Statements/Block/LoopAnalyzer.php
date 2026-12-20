@@ -31,7 +31,7 @@ use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
-use Psalm\Internal\TypeVisitor\KnownArraySizesCollector;
+use Psalm\Internal\TypeVisitor\DetailsMissingFromIdCollector;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\MissingDependency;
 use Psalm\Issue\MixedIssue;
@@ -46,6 +46,7 @@ use Psalm\Storage\Assertion;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
@@ -54,11 +55,13 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_any;
 use function array_diff_key;
 use function array_fill_keys;
@@ -1107,7 +1110,10 @@ final class LoopAnalyzer
                             $loop_parent_context->vars_in_scope[$var_id],
                             $continue_context->vars_in_scope[$var_id],
                         )
-                        : $continue_context->vars_in_scope[$var_id];
+                        : self::getMixedAfterLoop(
+                            $loop_parent_context->vars_in_scope[$var_id],
+                            $continue_context->vars_in_scope[$var_id],
+                        );
 
                     // what the clauses say of a variable the loop did not change still holds where it is left
                     if (($continue_context->parent_remove_vars[$var_id] ?? 0)
@@ -3870,6 +3876,28 @@ final class LoopAnalyzer
     }
 
     /**
+     * The mixed type a loop leaves a variable with, which stands for the type before the loop too: it is only known to
+     * be a number if that one is
+     *
+     * @psalm-pure
+     */
+    private static function getMixedAfterLoop(Union $type_before, Union $mixed): Union
+    {
+        if (!$mixed->isMixedNumber()
+            || array_all(
+                $type_before->getAtomicTypes(),
+                static fn(Atomic $type): bool => $type instanceof TInt
+                    || $type instanceof TFloat
+                    || $type instanceof TNull,
+            )
+        ) {
+            return $mixed;
+        }
+
+        return $mixed->forgetMixedNumber();
+    }
+
+    /**
      * Whether a pass starting with either type goes the same way: each pass makes new data-flow nodes, with the
      * same ids
      *
@@ -3884,8 +3912,8 @@ final class LoopAnalyzer
 
     /**
      * Types that read the same may still differ: closures made from different functions or methods do, and so do
-     * an empty array an unanalyzed include may have filled, what comes from a type variable and arrays of different
-     * known sizes
+     * an empty array an unanalyzed include may have filled, what comes from a type variable, arrays of different
+     * known sizes and mixed values of which one is known to be a number
      *
      * @psalm-pure
      */
@@ -3905,19 +3933,19 @@ final class LoopAnalyzer
             || array_diff_key($type->getAtomicTypes(), $other_type->getAtomicTypes()) !== []
             || array_diff_key($other_type->getAtomicTypes(), $type->getAtomicTypes()) !== []
             || $type->containsFromTypeVariable() !== $other_type->containsFromTypeVariable()
-            || self::getKnownArraySizes($type) !== self::getKnownArraySizes($other_type);
+            || self::getDetailsMissingFromId($type) !== self::getDetailsMissingFromId($other_type);
     }
 
     /**
-     * @return list<array{int|null, int|null}>
+     * @return list<array{int|null, int|null}|bool>
      * @psalm-pure
      */
-    private static function getKnownArraySizes(Union $type): array
+    private static function getDetailsMissingFromId(Union $type): array
     {
-        $collector = new KnownArraySizesCollector();
+        $collector = new DetailsMissingFromIdCollector();
         $collector->traverse($type);
 
-        return $collector->getSizes();
+        return $collector->getDetails();
     }
 
     /**

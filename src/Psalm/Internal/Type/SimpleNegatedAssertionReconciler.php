@@ -75,6 +75,7 @@ use Psalm\Type\Union;
 use function array_all;
 use function array_any;
 use function array_push;
+use function array_slice;
 use function assert;
 use function count;
 use function is_numeric;
@@ -266,6 +267,27 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                     $failed_reconciliation,
                     $inside_loop,
                     $file_path,
+                );
+            }
+
+            // a list that can't have more items has fewer
+            if (array_all(
+                $existing_var_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TKeyedArray
+                    && $atomic->is_list
+                    && $atomic->getMinCount() < $assertion->count
+                    && $atomic->getMaxCount() === $assertion->count,
+            )) {
+                return self::reconcileNotNonEmptyCountable(
+                    $assertion,
+                    $codebase,
+                    $existing_var_type,
+                    $key,
+                    $negated,
+                    $code_location,
+                    $suppressed_issues,
+                    $is_equality,
+                    $assertion->count,
                 );
             }
 
@@ -640,28 +662,31 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                     } else {
                         // past the shape size limit, the list keeps its fallback instead of an optional key per item
                         if ($array_atomic_type->is_list
-                            && $array_atomic_type->fallback_params
                             && $count - 1 <= max(
                                 count($array_atomic_type->properties),
                                 $codebase->config->max_shaped_array_size,
                             )
                         ) {
-                            $properties = [];
-                            for ($x = 0; $x < ($count-1); $x++) {
-                                $properties []= $array_atomic_type->properties[$x]
-                                    ?? $array_atomic_type->fallback_params[1]->setPossiblyUndefined(true);
+                            $properties = array_slice($array_atomic_type->properties, 0, $count - 1);
+                            if ($array_atomic_type->fallback_params) {
+                                for ($x = count($properties); $x < $count - 1; $x++) {
+                                    $properties[] = $array_atomic_type->fallback_params[1]->setPossiblyUndefined(true);
+                                }
                             }
                             $existing_var_type->removeType('array');
                             if (!$properties) {
                                 $existing_var_type->addType(Type::getEmptyArrayAtomic());
                             } else {
-                                $existing_var_type->addType(TKeyedArray::make(
+                                $list = TKeyedArray::make(
                                     $properties,
                                     null,
                                     null,
                                     true,
                                     $array_atomic_type->from_docblock,
-                                ));
+                                );
+                                $existing_var_type->addType(
+                                    $list instanceof TKeyedArray ? $list->keepFlagsOf($array_atomic_type) : $list,
+                                );
                             }
                         }
                         $redundant = false;

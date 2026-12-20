@@ -85,7 +85,6 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
-use function array_all;
 use function array_any;
 use function array_filter;
 use function array_keys;
@@ -351,23 +350,8 @@ final class ArgumentAnalyzer
             if ($atomic_type instanceof TKeyedArray
                 && ($atomic_type->is_list || !$atomic_type->fallback_params)
             ) {
-                $position = 0;
-
-                foreach ($atomic_type->properties as $key => $property) {
-                    if (is_string($key)) {
-                        break;
-                    }
-
-                    if ($position === $unpacked_argument_offset) {
-                        return true;
-                    }
-
-                    // the positions of the values after one that may be missing are not known
-                    if ($property->possibly_undefined) {
-                        break;
-                    }
-
-                    $position++;
+                if (self::getKeyAtPosition($atomic_type, $unpacked_argument_offset) !== null) {
+                    return true;
                 }
 
                 continue;
@@ -390,6 +374,36 @@ final class ArgumentAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * The integer key of the value an unpacked shape passes at a position, null if it passes none there or if the
+     * position of its values is not known
+     *
+     * @psalm-pure
+     */
+    private static function getKeyAtPosition(TKeyedArray $array, int $searched_position): ?int
+    {
+        $position = 0;
+
+        foreach ($array->properties as $key => $property) {
+            if (is_string($key)) {
+                return null;
+            }
+
+            if ($position === $searched_position) {
+                return $key;
+            }
+
+            // the positions of the values after one that may be missing are not known
+            if ($property->possibly_undefined) {
+                return null;
+            }
+
+            $position++;
+        }
+
+        return null;
     }
 
     /**
@@ -669,7 +683,10 @@ final class ArgumentAnalyzer
                     // an unpacked argument of unknown length, or in a shape without an order, any element can be it
                     $arg_type_param = ($positional_shape instanceof TKeyedArray
                         && ($function_param->is_variadic
-                            || ($unpacked_position_known && $positional_shape->is_list)
+                            || ($unpacked_position_known
+                                && ($positional_shape->is_list
+                                    || ($positional_shape->fallback_params === null
+                                        && isset($positional_shape->properties[$unpacked_argument_offset]))))
                             || ($codebase->analysis_php_version_id >= 8_00_00
                                 && isset($positional_shape->properties[$function_param->name])))
                         ? self::getUnpackedElementType(
@@ -780,7 +797,9 @@ final class ArgumentAnalyzer
 
         $property = $codebase->analysis_php_version_id >= 8_00_00 && isset($array->properties[$function_param->name])
             ? $array->properties[$function_param->name]
-            : ($array->is_list ? $array->properties[$unpacked_argument_offset] ?? null : null);
+            : ($array->is_list || $array->fallback_params === null
+                ? $array->properties[$unpacked_argument_offset] ?? null
+                : null);
 
         if ($property !== null) {
             // an array that may hold more than its known keys is of any length, as array<int, T> is
@@ -1211,6 +1230,7 @@ final class ArgumentAnalyzer
      * those of a list are; one before a required item leaves its position to the items after it.
      * Each shape of a union gives its own positions, as `array{0: int, 1?: int}|array{0?: int, 1: int}` always has a
      * first value.
+     * The string keys after the integer ones name their parameters, so they are kept as they are.
      *
      * @psalm-capabilities read-props|write-this-props
      */
@@ -1221,7 +1241,7 @@ final class ArgumentAnalyzer
         if (!$array instanceof TKeyedArray
             || $array->is_list
             || $array->fallback_params
-            || !array_all(array_keys($array->properties), static fn(int|string $key): bool => is_int($key))
+            || !array_any(array_keys($array->properties), static fn(int|string $key): bool => is_int($key))
         ) {
             return $array;
         }
@@ -1251,7 +1271,24 @@ final class ArgumentAnalyzer
                 : $positional_array;
         }
 
-        $properties = array_values($array->properties);
+        $properties = [];
+        $named_properties = [];
+
+        foreach ($array->properties as $key => $property) {
+            if (is_string($key)) {
+                $named_properties[$key] = $property;
+            } elseif ($named_properties === []) {
+                $properties[] = $property;
+            } else {
+                // PHP throws for a positional argument after a named one
+                return $array;
+            }
+        }
+
+        if ($properties === []) {
+            return $array;
+        }
+
         $required_count = 0;
         $optional_before_required = false;
 
@@ -1263,7 +1300,7 @@ final class ArgumentAnalyzer
         }
 
         if (!$optional_before_required) {
-            return TKeyedArray::make($properties, null, null, true);
+            return TKeyedArray::make([...$properties, ...$named_properties], null, null, $named_properties === []);
         }
 
         $positional_properties = $properties;
@@ -1287,7 +1324,12 @@ final class ArgumentAnalyzer
             );
         }
 
-        return TKeyedArray::make($positional_properties, null, null, true);
+        return TKeyedArray::make(
+            [...$positional_properties, ...$named_properties],
+            null,
+            null,
+            $named_properties === [],
+        );
     }
 
     /**
@@ -2822,6 +2864,8 @@ final class ArgumentAnalyzer
             $key = $function_param->name;
         } elseif ($array->is_list && isset($array->properties[$unpacked_argument_offset])) {
             $key = $unpacked_argument_offset;
+        } elseif (!$array->is_list && $array->fallback_params === null) {
+            $key = self::getKeyAtPosition($array, $unpacked_argument_offset);
         }
 
         if ($key !== null) {
