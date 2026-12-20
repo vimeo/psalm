@@ -4982,6 +4982,40 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'protectedPropertyReadOnAnotherObjectInASubclassStillHoldsTheSameObjectAfterACallWritesWhatItHolds' => [
+                'code' => '<?php
+                    class Item {}
+
+                    final class TitledItem extends Item {
+                        public string $title = "";
+                    }
+
+                    abstract class Control {
+                        protected Item $item;
+
+                        public function __construct() {
+                            $this->item = new Item();
+                        }
+
+                        public function retitle(): void {
+                            if ($this->item instanceof TitledItem) {
+                                $this->item->title = "Hello";
+                            }
+                        }
+                    }
+
+                    final class Presenter extends Control {
+                        public function copyTitle(Control $other): string {
+                            if (!$other->item instanceof TitledItem) {
+                                return "";
+                            }
+
+                            $other->retitle();
+
+                            return $other->item->title;
+                        }
+                    }',
+            ],
             'nullsafeCallOnAReceiverOfSeveralTypesKeepsWhatAPropertyMayHold' => [
                 'code' => '<?php
                     final class RA {

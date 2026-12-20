@@ -202,7 +202,13 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $literal_method_names,
         );
 
-        MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType($codebase, $context, $result);
+        MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType(
+            $statements_analyzer,
+            $stmt,
+            $codebase,
+            $context,
+            $result,
+        );
 
         AttributesAnalyzer::analyzeGetAttributesCall($statements_analyzer, $result, $stmt);
 
