@@ -26,6 +26,11 @@ abstract class MutableTypeVisitor
      */
     public function traverse(TypeNode &$node): bool
     {
+        // what its aliases name holds nothing to replace
+        if ($node instanceof Union && $node->getRecursiveParts() !== null) {
+            return Union::visitMutable($this, $node, false);
+        }
+
         $nodeOrig = $node;
         $result = $this->enterNode($node);
 

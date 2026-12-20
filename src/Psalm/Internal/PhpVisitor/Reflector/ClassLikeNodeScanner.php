@@ -49,6 +49,7 @@ use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
+use Psalm\Internal\TypeVisitor\TypeAliasCollector;
 use Psalm\Internal\TypeVisitor\TypeScanner;
 use Psalm\Issue\ConstantDeclarationInTrait;
 use Psalm\Issue\DuplicateClass;
@@ -490,7 +491,22 @@ final class ClassLikeNodeScanner
                     $fq_classlike_name,
                 );
 
-                $known_type_aliases = $this->type_aliases + $type_aliases;
+                // a recursive alias is named where it is used, like an imported one
+                $used_type_aliases = $type_aliases;
+
+                foreach ($type_aliases as $alias_name => $type_alias) {
+                    if ($type_alias->is_recursive) {
+                        $used_type_aliases[$alias_name] = new LinkableTypeAlias(
+                            $fq_classlike_name,
+                            $alias_name,
+                            0,
+                            0,
+                            0,
+                        );
+                    }
+                }
+
+                $known_type_aliases = $this->type_aliases + $used_type_aliases;
 
                 foreach ($type_aliases as $type_alias) {
                     // finds issues, if there are any; `_` is checked where the alias is used
@@ -504,7 +520,7 @@ final class ClassLikeNodeScanner
                     );
                 }
 
-                $this->type_aliases += $type_aliases;
+                $this->type_aliases += $used_type_aliases;
 
                 if ($type_aliases) {
                     $this->classlike_type_aliases = $type_aliases;
@@ -1397,6 +1413,37 @@ final class ClassLikeNodeScanner
             } catch (Exception) {
                 $classlike_storage->docblock_issues[] = new InvalidDocblock(
                     '@psalm-type ' . $key . ' contains invalid references',
+                    new CodeLocation($this->file_scanner, $node, null, true),
+                );
+            }
+        }
+
+        // `A = A|int` and `A = array<key-of<A>, int>` need the type they define
+        foreach ($converted_aliases as $key => $_) {
+            $reached = [];
+            $queue = [$key];
+
+            while (($next = array_shift($queue)) !== null) {
+                $replacement_atomic_types = $converted_aliases[$next]->replacement_atomic_types ?? [];
+
+                if ($replacement_atomic_types === []) {
+                    continue;
+                }
+
+                foreach (TypeAliasCollector::getUnguardedTypeAliases($replacement_atomic_types) as $alias) {
+                    if ($alias->declaring_fq_classlike_name === $fq_classlike_name
+                        && !isset($reached[$alias->alias_name])
+                    ) {
+                        $reached[$alias->alias_name] = true;
+                        $queue[] = $alias->alias_name;
+                    }
+                }
+            }
+
+            if (isset($reached[$key])) {
+                $classlike_storage->docblock_issues[] = new InvalidDocblock(
+                    'Invalid type alias ' . $key . ' provided: it can only refer to itself inside another type,'
+                    . ' like array<' . $key . '>',
                     new CodeLocation($this->file_scanner, $node, null, true),
                 );
             }
@@ -2939,14 +2986,23 @@ final class ClassLikeNodeScanner
             }
         }
 
+        $recursive_names = [];
         $declarations = self::orderTypeAliasDeclarationsByDependency(
             $declarations,
             $aliases,
             $type_aliases,
             $self_fqcln,
+            $recursive_names,
         );
 
         $type_alias_tokens = [];
+        $recursive_aliases = [];
+
+        if ($self_fqcln !== null) {
+            foreach ($recursive_names as $name => $_) {
+                $recursive_aliases[$name] = new LinkableTypeAlias($self_fqcln, $name, 0, 0, 0);
+            }
+        }
 
         foreach ($declarations as $type_alias => $type_string) {
             try {
@@ -2954,7 +3010,7 @@ final class ClassLikeNodeScanner
                     $type_string,
                     $aliases,
                     $template_names,
-                    $type_alias_tokens + $type_aliases,
+                    $recursive_aliases + $type_alias_tokens + $type_aliases,
                     $self_fqcln,
                 );
             } catch (TypeParseTreeException $e) {
@@ -2999,7 +3055,10 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            $type_alias_tokens[$type_alias] = new InlineTypeAlias($type_tokens);
+            $type_alias_tokens[$type_alias] = new InlineTypeAlias(
+                $type_tokens,
+                isset($recursive_aliases[$type_alias]),
+            );
         }
 
         return $type_alias_tokens;
@@ -3073,6 +3132,8 @@ final class ClassLikeNodeScanner
      *
      * @param  array<string, string> $declarations alias name => type string
      * @param  array<string, TypeAlias>|null $type_aliases
+     * @param  array<string, true> $recursive_names
+     * @param-out array<string, true> $recursive_names
      * @return array<string, string>
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
@@ -3081,6 +3142,7 @@ final class ClassLikeNodeScanner
         Aliases $aliases,
         ?array $type_aliases,
         ?string $self_fqcln,
+        array &$recursive_names = [],
     ): array {
         // Names already resolvable through $type_aliases (imports, aliases from
         // preceding comments) aren't dependencies: references to them keep binding
@@ -3103,8 +3165,29 @@ final class ClassLikeNodeScanner
                 $type_aliases,
                 $self_fqcln,
             );
-            // Self-references can't be ordered; they fail in the tokenization pass.
-            unset($dependencies[$name][$name]);
+        }
+
+        foreach ($dependencies as $name => $_) {
+            $reached = [];
+            $queue = [$name];
+
+            while (($next = array_shift($queue)) !== null) {
+                foreach ($dependencies[$next] as $dependency => $_) {
+                    if (!isset($reached[$dependency])) {
+                        $reached[$dependency] = true;
+                        $queue[] = $dependency;
+                    }
+                }
+            }
+
+            if (isset($reached[$name])) {
+                $recursive_names[$name] = true;
+            }
+        }
+
+        // a recursive alias is named where it is used, whatever the order
+        foreach ($dependencies as $name => $names) {
+            $dependencies[$name] = array_diff_key($names, $recursive_names);
         }
 
         $ordered = [];

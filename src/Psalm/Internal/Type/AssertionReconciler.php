@@ -113,6 +113,7 @@ use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
+use function array_key_exists;
 use function array_keys;
 use function array_merge;
 use function array_pop;
@@ -143,6 +144,13 @@ use const PHP_INT_MIN;
  */
 final class AssertionReconciler extends Reconciler
 {
+    /**
+     * What filtering a recursive type with another gave during the outermost one, false while it goes on
+     *
+     * @var array<string, Union|false|null>
+     */
+    private static array $filtering = [];
+
     /**
      * An assertion says of a union of shapes what it says of each of them.
      *
@@ -1897,6 +1905,77 @@ final class AssertionReconciler extends Reconciler
         bool &$any_scalar_type_match_found = false,
         bool $is_identity = false,
         bool $is_loose_equality = false,
+    ): ?Union {
+        if ($existing_type->getRecursiveParts() === null && $new_type->getRecursiveParts() === null) {
+            return self::filterUnfoldedTypeWithAnother(
+                $codebase,
+                $existing_type,
+                $new_type,
+                $any_scalar_type_match_found,
+                $is_identity,
+                $is_loose_equality,
+            );
+        }
+
+        $pair = $existing_type->getId() . '&' . $new_type->getId()
+            . '&' . (int) $is_identity . (int) $is_loose_equality;
+
+        // the same types around these ones: the value is of both, so of the one that is contained in the other
+        if (array_key_exists($pair, self::$filtering)) {
+            $known = self::$filtering[$pair];
+
+            return $known === false ? self::narrowerOf($codebase, $existing_type, $new_type) : $known;
+        }
+
+        $is_outermost = self::$filtering === [];
+        self::$filtering[$pair] = false;
+        $kept_comparisons = UnionTypeComparator::keepComparisons(true);
+        $filtered_type = null;
+        $original_type = $existing_type;
+
+        try {
+            $filtered_type = self::filterUnfoldedTypeWithAnother(
+                $codebase,
+                $existing_type,
+                $new_type,
+                $any_scalar_type_match_found,
+                $is_identity,
+                $is_loose_equality,
+            );
+
+            // inside another recursive type, a type made of both would be unfolded again, and grow at every level
+            if ($filtered_type !== null && !$is_outermost) {
+                $existing_type = $original_type;
+                $filtered_type = self::narrowerOf($codebase, $existing_type, $new_type);
+            }
+
+            return $filtered_type;
+        } finally {
+            UnionTypeComparator::keepComparisons($kept_comparisons);
+
+            if ($is_outermost) {
+                self::$filtering = [];
+            } else {
+                self::$filtering[$pair] = $filtered_type;
+            }
+        }
+    }
+
+    /**
+     * The value is of both types: of the existing one if the new one contains it, else of the new one, asserted
+     */
+    private static function narrowerOf(Codebase $codebase, Union $existing_type, Union $new_type): Union
+    {
+        return UnionTypeComparator::isContainedBy($codebase, $existing_type, $new_type) ? $existing_type : $new_type;
+    }
+
+    private static function filterUnfoldedTypeWithAnother(
+        Codebase $codebase,
+        Union &$existing_type,
+        Union $new_type,
+        bool &$any_scalar_type_match_found,
+        bool $is_identity,
+        bool $is_loose_equality,
     ): ?Union {
         $matching_atomic_types = [];
 

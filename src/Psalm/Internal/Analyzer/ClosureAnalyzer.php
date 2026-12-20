@@ -572,6 +572,10 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
      */
     public static function widenLiterals(Union $type): Union
     {
+        if ($type->getRecursiveParts() !== null) {
+            return $type;
+        }
+
         $widened = [];
         $changed = false;
 
