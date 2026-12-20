@@ -4758,72 +4758,48 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * The classes a class-string of a template can name once it is asserted to name a class of $assertion_type
+     * The class-string of a template asserted to name a class of $assertion_type
      *
      * @param array<string, array<string, Union>> $template_type_map
-     * @return non-empty-list<TNamedObject>
      */
-    private static function getClassStringBoundsWithin(
+    private static function narrowClassString(
         Codebase $codebase,
         TTemplateParamClass $class_string,
         TNamedObject $assertion_type,
         array $template_type_map,
-    ): array {
-        $refined_bounds = [];
-        $all_within = true;
+    ): TTemplateParamClass {
+        $bound_classes = $class_string->getBoundClasses(
+            $template_type_map[$class_string->param_name][$class_string->defining_class] ?? null,
+        );
+        $narrowed_bounds = [];
 
-        foreach (self::getClassStringBounds($class_string, $template_type_map) as $bound) {
+        foreach ($bound_classes ?? [$class_string->as_type] as $bound) {
             if ($bound === null || AtomicTypeComparator::isContainedBy($codebase, $assertion_type, $bound)) {
-                return [$assertion_type];
-            }
-
-            if (AtomicTypeComparator::isContainedBy($codebase, $bound, $assertion_type)) {
-                $refined_bounds[] = $bound;
+                $narrowed_bound = $assertion_type;
+            } elseif (AtomicTypeComparator::isContainedBy($codebase, $bound, $assertion_type)) {
+                $narrowed_bound = $bound;
+            } elseif ($bound_classes === null || self::canBeIntersected($codebase, $bound, $assertion_type)) {
+                $narrowed_bound = $bound->addIntersectionType($assertion_type);
             } else {
-                $refined_bounds[] = $bound->addIntersectionType($assertion_type);
-                $all_within = false;
-            }
-        }
-
-        if (count($refined_bounds) === 1) {
-            return $refined_bounds;
-        }
-
-        // a class-string of the template names one class: still the first bound where each bound already is of the
-        // asserted class, else the asserted class, which every bound it can name is of
-        return $all_within && $class_string->as_type !== null ? [$class_string->as_type] : [$assertion_type];
-    }
-
-    /**
-     * The classes a class-string of a template can name: a template bounded by several classes is named after the
-     * first of them until an assertion narrows it
-     *
-     * @param array<string, array<string, Union>> $template_type_map
-     * @return non-empty-list<TNamedObject|null>
-     * @psalm-pure
-     */
-    private static function getClassStringBounds(TTemplateParamClass $class_string, array $template_type_map): array
-    {
-        $bound = $class_string->as_type;
-        $declared_bound = $template_type_map[$class_string->param_name][$class_string->defining_class] ?? null;
-
-        if ($bound === null || $bound->extra_types !== [] || $declared_bound === null) {
-            return [$bound];
-        }
-
-        $alternatives = [];
-
-        foreach ($declared_bound->getAtomicTypes() as $alternative) {
-            if (!$alternative instanceof TNamedObject) {
-                return [$bound];
+                continue;
             }
 
-            $alternatives[] = $alternative;
+            $narrowed_bounds[$narrowed_bound->getId()] = $narrowed_bound;
         }
 
-        return count($alternatives) > 1 && strtolower($alternatives[0]->value) === strtolower($bound->value)
-            ? $alternatives
-            : [$bound];
+        // where no class of the bound can be of the asserted class, the class-string names that class
+        $narrowed_bounds = $narrowed_bounds === [] ? [$assertion_type] : array_values($narrowed_bounds);
+        $as_type = $narrowed_bounds[0];
+
+        return new TTemplateParamClass(
+            $class_string->param_name,
+            $as_type->value,
+            $as_type,
+            $class_string->defining_class,
+            is_interface: $class_string->is_interface,
+            is_enum: $class_string->is_enum,
+            narrowed_bounds: $bound_classes === null ? null : $narrowed_bounds,
+        );
     }
 
     /**
@@ -4899,21 +4875,12 @@ final class AssertionReconciler extends Reconciler
                         break;
                     }
 
-                    foreach (self::getClassStringBoundsWithin(
+                    $template_class_strings[] = self::narrowClassString(
                         $codebase,
                         $existing_type_part,
                         $assertion_type,
                         $template_type_map,
-                    ) as $refined_bound) {
-                        $template_class_strings[] = new TTemplateParamClass(
-                            $existing_type_part->param_name,
-                            $refined_bound->value,
-                            $refined_bound,
-                            $existing_type_part->defining_class,
-                            is_interface: $existing_type_part->is_interface,
-                            is_enum: $existing_type_part->is_enum,
-                        );
-                    }
+                    );
                 }
 
                 if ($template_class_strings) {

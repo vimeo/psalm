@@ -9,6 +9,10 @@ use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Type;
 use Psalm\Type\Union;
 
+use function array_map;
+use function count;
+use function implode;
+
 /**
  * Denotes a `class-string` corresponding to a template parameter previously specified in a `@template` tag.
  *
@@ -20,6 +24,8 @@ final class TTemplateParamClass extends TClassString
     /**
      * @param ?TTemplateParam $template_bound the template the template is bounded by (`@template C of U`), whose
      *     bound gives $as and $as_type
+     * @param ?non-empty-list<TNamedObject> $narrowed_bounds the classes of a template bounded by several (`T of A|B`)
+     *     an assertion narrowed the class-string to, null until one does
      */
     public function __construct(
         public string $param_name,
@@ -30,6 +36,7 @@ final class TTemplateParamClass extends TClassString
         bool $is_interface = false,
         bool $is_enum = false,
         public ?TTemplateParam $template_bound = null,
+        public ?array $narrowed_bounds = null,
     ) {
         parent::__construct(
             $as,
@@ -76,6 +83,36 @@ final class TTemplateParamClass extends TClassString
         );
     }
 
+    /**
+     * The classes the class-string can name when its template is bounded by several, null when it names the class of
+     * $as_type
+     *
+     * @param ?Union $declared_bound the bound the template is declared with
+     * @return ?non-empty-list<TNamedObject>
+     */
+    public function getBoundClasses(?Union $declared_bound): ?array
+    {
+        if ($this->narrowed_bounds !== null) {
+            return $this->narrowed_bounds;
+        }
+
+        if ($declared_bound === null || $declared_bound->isSingleAtomic()) {
+            return null;
+        }
+
+        $classes = [];
+
+        foreach ($declared_bound->getAtomicTypes() as $bound_part) {
+            if (!$bound_part instanceof TNamedObject) {
+                return null;
+            }
+
+            $classes[] = $bound_part;
+        }
+
+        return $classes;
+    }
+
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
@@ -92,6 +129,12 @@ final class TTemplateParamClass extends TClassString
 
         return $this->getKind() . '<' . $this->param_name . ':' . $this->defining_class
             . ' as ' . ($this->template_bound?->getId($exact)
+                ?? ($this->narrowed_bounds !== null && count($this->narrowed_bounds) > 1
+                    ? implode('|', array_map(
+                        static fn(TNamedObject $bound): string => $bound->getId($exact),
+                        $this->narrowed_bounds,
+                    ))
+                    : null)
                 ?? ($this->as_type ? $this->as_type->getId($exact) : $this->as)) . '>';
     }
 

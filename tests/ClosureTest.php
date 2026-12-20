@@ -1587,6 +1587,91 @@ final class ClosureTest extends TestCase
                         }
                     }',
             ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToTheFirstOfTheBounds' => [
+                'code' => '<?php
+                    class A {
+                        public static function a(): void {}
+                    }
+                    class B {
+                        public static function b(): void {}
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c): void {
+                        if (is_a($c, A::class, true)) {
+                            $c::a();
+                        }
+                    }',
+            ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToAParentOfOneBound' => [
+                'code' => '<?php
+                    class A {
+                        public static function a(): void {}
+                    }
+                    class P {}
+                    class B extends P {
+                        public static function b(): void {}
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c): void {
+                        if (is_a($c, P::class, true)) {
+                            $c::b();
+                        }
+                    }',
+            ],
+            'staticMethodOfEachBoundOfAClassStringOfATemplateBoundedByAUnionNarrowedToAnInterface' => [
+                'code' => '<?php
+                    class A {
+                        public static function foo(): int { return 1; }
+                    }
+                    class B {
+                        public static function foo(): int { return 2; }
+                    }
+                    interface HasI {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c): int {
+                        if (is_a($c, HasI::class, true)) {
+                            return $c::foo();
+                        }
+
+                        return 0;
+                    }',
+            ],
+            'objectOfAClassStringOfATemplateBoundedByAUnionNarrowedToAnInterface' => [
+                'code' => '<?php
+                    class A {
+                        final public function __construct() {}
+                        public function name(): string { return "a"; }
+                    }
+                    class B {
+                        final public function __construct() {}
+                        public function name(): string { return "b"; }
+                    }
+                    interface HasI {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c): string {
+                        if (is_a($c, HasI::class, true)) {
+                            return (new $c())->name();
+                        }
+
+                        return "";
+                    }',
+            ],
             'closureGivenToAStaticMethodOfAClassStringOfATemplateBoundedByAUnionIsRedundantOnlyIfItIsForEachOfTheBounds' => [
                 'code' => '<?php
                     final class Ints {
