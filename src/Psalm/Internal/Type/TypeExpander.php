@@ -108,6 +108,13 @@ final class TypeExpander
     private static array $expanding_constants = [];
 
     /**
+     * The type aliases whose types are being expanded around this one
+     *
+     * @var array<string, true>
+     */
+    private static array $expanding_type_aliases = [];
+
+    /**
      * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
@@ -721,26 +728,39 @@ final class TypeExpander
                 return [$return_type];
             }
 
-            $recursively_fleshed_out_types = [];
-            foreach ($replacement_atomic_types as $replacement_atomic_type) {
-                $more_recursively_fleshed_out_types = self::expandAtomic(
-                    $codebase,
-                    $replacement_atomic_type,
-                    $self_class,
-                    $static_class_type,
-                    $parent_class,
-                    $evaluate_class_constants,
-                    $evaluate_conditional_types,
-                    $final,
-                    $expand_generic,
-                    $expand_templates,
-                    $throw_on_unresolvable_constant,
-                );
+            $type_alias_id = strtolower($declaring_fq_classlike_name) . '::' . $type_alias_name;
 
-                $recursively_fleshed_out_types = [
-                    ...$more_recursively_fleshed_out_types,
-                    ...$recursively_fleshed_out_types,
-                ];
+            // aliases that import each other, reported where they are imported
+            if (isset(self::$expanding_type_aliases[$type_alias_id])) {
+                return [new TMixed(false, $return_type->from_docblock)];
+            }
+
+            self::$expanding_type_aliases[$type_alias_id] = true;
+
+            try {
+                $recursively_fleshed_out_types = [];
+                foreach ($replacement_atomic_types as $replacement_atomic_type) {
+                    $more_recursively_fleshed_out_types = self::expandAtomic(
+                        $codebase,
+                        $replacement_atomic_type,
+                        $self_class,
+                        $static_class_type,
+                        $parent_class,
+                        $evaluate_class_constants,
+                        $evaluate_conditional_types,
+                        $final,
+                        $expand_generic,
+                        $expand_templates,
+                        $throw_on_unresolvable_constant,
+                    );
+
+                    $recursively_fleshed_out_types = [
+                        ...$more_recursively_fleshed_out_types,
+                        ...$recursively_fleshed_out_types,
+                    ];
+                }
+            } finally {
+                unset(self::$expanding_type_aliases[$type_alias_id]);
             }
 
             return $recursively_fleshed_out_types;
