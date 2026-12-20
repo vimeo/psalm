@@ -95,7 +95,8 @@ final class LoopScope
     public array $assigned_root_var_ids = [];
 
     /**
-     * The variables the loop (and the loops around it) writes, not counting the calls it gives them to
+     * The variables the loop (and the loops around it) assigns or defines a value to, not counting unset() or calls it
+     * gives them to
      *
      * @var array<string, true>
      */

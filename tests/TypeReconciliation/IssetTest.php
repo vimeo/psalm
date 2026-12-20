@@ -1480,6 +1480,20 @@ final class IssetTest extends TestCase
                         }
                     }',
             ],
+            'issetAndIsArrayInALoopWithUnsetStillNarrowsInBody' => [
+                'code' => '<?php
+                    /** @param list<int> $values */
+                    function f(array $values, string $k): void {
+                        $a = [];
+                        foreach ($values as $_v) {
+                            if (isset($a[$k]) && \is_array($a[$k])) {
+                                $y = $a[$k];
+                                echo count($y);
+                                unset($a[$k]);
+                            }
+                        }
+                    }',
+            ],
             'notEmptyAndCountInALoopOnUndefinedVarStillNarrowsInBody' => [
                 'code' => '<?php
                     /** @return list<string> */
@@ -1489,6 +1503,7 @@ final class IssetTest extends TestCase
                     foreach (getKeys() as $k) {
                         if (!empty($submenu[$k]) && 1 === count($submenu[$k])) {
                             $x = $submenu[$k];
+                            unset($submenu[$k]);
                         }
                     }',
                 'assertions' => [
