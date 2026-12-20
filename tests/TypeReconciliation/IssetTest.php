@@ -1843,6 +1843,66 @@ final class IssetTest extends TestCase
                     }
                     PHP,
             ],
+            'issetOfAnOffsetUnderACallMakesTheArrayNonEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function getKey(): string {
+                        return strtoupper("a");
+                    }
+                    /** @return array<string, array<string, int>>|null */
+                    function getItems(): ?array {
+                        return rand(0, 1) ? [] : null;
+                    }
+
+                    $items = getItems();
+                    $set = isset($items[getKey()]) ? $items : null;
+                    $nested_set = isset($items[getKey()]["b"]) ? $items : null;
+                    $not_set = isset($items[getKey()]) ? null : $items;
+
+                    $unset = getItems();
+                    if (isset($unset[getKey()])) {
+                        unset($unset[getKey()]);
+                    }
+
+                    /** @var string|ArrayObject<string, int> */
+                    $object = "a";
+                    $object = isset($object[getKey()]) ? $object : null;
+                    PHP,
+                'assertions' => [
+                    '$set===' => 'non-empty-array<string, array<string, int>>|null',
+                    '$nested_set===' => 'non-empty-array<string, array<string, int>>|null',
+                    '$not_set===' => 'array<string, array<string, int>>|null',
+                    '$unset===' => 'array<string, array<string, int>>|null',
+                    '$object===' => 'ArrayObject<string, int>|null|string',
+                ],
+                'ignored_issues' => ['InvalidArrayOffset'],
+            ],
+            'issetOfAnOffsetUnderACallInALoopFillingTheArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function getKey(string $name): string {
+                        return strtoupper($name);
+                    }
+
+                    /**
+                     * @param list<string> $names
+                     * @return array<string, int>
+                     */
+                    function getUniqueNames(array $names): array {
+                        $used = [];
+                        foreach ($names as $i => $name) {
+                            while (isset($used[getKey($name)])) {
+                                $name .= "x";
+                            }
+                            $used[getKey($name)] = $i;
+                        }
+                        if ($used === []) {
+                            echo "none";
+                        }
+                        return $used;
+                    }
+                    PHP,
+            ],
             'nullsafeCallCoalescedWithAFalsyValueKeepsTheReceiverNullableWhereItIsFalsy' => [
                 'code' => <<<'PHP'
                     <?php
@@ -5649,6 +5709,20 @@ final class IssetTest extends TestCase
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'issetOfAnOffsetUnderACallOfAnEmptyArrayIsNeverTrue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function getKey(): string {
+                        return strtoupper("a");
+                    }
+
+                    $items = [];
+                    if (isset($items[getKey()])) {
+                        echo count($items);
+                    }
+                    PHP,
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:16',
             ],
             'comparisonOfACoalesceOfAnItemThatIsAlwaysSetWithADefaultItCannotBeIsRedundant' => [
                 'code' => '<?php

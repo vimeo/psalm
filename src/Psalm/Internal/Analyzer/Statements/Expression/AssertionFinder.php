@@ -541,7 +541,8 @@ final class AssertionFinder
                 }
 
                 if ($var_name) {
-                    $if_types[$var_name] = [[new IsEqualIsset]];
+                    // an array that has an offset is not empty, whatever the offset is
+                    $if_types[$var_name] = [[new IsEqualIsset], [new NonEmptyCountable(false)]];
                 }
             }
 
@@ -5737,6 +5738,8 @@ final class AssertionFinder
                     && !strpos($first_var_name, '[')
                 ) {
                     $if_types[$array_root . '[' . $first_var_name . ']'] = [[new ArrayKeyExists()]];
+                } elseif (!isset($if_types[$array_root])) {
+                    $if_types[$array_root] = [[new NonEmptyCountable(false)]];
                 }
             }
         }
