@@ -126,7 +126,7 @@ final class ElseIfAnalyzer
 
         $elseif_cond_id = spl_object_id($elseif->cond);
 
-        [$elseif_clauses, $get_negated_clauses] = IfConditionalAnalyzer::getConditionClauses(
+        [$elseif_clauses, $get_negated_clauses, $simplified_clauses] = IfConditionalAnalyzer::getConditionClauses(
             $statements_analyzer,
             $elseif->cond,
             $elseif_cond_id,
@@ -164,7 +164,7 @@ final class ElseIfAnalyzer
             $assigned_in_conditional_var_ids,
         );
 
-        $elseif_clauses = Algebra::simplifyCNF($elseif_clauses);
+        $elseif_clauses = $simplified_clauses;
 
         $elseif_context->clauses = $entry_clauses
             ? Algebra::simplifyCNF([...$entry_clauses, ...$elseif_clauses])

@@ -27,7 +27,6 @@ use function array_values;
 use function count;
 use function in_array;
 use function str_contains;
-use function str_starts_with;
 
 /**
  * @internal
@@ -464,15 +463,6 @@ final class SwitchAnalyzer
             return true;
         }
 
-        foreach ($assigned_var_ids as $assigned_var_id => $_) {
-            if ($var_id === $assigned_var_id
-                || str_starts_with($var_id, $assigned_var_id . '[')
-                || str_starts_with($var_id, $assigned_var_id . '->')
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+        return isset($assigned_var_ids[$var_id]) || BranchWrites::isItemOfAny($var_id, $assigned_var_ids);
     }
 }

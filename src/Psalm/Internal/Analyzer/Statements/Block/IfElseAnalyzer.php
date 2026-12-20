@@ -46,7 +46,6 @@ use function array_values;
 use function count;
 use function in_array;
 use function str_contains;
-use function str_starts_with;
 use function strpbrk;
 use function strtolower;
 
@@ -508,7 +507,7 @@ final class IfElseAnalyzer
                 $if_scope->new_vars,
                 static fn(string $var_id): bool => isset($if_scope->new_vars_with_assignments[$var_id])
                     || isset($assigned_in_conditional_var_ids[$var_id])
-                    || self::isUnderAssignedVar($var_id, $assigned_in_conditional_var_ids),
+                    || BranchWrites::isItemOfAny($var_id, $assigned_in_conditional_var_ids),
                 $pre_if_vars,
             );
 
@@ -546,21 +545,6 @@ final class IfElseAnalyzer
 
             $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
         }
-    }
-
-    /**
-     * @param array<string, bool|int> $assigned_var_ids
-     * @psalm-pure
-     */
-    private static function isUnderAssignedVar(string $var_id, array $assigned_var_ids): bool
-    {
-        foreach ($assigned_var_ids as $assigned_var_id => $_) {
-            if (str_starts_with($var_id, $assigned_var_id . '[') || str_starts_with($var_id, $assigned_var_id . '->')) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**
@@ -670,7 +654,7 @@ final class IfElseAnalyzer
 
             if ($end_types
                 && !isset($context->vars_in_scope[$var_id])
-                && self::isUnderAssignedVar($var_id, $if_scope->possibly_assigned_var_ids)
+                && BranchWrites::isItemOfAny($var_id, $if_scope->possibly_assigned_var_ids)
             ) {
                 $context->vars_in_scope[$var_id] = Type::combineUnionTypeArray($end_types, $codebase);
             }
