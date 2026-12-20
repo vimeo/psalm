@@ -672,10 +672,11 @@ final class Populator
                     }
                 }
 
-                // the calls it passes `$this` to, but for a method of a parameter: the caller has other parameters
+                // the calls it passes `$this` to, but for a method of a parameter: the caller has other parameters. A
+                // method of a property of `$this` is one of the caller's
                 foreach ($callee_storage->param_calls as $param_call) {
                     if ($param_call[0] === 'this'
-                        && !str_starts_with($param_call[1], '$')
+                        && (!str_starts_with($param_call[1], '$') || str_starts_with($param_call[1], '$this->'))
                         && !in_array($param_call, $method_storage->param_calls, true)
                     ) {
                         $method_storage->param_calls[] = $param_call;
