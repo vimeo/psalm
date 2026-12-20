@@ -1786,11 +1786,8 @@ final class ProjectAnalyzer
     {
         return $issue instanceof PluginIssue
             || !str_starts_with($issue::class, 'Psalm\\Issue\\')
-            || in_array(
-                $issue::getIssueType(),
-                [...self::getSupportedIssuesToFix(), ...self::NAMED_ISSUES_TO_FIX],
-                true,
-            );
+            || in_array($issue::class, self::SUPPORTED_ISSUES_TO_FIX, true)
+            || in_array($issue::getIssueType(), self::NAMED_ISSUES_TO_FIX, true);
     }
 
     /**

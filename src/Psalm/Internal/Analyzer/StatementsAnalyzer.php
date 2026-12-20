@@ -1853,8 +1853,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $source = $this->getSource();
         $codebase = $source->getCodebase();
         $function_storage = $source instanceof FunctionLikeAnalyzer ? $source->getFunctionLikeStorage($this) : null;
-        $var_list = array_column($this->unused_var_locations, 0);
-        $loc_list = array_column($this->unused_var_locations, 1);
 
         $project_analyzer = $this->getProjectAnalyzer();
 
@@ -1903,7 +1901,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
             }
 
             if ($function_storage) {
-                $param_index = array_search(substr($var_id, 1), array_keys($function_storage->param_lookup), true);
+                $param_name = substr($var_id, 1);
+                $param_index = isset($function_storage->param_lookup[$param_name])
+                    ? array_search($param_name, array_keys($function_storage->param_lookup), true)
+                    : false;
                 if ($param_index !== false) {
                     $param = $function_storage->params[$param_index];
 
@@ -1963,7 +1964,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     $unused_var_remover->findUnusedAssignment(
                         $this->getCodebase(),
                         $stmts,
-                        array_combine($var_list, $loc_list),
+                        array_combine(
+                            array_column($this->unused_var_locations, 0),
+                            array_column($this->unused_var_locations, 1),
+                        ),
                         $var_id,
                         $original_location,
                         fn(PhpParser\Node\Expr\Variable $var): bool => $this->isUsedWrite($var, $context),
