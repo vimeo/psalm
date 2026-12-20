@@ -284,6 +284,55 @@ final class AnalysisStopTest extends TestCase
                     'UnusedParam 2',
                 ],
             ],
+            'variableThatOnlyAnotherScopeReadsIsUnused' => [
+                '<?php
+                    $outside = 1;
+                    switch (random_int(0, 1)) {
+                        case 1:
+                            Missing::go();
+                    }
+                    function f(int $outside): void {
+                        $a = 1;
+                        $b = 2;
+                        $c = 3;
+                        switch ($outside) {
+                            case 1:
+                                Missing::go();
+                        }
+                        $f = function (int $b) use ($c): void {
+                            $a = 2;
+                            echo $a, $b, $c;
+                        };
+                        $f(1);
+                    }',
+                [
+                    'UndefinedClass 5',
+                    'UndefinedClass 13',
+                    'UnusedVariable 8',
+                    'UnusedVariable 9',
+                    'UnusedVariable 2',
+                ],
+            ],
+            'variableOnlyModifiedIsUnused' => [
+                '<?php
+                    function f(int $i): void {
+                        $a = 1;
+                        $a++;
+                        $b = "";
+                        $b .= "x";
+                        switch ($i) {
+                            case 1:
+                                Missing::go();
+                        }
+                    }',
+                [
+                    'UndefinedClass 9',
+                    'UnusedVariable 3',
+                    'UnusedVariable 4',
+                    'UnusedVariable 5',
+                    'UnusedVariable 6',
+                ],
+            ],
             'variableThatAReturnOfAMissingClassDoesNotReadIsUnused' => [
                 '<?php
                     function f(int $p): int {

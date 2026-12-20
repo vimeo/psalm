@@ -11,13 +11,14 @@ use Psalm\Context;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
 use Psalm\Storage\ClassLikeStorage;
 
+use function array_intersect_key;
 use function array_pop;
 use function count;
 use function explode;
 use function in_array;
-use function is_string;
 use function preg_match;
 use function spl_object_id;
 use function str_starts_with;
@@ -36,66 +37,42 @@ final class UnanalyzedCodeReferences
     private const PREFIX = '?';
 
     /**
-     * The values that the variables have where the analysis stops are used if the function reads these variables: the
-     * code that reads them may be after the stop, or after the block that stopped
-     *
      * @param array<PhpParser\Node> $nodes the code of the function
      */
-    public static function addVariables(VariableUseGraph $graph, array $nodes, Context $context): void
+    public static function getReadVariables(array $nodes): ReadVariablesVisitor
     {
-        $written_nodes = self::getWrittenNodes($nodes);
+        $visitor = new ReadVariablesVisitor(self::getWrittenNodes($nodes));
+        $traverser = new PhpParser\NodeTraverser();
+        $traverser->addVisitor($visitor);
+        $traverser->traverse($nodes);
 
-        foreach ((new PhpParser\NodeFinder())->find($nodes, self::mayReadVariables(...)) as $node) {
-            if ($node instanceof Expr\Variable && is_string($node->name)) {
-                $var_id = '$' . $node->name;
-
-                // what is written to a reference is read elsewhere
-                if (!isset($written_nodes[spl_object_id($node)])
-                    || isset($context->references_in_scope[$var_id])
-                    || isset($context->references_to_external_scope[$var_id])
-                    || isset($context->referenced_globals[$var_id])
-                ) {
-                    self::addVariable($graph, $var_id, $context);
-                }
-
-                continue;
-            }
-
-            $function_name = $node instanceof Expr\FuncCall && $node->name instanceof PhpParser\Node\Name
-                ? strtolower($node->name->getLast())
-                : null;
-
-            if ($node instanceof Expr\FuncCall && $function_name === 'compact') {
-                foreach ((new PhpParser\NodeFinder())->findInstanceOf(
-                    $node->args,
-                    PhpParser\Node\Scalar\String_::class,
-                ) as $string) {
-                    self::addVariable($graph, '$' . $string->value, $context);
-                }
-            } elseif (!$node instanceof Expr\FuncCall || $function_name === 'get_defined_vars') {
-                foreach ($context->vars_in_scope as $var_id => $_) {
-                    self::addVariable($graph, $var_id, $context);
-                }
-            }
-        }
-    }
-
-    private static function addVariable(VariableUseGraph $graph, string $var_id, Context $context): void
-    {
-        foreach ($context->vars_in_scope[$var_id]->parent_nodes ?? [] as $parent_node) {
-            $graph->addPath($parent_node, DataFlowNode::getForVariableUse(), 'variable-use');
-        }
+        return $visitor;
     }
 
     /**
-     * @psalm-pure
+     * The values that the variables have where the analysis stops are used if the function reads these variables: the
+     * code that reads them may be after the stop, or after the block that stopped
      */
-    private static function mayReadVariables(PhpParser\Node $node): bool
-    {
-        return $node instanceof Expr\Variable
-            || $node instanceof Expr\FuncCall
-            || $node instanceof Expr\Include_
-            || $node instanceof Expr\Eval_;
+    public static function addVariables(
+        VariableUseGraph $graph,
+        ReadVariablesVisitor $variables,
+        Context $context,
+    ): void {
+        $used_variables = $variables->reads_every_variable ? $context->vars_in_scope : $variables->read_variables;
+
+        // what is written to a reference is read elsewhere
+        $used_variables += array_intersect_key(
+            $variables->written_variables,
+            $context->references_in_scope
+                + $context->references_to_external_scope
+                + $context->referenced_globals,
+        );
+
+        foreach ($used_variables as $var_id => $_) {
+            foreach ($context->vars_in_scope[$var_id]->parent_nodes ?? [] as $parent_node) {
+                $graph->addPath($parent_node, DataFlowNode::getForVariableUse(), 'variable-use');
+            }
+        }
     }
 
     /**
