@@ -176,11 +176,6 @@
       <code><![CDATA[$negated_clause_2]]></code>
     </ImplicitToStringCast>
   </file>
-  <file src="src/Psalm/Internal/Analyzer/AttributesAnalyzer.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$arg->name->name ?? null !== "name"]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Analyzer/ClassAnalyzer.php">
     <ImplicitToStringCast>
       <code><![CDATA[$analyzed_method_id]]></code>
