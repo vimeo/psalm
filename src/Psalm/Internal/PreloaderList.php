@@ -1614,6 +1614,7 @@ final class PreloaderList {
         \Psalm\Issue\TraitMethodSignatureMismatch::class,
         \Psalm\Issue\TypeDoesNotContainNull::class,
         \Psalm\Issue\TypeDoesNotContainType::class,
+        \Psalm\Issue\UnanalyzedCode::class,
         \Psalm\Issue\UncaughtThrowInGlobalScope::class,
         \Psalm\Issue\UndefinedAttributeClass::class,
         \Psalm\Issue\UndefinedClass::class,

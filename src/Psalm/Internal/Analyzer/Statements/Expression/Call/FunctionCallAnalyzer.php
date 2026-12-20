@@ -464,6 +464,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         $set_inside_conditional = false;
+        $arguments_analyzed = true;
         $was_inside_assert = $context->inside_assert;
 
         if ($function_name instanceof PhpParser\Node\Name
@@ -532,14 +533,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $function_call_info->function_params === null,
                 );
 
-                ArgumentsAnalyzer::analyze(
+                $arguments_analyzed = ArgumentsAnalyzer::analyze(
                     $statements_analyzer,
                     $stmt->getArgs(),
                     $function_call_info->function_params,
                     $function_call_info->function_id,
                     $context,
                     $template_result,
-                );
+                ) !== false;
 
                 if ($function_call_info->arguments_counted) {
                     $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
@@ -589,17 +590,19 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt->getArgs(),
             );
 
-            ArgumentsAnalyzer::checkArgumentsMatch(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                $function_call_info->function_id,
-                $function_call_info->function_params,
-                $function_call_info->function_storage,
-                null,
-                $template_result,
-                $code_location,
-                $context,
-            );
+            if ($arguments_analyzed) {
+                ArgumentsAnalyzer::checkArgumentsMatch(
+                    $statements_analyzer,
+                    $stmt->getArgs(),
+                    $function_call_info->function_id,
+                    $function_call_info->function_params,
+                    $function_call_info->function_storage,
+                    null,
+                    $template_result,
+                    $code_location,
+                    $context,
+                );
+            }
         }
 
         if ($passes_list_references) {

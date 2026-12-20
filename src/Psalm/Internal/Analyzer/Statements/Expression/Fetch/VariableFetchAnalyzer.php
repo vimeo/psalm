@@ -90,7 +90,7 @@ final class VariableFetchAnalyzer
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
-                );
+                ) || $context->inside_isset;
             }
 
             if (!isset($context->vars_in_scope['$this'])) {
@@ -101,7 +101,8 @@ final class VariableFetchAnalyzer
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 )) {
-                    return false;
+                    // `isset($this)` is a bool whatever the scope is
+                    return $context->inside_isset;
                 }
 
                 $context->vars_in_scope['$this'] = Type::getMixed();

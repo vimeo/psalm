@@ -706,7 +706,7 @@ final class MissingMethodCallHandler
             $found_generic_params,
         );
 
-        ArgumentsAnalyzer::analyze(
+        if (ArgumentsAnalyzer::analyze(
             $statements_analyzer,
             $stmt->getArgs(),
             $pseudo_method_storage->params,
@@ -715,19 +715,19 @@ final class MissingMethodCallHandler
             $template_result->template_types !== [] || $template_result->lower_bounds !== []
                 ? $template_result
                 : null,
-        );
-
-        ArgumentsAnalyzer::checkArgumentsMatch(
-            $statements_analyzer,
-            $stmt->getArgs(),
-            null,
-            $pseudo_method_storage->params,
-            $pseudo_method_storage,
-            null,
-            $template_result,
-            new CodeLocation($statements_analyzer, $stmt),
-            $context,
-        );
+        ) !== false) {
+            ArgumentsAnalyzer::checkArgumentsMatch(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                null,
+                $pseudo_method_storage->params,
+                $pseudo_method_storage,
+                null,
+                $template_result,
+                new CodeLocation($statements_analyzer, $stmt),
+                $context,
+            );
+        }
 
         return [$pseudo_method_storage, $template_result, $found_generic_params ?? []];
     }
