@@ -1526,6 +1526,24 @@ final class Context
     }
 
     /**
+     * The variable the reference chain from $var_id ends at
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function getReferencedVarId(string $var_id): string
+    {
+        $seen = [];
+
+        while (isset($this->references_in_scope[$var_id]) && !isset($seen[$var_id])) {
+            $seen[$var_id] = true;
+            $var_id = $this->references_in_scope[$var_id];
+        }
+
+        return $var_id;
+    }
+
+    /**
      * Remove a variable from the context which might be a reference to another variable, or
      * referenced by another variable. Leaves the variable as possibly-in-scope, unlike remove().
      *
