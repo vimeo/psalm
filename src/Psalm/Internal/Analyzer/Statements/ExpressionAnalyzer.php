@@ -53,6 +53,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Issue\DeprecatedSyntax;
@@ -128,6 +129,10 @@ final class ExpressionAnalyzer
             $statements_analyzer->node_data->setType($stmt, Type::getNever());
 
             return true;
+        }
+
+        if (Perf\Collector::$enabled) {
+            Perf\Collector::work('expressions');
         }
 
         $codebase = $statements_analyzer->codebase;
