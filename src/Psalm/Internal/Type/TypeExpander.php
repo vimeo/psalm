@@ -18,6 +18,7 @@ use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\StaticConstantCollector;
 use Psalm\Internal\TypeVisitor\TemplateBoundNarrower;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Internal\TypeVisitor\TypeAliasCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Capabilities;
@@ -78,6 +79,7 @@ use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_pop;
 use function array_shift;
 use function array_values;
 use function count;
@@ -355,6 +357,53 @@ final class TypeExpander
         $type_aliases = $codebase->classlikes->getStorageFor($declaring_fq_classlike_name)?->type_aliases;
 
         return $type_aliases[$atomic->alias_name] ?? null;
+    }
+
+    /**
+     * Whether a class type alias contains itself through the aliases its type imports
+     *
+     * @psalm-mutation-free
+     */
+    public static function isCircularTypeAlias(
+        Codebase $codebase,
+        string $fq_classlike_name,
+        string $alias_name,
+    ): bool {
+        $alias_id = strtolower($fq_classlike_name) . '::' . $alias_name;
+        $to_visit = [[$fq_classlike_name, $alias_name]];
+        $visited = [];
+
+        while ($to_visit) {
+            [$declaring_classlike, $name] = array_pop($to_visit);
+
+            $storage = $codebase->classlikes->getStorageFor($declaring_classlike);
+            $replacement_atomic_types = $storage->type_aliases[$name]->replacement_atomic_types ?? [];
+
+            if ($replacement_atomic_types === []) {
+                continue;
+            }
+
+            $collector = new TypeAliasCollector();
+            $collector->traverseArray($replacement_atomic_types);
+
+            foreach ($collector->getTypeAliases() as $imported_alias) {
+                $imported_classlike = $codebase->classlikes->getUnAliasedName(
+                    $imported_alias->declaring_fq_classlike_name,
+                );
+                $imported_id = strtolower($imported_classlike) . '::' . $imported_alias->alias_name;
+
+                if ($imported_id === $alias_id) {
+                    return true;
+                }
+
+                if (!isset($visited[$imported_id])) {
+                    $visited[$imported_id] = true;
+                    $to_visit[] = [$imported_classlike, $imported_alias->alias_name];
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -730,8 +779,10 @@ final class TypeExpander
 
             $type_alias_id = strtolower($declaring_fq_classlike_name) . '::' . $type_alias_name;
 
-            // aliases that import each other, reported where they are imported
-            if (isset(self::$expanding_type_aliases[$type_alias_id])) {
+            // a template default can come back to an alias that is not circular, which ends (see TemplateDefaults)
+            if (isset(self::$expanding_type_aliases[$type_alias_id])
+                && self::isCircularTypeAlias($codebase, $declaring_fq_classlike_name, $type_alias_name)
+            ) {
                 return [new TMixed(false, $return_type->from_docblock)];
             }
 
