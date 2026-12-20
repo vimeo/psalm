@@ -2060,6 +2060,8 @@ final class FormulaGenerator
      * The work the expansion of a condition takes. A ternary or `match (true)` there is expanded with and without its
      * negation (`!($a ? $b : $c)` is `$a ? !$b : !$c`), so its own condition counts twice; one in a call argument or
      * a closure is analysed on its own. The walk stops once the cost is past $max.
+     *
+     * @psalm-capabilities read-props
      */
     private static function getExpansionCost(PhpParser\Node\Expr $expr, int $max): int
     {
