@@ -131,6 +131,7 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_diff_key;
 use function array_filter;
 use function array_map;
@@ -2690,6 +2691,38 @@ final class AssignmentAnalyzer
         Context $context,
         bool $property_root = false,
     ): void {
+        // PHP turns the null of an item the offset is under into an array too, without a warning
+        for ($holder = $stmt->var; $holder instanceof ArrayDimFetch; $holder = $holder->var) {
+            $holder_id = ExpressionIdentifier::getExtendedVarId(
+                $holder,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+            $holder_type = $holder_id !== null ? $context->vars_in_scope[$holder_id] ?? null : null;
+
+            if ($holder_id === null
+                || $holder_type === null
+                || !$holder_type->isNullable()
+                || !array_all(
+                    $holder_type->getAtomicTypes(),
+                    static fn(Atomic $atomic): bool => $atomic instanceof TArray
+                        || $atomic instanceof TKeyedArray
+                        || $atomic instanceof TNull,
+                )
+            ) {
+                continue;
+            }
+
+            $array_type = $holder_type->getBuilder();
+            $array_type->removeType('null');
+            $array_type = $array_type->isUnionEmpty()
+                ? Type::getEmptyArray()
+                : Type::combineUnionTypes($array_type->freeze(), Type::getEmptyArray());
+
+            $context->vars_in_scope[$holder_id] = $array_type;
+            $context->removeVarFromConflictingClauses($holder_id, $array_type, $statements_analyzer);
+        }
+
         $root = $stmt->var;
 
         while ($root instanceof ArrayDimFetch) {
