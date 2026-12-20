@@ -44,7 +44,6 @@ use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
-use Psalm\Internal\TypeVisitor\InvariantTemplateFinder;
 use Psalm\Issue\AbstractInstantiation;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InterfaceInstantiation;
@@ -89,6 +88,7 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_any;
 use function array_key_first;
 use function array_keys;
 use function array_map;
@@ -2105,24 +2105,78 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
-     * Whether a parameter names one of the given templates in an invariant argument of an object (`Box<T>`): widening
-     * the template would not reach the type the object is known by.
+     * Whether one of the given templates is bound through an invariant argument (`Box<T>`) by an object whose type
+     * argument is inferred (TypeArgumentProjection::Inferred) and that the caller also knows elsewhere: widening the
+     * template would not reach the type it is known by there. A `new` or a call given directly is known nowhere else.
      *
+     * @param array<int, PhpParser\Node\Arg> $args
      * @param list<FunctionLikeParameter> $params
      * @param list<array{string, string}> $templates `[class, template]`, see getTemplatesGivenTo()
-     * @psalm-capabilities read-props
      */
-    public static function isTemplateBoundThroughObject(Codebase $codebase, array $params, array $templates): bool
-    {
-        $finder = new InvariantTemplateFinder($codebase, $templates);
+    public static function isTemplateBoundThroughKnownObject(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        array $params,
+        array $templates,
+    ): bool {
+        $last_param = $params ? $params[count($params) - 1] : null;
 
-        foreach ($params as $param) {
-            if ($param->type) {
-                $finder->traverse($param->type);
+        foreach ($args as $offset => $arg) {
+            if ($arg->value instanceof PhpParser\Node\Expr\CallLike
+                || !array_any(
+                    $statements_analyzer->node_data->getType($arg->value)?->getAtomicTypes() ?? [],
+                    static fn(Atomic $type): bool => $type instanceof TGenericObject
+                        && in_array(TypeArgumentProjection::Inferred, $type->getProjections(), true),
+                )
+            ) {
+                continue;
+            }
+
+            $param_type = ArgumentsAnalyzer::getParamOfArg($params, $last_param, $arg, $offset)?->type;
+
+            foreach ($param_type?->getAtomicTypes() ?? [] as $param_atomic_type) {
+                if ($param_atomic_type instanceof TGenericObject
+                    && self::isNamedInInvariantArgument(
+                        $statements_analyzer->getCodebase(),
+                        $param_atomic_type,
+                        $templates,
+                    )
+                ) {
+                    return true;
+                }
             }
         }
 
-        return $finder->found();
+        return false;
+    }
+
+    /**
+     * @param list<array{string, string}> $templates `[class, template]`, see getTemplatesGivenTo()
+     * @psalm-capabilities read-props
+     */
+    private static function isNamedInInvariantArgument(Codebase $codebase, TGenericObject $type, array $templates): bool
+    {
+        if (!$codebase->classlike_storage_provider->has($type->value)) {
+            return false;
+        }
+
+        $storage = $codebase->classlike_storage_provider->get($type->value);
+
+        foreach ($type->type_params as $offset => $type_param) {
+            if ($storage->getTemplateVariance($offset) !== TemplateVariance::Invariant
+                || $type->getProjection($offset) === TypeArgumentProjection::Covariant
+            ) {
+                continue;
+            }
+
+            foreach ($type_param->getTemplateTypes() as $template) {
+                if (in_array([$template->defining_class, $template->param_name], $templates, true)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -2740,7 +2794,8 @@ final class NewAnalyzer extends CallAnalyzer
 
             $statements_analyzer->node_data->setType($stmt, new Union([$type->setProjections(
                 self::getInferredProjections(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer,
+                    $stmt,
                     $storage,
                     $method_storage,
                     $template_result,
@@ -2754,15 +2809,18 @@ final class NewAnalyzer extends CallAnalyzer
      * template later, and the constructor arguments only gave values for it.
      *
      * @return array<int, TypeArgumentProjection>
-     * @psalm-capabilities read-props
      */
     private static function getInferredProjections(
-        Codebase $codebase,
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $stmt,
         ClassLikeStorage $storage,
         ?MethodStorage $method_storage,
         TemplateResult $template_result,
     ): array {
-        $unconstrainable_templates = self::getUnconstrainableTemplates($codebase, $storage);
+        $unconstrainable_templates = self::getUnconstrainableTemplates(
+            $statements_analyzer->getCodebase(),
+            $storage,
+        );
         $params = $method_storage->params ?? [];
         $projections = [];
 
@@ -2791,7 +2849,7 @@ final class NewAnalyzer extends CallAnalyzer
                     $template_result->upper_bounds,
                 ) === []
                 && !self::isTemplateBoundThroughClassString($params, $templates)
-                && !self::isTemplateBoundThroughObject($codebase, $params, $templates)
+                && !self::isTemplateBoundThroughKnownObject($statements_analyzer, $stmt->getArgs(), $params, $templates)
             ) {
                 $projections[$offset] = TypeArgumentProjection::Inferred;
             }

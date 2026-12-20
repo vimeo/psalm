@@ -923,7 +923,7 @@ final class ArgumentsAnalyzer
      * @param array<int, FunctionLikeParameter> $function_params
      * @psalm-capabilities read-props
      */
-    private static function getParamOfArg(
+    public static function getParamOfArg(
         array $function_params,
         ?FunctionLikeParameter $last_param,
         PhpParser\Node\Arg $arg,

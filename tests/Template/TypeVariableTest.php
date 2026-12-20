@@ -4321,6 +4321,102 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callResultIsWidenedWhenNoObjectBindsTheTemplate' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void {
+                            $this->items[] = $item;
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @param Collection<R>|null $rest
+                     * @return Collection<R>
+                     */
+                    function collect(mixed $value, ?Collection $rest = null): Collection {
+                        return new Collection([$value, ...($rest->items ?? [])]);
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @param Collection<R> ...$rest
+                     * @return Collection<R>
+                     */
+                    function merge(mixed $value, Collection ...$rest): Collection {
+                        $items = [$value];
+                        foreach ($rest as $collection) {
+                            foreach ($collection->items as $item) {
+                                $items[] = $item;
+                            }
+                        }
+                        return new Collection($items);
+                    }
+
+                    /**
+                     * @template R
+                     * @param Collection<R>|list<R> $value
+                     * @return Collection<R>
+                     */
+                    function wrap(Collection|array $value): Collection {
+                        return new Collection($value instanceof Collection ? $value->items : $value);
+                    }
+
+                    /** @param Collection<Animal> $animals */
+                    function take(Collection $animals): void {}
+
+                    function test(Dog $dog): void {
+                        take(collect($dog));
+                        take(collect($dog, null));
+                        take(merge($dog));
+                        take(wrap([$dog]));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectGivenAnObjectKnownNowhereElseIsWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Editor {
+                        /** @param Box<T> $box */
+                        public function __construct(private readonly Box $box) {}
+                    }
+
+                    /** @param Editor<int> $editor */
+                    function editCount(Editor $editor): void {}
+
+                    /** @param Editor<string> $editor */
+                    function editName(Editor $editor): void {}
+
+                    /**
+                     * @param list<string> $names
+                     * @param non-empty-string $name
+                     */
+                    function edit(array $names, string $name): void {
+                        editCount(new Editor(new Box(count($names))));
+                        editName(new Editor(new Box($name)));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callResultIsWidenedToTheDeclaredType' => [
                 'code' => '<?php
                     /** @template T */
