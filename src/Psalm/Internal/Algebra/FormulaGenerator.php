@@ -67,6 +67,7 @@ use function array_reverse;
 use function array_values;
 use function count;
 use function in_array;
+use function intdiv;
 use function is_array;
 use function is_string;
 use function reset;
@@ -82,7 +83,8 @@ use const ARRAY_FILTER_USE_KEY;
  */
 final class FormulaGenerator
 {
-    private const MAX_TERNARIES_IN_AN_EXPANDED_CONDITION = 8;
+    /** the cost of 8 ternaries, each in the condition of the next */
+    private const MAX_CONDITION_EXPANSION_COST = 2 ** 8 - 1;
 
      /**
      * @return list<Clause>
@@ -2039,10 +2041,10 @@ final class FormulaGenerator
             }
         }
 
-        // the condition is expanded with and without its negation, so each ternary in it (`!($a ? $b : $c)`,
-        // `($a ? $b : $c) && $d`) doubles the work
-        if (self::countExpandedTernaries($ternary->cond) > self::MAX_TERNARIES_IN_AN_EXPANDED_CONDITION) {
-            Perf\Collector::cap('formula.expanded_ternary.too_many_ternaries_in_condition');
+        if (self::getExpansionCost($ternary->cond, self::MAX_CONDITION_EXPANSION_COST)
+            > self::MAX_CONDITION_EXPANSION_COST
+        ) {
+            Perf\Collector::cap('formula.expanded_ternary.condition_too_costly');
 
             return null;
         }
@@ -2055,13 +2057,14 @@ final class FormulaGenerator
     }
 
     /**
-     * The ternaries and `match (true)` expressions the expansion of a condition reaches: one in a call argument or a
-     * closure is analysed on its own
+     * The work the expansion of a condition takes. A ternary or `match (true)` there is expanded with and without its
+     * negation (`!($a ? $b : $c)` is `$a ? !$b : !$c`), so its own condition counts twice; one in a call argument or
+     * a closure is analysed on its own. The walk stops once the cost is past $max.
      */
-    private static function countExpandedTernaries(PhpParser\Node\Expr $expr): int
+    private static function getExpansionCost(PhpParser\Node\Expr $expr, int $max): int
     {
         if ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
-            return self::countExpandedTernaries($expr->expr);
+            return self::getExpansionCost($expr->expr, $max);
         }
 
         if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
@@ -2074,14 +2077,19 @@ final class FormulaGenerator
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\Equal
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
         ) {
-            return self::countExpandedTernaries($expr->left) + self::countExpandedTernaries($expr->right);
+            $cost = self::getExpansionCost($expr->left, $max);
+
+            return $cost > $max ? $cost : $cost + self::getExpansionCost($expr->right, $max - $cost);
         }
 
         if ($expr instanceof PhpParser\Node\Expr\Ternary) {
-            return 1
-                + self::countExpandedTernaries($expr->cond)
-                + ($expr->if === null ? 0 : self::countExpandedTernaries($expr->if))
-                + self::countExpandedTernaries($expr->else);
+            $cost = 1 + 2 * self::getExpansionCost($expr->cond, intdiv($max - 1, 2));
+
+            if ($cost <= $max && $expr->if !== null) {
+                $cost += self::getExpansionCost($expr->if, $max - $cost);
+            }
+
+            return $cost > $max ? $cost : $cost + self::getExpansionCost($expr->else, $max - $cost);
         }
 
         if (!$expr instanceof PhpParser\Node\Expr\Match_
@@ -2091,17 +2099,30 @@ final class FormulaGenerator
             return 0;
         }
 
-        $count = 1;
+        // each arm with conditions is a ternary whose else is the rest of the match
+        $cost = 0;
 
         foreach ($expr->arms as $arm) {
-            foreach ($arm->conds ?? [] as $cond) {
-                $count += self::countExpandedTernaries($cond);
+            if ($arm->conds !== null) {
+                $cost++;
+
+                foreach ($arm->conds as $cond) {
+                    if ($cost > $max) {
+                        return $cost;
+                    }
+
+                    $cost += 2 * self::getExpansionCost($cond, intdiv($max - $cost, 2));
+                }
             }
 
-            $count += self::countExpandedTernaries($arm->body);
+            if ($cost > $max) {
+                return $cost;
+            }
+
+            $cost += self::getExpansionCost($arm->body, $max - $cost);
         }
 
-        return $count;
+        return $cost;
     }
 
     /**

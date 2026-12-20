@@ -201,6 +201,14 @@ final class TypeAlgebraTest extends TestCase
                     }
 
                     return "";
+                }
+
+                function twoAtTheLimitSideBySide(bool $a, bool $b, bool $c, ?string $x): string {
+                    if ((' . $nested(8) . ') && (' . $nested(8) . ') ? $x !== null : $x !== null) {
+                        return $x;
+                    }
+
+                    return "";
                 }',
         );
 
@@ -220,6 +228,8 @@ final class TypeAlgebraTest extends TestCase
                 'InvalidNullableReturnType 14:79',
                 'NullableReturnStatement 24:32',
                 'InvalidNullableReturnType 22:86',
+                'NullableReturnStatement 48:32',
+                'InvalidNullableReturnType 46:90',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':'
@@ -229,7 +239,7 @@ final class TypeAlgebraTest extends TestCase
         );
         self::assertNotNull($result);
         self::assertSame(
-            ['formula.expanded_ternary.too_many_ternaries_in_condition' => 2],
+            ['formula.expanded_ternary.condition_too_costly' => 3],
             array_column($result['caps'], 'count', 'name'),
         );
     }
@@ -5721,6 +5731,18 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'ternariesSideBySideInATernaryConditionAreExpanded' => [
+                'code' => '<?php
+                    function siblings(bool $a, bool $b, bool $c, ?string $x): string {
+                        if ((($a ? $b : $c) && ($b ? $a : $c) && ($c ? $a : $b) && ($a ? $c : $b) && ($b ? $c : $a) && ($c ? $b : $a) && ($a ? $b : $a) && ($b ? $a : $b) && ($c ? $a : $c)) ? $x !== null : $x !== null) {
+                            return $x;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
             'assignmentInATernaryOperandOfAnAndReachesTheBody' => [
                 'code' => '<?php
