@@ -63,6 +63,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
         }
 
         $class_storage = $codebase->classlike_storage_provider->get($fq_interface_name);
+        $suppressed_issues = $class_storage->suppressed_issues + $this->getSuppressedIssues();
 
         if ($this->class->name
             && !self::checkClassLikeName(
@@ -70,7 +71,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 'an interface',
                 $this->class->name,
                 $fq_interface_name,
-                $class_storage->suppressed_issues + $this->getSuppressedIssues(),
+                $suppressed_issues,
             )
         ) {
             return;
@@ -92,7 +93,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                     $extended_interface_name,
                     $parent_reference_location,
                     $class_context,
-                    $class_storage->suppressed_issues + $this->getSuppressedIssues(),
+                    $suppressed_issues,
                     new ClassLikeNameOptions(required_at_runtime: true),
                 ) === false) {
                     continue;
@@ -160,13 +161,6 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
             }
         }
 
-        $fq_interface_name = $this->getFQCLN();
-
-        if (!$fq_interface_name) {
-            throw new UnexpectedValueException('bad');
-        }
-
-        $class_storage = $codebase->classlike_storage_provider->get($fq_interface_name);
         $interface_context = new Context($this->getFQCLN());
 
         AttributesAnalyzer::analyze(
@@ -175,27 +169,27 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
             $class_storage,
             $this->class->attrGroups,
             Attribute::TARGET_CLASS,
-            $class_storage->suppressed_issues + $this->getSuppressedIssues(),
+            $suppressed_issues,
         );
 
         self::reportDocblockIssues(
             $this,
             $class_storage,
-            $class_storage->suppressed_issues + $this->getSuppressedIssues(),
+            $suppressed_issues,
         );
 
         self::checkTemplateNames(
             $this,
             $class_storage,
             new CodeLocation($this, $this->class),
-            $class_storage->suppressed_issues + $this->getSuppressedIssues(),
+            $suppressed_issues,
         );
 
         self::checkMixins(
             $this,
             $class_storage,
             new CodeLocation($this, $this->class->name ?? $this->class, null, true),
-            $class_storage->suppressed_issues + $this->getSuppressedIssues(),
+            $suppressed_issues,
         );
 
         $member_stmts = [];
@@ -254,7 +248,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 self::checkDeprecatedConstantNames(
                     $this,
                     $stmt,
-                    $class_storage->suppressed_issues + $this->getSuppressedIssues(),
+                    $suppressed_issues,
                 );
 
                 foreach ($stmt->consts as $const) {

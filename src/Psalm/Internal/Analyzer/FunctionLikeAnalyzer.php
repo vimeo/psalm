@@ -104,7 +104,6 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TClosure;
-use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -133,7 +132,6 @@ use function ltrim;
 use function max;
 use function mb_strpos;
 use function preg_match;
-use function reset;
 use function sort;
 use function str_ends_with;
 use function str_starts_with;
@@ -379,24 +377,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $codebase = $this->codebase;
         $project_analyzer = $this->getProjectAnalyzer();
 
-        $docblock_suppressed_issues = $storage->docblock_suppressed_issues;
-
-        if ($codebase->track_unused_suppressions && $docblock_suppressed_issues !== []) {
-            if (count($docblock_suppressed_issues) === 1 // UnusedPsalmSuppress by itself should be marked as unused
-                || !$codebase->config->suppressesIssueType($docblock_suppressed_issues, 'UnusedPsalmSuppress')
-            ) {
-                foreach ($docblock_suppressed_issues as $offset => $issue_name) {
-                    IssueBuffer::addUnusedSuppression(
-                        $storage->location !== null
-                            ? $storage->location->file_path
-                            : $this->getFilePath(),
-                        $offset,
-                        $issue_name,
-                        $codebase->taint_flow_graph !== null,
-                    );
-                }
-            }
-        }
+        IssueBuffer::addUnusedDocblockSuppressions(
+            $codebase,
+            $storage->location !== null ? $storage->location->file_path : $this->getFilePath(),
+            $storage->docblock_suppressed_issues,
+        );
 
         if ($storage->stmt_location !== null) {
             $codebase->taint_flow_graph?->addSuppressions(
@@ -2584,33 +2569,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         Context $context,
         Union $type,
     ): Union {
-        if (!$storage instanceof MethodStorage
-            || $storage->defining_fqcln === null
-            || $storage->cased_name === null
-            || $context->self === null
-            || strtolower($storage->defining_fqcln) === strtolower($context->self)
-        ) {
+        $trait_template_params = self::collectTraitTemplateParams($codebase, $storage, $context, true);
+
+        if ($trait_template_params === null) {
             return $type;
         }
 
-        $declaring_storage = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
-
-        if (!$declaring_storage->is_trait || $declaring_storage->template_types === null) {
-            return $type;
-        }
-
-        $class_template_params = ClassTemplateParamCollector::collect(
-            $codebase,
-            $declaring_storage,
-            $codebase->classlike_storage_provider->get($context->self),
-            strtolower($storage->cased_name),
-            null,
-            true,
-        );
-
-        if ($class_template_params === null) {
-            return $type;
-        }
+        [, $class_template_params] = $trait_template_params;
 
         // only what the class binds to its own templates: under a concrete type the body stays one of the trait,
         // which may branch on its template whatever a class gives it
@@ -2633,6 +2598,45 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             new TemplateResult([], $class_template_params),
             $codebase,
         );
+    }
+
+    /**
+     * The declaring trait of the method analyzed in the class `$context->self`, and the types that class gives the
+     * templates of the trait, if the method is one of a trait with templates
+     *
+     * @return array{ClassLikeStorage, array<string, non-empty-array<string, Union>>}|null
+     */
+    private static function collectTraitTemplateParams(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        Context $context,
+        bool $self_call,
+    ): ?array {
+        if (!$storage instanceof MethodStorage
+            || $storage->defining_fqcln === null
+            || $storage->cased_name === null
+            || $context->self === null
+            || strtolower($storage->defining_fqcln) === strtolower($context->self)
+        ) {
+            return null;
+        }
+
+        $declaring_storage = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
+
+        if (!$declaring_storage->is_trait || $declaring_storage->template_types === null) {
+            return null;
+        }
+
+        $class_template_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $declaring_storage,
+            $codebase->classlike_storage_provider->get($context->self),
+            strtolower($storage->cased_name),
+            null,
+            $self_call,
+        );
+
+        return $class_template_params === null ? null : [$declaring_storage, $class_template_params];
     }
 
     /**
@@ -2672,31 +2676,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     ): Union {
         $storage = self::getStorageOfTheMethodOfAClosure($codebase, $storage, $context);
 
-        if (!$storage instanceof MethodStorage
-            || $storage->defining_fqcln === null
-            || $storage->cased_name === null
-            || $context->self === null
-            || strtolower($storage->defining_fqcln) === strtolower($context->self)
-        ) {
+        $trait_template_params = self::collectTraitTemplateParams($codebase, $storage, $context, false);
+
+        if ($trait_template_params === null) {
             return $type;
         }
 
-        $declaring_storage = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
-
-        if (!$declaring_storage->is_trait || $declaring_storage->template_types === null) {
-            return $type;
-        }
-
-        $class_template_params = ClassTemplateParamCollector::collect(
-            $codebase,
-            $declaring_storage,
-            $codebase->classlike_storage_provider->get($context->self),
-            strtolower($storage->cased_name),
-        );
-
-        if ($class_template_params === null) {
-            return $type;
-        }
+        [$declaring_storage, $class_template_params] = $trait_template_params;
 
         // a template narrowed by a check (`T as string` after `is_string($x)`) is not the type it is bound to
         $bound_atomic_types = [];
@@ -4059,14 +4045,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-mutation-free
-     */
-    public function getFunctionNode(): Closure|Function_|ClassMethod|ArrowFunction
-    {
-        return $this->function;
-    }
-
-    /**
      * The storage this analyzer was created with (the one of the function-like being analysed).
      *
      * @psalm-mutation-free
@@ -4326,33 +4304,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     }
                 }
             } elseif ($context->self !== null) {
-                if ($appearing_class_storage->template_types) {
-                    $template_params = [];
-
-                    foreach ($appearing_class_storage->template_types as $param_name => $template_map) {
-                        $key = array_keys($template_map)[0];
-
-                        $template_params[] = new Union([
-                            new TTemplateParam(
-                                $param_name,
-                                reset($template_map),
-                                $key,
-                            ),
-                        ]);
-                    }
-
-                    $this_object_type = new TGenericObject(
-                        $context->self,
-                        $template_params,
-                        false,
-                        !$storage->final,
-                    );
-                } else {
-                    $this_object_type = new TNamedObject(
-                        $context->self,
-                        !$storage->final,
-                    );
-                }
+                $this_object_type = ClassAnalyzer::getThisObjectType(
+                    $appearing_class_storage,
+                    $context->self,
+                    !$storage->final,
+                );
 
                 $props = [];
                 if ($storage->isMutationFree()

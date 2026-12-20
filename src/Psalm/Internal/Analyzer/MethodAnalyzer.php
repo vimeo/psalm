@@ -120,9 +120,8 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         }
 
         $original_method_id = $method_id;
-        $with_pseudo = true;
 
-        $method_id = $codebase_methods->getDeclaringMethodId($method_id, $with_pseudo);
+        $method_id = $codebase_methods->getDeclaringMethodId($method_id, true);
 
         if (!$method_id) {
             if (InternalCallMapHandler::inCallMap((string) $original_method_id)) {
@@ -132,39 +131,30 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
             throw new LogicException('Declaring method for ' . $original_method_id . ' should not be null');
         }
 
-        $storage = $codebase_methods->getStorage($method_id, $with_pseudo);
-
-        if (!$storage->is_static) {
-            if ($self_call) {
-                if (!$is_context_dynamic) {
-                    if (IssueBuffer::accepts(
-                        new NonStaticSelfCall(
-                            'Method ' . $codebase_methods->getCasedMethodId($method_id) .
-                                ' is not static, but is called ' .
-                                'using self::',
-                            $code_location,
-                        ),
-                        $suppressed_issues,
-                    )) {
-                        return;
-                    }
-                } else {
-                    $is_dynamic_this_method = true;
-                }
-            } else {
-                if (IssueBuffer::accepts(
-                    new InvalidStaticInvocation(
-                        'Method ' . $codebase_methods->getCasedMethodId($method_id) .
-                            ' is not static, but is called ' .
-                            'statically',
-                        $code_location,
-                    ),
-                    $suppressed_issues,
-                )) {
-                    return;
-                }
-            }
+        if ($codebase_methods->getStorage($method_id, true)->is_static) {
+            return;
         }
+
+        if ($self_call && $is_context_dynamic) {
+            $is_dynamic_this_method = true;
+
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            $self_call
+                ? new NonStaticSelfCall(
+                    'Method ' . $codebase_methods->getCasedMethodId($method_id)
+                        . ' is not static, but is called using self::',
+                    $code_location,
+                )
+                : new InvalidStaticInvocation(
+                    'Method ' . $codebase_methods->getCasedMethodId($method_id)
+                        . ' is not static, but is called statically',
+                    $code_location,
+                ),
+            $suppressed_issues,
+        );
     }
 
     /**
