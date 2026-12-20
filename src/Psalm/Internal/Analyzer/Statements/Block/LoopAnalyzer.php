@@ -3457,6 +3457,7 @@ final class LoopAnalyzer
                 $type,
                 self::getArrayDepth($vars_at_start[$var_id], $growing_keys) ?? 0,
                 $growing_keys,
+                [],
             );
 
             if (!$widened_type->equals($type)) {
@@ -3584,9 +3585,10 @@ final class LoopAnalyzer
 
     /**
      * @param array<string, true> $growing_keys
+     * @param list<TKeyedArray> $upper_shapes the shapes the value nests in
      * @psalm-capabilities read-props|write-this-props
      */
-    private static function widenArraysBelow(Union $type, int $depth, array $growing_keys): Union
+    private static function widenArraysBelow(Union $type, int $depth, array $growing_keys, array $upper_shapes): Union
     {
         $types = [];
 
@@ -3594,13 +3596,18 @@ final class LoopAnalyzer
             if ($atomic instanceof TKeyedArray) {
                 $properties = [];
                 $holds_growing_key = false;
+                // the later nodes: at the depth the passes stop, the shape stands for any of them
+                $all_properties = $depth === 0
+                    ? self::addLaterNodeProperties($atomic, $upper_shapes, $growing_keys)
+                    : $atomic->properties;
+                $inner_upper_shapes = [...$upper_shapes, $atomic];
 
-                foreach ($atomic->properties as $key => $value) {
+                foreach ($all_properties as $key => $value) {
                     if (isset($growing_keys['k' . $key])) {
                         $holds_growing_key = true;
                         $value = $depth === 0
                             ? Type::combineUnionTypes($value, Type::getArray())
-                            : self::widenArraysBelow($value, $depth - 1, $growing_keys);
+                            : self::widenArraysBelow($value, $depth - 1, $growing_keys, $inner_upper_shapes);
                     }
 
                     $properties[$key] = $value;
@@ -3615,7 +3622,7 @@ final class LoopAnalyzer
                     $atomic->type_params[0],
                     $depth === 0
                         ? Type::combineUnionTypes($atomic->type_params[1], Type::getArray())
-                        : self::widenArraysBelow($atomic->type_params[1], $depth - 1, $growing_keys),
+                        : self::widenArraysBelow($atomic->type_params[1], $depth - 1, $growing_keys, $upper_shapes),
                 ]);
             }
 
@@ -3623,6 +3630,55 @@ final class LoopAnalyzer
         }
 
         return $type->setTypes($types);
+    }
+
+    /**
+     * The properties of the shape with those of the shapes above it that nest under the same keys: a key one of them
+     * lacks is optional
+     *
+     * @param list<TKeyedArray> $upper_shapes
+     * @param array<string, true> $growing_keys
+     * @return non-empty-array<array-key, Union>
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function addLaterNodeProperties(TKeyedArray $shape, array $upper_shapes, array $growing_keys): array
+    {
+        $properties = $shape->properties;
+
+        if ($shape->fallback_params !== null) {
+            return $properties;
+        }
+
+        $nesting_keys = array_intersect_key($growing_keys, self::getArrayValues(new Union([$shape])));
+
+        foreach ($upper_shapes as $upper_shape) {
+            if ($upper_shape->is_list !== $shape->is_list
+                || $upper_shape->fallback_params !== null
+                || array_intersect_key($growing_keys, self::getArrayValues(new Union([$upper_shape])))
+                    !== $nesting_keys
+                || ($shape->is_list && count($upper_shape->properties) !== count($properties))
+            ) {
+                continue;
+            }
+
+            foreach ($upper_shape->properties as $key => $value) {
+                if (isset($nesting_keys['k' . $key])) {
+                    continue;
+                }
+
+                $properties[$key] = isset($properties[$key])
+                    ? Type::combineUnionTypes($properties[$key], $value)
+                    : $value->setPossiblyUndefined(true);
+            }
+
+            foreach ($properties as $key => $value) {
+                if (!isset($upper_shape->properties[$key])) {
+                    $properties[$key] = $value->setPossiblyUndefined(true);
+                }
+            }
+        }
+
+        return $properties;
     }
 
     /**
