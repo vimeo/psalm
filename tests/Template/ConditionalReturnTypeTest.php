@@ -3948,6 +3948,34 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => ['InvalidArgument'],
                 'php_version' => '8.0',
             ],
+            'paramConditionalOnClosureWrittenInATraitIsDecided' => [
+                'code' => '<?php
+                    final class Proxy {}
+
+                    trait Tappable {
+                        /**
+                         * @param (callable(static): mixed)|null $callback
+                         * @return ($callback is null ? Proxy : static)
+                         */
+                        public function tap($callback = null) {
+                            return $callback === null ? new Proxy() : $this;
+                        }
+
+                        public function run(): void {
+                            $inline = $this->tap(function (self $_x): void {});
+                            /** @psalm-check-type-exact $inline = Json */;
+                            $f = function (self $_x): void {};
+                            $variable = $this->tap($f);
+                            /** @psalm-check-type-exact $variable = Json */;
+                            $proxy = $this->tap();
+                            /** @psalm-check-type-exact $proxy = Proxy */;
+                        }
+                    }
+
+                    final class Json {
+                        use Tappable;
+                    }',
+            ],
             'paramConditionalOnClosureOfSupertypeParamInLoopKeepsMastersResult' => [
                 'code' => '<?php
                     final class Box {
