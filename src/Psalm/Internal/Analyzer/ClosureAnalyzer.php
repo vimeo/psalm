@@ -195,7 +195,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             }
         }
 
-        $closure->addTypesAtExit($types, $context->finally_scope, $statements_analyzer->getCodebase());
+        $closure->addTypesAtExit($types, $context->finally_scope, $statements_analyzer->codebase);
     }
 
     /**
@@ -274,7 +274,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $closure->addTypesAtExit(
                 $types + $types_after_finally,
                 $finally_context->finally_scope,
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
             );
         }
     }
@@ -471,7 +471,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $types_at_call = $context->vars_in_scope;
 
         foreach ($statements_analyzer->node_data->getType($callable)?->getAtomicTypes() ?? [] as $closure) {
@@ -703,7 +703,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $written_type = self::getWrittenType($statements_analyzer, $write, $var_name, $context);
 
             if (!$closure_fills_it || !$written_type->isMixed()) {
-                $type = Type::combineUnionTypes($type, $written_type, $statements_analyzer->getCodebase());
+                $type = Type::combineUnionTypes($type, $written_type, $statements_analyzer->codebase);
             }
         }
 
@@ -761,7 +761,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         }
 
         return SimpleTypeInferer::infer(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             new NodeDataProvider(),
             $write->expr,
             $statements_analyzer->getAliases(),
@@ -929,7 +929,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             self::analyzeClosureUses($statements_analyzer, $stmt, $context);
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $bound_atomic = self::resolveBoundThis($codebase, $stmt);
         $bound_self = $bound_atomic?->value;
@@ -1115,7 +1115,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                     foreach ($context->vars_in_scope as $var_id => $type) {
                         if (str_starts_with($var_id, $use_var_id . '->')
                             && self::isReadonlyPropertyOf(
-                                $statements_analyzer->getCodebase(),
+                                $statements_analyzer->codebase,
                                 $context->vars_in_scope[$use_var_id],
                                 substr($var_id, strlen($use_var_id) + 2),
                             )
@@ -1167,7 +1167,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         $use_context->phantom_classes = $context->phantom_classes;
 
         $byref_vars = [];
-        $code_use_graph = $statements_analyzer->getCodebase()->code_use_graph;
+        $code_use_graph = $statements_analyzer->codebase->code_use_graph;
         $code_use_graph->enterEscapingCode();
         try {
             $closure_analyzer->analyze($use_context, $statements_analyzer->node_data, $context, false, $byref_vars);
@@ -1448,7 +1448,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 IssueBuffer::maybeAdd(
                     new DuplicateParam(
                         'Closure use duplicates param name ' . $use_var_id,
-                        new CodeLocation($statements_analyzer->getSource(), $use->var),
+                        new CodeLocation($statements_analyzer, $use->var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1480,7 +1480,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                         IssueBuffer::maybeAdd(
                             new UndefinedVariable(
                                 'Cannot find referenced variable ' . $use_var_id,
-                                new CodeLocation($statements_analyzer->getSource(), $use->var),
+                                new CodeLocation($statements_analyzer, $use->var),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
@@ -1496,7 +1496,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                         new PossiblyUndefinedVariable(
                             'Possibly undefined variable ' . $use_var_id . ', first seen on line ' .
                                 $first_appearance->getLineNumber(),
-                            new CodeLocation($statements_analyzer->getSource(), $use->var),
+                            new CodeLocation($statements_analyzer, $use->var),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1521,7 +1521,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                     IssueBuffer::maybeAdd(
                         new UndefinedVariable(
                             'Cannot find referenced variable ' . $use_var_id,
-                            new CodeLocation($statements_analyzer->getSource(), $use->var),
+                            new CodeLocation($statements_analyzer, $use->var),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1533,7 +1533,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                     IssueBuffer::maybeAdd(
                         new PossiblyUndefinedVariable(
                             'Possibly undefined variable ' . $use_var_id . ' defined in try block',
-                            new CodeLocation($statements_analyzer->getSource(), $use->var),
+                            new CodeLocation($statements_analyzer, $use->var),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1546,7 +1546,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                             'Possibly undefined variable ' . $use_var_id . ($first_appearance
                                 ? ', first seen on line ' . $first_appearance->getLineNumber()
                                 : ''),
-                            new CodeLocation($statements_analyzer->getSource(), $use->var),
+                            new CodeLocation($statements_analyzer, $use->var),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );

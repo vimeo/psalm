@@ -97,7 +97,7 @@ final class ArrayAnalyzer
             return true;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $array_creation_info = new ArrayCreationInfo();
 
@@ -256,7 +256,7 @@ final class ArrayAnalyzer
                     }
 
                     $message = 'Cannot create offset of type ' . $written_key_type->getId() . ', expecting array-key';
-                    $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+                    $location = new CodeLocation($statements_analyzer, $stmt);
 
                     IssueBuffer::maybeAdd(
                         !$item_has_valid_key
@@ -274,7 +274,7 @@ final class ArrayAnalyzer
                     IssueBuffer::maybeAdd(
                         new MixedArrayOffset(
                             'Cannot create mixed offset – expecting array-key',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -290,7 +290,7 @@ final class ArrayAnalyzer
                     $statements_analyzer->type_variable_tracker->addBounds(
                         [],
                         [[$atomic_key_type->name, new TemplateBound(Type::getArrayKey())]],
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     );
 
                     $good_types[] = $atomic_key_type;
@@ -612,7 +612,7 @@ final class ArrayAnalyzer
             $array_creation_info->unpacked_nodes[] = [
                 DataFlowNode::getForAssignment(
                     'array',
-                    new CodeLocation($statements_analyzer->getSource(), $item->value),
+                    new CodeLocation($statements_analyzer, $item->value),
                 ),
                 $unpacked_array_type->parent_nodes,
                 $has_items_at_unknown_keys,
@@ -670,7 +670,7 @@ final class ArrayAnalyzer
 
             if ($item_value_type = $statements_analyzer->node_data->getType($item->value)) {
                 if ($item_value_type->parent_nodes) {
-                    $var_location = new CodeLocation($statements_analyzer->getSource(), $item);
+                    $var_location = new CodeLocation($statements_analyzer, $item);
 
                     $key_path_suffix = $item_key_value !== null && $item_key_type?->isFromTypeVariable() !== true
                         ? '-\'' . $item_key_value . '\''
@@ -722,7 +722,7 @@ final class ArrayAnalyzer
                     && $item_key_type->parent_nodes
                     && ($item_key_value === null || $item_key_type->isFromTypeVariable())
                 ) {
-                    $var_location = new CodeLocation($statements_analyzer->getSource(), $item);
+                    $var_location = new CodeLocation($statements_analyzer, $item);
 
                     $new_parent_node = DataFlowNode::getForAssignment(
                         'array',
@@ -1089,7 +1089,7 @@ final class ArrayAnalyzer
             IssueBuffer::maybeAdd(
                 new InvalidArrayOffset(
                     'Cannot add an item with an offset beyond PHP_INT_MAX',
-                    new CodeLocation($statements_analyzer->getSource(), $item),
+                    new CodeLocation($statements_analyzer, $item),
                 ),
             );
             return null;
@@ -1128,7 +1128,7 @@ final class ArrayAnalyzer
                 IssueBuffer::maybeAdd(
                     new DuplicateArrayKey(
                         'Key \'' . $item_key_value . '\' already exists on array',
-                        new CodeLocation($statements_analyzer->getSource(), $item),
+                        new CodeLocation($statements_analyzer, $item),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1322,7 +1322,7 @@ final class ArrayAnalyzer
                                 IssueBuffer::maybeAdd(
                                     new DuplicateArrayKey(
                                         'String keys are not supported in unpacked arrays',
-                                        new CodeLocation($statements_analyzer->getSource(), $item->value),
+                                        new CodeLocation($statements_analyzer, $item->value),
                                     ),
                                     $statements_analyzer->getSuppressedIssues(),
                                 );
@@ -1371,7 +1371,7 @@ final class ArrayAnalyzer
                             IssueBuffer::maybeAdd(
                                 new InvalidArrayOffset(
                                     'Cannot add an item with an offset beyond PHP_INT_MAX',
-                                    new CodeLocation($statements_analyzer->getSource(), $item->value),
+                                    new CodeLocation($statements_analyzer, $item->value),
                                 ),
                                 $statements_analyzer->getSuppressedIssues(),
                             );
@@ -1419,18 +1419,18 @@ final class ArrayAnalyzer
                 $all_non_empty = false;
             }
 
-            $codebase = $statements_analyzer->getCodebase();
+            $codebase = $statements_analyzer->codebase;
 
             if (!$unpacked_atomic_type->isIterable($codebase)) {
                 IssueBuffer::maybeAdd(
                     $has_iterable_part
                         ? new PossiblyInvalidOperand(
                             "Cannot use spread operator on possibly non-iterable type {$unpacked_array_type->getId()}",
-                            new CodeLocation($statements_analyzer->getSource(), $item->value),
+                            new CodeLocation($statements_analyzer, $item->value),
                         )
                         : new InvalidOperand(
                             "Cannot use spread operator on non-iterable type {$unpacked_array_type->getId()}",
-                            new CodeLocation($statements_analyzer->getSource(), $item->value),
+                            new CodeLocation($statements_analyzer, $item->value),
                         ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1462,7 +1462,7 @@ final class ArrayAnalyzer
                     IssueBuffer::maybeAdd(
                         new InvalidOperand(
                             "Cannot use spread operator on iterable with key type " . $key_type->getId(),
-                            new CodeLocation($statements_analyzer->getSource(), $item->value),
+                            new CodeLocation($statements_analyzer, $item->value),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1497,7 +1497,7 @@ final class ArrayAnalyzer
                         IssueBuffer::maybeAdd(
                             new DuplicateArrayKey(
                                 'String keys are not supported in unpacked arrays',
-                                new CodeLocation($statements_analyzer->getSource(), $item->value),
+                                new CodeLocation($statements_analyzer, $item->value),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
                         );

@@ -103,7 +103,7 @@ final class ArrayFunctionArgumentsAnalyzer
             return null;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $out_type = null;
 
         foreach ($callback_type->getAtomicTypes() as $callback_atomic) {
@@ -314,11 +314,11 @@ final class ArrayFunctionArgumentsAnalyzer
                         && $unpacked_arg_count === 0
                         && $closure_arg_type->isSingleAtomic()
                         ? CallableTemplates::instantiate(
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                             $closure_type,
                             [$array_arg_types[0]?->type_params[1]],
                         )
-                        : null) ?? CallableTemplates::atBounds($statements_analyzer->getCodebase(), $closure_type);
+                        : null) ?? CallableTemplates::atBounds($statements_analyzer->codebase, $closure_type);
                 }
 
                 self::checkClosureType(
@@ -613,7 +613,7 @@ final class ArrayFunctionArgumentsAnalyzer
 
                 if ($arg_value_type && $arg->unpack) {
                     $arg_value_type = ArrayAnalyzer::getUnpackedType(
-                        $statements_analyzer->getCodebase(),
+                        $statements_analyzer->codebase,
                         $arg_value_type,
                     );
                 }
@@ -727,7 +727,7 @@ final class ArrayFunctionArgumentsAnalyzer
                     array_map(
                         static fn(Atomic $atomic): Atomic => self::renumberIntKeys(
                             $atomic,
-                            $statements_analyzer->getCodebase()->config->max_shaped_array_size,
+                            $statements_analyzer->codebase->config->max_shaped_array_size,
                         ),
                         $by_ref_type->getAtomicTypes(),
                     ),
@@ -1065,7 +1065,7 @@ final class ArrayFunctionArgumentsAnalyzer
                     $context->vars_in_scope[$var_id],
                     $context,
                     $is_array_shift,
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                 );
                 $context->removeDescendents($var_id, $array_type);
                 $context->vars_in_scope[$var_id] = $array_type;
@@ -1301,7 +1301,7 @@ final class ArrayFunctionArgumentsAnalyzer
         }
 
         $key = $item->dim->value;
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $shapes = [];
         $item_types = [];
 
@@ -1337,7 +1337,7 @@ final class ArrayFunctionArgumentsAnalyzer
         array $array_arg_types,
         bool $check_functions,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$closure_type instanceof TClosure) {
             if ($method_id === 'array_map') {
@@ -1519,7 +1519,7 @@ final class ArrayFunctionArgumentsAnalyzer
         int $max_closure_param_count,
         array $array_arg_types,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $closure_params = $closure_type->params;
 
@@ -1541,7 +1541,7 @@ final class ArrayFunctionArgumentsAnalyzer
                     new CallableByReferenceMismatch(
                         'The callback of ' . $method_id . ' takes parameter ' . ($i + 1) . ' by reference, but it is'
                             . ' called with a value',
-                        new CodeLocation($statements_analyzer->getSource(), $closure_arg->value),
+                        new CodeLocation($statements_analyzer, $closure_arg->value),
                         $method_id,
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -1572,7 +1572,7 @@ final class ArrayFunctionArgumentsAnalyzer
                 new TooManyArguments(
                     'The callable passed to ' . $method_id . ' will be called with ' . $argument_text . ', expecting '
                         . $required_param_count,
-                    new CodeLocation($statements_analyzer->getSource(), $closure_arg),
+                    new CodeLocation($statements_analyzer, $closure_arg),
                     $method_id,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -1588,7 +1588,7 @@ final class ArrayFunctionArgumentsAnalyzer
                 new TooFewArguments(
                     'The callable passed to ' . $method_id . ' will be called with ' . $argument_text . ', expecting '
                         . $required_param_count,
-                    new CodeLocation($statements_analyzer->getSource(), $closure_arg),
+                    new CodeLocation($statements_analyzer, $closure_arg),
                     $method_id,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -1683,7 +1683,7 @@ final class ArrayFunctionArgumentsAnalyzer
         Union $callback_type,
         ?Union $extra_arg_type,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $element_types = self::getArrayWalkElementTypes(
             $array_type,
@@ -1780,7 +1780,7 @@ final class ArrayFunctionArgumentsAnalyzer
 
         // the key callback comes last
         $is_key_callback = $compares_keys && $argument_offset === count($args) - 1;
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $first_type = null;
         $other_type = null;
 
@@ -1943,7 +1943,7 @@ final class ArrayFunctionArgumentsAnalyzer
         }
 
         return CallableTypeComparator::getCallableFromAtomic(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             $callback_atomic,
             null,
             $statements_analyzer,
@@ -1961,7 +1961,7 @@ final class ArrayFunctionArgumentsAnalyzer
         Union $input_type,
         Union $closure_param_type,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $closure_param_type = TypeExpander::expandUnion(
             $codebase,
@@ -1995,7 +1995,7 @@ final class ArrayFunctionArgumentsAnalyzer
             $input_type->ignore_nullable_issues,
             $input_type->ignore_falsable_issues,
         );
-        $location = new CodeLocation($statements_analyzer->getSource(), $closure_arg);
+        $location = new CodeLocation($statements_analyzer, $closure_arg);
 
         if ($union_comparison_results->type_coerced) {
             $before = $parameter . ', but parent type ';

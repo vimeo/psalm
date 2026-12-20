@@ -2120,7 +2120,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         if (!$default_type->hasMixed()
             && !($default_type->isNull() && self::hasTemplateWithoutBound($default_param_type))
             && !UnionTypeComparator::isContainedBy(
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
                 $default_type,
                 $default_param_type,
                 false,
@@ -2173,7 +2173,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
     private static function namesExistingCallable(StatementsAnalyzer $statements_analyzer, string $callable): bool
     {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $callable = ltrim($callable, '\\');
 
         $parts = explode('::', $callable, 2);
@@ -2304,7 +2304,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     private function taintPromotedProperties(StatementsAnalyzer $statements_analyzer, Context $context): void
     {
-        if (!$statements_analyzer->getCodebase()->taint_flow_graph
+        if (!$statements_analyzer->codebase->taint_flow_graph
             || !$this->function instanceof ClassMethod
             || $this->function->name->toLowerString() !== '__construct'
             || !isset($context->vars_in_scope['$this'])
@@ -2829,7 +2829,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         if ($graph === null
             || $param->location === null
-            || $statements_analyzer->getCodebase()->analysis_php_version_id < 8_02_00
+            || $statements_analyzer->codebase->analysis_php_version_id < 8_02_00
             || array_any(
                 $param->attributes,
                 static fn(AttributeStorage $attribute): bool
@@ -2943,7 +2943,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         bool $has_template_types,
     ): bool {
         $check_stmts = true;
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $project_analyzer = $statements_analyzer->getProjectAnalyzer();
 
         $this->body_taint_id = $cased_method_id
@@ -4764,7 +4764,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         FunctionLikeStorage $storage,
         Context $context,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $unused_params = [];
 
