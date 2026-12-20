@@ -1799,6 +1799,34 @@ final class TypeAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'compareRecursiveTypeAliasWithAnother' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type A = array<string, int|string|A>
+                     * @psalm-type B = array<string, int|null|B>
+                     */
+                    final class Values {
+                        /**
+                         * @param A $a
+                         * @param B $b
+                         */
+                        public static function compare(array $a, array $b): void {
+                            if ($a === $b) {
+                                self::takeA($a);
+                            }
+                        }
+
+                        /** @param A $a */
+                        public static function takeA(array $a): void {
+                            echo count($a);
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'filterRecursiveTypeAlias' => [
                 'code' => <<<'PHP'
                     <?php

@@ -152,6 +152,11 @@ final class AssertionReconciler extends Reconciler
     private static array $filtering = [];
 
     /**
+     * Whether the outermost filter compares a value with another, which keeps the types nested in recursive ones
+     */
+    private static bool $compares = false;
+
+    /**
      * An assertion says of a union of shapes what it says of each of them.
      *
      * @param array<string, array<string, Union>> $template_type_map
@@ -1906,6 +1911,24 @@ final class AssertionReconciler extends Reconciler
         bool $is_identity = false,
         bool $is_loose_equality = false,
     ): ?Union {
+        // the types nested in these are filtered without the flags, but recursive ones keep their type (narrowerOf())
+        if (($is_identity || $is_loose_equality) && !self::$compares) {
+            self::$compares = true;
+
+            try {
+                return self::filterTypeWithAnother(
+                    $codebase,
+                    $existing_type,
+                    $new_type,
+                    $any_scalar_type_match_found,
+                    $is_identity,
+                    $is_loose_equality,
+                );
+            } finally {
+                self::$compares = false;
+            }
+        }
+
         if ($existing_type->getRecursiveParts() === null && $new_type->getRecursiveParts() === null) {
             return self::filterUnfoldedTypeWithAnother(
                 $codebase,
@@ -1924,7 +1947,9 @@ final class AssertionReconciler extends Reconciler
         if (array_key_exists($pair, self::$filtering)) {
             $known = self::$filtering[$pair];
 
-            return $known === false ? self::narrowerOf($codebase, $existing_type, $new_type) : $known;
+            return $known === false
+                ? self::narrowerOf($codebase, $existing_type, $new_type)
+                : $known;
         }
 
         $is_outermost = self::$filtering === [];
@@ -1962,11 +1987,14 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * The value is of both types: of the existing one if the new one contains it, else of the new one, asserted
+     * The value is of both types: of the existing one if the new one contains it, else of the new one, asserted. A
+     * comparison keeps the existing one: comparing a value with another doesn't make it stop being of its type
      */
     private static function narrowerOf(Codebase $codebase, Union $existing_type, Union $new_type): Union
     {
-        return UnionTypeComparator::isContainedBy($codebase, $existing_type, $new_type) ? $existing_type : $new_type;
+        return self::$compares || UnionTypeComparator::isContainedBy($codebase, $existing_type, $new_type)
+            ? $existing_type
+            : $new_type;
     }
 
     private static function filterUnfoldedTypeWithAnother(
