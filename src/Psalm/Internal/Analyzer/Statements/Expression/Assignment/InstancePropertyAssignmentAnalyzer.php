@@ -1807,6 +1807,11 @@ final class InstancePropertyAssignmentAnalyzer
                     $codebase,
                     $intersection_types,
                     $prop_name,
+                ) ?? AtomicPropertyFetchAnalyzer::findClassWithPseudoProperty(
+                    $codebase,
+                    $intersection_types,
+                    $prop_name,
+                    true,
                 );
 
                 // nothing is known of the properties of a class `class_exists()` found
@@ -1887,6 +1892,18 @@ final class InstancePropertyAssignmentAnalyzer
                     ->pseudo_property_set_types['$' . $prop_name])
                 && $codebase->methodExists($set_method_id))
         ) {
+            // a read of the property goes through the node of the known class
+            if (!$context->collect_initializations && $possible_name_arg === null) {
+                self::taintProperty(
+                    $statements_analyzer,
+                    $stmt,
+                    $property_id,
+                    $codebase->classlike_storage_provider->get($fq_class_name),
+                    $assignment_value_type,
+                    $context,
+                );
+            }
+
             if ($var_id !== null) {
                 $context->vars_in_scope[$var_id] = $assignment_value_type;
             }

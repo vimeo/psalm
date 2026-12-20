@@ -1062,6 +1062,39 @@ final class ClassLikeStringTest extends TestCase
                         return 0;
                     }',
             ],
+            'classExistsKeepsTheTypeOfThePropertiesOfAnEnum' => [
+                'code' => '<?php
+                    function f(UnitEnum $e): string {
+                        if (class_exists(Missing::class) && $e instanceof Missing) {
+                            return $e->name;
+                        }
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classExistsKeepsTheTypeOfAPseudoProperty' => [
+                'code' => '<?php
+                    interface I {}
+                    /** @property int $p */
+                    class A {
+                        /** @return mixed */
+                        public function __get(string $n) { return $n; }
+                    }
+                    function f(I $o): int {
+                        if (class_exists(Missing::class) && $o instanceof A && $o instanceof Missing) {
+                            return $o->p;
+                        }
+                        return 0;
+                    }
+                    function g(object $o): int {
+                        if (class_exists(Missing::class) && $o instanceof Missing && $o instanceof A) {
+                            return $o->p;
+                        }
+                        return 0;
+                    }',
+            ],
             'classExistsGuardsTheReadOfAProperty' => [
                 'code' => '<?php
                     function f(object $o): void {
@@ -3021,6 +3054,20 @@ final class ClassLikeStringTest extends TestCase
                     }
                     function f(A $o): void {
                         if (class_exists(Missing::class) && $o instanceof Missing) {
+                            $o->p = "a";
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'classExistsDoesNotGuardAPseudoPropertyOfAClassThatComesAfter' => [
+                'code' => '<?php
+                    /** @property int $p */
+                    class A {
+                        /** @param mixed $v */
+                        public function __set(string $n, $v): void { echo $n; }
+                    }
+                    function f(object $o): void {
+                        if (class_exists(Missing::class) && $o instanceof Missing && $o instanceof A) {
                             $o->p = "a";
                         }
                     }',
