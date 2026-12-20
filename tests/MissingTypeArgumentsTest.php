@@ -190,6 +190,19 @@ final class MissingTypeArgumentsTest extends TestCase
                  function f(mixed $a) { throw new Exception(); }',
                 ['MissingTypeArguments: The type of what f returns names Coll without its type arguments: Coll<TKey, TValue>'],
             ],
+            'paramOfAConditionalReturnTypeOnce' => [
+                '/** @return ($a is array ? $a : int) */
+                 function f(array|string $a) { throw new Exception(); }
+                 /**
+                  * @param Coll|string $a
+                  * @return ($a is string ? int : string)
+                  */
+                 function g($a) { throw new Exception(); }',
+                [
+                    'MissingIterableValueType: The type of $a of f does not say what the array holds',
+                    'MissingTypeArguments: The type of $a of g names Coll without its type arguments: Coll<TKey, TValue>',
+                ],
+            ],
             'classAlias' => [
                 'class_alias(Coll::class, "Alias");
                  function f(Alias $c): void {}',
