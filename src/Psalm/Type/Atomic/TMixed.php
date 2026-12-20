@@ -17,9 +17,32 @@ use Psalm\Type\Atomic;
 class TMixed extends Atomic
 {
     use UnserializeMemoryUsageSuppressionTrait;
+
+    /**
+     * Whether it stands for the value type an iterable was written without (`array`, not `array<mixed>`). It is read
+     * as any other `mixed`
+     *
+     * @internal
+     */
+    public bool $is_omitted = false;
+
     public function __construct(public bool $from_loop_isset = false, bool $from_docblock = false)
     {
         parent::__construct($from_docblock);
+    }
+
+    /**
+     * The value type of an iterable written without one
+     *
+     * @internal
+     * @psalm-pure
+     */
+    public static function omitted(bool $from_docblock): self
+    {
+        $mixed = new self(false, $from_docblock);
+        $mixed->is_omitted = true;
+
+        return $mixed;
     }
 
     /**

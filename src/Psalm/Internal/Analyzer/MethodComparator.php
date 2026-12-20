@@ -801,6 +801,19 @@ final class MethodComparator
         $guide_capabilities = $guide_method_storage->capabilities;
         $implementer_capabilities = $implementer_method_storage->capabilities;
 
+        // an override without a purity annotation is not taken to need write-refs unless it takes a parameter by
+        // reference: its callers hand it no reference otherwise
+        $unannotated_mask = !$implementer_method_storage->has_mutations_annotation
+            && $implementer_capabilities === Capabilities::ALL
+            && !array_any(
+                $implementer_method_storage->params,
+                static fn(FunctionLikeParameter $param): bool => $param->by_ref,
+            )
+            ? ~Capabilities::WRITE_REFS
+            : ~Capabilities::NONE;
+
+        $implementer_capabilities &= $unannotated_mask;
+
         $guide_capabilities |= self::getBoundCapabilities(
             $codebase,
             $guide_classlike_storage,
@@ -834,7 +847,7 @@ final class MethodComparator
             );
             $implementer_capabilities = $implementer_method_storage->getWorstCaseCapabilities(
                 $implementer_classlike_storage->template_types ?? [],
-            );
+            ) & $unannotated_mask;
         }
 
         if (!Capabilities::allowsAnyOf($guide_capabilities, $implementer_capabilities)
@@ -848,7 +861,7 @@ final class MethodComparator
                         . $implementer_classlike_storage->name . '::'
                         . ($guide_method_storage->cased_name ?: '')
                         . ' additionally requires '
-                        . Capabilities::toString($implementer_capabilities, $guide_capabilities),
+                        . Capabilities::toString($implementer_capabilities | ~$unannotated_mask, $guide_capabilities),
                     $code_location,
                     $guide_classlike_storage->name,
                 ),

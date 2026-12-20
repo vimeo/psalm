@@ -21,6 +21,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_slice;
 use function strtolower;
 
 /**
@@ -265,7 +266,11 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
         MethodComparator::comparePseudoMethods($codebase, $class_storage);
 
         $statements_analyzer = new StatementsAnalyzer($this, new NodeDataProvider(), true);
-        $statements_analyzer->analyze($member_stmts, $interface_context, null);
+
+        // no member depends on the value of another one
+        while ($statements_analyzer->analyze($member_stmts, $interface_context, null) === false) {
+            $member_stmts = array_slice($statements_analyzer->unanalyzed_statements, 1);
+        }
 
         ClassConstAnalyzer::analyze($this->storage, $this->getCodebase());
     }

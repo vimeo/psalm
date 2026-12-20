@@ -564,12 +564,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
-     * The enclosing scope can change a captured reference after the closure is created, so the value it held
-     * at that point says nothing about the value the closure sees.
+     * $type with its literal values widened to their types, for a value another one of its type may replace
      *
      * @psalm-pure
      */
-    private static function widenLiteralsOfByRefCapture(Union $type): Union
+    public static function widenLiterals(Union $type): Union
     {
         $widened = [];
         $changed = false;
@@ -594,14 +593,14 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 $properties_changed = false;
 
                 foreach ($atomic->properties as $key => $property) {
-                    $properties[$key] = self::widenLiteralsOfByRefCapture($property);
+                    $properties[$key] = self::widenLiterals($property);
                     $properties_changed = $properties_changed || $properties[$key] !== $property;
                 }
 
                 $fallback_params = $atomic->fallback_params;
 
                 if ($fallback_params !== null) {
-                    $fallback_value = self::widenLiteralsOfByRefCapture($fallback_params[1]);
+                    $fallback_value = self::widenLiterals($fallback_params[1]);
 
                     if ($fallback_value !== $fallback_params[1]) {
                         $fallback_params = [$fallback_params[0], $fallback_value];
@@ -621,7 +620,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             } elseif ($atomic instanceof TArray) {
                 $atomic = $atomic->setTypeParams([
                     $atomic->type_params[0],
-                    self::widenLiteralsOfByRefCapture($atomic->type_params[1]),
+                    self::widenLiterals($atomic->type_params[1]),
                 ]);
             }
 
@@ -897,10 +896,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         PhpParser\Node\FunctionLike $stmt,
         Context $context,
     ): bool {
-        if ($stmt instanceof PhpParser\Node\Expr\Closure
-            && self::analyzeClosureUses($statements_analyzer, $stmt, $context) === false
-        ) {
-            return false;
+        if ($stmt instanceof PhpParser\Node\Expr\Closure) {
+            self::analyzeClosureUses($statements_analyzer, $stmt, $context);
         }
 
         $codebase = $statements_analyzer->getCodebase();
@@ -951,7 +948,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             }
         }
 
-        if ($bound_self === null) {
+        // in a static method or closure, where `$this` has no type, a suppressed InvalidScope still reads the declared
+        // types
+        $takes_this_properties = !$stmt->static || $statements_analyzer->isStatic();
+
+        if ($bound_self === null && $takes_this_properties) {
             foreach ($context->vars_in_scope as $var => $type) {
                 if (str_starts_with($var, '$this->')) {
                     $use_context->vars_in_scope[$var] = $type;
@@ -972,10 +973,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 $context->self,
                 $statements_analyzer->getParentFQCLN(),
                 false,
+                $takes_this_properties,
             );
         }
 
-        if ($bound_self === null) {
+        if ($bound_self === null && $takes_this_properties) {
             foreach ($context->vars_possibly_in_scope as $var => $_) {
                 if (str_starts_with($var, '$this->')) {
                     $use_context->vars_possibly_in_scope[$var] = true;
@@ -1016,8 +1018,10 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                     $was_by_ref[$use_var_id] = $context->hasVariable($use_var_id)
                         && $context->vars_in_scope[$use_var_id]->by_ref;
 
+                    // the enclosing scope can change a captured reference after the closure is created, so the
+                    // value it held at that point says nothing about the value the closure sees
                     $captured_type = $use_context->vars_in_scope[$use_var_id];
-                    $use_context->vars_in_scope[$use_var_id] = self::widenLiteralsOfByRefCapture(
+                    $use_context->vars_in_scope[$use_var_id] = self::widenLiterals(
                         $captured_type->isNull()
                             ? self::addTypesWrittenToSharedVariable(
                                 $statements_analyzer,
@@ -1053,7 +1057,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                         // closure is created, so can it its offsets and properties: their literals are widened too
                         $captured_type = self::getCapturedType($type);
                         $use_context->vars_in_scope[$var_id] = $use->byRef
-                            ? self::widenLiteralsOfByRefCapture($captured_type)
+                            ? self::widenLiterals($captured_type)
                             : $captured_type;
 
                         if ($use->byRef && $use_context->vars_in_scope[$var_id]->getId() !== $captured_type->getId()) {
@@ -1387,14 +1391,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         }
     }
 
-    /**
-     * @return  false|null
-     */
     private static function analyzeClosureUses(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Closure $stmt,
         Context $context,
-    ): ?bool {
+    ): void {
         $param_names = [];
 
         foreach ($stmt->params as $i => $param) {
@@ -1415,15 +1416,13 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $use_var_id = '$' . $use->var->name;
 
             if (in_array($use->var->name, $param_names, true)) {
-                if (IssueBuffer::accepts(
+                IssueBuffer::maybeAdd(
                     new DuplicateParam(
                         'Closure use duplicates param name ' . $use_var_id,
                         new CodeLocation($statements_analyzer->getSource(), $use->var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
-                )) {
-                    return false;
-                }
+                );
             }
 
             if ($use->byRef) {
@@ -1525,7 +1524,5 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 }
             }
         }
-
-        return null;
     }
 }

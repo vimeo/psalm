@@ -28,7 +28,6 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function is_string;
-use function ltrim;
 use function str_contains;
 use function strtolower;
 
@@ -430,41 +429,43 @@ final class HighOrderFunctionArgHandler
     ): ?HighOrderFunctionArgInfo {
         $literal = $constant->isSingleAtomic() ? $constant->getSingleAtomic() : null;
 
-        if (!$literal instanceof Type\Atomic\TLiteralString || empty($literal->value)) {
+        if (!$literal instanceof Type\Atomic\TLiteralString) {
             return null;
         }
 
         $codebase = $statements_analyzer->getCodebase();
 
-        if (!str_contains($literal->value, '::')) {
-            $function_id = strtolower(ltrim($literal->value, '\\'));
+        $callable_id = CallableStringResolver::getId($codebase, $literal->value);
 
+        if ($callable_id === null) {
+            return null;
+        }
+
+        if (is_string($callable_id)) {
             // a native function has no storage before its first use
-            if ($function_id === '' || !$codebase->functions->functionExists($statements_analyzer, $function_id)) {
+            if (!$codebase->functions->functionExists($statements_analyzer, $callable_id)) {
                 return null;
             }
 
-            $storage = $codebase->functions->getStorage($statements_analyzer, $function_id);
+            $storage = $codebase->functions->getStorage($statements_analyzer, $callable_id);
 
             // which of its signatures is used depends on the callable expected
-            if ($codebase->functions->hasSeveralSignatures($function_id, $storage)) {
+            if ($codebase->functions->hasSeveralSignatures($callable_id, $storage)) {
                 return null;
             }
 
             return new HighOrderFunctionArgInfo(
                 HighOrderFunctionArgInfo::TYPE_STRING_CALLABLE,
                 $storage,
-                callable_id: $function_id,
-                capabilities: self::getNativeCapabilities($statements_analyzer, $context, $function_id, $storage),
+                callable_id: $callable_id,
+                capabilities: self::getNativeCapabilities($statements_analyzer, $context, $callable_id, $storage),
             );
         }
 
-        $method_id = MethodIdentifier::wrap($literal->value);
-
         return new HighOrderFunctionArgInfo(
             HighOrderFunctionArgInfo::TYPE_STRING_CALLABLE,
-            self::getMethodStorage($statements_analyzer, $method_id),
-            callable_id: strtolower((string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id)),
+            self::getMethodStorage($statements_analyzer, $callable_id),
+            callable_id: strtolower((string) ($codebase->methods->getDeclaringMethodId($callable_id) ?? $callable_id)),
         );
     }
 

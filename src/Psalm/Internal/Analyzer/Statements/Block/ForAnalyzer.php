@@ -56,7 +56,7 @@ final class ForAnalyzer
         $while_true = !$stmt->cond
             || LoopAnalyzer::isAlwaysTruthyCondition($statements_analyzer, $stmt->cond[count($stmt->cond) - 1]);
 
-        return LoopAnalyzer::analyzeForOrWhile(
+        LoopAnalyzer::analyzeForOrWhile(
             $statements_analyzer,
             $stmt,
             $context,
@@ -66,5 +66,7 @@ final class ForAnalyzer
             $stmt->cond,
             $stmt->loop,
         );
+
+        return null;
     }
 }
