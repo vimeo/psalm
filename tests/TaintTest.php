@@ -10915,6 +10915,19 @@ final class TaintTest extends TestCase
 
                     f(...values());',
             ],
+            'unpackedPositionalValueTakesNoTaintOfTheNamedOne' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array{0: string, second: string} */
+                    function values(): array {
+                        return ["safe", "second" => (string) $_GET["x"]];
+                    }
+
+                    function f(string $first, string $second): void {
+                        echo $first;
+                    }
+
+                    f(...values());',
+            ],
             'guardEachReceiverOfAnUnpackedShapeTakesTheKeyOfItsOwnParameter' => [
                 'code' => '<?php // --taint-analysis
                     final class A {
@@ -20195,6 +20208,34 @@ final class TaintTest extends TestCase
                     function second(string $a, string $b): string { return $b; }
 
                     echo second(...named());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedPositionalValueBeforeANamedOneIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array{0: string, second: string} */
+                    function values(): array {
+                        return [(string) $_GET["x"], "second" => "safe"];
+                    }
+
+                    function f(string $first, string $second): void {
+                        echo $first;
+                    }
+
+                    f(...values());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedElementAtASparseIntegerKeyIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array{1: string, 5: string} */
+                    function values(): array {
+                        return [1 => (string) $_GET["x"], 5 => "safe"];
+                    }
+
+                    function f(string $first, string $second): void {
+                        echo $first;
+                    }
+
+                    f(...values());',
                 'error_message' => 'TaintedHtml',
             ],
             'unpackedListAfterAnArgumentIsTainted' => [

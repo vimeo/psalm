@@ -825,11 +825,11 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * What a sealed unpacked shape can pass: the parameters named by its string keys, or as many parameters as a list
-     * has elements. Null for what is not known. The last part tells whether the list has no element that may be
-     * missing, so that what follows it starts at the parameter after its last element.
+     * What a sealed unpacked shape can pass: the parameters named by its string keys, and as many parameters as it has
+     * elements before them. Null for what is not known. The last part tells whether none of these elements may be
+     * missing, so that what follows them starts at the parameter after the last one.
      *
-     * @return array{list<int|string>|null, int|null, bool}
+     * @return array{list<string>|null, int|null, bool}
      * @psalm-capabilities read-props|write-this-props
      */
     private static function getUnpackedShape(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Arg $arg): array
@@ -853,9 +853,23 @@ final class ArgumentsAnalyzer
             ];
         }
 
-        $keys = array_keys($unpacked_atomic->properties);
+        $names = [];
+        $positional_count = 0;
+        $count_is_exact = true;
 
-        return [array_all($keys, static fn(int|string $key): bool => is_string($key)) ? $keys : null, null, false];
+        foreach ($unpacked_atomic->properties as $key => $property) {
+            if (is_string($key)) {
+                $names[] = $key;
+            } elseif ($names === []) {
+                $positional_count++;
+                $count_is_exact = $count_is_exact && !$property->possibly_undefined;
+            } else {
+                // PHP throws for a positional argument after a named one
+                return [null, null, false];
+            }
+        }
+
+        return $names === [] ? [null, null, false] : [$names, $positional_count, $count_is_exact];
     }
 
     /**
@@ -3195,9 +3209,9 @@ final class ArgumentsAnalyzer
                 if ($function_param_count > $param_offset) {
                     for ($i = $param_offset; $i < $function_param_count; $i++) {
                         if (!$function_params[$i]->is_variadic
-                            && (($unpacked_names !== null
-                                    && !in_array($function_params[$i]->name, $unpacked_names, true))
-                                || ($unpacked_count !== null && $i >= $param_offset + $unpacked_count))
+                            && $unpacked_count !== null
+                            && $i >= $param_offset + $unpacked_count
+                            && !in_array($function_params[$i]->name, $unpacked_names ?? [], true)
                         ) {
                             continue;
                         }
@@ -5088,10 +5102,22 @@ final class ArgumentsAnalyzer
                                 $may_be_passed = true;
                             }
 
-                            //if we have a single shape, we'll check param names
+                            $function_params = array_values($function_params);
+                            $next_position = $codebase->analysis_php_version_id >= 8_00_00 ? 0 : null;
+
+                            // if we have a single shape, the integer keys before the string ones pass the next
+                            // params, and the string keys the params they name
                             foreach ($atomic_arg_type->properties as $property_name => $property_type) {
+                                $position = null;
+
+                                if (is_string($property_name)) {
+                                    $next_position = null;
+                                } elseif ($next_position !== null) {
+                                    $position = $next_position++;
+                                }
+
                                 foreach ($function_params as $k => $param) {
-                                    if ($param->name === $property_name
+                                    if (($k === $position || $param->name === $property_name)
                                         // it has its default value when the key is missing
                                         && (!$property_type->possibly_undefined || !$param->is_optional)
                                     ) {
