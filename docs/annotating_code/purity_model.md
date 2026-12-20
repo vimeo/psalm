@@ -1376,6 +1376,11 @@ final class LoggedUnit implements Shape {
 [ImmutableDependency](../running_psalm/issues/ImmutableDependency.md) is a level 1 issue, so it is
 reported as info at the default level 2.
 
+An override without a purity annotation and without by-reference parameters may override a method
+that needs every capability but `write-refs`, such as `Psr\Log\LoggerInterface::log()`. Converting a
+`Stringable` runs an unknown `__toString()`, so it is impure: a logger that converts its message
+should stay unannotated.
+
 A subclass may bind a class purity template of its parent to one of its own
 (`@psalm-purity-template P` with `@extends Filter[P]`), which each `new` then binds, possibly to
 `pure`. So an override of a method with `@psalm-purity-from-template` may use the template only as

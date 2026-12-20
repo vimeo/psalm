@@ -35,6 +35,7 @@ use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\AtomicParts;
+use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
@@ -557,6 +558,18 @@ final class InstancePropertyAssignmentAnalyzer
                 );
             }
 
+            $not_callable_here = CallableTypeComparator::getNonStaticMethodsNotCallableInScope(
+                $statements_analyzer,
+                $assignment_type,
+                $class_property_type,
+                $context,
+                $stmt instanceof PropertyItem,
+            );
+
+            if ($not_callable_here !== []) {
+                $type_match_found = false;
+            }
+
             $mismatch_reporter = new PropertyTypeMismatchReporter(
                 $statements_analyzer,
                 $assignment_type,
@@ -566,6 +579,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $assigned_property->id,
                 $context->strict_types,
                 true,
+                can_fit: count($not_callable_here) < count($assignment_type->getAtomicTypes()),
             );
 
             if (!$mismatch_reporter->reportComparison($type_match_found, $union_comparison_results)) {
@@ -1761,6 +1775,16 @@ final class InstancePropertyAssignmentAnalyzer
                                 && !$context->vars_in_scope[$var_id]->possibly_undefined)
                             || $context->hasFoundProperty($var_id))
                     ) {
+                        $context->vars_in_scope[$var_id] = $assignment_value_type;
+
+                        return null;
+                    }
+
+                    if (PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types)) {
+                        if ($var_id !== null) {
+                            $context->vars_in_scope[$var_id] = $assignment_value_type;
+                        }
+
                         return null;
                     }
 
@@ -1787,9 +1811,35 @@ final class InstancePropertyAssignmentAnalyzer
             }
 
             if (!$class_exists && !$interface_exists) {
-                PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, true);
+                if (!$context->isPhantomClass($lhs_type_part->value)) {
+                    PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, true);
 
-                return null;
+                    return null;
+                }
+
+                $declaring_class = AtomicPropertyFetchAnalyzer::findClassWithProperty(
+                    $codebase,
+                    $intersection_types,
+                    $prop_name,
+                ) ?? AtomicPropertyFetchAnalyzer::findClassWithPseudoProperty(
+                    $codebase,
+                    $intersection_types,
+                    $prop_name,
+                    true,
+                );
+
+                // nothing is known of the properties of a class `class_exists()` found
+                if ($declaring_class === null) {
+                    if ($var_id !== null) {
+                        $context->vars_in_scope[$var_id] = $assignment_value_type;
+                    }
+
+                    return null;
+                }
+
+                $lhs_type_part = $declaring_class;
+                $fq_class_name = $declaring_class->value;
+                $class_exists = true;
             }
         } else {
             $class_exists = true;
@@ -1845,6 +1895,35 @@ final class InstancePropertyAssignmentAnalyzer
                 $fq_class_name,
                 $prop_name,
             );
+
+        // the class `class_exists()` found may have the property
+        if ($class_exists
+            && !$property_exists
+            && !$has_pseudo_property_without_magic_setter
+            && PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types)
+            && !$is_recovered_by_self($fq_class_name)
+            && !(isset($codebase->classlike_storage_provider->get($fq_class_name)
+                    ->pseudo_property_set_types['$' . $prop_name])
+                && $codebase->methodExists($set_method_id))
+        ) {
+            // a read of the property goes through the node of the known class
+            if (!$context->collect_initializations && $possible_name_arg === null) {
+                self::taintProperty(
+                    $statements_analyzer,
+                    $stmt,
+                    $property_id,
+                    $codebase->classlike_storage_provider->get($fq_class_name),
+                    $assignment_value_type,
+                    $context,
+                );
+            }
+
+            if ($var_id !== null) {
+                $context->vars_in_scope[$var_id] = $assignment_value_type;
+            }
+
+            return null;
+        }
 
         if ((!$property_exists
                 || PropertyAccessAnalyzer::isInaccessibleFromOutside(

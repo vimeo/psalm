@@ -204,6 +204,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             $this->conditional_depth++;
         }
 
+        ExpressionScanner::markDefaultDefines($node);
+
         if ($node instanceof PhpParser\Node\Stmt\Expression) {
             $doc_comment = $node->getDocComment();
             $this->documented_expression = $doc_comment !== null ? [$node->expr, $doc_comment] : null;

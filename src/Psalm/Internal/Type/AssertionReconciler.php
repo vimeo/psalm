@@ -134,6 +134,9 @@ use function rtrim;
 use function str_starts_with;
 use function strtolower;
 
+use const PHP_INT_MAX;
+use const PHP_INT_MIN;
+
 /**
  * @internal
  */
@@ -1587,6 +1590,15 @@ final class AssertionReconciler extends Reconciler
                 ));
             }
 
+            // the missing class may have an __invoke()
+            if (!$intersection_type
+                && $new_type_part instanceof TNamedObject
+                && $existing_var_type->hasCallableType()
+                && !$codebase->classOrInterfaceOrEnumExists($new_type_part->value)
+            ) {
+                $intersection_type = new Union([$new_type_part]);
+            }
+
             $impossible = !$intersection_type
                 && (!$assertion instanceof IsLooselyEqual || !$any_scalar_type_match_found);
 
@@ -1666,26 +1678,25 @@ final class AssertionReconciler extends Reconciler
 
     /**
      * What a key-of<T> or value-of<T> is compared loosely as when it has nothing in common with the existing type: the
-     * bound of its keys or values, which PHP may juggle into an equal value (`1 == '1'`)
+     * parts of the bound of its keys or values, which PHP may juggle into an equal value (`1 == '1'`)
+     *
+     * @return non-empty-list<Atomic>
      */
-    private static function getJuggledBound(Codebase $codebase, Atomic $new_type_part, Union $existing_var_type): Atomic
+    private static function getJuggledBound(Codebase $codebase, Atomic $new_type_part, Union $existing_var_type): array
     {
         if (!$new_type_part instanceof TTemplateKeyOf && !$new_type_part instanceof TTemplateValueOf) {
-            return $new_type_part;
+            return [$new_type_part];
         }
 
         $bound = $new_type_part instanceof TTemplateKeyOf
             ? TKeyOf::getArrayKeyType($new_type_part->as)
             : TValueOf::getValueType($new_type_part->as, $codebase);
 
-        if ($bound === null
-            || !$bound->isSingleAtomic()
-            || Type::intersectUnionTypes($existing_var_type, $bound, $codebase) !== null
-        ) {
-            return $new_type_part;
+        if ($bound === null || Type::intersectUnionTypes($existing_var_type, $bound, $codebase) !== null) {
+            return [$new_type_part];
         }
 
-        return $bound->getSingleAtomic();
+        return array_values($bound->getAtomicTypes());
     }
 
     /**
@@ -1706,15 +1717,35 @@ final class AssertionReconciler extends Reconciler
         array $suppressed_issues,
         int &$failed_reconciliation,
     ): Union {
-        $juggled_type = $assertion instanceof IsLooselyEqual
-            ? self::refineLooseEquality(
-                $statements_analyzer,
-                $assertion,
-                self::getJuggledBound($statements_analyzer->getCodebase(), $new_type_part, $existing_var_type),
-                $existing_var_type,
-                $negated,
-            )
-            : null;
+        $juggled_type = null;
+
+        if ($assertion instanceof IsLooselyEqual) {
+            $codebase = $statements_analyzer->getCodebase();
+
+            $bound_parts = self::getJuggledBound($codebase, $new_type_part, $existing_var_type);
+
+            // the value is loosely equal to one of the parts of the bound
+            foreach ($bound_parts as $bound_part) {
+                $juggled_part = self::refineLooseEquality(
+                    $statements_analyzer,
+                    $assertion,
+                    $bound_part,
+                    $existing_var_type,
+                    $negated,
+                    count($bound_parts) > 1,
+                );
+
+                if ($juggled_part === null) {
+                    $juggled_type = null;
+
+                    break;
+                }
+
+                $juggled_type = $juggled_type
+                    ? Type::combineUnionTypes($juggled_type, $juggled_part, $codebase)
+                    : $juggled_part;
+            }
+        }
 
         if ($juggled_type === null) {
             return self::refine(
@@ -1753,7 +1784,7 @@ final class AssertionReconciler extends Reconciler
     /**
      * A loose comparison keeps the parts of the type of another kind that PHP juggles into an equal value (`1.0 == 1`,
      * `"1" == 1.0`, `true == "a"`, `false == []`), and refines the others as usual.
-     * Returns null when no part of the type is juggled, and never when no part can be equal.
+     * Returns null when no part of the type is juggled, unless $always_refine, and never when no part can be equal.
      */
     private static function refineLooseEquality(
         StatementsAnalyzer $statements_analyzer,
@@ -1761,6 +1792,7 @@ final class AssertionReconciler extends Reconciler
         Atomic $new_type_part,
         Union $existing_var_type,
         bool $negated,
+        bool $always_refine = false,
     ): ?Union {
         $kept_types = [];
         $refined_types = [];
@@ -1816,7 +1848,7 @@ final class AssertionReconciler extends Reconciler
             }
         }
 
-        if (!$juggled) {
+        if (!$juggled && !$always_refine) {
             return null;
         }
 
@@ -3087,8 +3119,9 @@ final class AssertionReconciler extends Reconciler
 
         $overlap = Type::intersectUnionTypes($type_1_atomic->as, $type_2_atomic->as, $codebase, false, false);
 
+        // bounds without a shared type may still share a value, as `array<int, int>` and `array<int, string>` share []
         return $overlap === null || $overlap->isNever()
-            ? null
+            ? $type_1_atomic
             : $type_2_atomic->replaceAs(new Union([$type_1_atomic->replaceAs($overlap)]));
     }
 
@@ -4350,6 +4383,21 @@ final class AssertionReconciler extends Reconciler
                     $loosely_equal_types[$numeric_string->getKey()] = $numeric_string;
                 } else {
                     $loosely_equal_types[$key] = $atomic_type;
+                }
+            } elseif ($atomic_type instanceof TInt
+                && $assertion_type instanceof TLiteralString
+                && $codebase->analysis_php_version_id < 8_00_00
+                && !self::isNumericString($assertion_type->value, $codebase->analysis_php_version_id)
+            ) {
+                // before PHP 8 a number is compared with the number the string starts with (`0 == 'a'`)
+                $number = (float) $assertion_type->value;
+
+                if (floor($number) === $number && $number >= (float) PHP_INT_MIN && $number < (float) PHP_INT_MAX) {
+                    $int_type = new TLiteralInt((int) $number);
+
+                    if (AtomicTypeComparator::isContainedBy($codebase, $int_type, $atomic_type)) {
+                        $loosely_equal_types[$int_type->getKey()] = $int_type;
+                    }
                 }
             } elseif (($atomic_type instanceof TInt && $assertion_type instanceof TLiteralInt)
                 || ($atomic_type instanceof TFloat && $assertion_type instanceof TLiteralFloat)

@@ -11,6 +11,7 @@ use PhpParser\NodeTraverser;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\FileSource;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\PhpVisitor\ReflectorVisitor;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
@@ -352,8 +353,7 @@ class FileScanner implements FileSource
 
     private static function addDeclaredConstant(FileStorage $file_storage, string $name): void
     {
-        // the namespace of a constant is case-insensitive
-        $name = strtolower($name);
+        $name = CodeUseGraph::constantMemberId($name);
         $file_storage->declared_constants[$name] = ($file_storage->declared_constants[$name] ?? 0) + 1;
     }
 
