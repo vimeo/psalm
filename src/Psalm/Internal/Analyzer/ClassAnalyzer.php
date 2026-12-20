@@ -195,8 +195,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
     public const PROPERTY_HOOK_ATTRIBUTE = 'psalm-property-hook';
 
-    private const UNANALYZED_MEMBERS = 'The code from here to the end of the class is not analyzed, as ';
-
     /**
      * Whether the analysis leaves out code of a trait that exists if it stops at a missing one
      */
@@ -467,21 +465,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $class_context,
                 $is_checked_by_code
                     ? null
-                    : self::UNANALYZED_MEMBERS . 'a class or an interface it inherits from does not exist',
+                    : 'The code from here to the end of the class is not analyzed, as a class or an interface it'
+                        . ' inherits from does not exist',
             );
 
             return;
         }
 
-        if (!$this->checkUnimplementedAbstractMethods($class_context)) {
-            $this->skipMembers(
-                $class->stmts,
-                $class_context,
-                self::UNANALYZED_MEMBERS . 'it does not implement an abstract method',
-            );
-
-            return;
-        }
+        $this->checkUnimplementedAbstractMethods($class_context);
 
         AttributesAnalyzer::analyze(
             $this,
@@ -3449,12 +3440,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         return false;
     }
 
-    private function checkUnimplementedAbstractMethods(Context $class_context): bool
+    private function checkUnimplementedAbstractMethods(Context $class_context): void
     {
         $storage = $this->storage;
 
         if ($storage->abstract) {
-            return true;
+            return;
         }
 
         $codebase = $this->getCodebase();
@@ -3484,11 +3475,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $storage->suppressed_issues + $this->getSuppressedIssues(),
                 )
             ) {
-                return false;
+                return;
             }
         }
-
-        return true;
     }
 
     /**

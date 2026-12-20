@@ -33,9 +33,8 @@ function foo(string $a): string {
 }
 ```
 
-A class isn't analyzed if its parent, an interface or a trait doesn't exist, even if the issue about it is suppressed, or if
-it doesn't implement an abstract method. The body of a function isn't analyzed if its signature has a class that doesn't
-exist:
+A class isn't analyzed if its parent, an interface or a trait doesn't exist, even if the issue about it is suppressed. The
+body of a function isn't analyzed if its signature has a class that doesn't exist:
 
 ```php
 <?php
