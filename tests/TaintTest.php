@@ -40468,6 +40468,43 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedCallable',
             ],
+            'taintPropertyOfAClassIntersectedWithAPhantomClass' => [
+                'code' => '<?php
+                    class A {}
+
+                    function f(A $o): void {
+                        if (class_exists(OptionalLibrary::class) && $o instanceof OptionalLibrary) {
+                            $o->p = (string) $_GET["p"];
+                            echo $o->p;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPropertyOfAnInterfaceIntersectedWithAPhantomClass' => [
+                'code' => '<?php
+                    function f(Countable $o): void {
+                        if (class_exists(OptionalLibrary::class) && $o instanceof OptionalLibrary) {
+                            $o->p = (string) $_GET["p"];
+                            echo $o->p;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPropertyOfAnInterfaceAndAClassIntersectedWithAPhantomClass' => [
+                'code' => '<?php
+                    class A {}
+
+                    function f(Countable $o): void {
+                        if (class_exists(OptionalLibrary::class)
+                            && $o instanceof A
+                            && $o instanceof OptionalLibrary
+                        ) {
+                            $o->p = (string) $_GET["p"];
+                            echo $o->p;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintCallingAStaticMethodNamedByInputOnAnUndefinedClass' => [
                 'code' => '<?php
                     $name = (string) $_GET["method"];
