@@ -515,59 +515,36 @@ final class FileReferenceProvider
                 return false;
             }
 
+            // nothing is kept unless every item is there, so that a missing one doesn't leave the others half loaded
             $file_references = $this->cache->getCachedFileReferences();
+            $method_dependencies = $this->cache->getCachedMethodDependencies();
+            $references_to_mixed_member_names = $this->cache->getCachedMixedMemberNameReferences();
+            $analyzed_methods = $this->cache->getAnalyzedMethodCache();
+            $issues = $this->cache->getCachedIssues();
+            $method_param_uses = $this->cache->getCachedMethodParamUses();
+            $mixed_counts = $this->cache->getTypeCoverage();
+            $classlike_files = $this->cache->getCachedClassLikeFiles();
+            $classlike_aliases = $this->cache->getCachedClassLikeAliases();
 
-            if ($file_references === null) {
+            if ($file_references === null
+                || $method_dependencies === null
+                || $references_to_mixed_member_names === null
+                || $analyzed_methods === false
+                || $issues === null
+                || $method_param_uses === null
+                || $mixed_counts === false
+                || $classlike_files === null
+                || $classlike_aliases === null
+            ) {
                 return false;
             }
 
             self::$file_references = $file_references;
-
-            $method_dependencies = $this->cache->getCachedMethodDependencies();
-
-            if ($method_dependencies === null) {
-                return false;
-            }
-
             self::$method_dependencies = $method_dependencies;
-
-            $references_to_mixed_member_names = $this->cache->getCachedMixedMemberNameReferences();
-
-            if ($references_to_mixed_member_names === null) {
-                return false;
-            }
-
             self::$references_to_mixed_member_names = $references_to_mixed_member_names;
-
-            $analyzed_methods = $this->cache->getAnalyzedMethodCache();
-
-            if ($analyzed_methods === false) {
-                return false;
-            }
-
             self::$analyzed_methods = $analyzed_methods;
-
-            $issues = $this->cache->getCachedIssues();
-
-            if ($issues === null) {
-                return false;
-            }
-
             self::$issues = $issues;
-
-            $method_param_uses = $this->cache->getCachedMethodParamUses();
-
-            if ($method_param_uses === null) {
-                return false;
-            }
-
             self::$method_param_uses = $method_param_uses;
-
-            $mixed_counts = $this->cache->getTypeCoverage();
-
-            if ($mixed_counts === false) {
-                return false;
-            }
 
             // the counts of a file deleted or renamed since the cache was written are never replaced
             self::$mixed_counts = array_filter(
@@ -576,20 +553,7 @@ final class FileReferenceProvider
                 ARRAY_FILTER_USE_KEY,
             );
 
-            $classlike_files = $this->cache->getCachedClassLikeFiles();
-
-            if ($classlike_files === null) {
-                return false;
-            }
-
             self::$classlike_files = $classlike_files;
-
-            $classlike_aliases = $this->cache->getCachedClassLikeAliases();
-
-            if ($classlike_aliases === null) {
-                return false;
-            }
-
             /** @var array<string, array<lowercase-string, lowercase-string>> $classlike_aliases */
             self::$classlike_aliases = $classlike_aliases;
 

@@ -56,11 +56,6 @@ final class StatementsProvider
     /**
      * @var array<string, array<string, bool>>
      */
-    private array $unchanged_members = [];
-
-    /**
-     * @var array<string, array<string, bool>>
-     */
     private array $unchanged_signature_members = [];
 
     /**
@@ -164,6 +159,8 @@ final class StatementsProvider
         // stubs are parsed again on every run, so they go to the parser cache even from a vendor directory
         if (!$this->parser_cache_provider
             || (!$is_stub_file
+                // the shortened name has a vendor directory only if the path has one
+                && str_contains('/' . str_replace('\\', '/', $file_path), '/vendor/')
                 && !$config->isInProjectDirs($file_path)
                 && str_contains('/' . str_replace('\\', '/', $config->shortenFileName($file_path)), '/vendor/'))
         ) {
@@ -246,32 +243,22 @@ final class StatementsProvider
                 return $this->useCachedStatements($file_path, $file_contents, ...$existing);
             }
 
-            $file_changes = null;
-
-            $existing_statements_copy = null;
-
-            if ($existing_statements !== null
-                && $existing_file_contents !== null
-                && abs(strlen($existing_file_contents) - strlen($file_contents)) >= 5_000
-            ) {
-                Perf\Collector::cap('parser.partial_reparse_size');
-            }
-
-            if ($existing_statements !== null
-                && $existing_file_contents  !== null
-                && abs(strlen($existing_file_contents) - strlen($file_contents)) < 5_000
-            ) {
-                $file_changes = FileDiffer::getDiff($existing_file_contents, $file_contents);
-
-                if (count($file_changes) < 10) {
-                    $traverser = new PhpParser\NodeTraverser;
-                    $traverser->addVisitor(new CloningVisitor);
-                    // performs a deep clone
-                    /** @var list<PhpParser\Node\Stmt> */
-                    $existing_statements_copy = $traverser->traverse($existing_statements);
+            if ($existing_statements !== null && $existing_file_contents !== null) {
+                if (abs(strlen($existing_file_contents) - strlen($file_contents)) >= 5_000) {
+                    Perf\Collector::cap('parser.partial_reparse_size');
                 } else {
-                    Perf\Collector::cap('parser.partial_reparse_changes');
-                    $file_changes = null;
+                    $file_changes = FileDiffer::getDiff($existing_file_contents, $file_contents);
+
+                    if (count($file_changes) < 10) {
+                        $traverser = new PhpParser\NodeTraverser;
+                        $traverser->addVisitor(new CloningVisitor);
+                        // performs a deep clone
+                        /** @var list<PhpParser\Node\Stmt> */
+                        $existing_statements_copy = $traverser->traverse($existing_statements);
+                    } else {
+                        Perf\Collector::cap('parser.partial_reparse_changes');
+                        $file_changes = null;
+                    }
                 }
             }
         }
@@ -304,7 +291,7 @@ final class StatementsProvider
         self::reportParseErrors($parse_errors, $file_contents, $file_path);
 
         if ($existing_file_contents !== null && $existing_statements !== null && ($parse_errors === [] || $stmts)) {
-            [$unchanged_members, $unchanged_signature_members, $changed_members, $diff_map, $deletion_ranges]
+            [, $unchanged_signature_members, $changed_members, $diff_map, $deletion_ranges]
                 = FileStatementsDiffer::diff(
                     $existing_statements,
                     $stmts,
@@ -312,7 +299,6 @@ final class StatementsProvider
                     $file_contents,
                 );
 
-            $unchanged_members = array_fill_keys($unchanged_members, true);
             $unchanged_signature_members = array_fill_keys($unchanged_signature_members, true);
 
             $file_path_hash = hash('xxh3', $file_path);
@@ -330,32 +316,14 @@ final class StatementsProvider
 
             $changed_members = array_fill_keys($changed_members, true);
 
-            if (isset($this->unchanged_members[$file_path])) {
-                $this->unchanged_members[$file_path] = array_intersect_key(
-                    $this->unchanged_members[$file_path],
-                    $unchanged_members,
-                );
-            } else {
-                $this->unchanged_members[$file_path] = $unchanged_members;
-            }
+            $this->unchanged_signature_members[$file_path] = isset($this->unchanged_signature_members[$file_path])
+                ? array_intersect_key($this->unchanged_signature_members[$file_path], $unchanged_signature_members)
+                : $unchanged_signature_members;
 
-            if (isset($this->unchanged_signature_members[$file_path])) {
-                $this->unchanged_signature_members[$file_path] = array_intersect_key(
-                    $this->unchanged_signature_members[$file_path],
-                    $unchanged_signature_members,
-                );
-            } else {
-                $this->unchanged_signature_members[$file_path] = $unchanged_signature_members;
-            }
-
-            if (isset($this->changed_members[$file_path])) {
-                $this->changed_members[$file_path] = array_merge(
-                    $this->changed_members[$file_path],
-                    $changed_members,
-                );
-            } else {
-                $this->changed_members[$file_path] = $changed_members;
-            }
+            $this->changed_members[$file_path] = array_merge(
+                $this->changed_members[$file_path] ?? [],
+                $changed_members,
+            );
 
             $this->diff_map[$file_path] = $diff_map;
             $this->deletion_ranges[$file_path] = $deletion_ranges;
@@ -424,13 +392,8 @@ final class StatementsProvider
      */
     public function setUnchangedFile(string $file_path): void
     {
-        if (!isset($this->diff_map[$file_path])) {
-            $this->diff_map[$file_path] = [];
-        }
-
-        if (!isset($this->deletion_ranges[$file_path])) {
-            $this->deletion_ranges[$file_path] = [];
-        }
+        $this->diff_map[$file_path] ??= [];
+        $this->deletion_ranges[$file_path] ??= [];
     }
 
     /**
@@ -473,7 +436,6 @@ final class StatementsProvider
     public function resetDiffs(): void
     {
         $this->changed_members = [];
-        $this->unchanged_members = [];
         $this->unchanged_signature_members = [];
         $this->diff_map = [];
         $this->deletion_ranges = [];
@@ -504,7 +466,7 @@ final class StatementsProvider
 
         $parser = self::$parsers[$analysis_php_version_id];
 
-        $used_cached_statements = false;
+        $stmts = null;
 
         $error_handler = new Collecting();
 
@@ -521,18 +483,13 @@ final class StatementsProvider
             $clashing_traverser->traverse($existing_statements);
 
             if (!$offset_analyzer->mustRescan()) {
-                $used_cached_statements = true;
                 $stmts = $existing_statements;
-            } else {
-                try {
-                    $stmts = $parser->parse($file_contents, $error_handler) ?: [];
-                } catch (Throwable) {
-                    $stmts = [];
-
-                    // hope this got caught below
-                }
             }
-        } else {
+        }
+
+        $used_cached_statements = $stmts !== null;
+
+        if ($stmts === null) {
             try {
                 $stmts = $parser->parse($file_contents, $error_handler) ?: [];
             } catch (Throwable) {
