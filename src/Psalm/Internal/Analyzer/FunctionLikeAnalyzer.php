@@ -830,15 +830,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if (ReturnTypeAnalyzer::checkReturnType(
+        // the body is analysed whatever is wrong with the type: it does not change the values the body works on
+        ReturnTypeAnalyzer::checkReturnType(
             $this->function,
             $project_analyzer,
             $this,
             $storage,
             $context,
-        ) === false) {
-            $check_stmts = false;
-        }
+        );
 
         // the type @psalm-self-out gives is checked like a @return type: its classes must exist, and its
         // template and purity arguments must fit their bounds
@@ -881,10 +880,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
             }
 
-            if ($asserted_types
-                && !$this->checkOutputTypeTemplates(new Union($asserted_types), $storage->location, $storage, $context)
-            ) {
-                $check_stmts = false;
+            if ($asserted_types) {
+                /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
+                $this->checkOutputTypeTemplates(
+                    (new Union($asserted_types))->setFromDocblock(),
+                    $storage->location,
+                    $storage,
+                    $context,
+                );
             }
         }
 
