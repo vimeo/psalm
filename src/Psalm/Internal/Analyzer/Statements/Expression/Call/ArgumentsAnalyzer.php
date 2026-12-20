@@ -3241,6 +3241,23 @@ final class ArgumentsAnalyzer
                     $array_type = $arg_value_type->getArray();
 
                     if ($array_type instanceof TKeyedArray) {
+                        // a later name cannot give a parameter that a value of the array takes by position
+                        if ($param_offsets_known[$argument_offset] && $arg_value_type->isSingleAtomic()) {
+                            $position = $param_offset;
+
+                            foreach ($array_type->properties as $key => $property) {
+                                if (is_string($key)
+                                    || $property->possibly_undefined
+                                    || !isset($function_params[$position])
+                                    || $function_params[$position]->is_variadic
+                                ) {
+                                    break;
+                                }
+
+                                $matched_args[$function_params[$position++]->name] = true;
+                            }
+                        }
+
                         $array_type = $array_type->getGenericArrayType();
                         $key_types = $array_type->type_params[0]->getAtomicTypes();
 
