@@ -60,6 +60,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\GeneratedParamNamer;
+use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\ImpureFunctionCall;
@@ -617,6 +618,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         $this->checkDeprecatedSignature();
+
+        if ($cased_method_id !== null) {
+            $this->checkMissingTypeArguments($codebase, $storage, $params, $cased_method_id);
+        }
 
         $check_stmts = $this->processParams(
             $statements_analyzer,
@@ -2836,6 +2841,53 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             new DeprecatedSyntax($message, new CodeLocation($this, $node)),
             $this->getSuppressedIssues(),
         );
+    }
+
+    /**
+     * A type taken from an overridden method is checked where it is written
+     *
+     * @param list<FunctionLikeParameter> $params
+     */
+    private function checkMissingTypeArguments(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        array $params,
+        string $cased_method_id,
+    ): void {
+        $own_params = ($storage instanceof MethodStorage ? $storage->own_signature?->params : null) ?? $storage->params;
+
+        foreach ($params as $offset => $param) {
+            $own_param = $own_params[$offset] ?? null;
+
+            if ($param->type === null
+                || $param->type_location === null
+                || $own_param === null
+                || ($param->has_docblock_type && !$own_param->has_docblock_type)
+            ) {
+                continue;
+            }
+
+            MissingTypeArgumentsChecker::check(
+                $codebase,
+                $param->type,
+                '$' . $param->name . ' of ' . $cased_method_id,
+                $param->type_location,
+                $storage->suppressed_issues,
+            );
+        }
+
+        if ($storage->return_type !== null
+            && $storage->return_type_location !== null
+            && !($storage instanceof MethodStorage && $storage->inherited_return_type)
+        ) {
+            MissingTypeArgumentsChecker::check(
+                $codebase,
+                $storage->return_type,
+                'what ' . $cased_method_id . ' returns',
+                $storage->return_type_location,
+                $storage->suppressed_issues,
+            );
+        }
     }
 
     /**

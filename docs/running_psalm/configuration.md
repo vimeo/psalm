@@ -498,6 +498,14 @@ When `true`, Psalm will report class and interface methods that override a metho
 ```
 When `true`, Psalm will report code that could carry a purity annotation: [MissingPureAnnotation](issues/MissingPureAnnotation.md), [MissingImmutableAnnotation](issues/MissingImmutableAnnotation.md), [MissingAbstractPureAnnotation](issues/MissingAbstractPureAnnotation.md) and [MissingInterfaceImmutableAnnotation](issues/MissingInterfaceImmutableAnnotation.md). Defaults to `false`. Running `psalm --alter --issues=MissingPureAnnotation` or `--issues=MissingImmutableAnnotation` turns it on for that run. Capability checks (`ImpureFunctionCall` and the like) compare a call with what the callee declares, whatever this is set to.
 
+#### reportMissingTypeArguments
+```xml
+<psalm
+  reportMissingTypeArguments="[bool]"
+>
+```
+When `true`, Psalm will report the declared types that name a templated class without its type arguments ([MissingTypeArguments](issues/MissingTypeArguments.md)) or an iterable without the type of its values ([MissingIterableValueType](issues/MissingIterableValueType.md)). Defaults to `false`. How Psalm reads these types does not change.
+
 #### assumeGettersMutationFree
 ```xml
 <psalm

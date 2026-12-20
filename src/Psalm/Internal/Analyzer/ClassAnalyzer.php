@@ -41,6 +41,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
+use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\DeprecatedClass;
@@ -1529,6 +1530,17 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             null,
                             $property_class_storage !== $storage,
                         );
+
+                        // the type of a promoted property is checked as that of the parameter
+                        if (!$property_storage->is_promoted) {
+                            MissingTypeArgumentsChecker::check(
+                                $codebase,
+                                $property_type,
+                                $property_class_name . '::$' . $property_name,
+                                $property_type_location,
+                                $suppressed_issues,
+                            );
+                        }
                     }
 
                     (new TypeChecker(

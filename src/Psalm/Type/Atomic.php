@@ -252,7 +252,7 @@ abstract class Atomic implements TypeNode, Stringable
 
             case 'iterable':
                 if ($analysis_php_version_id === null || $analysis_php_version_id >= 7_01_00) {
-                    return new TIterable();
+                    return TIterable::withoutTypeParams($from_docblock);
                 }
 
                 break;
@@ -301,13 +301,13 @@ abstract class Atomic implements TypeNode, Stringable
             case 'associative-array':
                 return new TArray([
                     new Union([new TArrayKey($from_docblock)]),
-                    new Union([new TMixed(false, $from_docblock)]),
+                    new Union([TMixed::omitted($from_docblock)]),
                 ]);
 
             case 'non-empty-array':
                 return new TNonEmptyArray([
                     new Union([new TArrayKey($from_docblock)]),
-                    new Union([new TMixed(false, $from_docblock)]),
+                    new Union([TMixed::omitted($from_docblock)]),
                 ]);
 
             case 'callable-array':
@@ -343,10 +343,10 @@ abstract class Atomic implements TypeNode, Stringable
                 ], null, true);
 
             case 'list':
-                return Type::getListAtomic(Type::getMixed(false, $from_docblock));
+                return Type::getListAtomic(new Union([TMixed::omitted($from_docblock)]));
 
             case 'non-empty-list':
-                return Type::getNonEmptyListAtomic(Type::getMixed(false, $from_docblock));
+                return Type::getNonEmptyListAtomic(new Union([TMixed::omitted($from_docblock)]));
 
             case 'non-empty-string':
             case 'non-empty-uppercase-string': // TODO implement TNonEmptyUppercaseString
