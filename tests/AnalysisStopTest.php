@@ -13,7 +13,7 @@ use function array_map;
 
 /**
  * An issue that leaves no value unknown doesn't stop the analysis of the code after it. Each `strlen([])` tells whether the
- * analysis gets to it.
+ * analysis gets to it. What the code after a stop uses isn't reported unused.
  */
 final class AnalysisStopTest extends TestCase
 {
@@ -124,6 +124,60 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['DuplicateParam 3', 'UnusedVariable 3', 'InvalidArgument 4'],
             ],
+            'variableOnlyReadAfterAStopInASwitchOrACatchIsNotUnused' => [
+                '<?php
+                    function f(int $i): void {
+                        $a = random_int(1, 2);
+                        switch ($i) {
+                            case 1:
+                                Missing::go();
+                                echo $a;
+                        }
+                    }
+                    function g(): void {
+                        $a = random_int(1, 2);
+                        try {
+                            echo random_int(1, 2);
+                        } catch (Exception $e) {
+                            Missing::go();
+                            echo $a;
+                        }
+                    }',
+                ['UndefinedClass 6', 'UndefinedClass 15'],
+            ],
+            'whatAReturnOfAMissingClassReadsIsNotUnused' => [
+                '<?php
+                    function f(int $p, bool $b): int {
+                        $a = 2;
+                        $c = 3;
+                        if ($b) {
+                            return Missing::run($a, $p, compact("c"));
+                        }
+                        return 1;
+                    }',
+                ['UndefinedClass 6'],
+            ],
+            'variableThatAReturnOfAMissingClassDoesNotReadIsUnused' => [
+                '<?php
+                    function f(int $p): int {
+                        $a = 2;
+                        return Missing::run();
+                    }',
+                ['UndefinedClass 4', 'UnusedVariable 3', 'UnusedParam 2'],
+            ],
+            'suppressionOfAFunctionWhoseAnalysisStoppedIsNotUnused' => [
+                '<?php
+                    /** @psalm-suppress InvalidArgument */
+                    function f(): void {
+                        Missing::go();
+                        echo strlen([]);
+                    }
+                    /** @psalm-suppress InvalidArgument */
+                    function g(): void {
+                        echo 1;
+                    }',
+                ['UndefinedClass 4', 'UnusedPsalmSuppress 7'],
+            ],
             'propertyOfAValueThatCannotExistDoesNotStop' => [
                 '<?php
                     function f(int $i): void {
@@ -158,6 +212,102 @@ final class AnalysisStopTest extends TestCase
                     function g($v): void {
                         throw $v;
                     }'));
+    }
+
+    public function testWhatTheCodeNotAnalysedUsesIsNotUnused(): void
+    {
+        $this->project_analyzer->getCodebase()->reportUnusedCode();
+
+        $issues = $this->getIssues(
+            '<?php
+                final class OnlyNew { public function __construct() {} }
+                final class Other {
+                    public function called(): void { $this->calledByCalled(); }
+                    private function calledByCalled(): void {}
+                    public static function calledStatically(): void {}
+                    public function notCalled(): void {}
+                }
+                abstract class Base {
+                    protected int $inherited = 1;
+                    protected function inherited(): void {}
+                }
+                final class Service extends Base {
+                    private int $p = 1;
+                    private static int $s = 1;
+                    private function m(): void {}
+                    private static function s(): void {}
+                    private function callback(): void {}
+                    private static function staticCallback(): void {}
+                    private function neverCalled(): void {}
+                    public function run(): void {
+                        $m = Missing::make();
+                        $m->go();
+                        $this->m();
+                        self::s();
+                        echo $this->p, self::$s;
+                        new OnlyNew();
+                        $this->inherited();
+                        echo $this->inherited;
+                        Other::calledStatically();
+                        (new Other())->called();
+                        usleep(...[$this, \'callback\']);
+                        usleep(\'Service::staticCallback\');
+                    }
+                    public function inReturn(): int { return Missing::go($this->calledInReturn()); }
+                    private function calledInReturn(): int { return 1; }
+                }
+                final class ByName {
+                    private const NAME = \'inAConstant\';
+                    private int $property = 1;
+                    public function run(): void { Missing::make(); $this->{self::NAME}(); }
+                    private function inAConstant(): void {}
+                }
+                final class NotByName {
+                    public function run(): void {
+                        echo \'neverCalled\';
+                        Missing::make();
+                        echo count([1, 2]), count([\'a\' => 1, \'b\' => 2]);
+                    }
+                    private function neverCalled(): void {}
+                }
+                final class ByAVariable {
+                    public function run(object $o): void { $n = \'calledByName\'; Missing::make(); $o->$n(); }
+                    private function calledByName(): void {}
+                }
+                final class OnItsOwnClass {
+                    public function run(self $o, string $s): void { Missing::make(); $o->{\'get\' . $s}(); }
+                    private function getName(): void {}
+                }
+                (new Service())->run();
+                (new ByName())->run();
+                (new NotByName())->run();
+                (new ByAVariable())->run(new ByAVariable());
+                (new OnItsOwnClass())->run(new OnItsOwnClass(), \'name\');
+                echo (new Service())->inReturn();',
+        );
+
+        $stops = [
+            'UndefinedClass 22',
+            'UndefinedClass 35',
+            'UndefinedClass 41',
+            'UndefinedClass 47',
+            'UndefinedClass 53',
+            'UndefinedClass 57',
+        ];
+
+        self::assertSame($stops, $issues);
+
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        self::assertSame(
+            [
+                ...$stops,
+                'PossiblyUnusedMethod 7',
+                'UnusedMethod 20',
+                'UnusedMethod 50',
+            ],
+            $this->getReportedIssues(),
+        );
     }
 
     /**
