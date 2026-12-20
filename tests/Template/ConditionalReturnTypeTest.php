@@ -1128,6 +1128,126 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'intsInAListAreOutsideAnArrayOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int|float>
+                     * @param T $a
+                     * @return (T is array<float> ? float : int)
+                     */
+                    function total(array $a): int|float {
+                        return (int) array_sum($a);
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    $total = total($ints);',
+                'assertions' => [
+                    '$total===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intsInAShapeAreOutsideAShapeOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a: int|float}
+                     * @param T $a
+                     * @return (T is array{a: float} ? float : int)
+                     */
+                    function shaped(array $a): int|float {
+                        return 1;
+                    }
+
+                    /** @var array{a: int} $shape */
+                    $shape = ["a" => 1];
+                    $total = shaped($shape);',
+                'assertions' => [
+                    '$total===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intsInAMapAreOutsideAShapeOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<"a", int|float>
+                     * @param T $a
+                     * @return (T is array{a?: float} ? float : int)
+                     */
+                    function fromMap(array $a): int|float {
+                        return 1;
+                    }
+
+                    /** @var array<"a", int> $map */
+                    $map = [];
+                    $total = fromMap($map);',
+                'assertions' => [
+                    '$total===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intsAnUnsealedShapeMayHoldAreOutsideAnUnsealedShapeOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int|float|string>
+                     * @param T $a
+                     * @return (T is array{a?: float, ...<string, mixed>} ? float : int)
+                     */
+                    function fromMap(array $a): int|float {
+                        return 1;
+                    }
+
+                    /** @var array{b: string, ...<string, int>} $map */
+                    $map = ["b" => "x"];
+                    $total = fromMap($map);',
+                'assertions' => [
+                    '$total===' => 'float|int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'floatsInAListAreInsideAnArrayOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int|float>
+                     * @param T $a
+                     * @return (T is array<float> ? float : int)
+                     */
+                    function total(array $a): int|float {
+                        return (int) array_sum($a);
+                    }
+
+                    /** @var list<float> $floats */
+                    $floats = [];
+                    $total = total($floats);',
+                'assertions' => [
+                    '$total===' => 'float',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intsOrFloatsInAListAreOutsideAnArrayOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int|float>
+                     * @param T $a
+                     * @return (T is array<float> ? float : int)
+                     */
+                    function total(array $a): int|float {
+                        return (int) array_sum($a);
+                    }
+
+                    /** @var list<int|float> $mixed */
+                    $mixed = [];
+                    $total = total($mixed);',
+                'assertions' => [
+                    '$total===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'intIsOutsideAFloatConditionInTheElseBranchOfTheSplit' => [
                 'code' => '<?php
                     /** @template TKey of int */

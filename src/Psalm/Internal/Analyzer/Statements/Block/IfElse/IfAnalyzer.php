@@ -12,6 +12,7 @@ use Psalm\Internal\Algebra;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -26,6 +27,8 @@ use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\VirtualArg;
 use Psalm\Type;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -42,6 +45,7 @@ use function array_keys;
 use function array_merge;
 use function count;
 use function in_array;
+use function is_int;
 use function preg_match;
 use function spl_object_id;
 use function str_contains;
@@ -116,7 +120,7 @@ final class IfAnalyzer
 
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_if_types,
-                $active_if_types,
+                AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
                 $if_context->vars_in_scope,
                 $if_context->references_in_scope,
                 $changed_var_ids,
@@ -737,6 +741,75 @@ final class IfAnalyzer
     }
 
     /**
+     * Gives the mixed items of a shape that a statement only narrowed the type they had before it, as isNarrowedMixed()
+     * does for a variable: `array{i: string}` is `array{i: mixed}` again
+     */
+    public static function widenCheckedMixedItems(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        Union $branch_type,
+        Union $outer_type,
+        string $var_id,
+        PhpParser\Node\Stmt $stmt,
+    ): Union {
+        $outer_atomics = $outer_type->getAtomicTypes();
+        $types = $branch_type->getAtomicTypes();
+
+        foreach ($types as $type_key => $atomic) {
+            $outer_atomic = $outer_atomics[$type_key] ?? null;
+
+            if ($atomic instanceof TKeyedArray) {
+                // the properties of disjoint shapes are those of all of them
+                if (!$outer_atomic instanceof TKeyedArray
+                    || $atomic->hasDisjointMembers()
+                    || $outer_atomic->hasDisjointMembers()
+                ) {
+                    continue;
+                }
+            } elseif (!$atomic instanceof TObjectWithProperties || !$outer_atomic instanceof TObjectWithProperties) {
+                continue;
+            }
+
+            $properties = $atomic->properties;
+
+            foreach ($properties as $key => $item_type) {
+                $outer_item_type = $outer_atomic->properties[$key] ?? null;
+
+                if ($outer_item_type === null || $item_type === $outer_item_type || $item_type->isMixed()) {
+                    continue;
+                }
+
+                $item_id = $atomic instanceof TKeyedArray
+                    ? $var_id . '[' . (is_int($key) ? $key : ExpressionIdentifier::quoteOffset($key)) . ']'
+                    : $var_id . '->' . $key;
+
+                if (!self::isNarrowedMixed($statements_analyzer->getCodebase(), $item_type, $outer_item_type)) {
+                    $properties[$key] = self::widenCheckedMixedItems(
+                        $statements_analyzer,
+                        $context,
+                        $item_type,
+                        $outer_item_type,
+                        $item_id,
+                        $stmt,
+                    );
+                } elseif (!isset($context->references_in_scope[$item_id])
+                    // the statement may write it through a reference to it
+                    && ($context->referenced_counts[$item_id] ?? 0) === 0
+                    && !self::mayAssignAsAWhole([$stmt], $item_id, $statements_analyzer, true, true)
+                ) {
+                    $properties[$key] = $outer_item_type->setParentNodes($item_type->parent_nodes);
+                }
+            }
+
+            if ($properties && $properties !== $atomic->properties) {
+                $types[$type_key] = $atomic->setProperties($properties);
+            }
+        }
+
+        return $types === $branch_type->getAtomicTypes() ? $branch_type : $branch_type->setTypes($types);
+    }
+
+    /**
      * The type of an item first read in the statement when its branches only checked part of its mixed type: the
      * atoms of the merged type the item already had before the statement
      *
@@ -868,7 +941,9 @@ final class IfAnalyzer
                 $node instanceof PhpParser\Node\Expr\PostInc,
                 $node instanceof PhpParser\Node\Expr\PostDec => $is_target($node->var),
                 $node instanceof PhpParser\Node\Stmt\Foreach_ => $is_target($node->keyVar)
-                    || $is_target($node->valueVar),
+                    || $is_target($node->valueVar)
+                    // writes the offsets of what it iterates over
+                    || ($or_an_offset && $node->byRef && $is_target($node->expr)),
                 $node instanceof PhpParser\Node\Stmt\Unset_,
                 $node instanceof PhpParser\Node\Stmt\Global_ => array_any($node->vars, $is_target),
                 $node instanceof PhpParser\Node\Stmt\Static_ => array_any(

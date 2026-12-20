@@ -34,11 +34,14 @@ use function str_starts_with;
  */
 final class SwitchAnalyzer
 {
+    /**
+     * @return null|false false when the analysis stopped
+     */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Switch_ $stmt,
         Context $context,
-    ): void {
+    ): ?bool {
         $codebase = $statements_analyzer->getCodebase();
 
         $was_inside_conditional = $context->inside_conditional;
@@ -48,7 +51,7 @@ final class SwitchAnalyzer
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->cond, $context) === false) {
             $context->inside_conditional = $was_inside_conditional;
 
-            return;
+            return false;
         }
 
         $context->inside_conditional = $was_inside_conditional;
@@ -158,8 +161,11 @@ final class SwitchAnalyzer
                 $i === $l - 1,
                 $switch_scope,
             ) === false
+                || $statements_analyzer->analysis_stopped
             ) {
-                return;
+                $statements_analyzer->node_data->cache_assertions = $was_caching_assertions;
+
+                return false;
             }
         }
 
@@ -357,6 +363,8 @@ final class SwitchAnalyzer
         if ($context->has_returned && $context->case_scope && in_array('leave', $case_exit_types->toArray(), true)) {
             $context->case_scope->has_nested_switch_leaving_it = true;
         }
+
+        return null;
     }
 
     /**

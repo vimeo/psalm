@@ -79,6 +79,7 @@ final class IfElseAnalyzer
      *   throw new Exception -- effects: remove null from the type of x
      *
      * @return null|false
+     * @psalm-suppress ComplexMethod
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -260,6 +261,7 @@ final class IfElseAnalyzer
                 $else_rederived_var_ids,
             );
         }
+        $else_context->clauses = $if_scope->withoutClausesStaledByTheCondition($else_context->clauses);
         $else_context->clauses = $if_scope->addNegatedClauses($else_context->clauses);
 
         // check the elseifs
@@ -323,6 +325,12 @@ final class IfElseAnalyzer
                 $if_conditional_scope,
                 $else_context->getRedefinedVars($context->vars_in_scope, true),
             );
+        }
+
+        // what follows only runs once the condition of every elseif has been evaluated to false
+        if ($stmt->elseifs && self::everyBranchLeaves($if_scope)) {
+            $context->phantom_files += $else_context->phantom_files;
+            $context->negated_phantom_files += $else_context->negated_phantom_files;
         }
 
         if ($context->loop_scope) {
@@ -423,19 +431,7 @@ final class IfElseAnalyzer
                     if (!$type->failed_reconciliation
                         && !isset($if_scope->updated_vars[$var_id])
                     ) {
-                        $combined_type = Type::combineUnionTypes(
-                            $context->vars_in_scope[$var_id],
-                            $type,
-                            $codebase,
-                        );
-
-                        if (!$combined_type->equals($context->vars_in_scope[$var_id], true, false)
-                            && !self::isOfTheSameClasses($context->vars_in_scope[$var_id], $combined_type)
-                        ) {
-                            $context->removeDescendents($var_id, $combined_type, $type, $statements_analyzer);
-                        }
-
-                        $context->vars_in_scope[$var_id] = $combined_type;
+                        self::mergeTypeOfBranches($statements_analyzer, $context, $var_id, $type, $stmt);
                     } else {
                         $updated_type = $context->vars_in_scope[$var_id]->addParentNodes($type->parent_nodes);
 
@@ -597,6 +593,36 @@ final class IfElseAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * Merges the type that the branches may leave a variable with into the type it had before the `if`
+     */
+    private static function mergeTypeOfBranches(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $var_id,
+        Union $branch_type,
+        PhpParser\Node\Stmt\If_ $stmt,
+    ): void {
+        $type_before = $context->vars_in_scope[$var_id];
+        $branch_type = IfAnalyzer::widenCheckedMixedItems(
+            $statements_analyzer,
+            $context,
+            $branch_type,
+            $type_before,
+            $var_id,
+            $stmt,
+        );
+        $combined_type = Type::combineUnionTypes($type_before, $branch_type, $statements_analyzer->getCodebase());
+
+        if (!$combined_type->equals($type_before, true, false)
+            && !self::isOfTheSameClasses($type_before, $combined_type)
+        ) {
+            $context->removeDescendents($var_id, $combined_type, $branch_type, $statements_analyzer);
+        }
+
+        $context->vars_in_scope[$var_id] = $combined_type;
     }
 
     /**
