@@ -2355,6 +2355,28 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedDocblockClass 5', 'InvalidArgument 6'],
             ],
+            'methodOfAClassWithAContravariantTemplateGivingOutAMissingClassIsAnalysed' => [
+                '<?php
+                    /** @template-contravariant T */
+                    final class A {
+                        /** @param-out list<Missing> $o */
+                        public function out(mixed &$o): void {
+                            echo strlen([]);
+                            $o = [];
+                        }
+                    }',
+                ['UndefinedDocblockClass 5', 'InvalidArgument 6'],
+            ],
+            'methodReturningTheParentOfAClassWithoutParentIsAnalysed' => [
+                '<?php
+                    final class A {
+                        public function f(): parent {
+                            echo strlen([]);
+                            throw new Exception();
+                        }
+                    }',
+                ['InvalidParent 3', 'InvalidArgument 4'],
+            ],
             'functionWithAMissingClassThatIsSuppressedIsAnalysed' => [
                 '<?php
                     /** @psalm-suppress UndefinedClass */
