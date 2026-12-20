@@ -5642,6 +5642,22 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
             ],
+            'notNullKeepsTheOtherTypesBesideATemplateBoundedByNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T of null
+                     * @param T|int $x
+                     */
+                    function f($x): void {
+                        if (!is_null($x)) {
+                            echo "not null";
+                        }
+
+                        if (is_int($x)) {
+                            echo "int";
+                        }
+                    }',
+            ],
             'interpretFunctionCallableReturnValue' => [
                 'code' => '<?php
                     final class Id
@@ -9849,6 +9865,32 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - Docblock-defined type T:fn-f as int for $i is never float',
+            ],
+            'isNumericOfATemplateBoundByBoolIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of bool
+                     * @param T $i
+                     */
+                    function f($i): void {
+                        if (is_numeric($i)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - Docblock-defined type T:fn-f as bool for $i is never numeric',
+            ],
+            'notNullOfATemplateBoundByNullIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of null
+                     * @param T $i
+                     */
+                    function f($i): void {
+                        if (!is_null($i)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30 - Docblock-defined type T:fn-f as null for $i is always null',
             ],
             'nullCheckOfATemplateIntersectedWithAClassIsAContradiction' => [
                 'code' => '<?php

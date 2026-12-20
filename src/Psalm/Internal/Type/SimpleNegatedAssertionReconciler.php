@@ -750,29 +750,32 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             unset($types['null']);
         }
 
-        foreach ($types as &$type) {
+        foreach ($types as $type_key => $type) {
             if ($type instanceof TTemplateParam) {
-                $new = $type->replaceAs(self::reconcileNull(
+                // a bound that holds nothing but null drops the template
+                $bound_failed_reconciliation = Reconciler::RECONCILIATION_OK;
+                $as = self::reconcileNull(
                     $assertion,
                     $type->as,
                     null,
                     false,
                     null,
                     $suppressed_issues,
-                    $failed_reconciliation,
+                    $bound_failed_reconciliation,
                     $is_equality,
-                ));
+                );
 
-                //if ($new !== $type) {
-                //    $redundant = false;
-                //}
+                if ($as->isNever()) {
+                    unset($types[$type_key]);
+                } else {
+                    $types[$type_key] = $type->replaceAs($as);
+                }
+
                 // TODO: This is technically wrong, but for some reason we get a
                 // duplicated assertion here when using template types.
                 $redundant = false;
-                $type = $new;
             }
         }
-        unset($type);
 
         return self::finishReconciliation(
             $types ? $existing_var_type->setTypes($types) : null,
