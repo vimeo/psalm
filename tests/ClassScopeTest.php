@@ -166,6 +166,66 @@ final class ClassScopeTest extends TestCase
                         }
                     }',
             ],
+            'protectedMethodOverriddenInOtherSubclassIsNotHiddenByMagicCall' => [
+                'code' => '<?php
+                    class A {
+                        protected function fooFoo(): int {
+                            return 1;
+                        }
+
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): string {
+                            return $name;
+                        }
+                    }
+
+                    class B extends A {
+                        protected function fooFoo(): int {
+                            return 2;
+                        }
+                    }
+
+                    class C extends A {
+                        public function doFoo(B $b): int {
+                            return $b->fooFoo();
+                        }
+                    }
+
+                    $result = (new C)->doFoo(new B);',
+                'assertions' => [
+                    '$result===' => 'int',
+                ],
+            ],
+            'protectedStaticMethodOverriddenInOtherSubclassIsNotHiddenByMagicCallStatic' => [
+                'code' => '<?php
+                    class A {
+                        protected static function fooFoo(): int {
+                            return 1;
+                        }
+
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): string {
+                            return $name;
+                        }
+                    }
+
+                    class B extends A {
+                        protected static function fooFoo(): int {
+                            return 2;
+                        }
+                    }
+
+                    class C extends A {
+                        public static function doFoo(): int {
+                            return B::fooFoo();
+                        }
+                    }
+
+                    $result = C::doFoo();',
+                'assertions' => [
+                    '$result===' => 'int',
+                ],
+            ],
             'accessibleProtectedPropertyFromSubclass' => [
                 'code' => '<?php
                     class A {

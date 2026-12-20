@@ -9,6 +9,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodVisibilityAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\MethodIdentifier;
@@ -338,62 +339,13 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
             return true;
         }
 
-        $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
-
-        $appearing_method_class = null;
-        $appearing_class_storage = null;
-
-        if ($appearing_method_id) {
-            $appearing_method_class = $appearing_method_id->fq_class_name;
-
-            // if the calling class is the same, we know the method exists, so it must be visible
-            if ($appearing_method_class === $context->self) {
-                return true;
-            }
-
-            $appearing_class_storage = $codebase->classlike_storage_provider->get($appearing_method_class);
-        }
-
-        $declaring_method_class = $declaring_method_id->fq_class_name;
-
-        if ($source->getSource() instanceof TraitAnalyzer
-            && strtolower($declaring_method_class) === strtolower((string) $source->getFQCLN())
-        ) {
-            return true;
-        }
-
-        $storage = $codebase->methods->getStorage($declaring_method_id);
-
-        // a `use` adaptation (`foo as private`) changes the visibility of a trait method in the class using it
-        $visibility = $appearing_class_storage->trait_visibility_map[$appearing_method_id->method_name ?? '']
-            ?? $storage->visibility;
-
-        switch ($visibility) {
-            case ClassLikeAnalyzer::VISIBILITY_PUBLIC:
-                return true;
-
-            case ClassLikeAnalyzer::VISIBILITY_PRIVATE:
-                return $context->self && $appearing_method_class === $context->self;
-
-            case ClassLikeAnalyzer::VISIBILITY_PROTECTED:
-                if (!$context->self) {
-                    return false;
-                }
-
-                if ($appearing_method_class
-                    && $codebase->classExtends($appearing_method_class, $context->self)
-                ) {
-                    return true;
-                }
-
-                if ($appearing_method_class
-                    && !$codebase->classExtends($context->self, $appearing_method_class)
-                ) {
-                    return false;
-                }
-        }
-
-        return true;
+        return MethodVisibilityAnalyzer::getInaccessibleMethodMessage(
+            $method_id,
+            $declaring_method_id,
+            $context,
+            $source,
+            false,
+        ) === null;
     }
 
     /**
