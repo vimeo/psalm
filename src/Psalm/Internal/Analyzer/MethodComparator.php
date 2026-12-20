@@ -99,9 +99,11 @@ final class MethodComparator
         bool $prevent_abstract_override = true,
         bool $prevent_method_signature_mismatch = true,
     ): ?bool {
+        $guide_method_name_lc = strtolower($guide_method_storage->cased_name ?? '');
+
         $implementer_method_id = new MethodIdentifier(
             $implementer_classlike_storage->name,
-            strtolower($guide_method_storage->cased_name ?: ''),
+            $guide_method_name_lc,
         );
 
         $implementer_declaring_method_id = $codebase->methods->getDeclaringMethodId(
@@ -117,8 +119,6 @@ final class MethodComparator
             strtolower((string)($implementer_declaring_method_id ?? $implementer_method_id)),
             strtolower($guide_classlike_storage->name . '::' . $guide_method_storage->cased_name),
         );
-
-        $guide_method_name_lc = strtolower($guide_method_storage->cased_name ?? '');
 
         // a native method a later PHP version introduces sets no contract for the analysed one
         $guide_since_php_version_id = MethodAnalyzer::getMethodSincePhpVersionId(
