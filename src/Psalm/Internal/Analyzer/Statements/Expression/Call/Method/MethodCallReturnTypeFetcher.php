@@ -116,7 +116,7 @@ final class MethodCallReturnTypeFetcher
         ?string $parent_class,
         bool $final_receiver,
     ): Union {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($template_result->lower_bounds) {
             // the other `static` stay as they are until the templates are bound
@@ -409,7 +409,7 @@ final class MethodCallReturnTypeFetcher
             $premixin_method_id->method_name,
             $stmt,
             $context,
-            new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+            new CodeLocation($statements_analyzer, $stmt->name),
             $premixin_type_params,
         );
 
@@ -492,7 +492,7 @@ final class MethodCallReturnTypeFetcher
         MethodIdentifier $premixin_method_id,
         Atomic $lhs_type_part,
     ): ?Union {
-        $return_type_provider = $statements_analyzer->getCodebase()->methods->return_type_provider;
+        $return_type_provider = $statements_analyzer->codebase->methods->return_type_provider;
         $fq_class_name = $method_id->fq_class_name;
         $type_params = $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null;
 
@@ -507,7 +507,7 @@ final class MethodCallReturnTypeFetcher
                 $method_id->method_name,
                 $stmt,
                 $context,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                new CodeLocation($statements_analyzer, $stmt->name),
                 $type_params,
             );
 
@@ -529,7 +529,7 @@ final class MethodCallReturnTypeFetcher
             $declaring_method_id->method_name,
             $stmt,
             $context,
-            new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+            new CodeLocation($statements_analyzer, $stmt->name),
             $type_params,
             $fq_class_name,
             $method_id->method_name,
@@ -564,20 +564,20 @@ final class MethodCallReturnTypeFetcher
                 $stmt,
                 $context,
                 $statements_analyzer,
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
             );
-            $dispatcher = $statements_analyzer->getCodebase()->config->eventDispatcher;
+            $dispatcher = $statements_analyzer->codebase->config->eventDispatcher;
 
             $result_added_taints = $dispatcher->dispatchAddTaints($event);
             $result_removed_taints = $dispatcher->dispatchRemoveTaints($event);
 
             [$call_added_taints, $call_removed_taints] = $dispatcher->dispatchAddRemoveCallTaints(
                 new AddRemoveCallTaintsEvent(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                     $cased_method_id,
                     null,
                     null,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
             );
             $result_added_taints |= $call_added_taints;
@@ -849,7 +849,7 @@ final class MethodCallReturnTypeFetcher
         CodeLocation $method_location,
         string $specialization_key,
     ): DataFlowNode {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $body_method_id = FunctionLikeAnalyzer::getBodyMethodId($codebase, $method_id);
 
         // the body of an inherited method analyzed for the class of the object (see InheritedMethodTaints)
@@ -914,7 +914,7 @@ final class MethodCallReturnTypeFetcher
         }
         $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($var_expr, $context);
 
@@ -1677,7 +1677,7 @@ final class MethodCallReturnTypeFetcher
         MethodIdentifier $method_id,
         Union $return_type,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $secondary_return_type_location = null;
 
@@ -1760,8 +1760,8 @@ final class MethodCallReturnTypeFetcher
             ),
             $template_result,
             $method_id,
-            self::getPassedArgCount($statements_analyzer->getCodebase(), $stmt, $method_id),
-            $statements_analyzer->getCodebase(),
+            self::getPassedArgCount($statements_analyzer->codebase, $stmt, $method_id),
+            $statements_analyzer->codebase,
             $static_call_class_storage,
         );
     }

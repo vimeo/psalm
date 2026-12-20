@@ -153,7 +153,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 if (IssueBuffer::accepts(
                     new InvalidScope(
                         'Use of $this in non-class context',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 )) {
@@ -171,7 +171,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 IssueBuffer::maybeAdd(
                     new DirectConstructorCall(
                         'Constructors should not be called directly',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -197,7 +197,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
         }
 
         $receiver_type = $class_type
-            ? TypeExpander::expandTemplateKeyOfAndValueOf($statements_analyzer->getCodebase(), $class_type)
+            ? TypeExpander::expandTemplateKeyOfAndValueOf($statements_analyzer->codebase, $class_type)
             : null;
 
         if ($class_type
@@ -207,7 +207,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             IssueBuffer::maybeAdd(
                 new NullReference(
                     'Cannot call method ' . $called_method_name . ' on null value',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                    new CodeLocation($statements_analyzer, $stmt->name),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -228,7 +228,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             IssueBuffer::maybeAdd(
                 new PossiblyNullReference(
                     'Cannot call method ' . $called_method_name . ' on possibly null value',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                    new CodeLocation($statements_analyzer, $stmt->name),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -242,13 +242,13 @@ final class MethodCallAnalyzer extends CallAnalyzer
             IssueBuffer::maybeAdd(
                 new PossiblyFalseReference(
                     'Cannot call method ' . $called_method_name . ' on possibly false value',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                    new CodeLocation($statements_analyzer, $stmt->name),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $source = $statements_analyzer->getSource();
 
@@ -364,7 +364,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 $stmt->getArgs(),
                 new TemplateResult([], []),
                 $context,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer,
             );
         }
@@ -519,7 +519,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             // a method of a receiver that is never is not known: the call is never, but nothing says it exits
             if ($stmt_type->isNever() && !$class_type->isNever()) {
                 $context->has_returned = true;
-                ThrowAnalyzer::addThrowToTries($statements_analyzer->getCodebase(), $context, null);
+                ThrowAnalyzer::addThrowToTries($statements_analyzer->codebase, $context, null);
                 ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
             }
         }
@@ -546,7 +546,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 $stmt->getArgs(),
                 new TemplateResult([], []),
                 $context,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer,
             ));
         }

@@ -123,7 +123,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 {
     private readonly FileAnalyzer $file_analyzer;
 
-    private readonly Codebase $codebase;
+    public readonly Codebase $codebase;
 
     /**
      * @var array<string, CodeLocation>
@@ -1034,7 +1034,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         array $stmts,
         Context $context,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Const_) {
@@ -1098,7 +1098,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         [, $class_name, $property_name] = $matches;
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $fq_class_name = match (strtolower($class_name)) {
             'self', 'static' => $context->self,
@@ -1154,7 +1154,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         array $checked_types,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($checked_types as [$check_type_line, $is_exact]) {
             [$checked_var, $check_type_string] = array_map(
@@ -1342,7 +1342,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         ?Context $global_context,
     ): ?bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         // it never runs, and its name is the one of another class-like
         if ($stmt instanceof PhpParser\Node\Stmt\ClassLike
@@ -1455,7 +1455,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     IssueBuffer::maybeAdd(
                         new MissingDocblockType(
                             $e->getMessage(),
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1463,7 +1463,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     IssueBuffer::maybeAdd(
                         new InvalidDocblock(
                             $e->getMessage(),
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1659,7 +1659,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $stmt,
             $context,
             $statements_analyzer,
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
         );
     }
 

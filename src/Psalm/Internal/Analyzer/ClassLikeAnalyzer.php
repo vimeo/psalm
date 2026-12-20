@@ -409,7 +409,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         if (!$deprecated && $class_node instanceof PhpParser\Node\Name) {
             $written_name = self::getFQCLNFromNameObject($class_node, $statements_analyzer->getAliases());
 
-            if ($statements_analyzer->getCodebase()->classlikes->isDeprecatedAlias($written_name)) {
+            if ($statements_analyzer->codebase->classlikes->isDeprecatedAlias($written_name)) {
                 $deprecated = true;
                 $fq_class_name = $written_name;
             }
@@ -461,7 +461,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         string $fq_class_name,
         PhpParser\Node $class_node,
     ): bool {
-        if (!$statements_analyzer->getCodebase()->classlikes->traitExists($fq_class_name)) {
+        if (!$statements_analyzer->codebase->classlikes->traitExists($fq_class_name)) {
             return false;
         }
 
@@ -927,7 +927,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         $fq_class_name = self::getFQCLNFromNameObject($class_name, $statements_analyzer->getAliases());
 
         if ($context->calling_method_id !== null && !$class_name instanceof PhpParser\Node\Name\FullyQualified) {
-            $statements_analyzer->getCodebase()->addReferenceToUseAlias(
+            $statements_analyzer->codebase->addReferenceToUseAlias(
                 $class_name->getFirst(),
                 $statements_analyzer->getFilePath(),
                 $context,

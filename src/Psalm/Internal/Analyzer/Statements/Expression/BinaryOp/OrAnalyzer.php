@@ -80,7 +80,7 @@ final class OrAnalyzer
             return IfElseAnalyzer::analyze($statements_analyzer, $fake_if_stmt, $context) !== false;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $pre_phantom_classes = $context->phantom_classes;
 
@@ -379,7 +379,7 @@ final class OrAnalyzer
                 $statements_analyzer,
                 [],
                 $left_context->inside_loop,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->right),
+                new CodeLocation($statements_analyzer, $stmt->right),
                 $context->inside_negation,
             );
         }
@@ -408,7 +408,7 @@ final class OrAnalyzer
                     $statements_analyzer,
                     $context->inside_loop,
                     [],
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->left),
+                    new CodeLocation($statements_analyzer, $stmt->left),
                     $statements_analyzer->getSuppressedIssues(),
                 );
 
@@ -603,7 +603,7 @@ final class OrAnalyzer
             $statements_analyzer,
             [],
             $inside_loop,
-            new CodeLocation($statements_analyzer->getSource(), $stmt->left),
+            new CodeLocation($statements_analyzer, $stmt->left),
             $negated,
         );
 

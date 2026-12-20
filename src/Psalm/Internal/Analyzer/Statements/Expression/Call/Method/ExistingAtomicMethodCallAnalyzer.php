@@ -114,7 +114,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $initialization_context->calling_method_id = $calling_method_class . '::__construct';
             $codebase->addReferenceToFunctionLike(
                 strtolower((string) $method_id),
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
                 $initialization_context,
             );
         }
@@ -681,7 +681,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             return null;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $first_arg_value = $stmt->getArgs()[0]->value ?? null;
 
@@ -711,7 +711,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $method_name === '__get',
             $statements_analyzer,
             $context,
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            new CodeLocation($statements_analyzer, $stmt),
         );
 
         switch ($method_name) {
@@ -724,7 +724,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     IssueBuffer::maybeAdd(
                         new UndefinedThisPropertyAssignment(
                             'Instance property ' . $property_id . ' is not defined',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                             $property_id,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -773,7 +773,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                         $second_arg_type->ignore_nullable_issues,
                         $second_arg_type->ignore_falsable_issues,
                     );
-                    $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+                    $location = new CodeLocation($statements_analyzer, $stmt);
 
                     if ($union_comparison_results->type_coerced) {
                         $before = $prop_name . ' expects \'' . $pseudo_set_type->getId() . '\',  parent type `';
@@ -831,7 +831,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     IssueBuffer::maybeAdd(
                         new UndefinedThisPropertyFetch(
                             'Instance property ' . $property_id . ' is not defined',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                             $property_id,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
