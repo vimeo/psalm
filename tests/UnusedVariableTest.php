@@ -865,6 +865,23 @@ final class UnusedVariableTest extends TestCase
                         }
                     }',
             ],
+            'itemReadTwoIterationsLaterInALoopAssigningTheForeachValue' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function f(array $list, ?string $s): void {
+                        $a = null;
+                        $b = null;
+                        $items = ["key" => null];
+                        foreach ($list as $value) {
+                            echo $b ?? "none";
+                            $a = $s;
+                            $b = $items["key"];
+                            $value = trim($value);
+                            $items["key"] = $value;
+                        }
+                        echo (string) $a;
+                    }',
+            ],
             'objectLoopVarCarriedToTheNextIteration' => [
                 'code' => '<?php
                     class D { public int $n = 0; }

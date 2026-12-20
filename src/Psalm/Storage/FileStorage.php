@@ -49,6 +49,15 @@ final class FileStorage
     public array $required_interfaces = [];
 
     /**
+     * The classes whose constants and imported type aliases the declarations of the file use (class constants, enum
+     * case values, parameter defaults, `@psalm-import-type`): a change to one of them changes those declarations where
+     * they are read, so the file depends on it as on a parent
+     *
+     * @var array<lowercase-string, string>
+     */
+    public array $classlikes_used_in_declarations = [];
+
+    /**
      * @var array<string, FunctionStorage>
      */
     public array $functions = [];
@@ -155,10 +164,10 @@ final class FileStorage
     public bool $has_dynamic_class_alias = false;
 
     /**
-     * The lowercase names of the global constants the `const` statements and the define() calls of the file declare,
-     * even in code psalm skips, and how many times
+     * The names of the global constants the `const` statements and the define() calls of the file declare, with
+     * their namespaces in lowercase, even in code psalm skips, and how many times
      *
-     * @var array<lowercase-string, positive-int>
+     * @var array<string, positive-int>
      */
     public array $declared_constants = [];
 

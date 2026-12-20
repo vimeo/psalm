@@ -18,6 +18,7 @@ use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\StaticConstantCollector;
 use Psalm\Internal\TypeVisitor\TemplateBoundNarrower;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Internal\TypeVisitor\TypeAliasCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Capabilities;
@@ -78,6 +79,7 @@ use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_pop;
 use function array_shift;
 use function array_values;
 use function count;
@@ -99,6 +101,20 @@ final class TypeExpander
      * @var ?WeakMap<Union, true>
      */
     private static ?WeakMap $combined = null;
+
+    /**
+     * The constants whose types are being expanded around this one
+     *
+     * @var array<string, true>
+     */
+    private static array $expanding_constants = [];
+
+    /**
+     * The type aliases whose types are being expanded around this one
+     *
+     * @var array<string, true>
+     */
+    private static array $expanding_type_aliases = [];
 
     /**
      * @psalm-capabilities write-globals
@@ -341,6 +357,53 @@ final class TypeExpander
         $type_aliases = $codebase->classlikes->getStorageFor($declaring_fq_classlike_name)?->type_aliases;
 
         return $type_aliases[$atomic->alias_name] ?? null;
+    }
+
+    /**
+     * Whether a class type alias contains itself through the aliases its type imports
+     *
+     * @psalm-mutation-free
+     */
+    public static function isCircularTypeAlias(
+        Codebase $codebase,
+        string $fq_classlike_name,
+        string $alias_name,
+    ): bool {
+        $alias_id = strtolower($fq_classlike_name) . '::' . $alias_name;
+        $to_visit = [[$fq_classlike_name, $alias_name]];
+        $visited = [];
+
+        while ($to_visit) {
+            [$declaring_classlike, $name] = array_pop($to_visit);
+
+            $storage = $codebase->classlikes->getStorageFor($declaring_classlike);
+            $replacement_atomic_types = $storage->type_aliases[$name]->replacement_atomic_types ?? [];
+
+            if ($replacement_atomic_types === []) {
+                continue;
+            }
+
+            $collector = new TypeAliasCollector();
+            $collector->traverseArray($replacement_atomic_types);
+
+            foreach ($collector->getTypeAliases() as $imported_alias) {
+                $imported_classlike = $codebase->classlikes->getUnAliasedName(
+                    $imported_alias->declaring_fq_classlike_name,
+                );
+                $imported_id = strtolower($imported_classlike) . '::' . $imported_alias->alias_name;
+
+                if ($imported_id === $alias_id) {
+                    return true;
+                }
+
+                if (!isset($visited[$imported_id])) {
+                    $visited[$imported_id] = true;
+                    $to_visit[] = [$imported_classlike, $imported_alias->alias_name];
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -656,7 +719,12 @@ final class TypeExpander
                 }
 
                 if ($class_constant) {
-                    return array_values($class_constant->getAtomicTypes());
+                    return array_values(self::expandClassConstantType(
+                        $codebase,
+                        $class_constant,
+                        $return_type->fq_classlike_name,
+                        $return_type->const_name,
+                    )->getAtomicTypes());
                 }
             }
 
@@ -709,26 +777,41 @@ final class TypeExpander
                 return [$return_type];
             }
 
-            $recursively_fleshed_out_types = [];
-            foreach ($replacement_atomic_types as $replacement_atomic_type) {
-                $more_recursively_fleshed_out_types = self::expandAtomic(
-                    $codebase,
-                    $replacement_atomic_type,
-                    $self_class,
-                    $static_class_type,
-                    $parent_class,
-                    $evaluate_class_constants,
-                    $evaluate_conditional_types,
-                    $final,
-                    $expand_generic,
-                    $expand_templates,
-                    $throw_on_unresolvable_constant,
-                );
+            $type_alias_id = strtolower($declaring_fq_classlike_name) . '::' . $type_alias_name;
 
-                $recursively_fleshed_out_types = [
-                    ...$more_recursively_fleshed_out_types,
-                    ...$recursively_fleshed_out_types,
-                ];
+            // a template default can come back to an alias that is not circular, which ends (see TemplateDefaults)
+            if (isset(self::$expanding_type_aliases[$type_alias_id])
+                && self::isCircularTypeAlias($codebase, $declaring_fq_classlike_name, $type_alias_name)
+            ) {
+                return [new TMixed(false, $return_type->from_docblock)];
+            }
+
+            self::$expanding_type_aliases[$type_alias_id] = true;
+
+            try {
+                $recursively_fleshed_out_types = [];
+                foreach ($replacement_atomic_types as $replacement_atomic_type) {
+                    $more_recursively_fleshed_out_types = self::expandAtomic(
+                        $codebase,
+                        $replacement_atomic_type,
+                        $self_class,
+                        $static_class_type,
+                        $parent_class,
+                        $evaluate_class_constants,
+                        $evaluate_conditional_types,
+                        $final,
+                        $expand_generic,
+                        $expand_templates,
+                        $throw_on_unresolvable_constant,
+                    );
+
+                    $recursively_fleshed_out_types = [
+                        ...$more_recursively_fleshed_out_types,
+                        ...$recursively_fleshed_out_types,
+                    ];
+                }
+            } finally {
+                unset(self::$expanding_type_aliases[$type_alias_id]);
             }
 
             return $recursively_fleshed_out_types;
@@ -2180,6 +2263,38 @@ final class TypeExpander
                 $final,
             ) !== null,
         );
+    }
+
+    /**
+     * The type $type of the constant $const_name of $fq_class_name, with the constants it names where its docblock does
+     * (`@var self::STATUS_*`, as a stub constant has for its value) expanded
+     */
+    public static function expandClassConstantType(
+        Codebase $codebase,
+        Union $type,
+        string $fq_class_name,
+        string $const_name,
+    ): Union {
+        $class_storage = $codebase->classlikes->getStorageFor($fq_class_name);
+        $constant_id = strtolower($fq_class_name) . '::' . $const_name;
+
+        // a constant whose docblock names itself
+        if ($class_storage === null || isset(self::$expanding_constants[$constant_id])) {
+            return $type;
+        }
+
+        self::$expanding_constants[$constant_id] = true;
+
+        try {
+            $expanded = ClassConstAnalyzer::expandDeclaredType($codebase, $type, $class_storage, $const_name);
+        } finally {
+            unset(self::$expanding_constants[$constant_id]);
+        }
+
+        // a constant that may be a float from an overflow stays one where it is fetched
+        return $expanded->from_calculation === $type->from_calculation
+            ? $expanded
+            : $expanded->setProperties(['from_calculation' => $type->from_calculation]);
     }
 
     /**
