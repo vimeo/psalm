@@ -36,6 +36,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
+use function array_push;
 use function array_slice;
 use function array_values;
 
@@ -299,11 +300,32 @@ final class AtomicParts
     }
 
     /**
+     * The atomic types, with each callable replaced by the string, the array and the object it may be
+     *
+     * @param array<Atomic> $types
+     * @return list<Atomic>
+     */
+    public static function splitCallables(array $types): array
+    {
+        $split_types = [];
+
+        foreach ($types as $type) {
+            if ($type instanceof TCallable) {
+                array_push($split_types, ...self::splitCallable($type));
+            } else {
+                $split_types[] = $type;
+            }
+        }
+
+        return $split_types;
+    }
+
+    /**
      * The string, the array and the object a callable may be
      *
      * @return array{TCallableString, Atomic, TCallableObject}
      */
-    private static function splitCallable(TCallable $type): array
+    public static function splitCallable(TCallable $type): array
     {
         $from_docblock = $type->from_docblock;
 

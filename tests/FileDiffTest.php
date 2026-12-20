@@ -72,6 +72,32 @@ final class FileDiffTest extends TestCase
         $this->assertSame($deletion_ranges, $diff[4]);
     }
 
+    public function testAddingAnAttributeChangesTheSignatureOfAFunction(): void
+    {
+        $a = '<?php
+                namespace Foo;
+
+                function foo() : int {
+                    return 1;
+                }';
+        $b = '<?php
+                namespace Foo;
+
+                #[\Deprecated]
+                function foo() : int {
+                    return 1;
+                }';
+
+        $diff = FileStatementsDiffer::diff(
+            StatementsProvider::parseStatements($a, 8_00_00),
+            StatementsProvider::parseStatements($b, 8_00_00),
+            $a,
+            $b,
+        );
+
+        $this->assertSame([[], [], ['foo\foo', 'foo\foo'], [], [[54, 123]]], $diff);
+    }
+
     /**
      * @param string[] $same_methods
      * @param string[] $same_signatures
@@ -1123,6 +1149,106 @@ final class FileDiffTest extends TestCase
                 [],
                 [],
             ],
+            'changeNamespacedConstValue' => [
+                '<?php
+                    namespace Foo;
+
+                    const X = 1;',
+                '<?php
+                    namespace Foo;
+
+                    const X = 2;',
+                [],
+                [],
+                ['const:foo\\X', 'const:foo\\X'],
+                [],
+                [[62, 73]],
+            ],
+            'changeGuardedDefineValue' => [
+                '<?php
+                    defined("X") || define("X", 1);',
+                '<?php
+                    defined("X") || define("X", "a");',
+                [],
+                [],
+                ['const:X', 'const:X'],
+                [],
+                [[26, 56]],
+            ],
+            'unchangedConstantWhenAnotherStatementChanges' => [
+                '<?php
+                    const X = 1;
+
+                    echo 1;',
+                '<?php
+                    const X = 1;
+
+                    echo 2;',
+                [],
+                [],
+                [],
+                [],
+                [[26, 37], [60, 66]],
+            ],
+            'unchangedFunctionWithDefineWhenAnotherStatementChanges' => [
+                '<?php
+                    function foo(): void {
+                        define("X", 1);
+                    }
+
+                    echo 1;',
+                '<?php
+                    function foo(): void {
+                        define("X", 1);
+                    }
+
+                    echo 2;',
+                ['foo'],
+                [],
+                [],
+                [[0, 0]],
+                [[26, 109], [132, 138]],
+            ],
+            'changeDefineInsideFunction' => [
+                '<?php
+                    function foo(): void {
+                        define("X", 1);
+                    }',
+                '<?php
+                    function foo(): void {
+                        define("X", 2);
+                    }',
+                [],
+                ['foo'],
+                ['const:X', 'const:X'],
+                [],
+                [[26, 109]],
+            ],
+            'addNamespacedConst' => [
+                '<?php
+                    namespace Foo;',
+                '<?php
+                    namespace Foo;
+
+                    const X = 1;',
+                [],
+                [],
+                ['const:foo\\X'],
+                [],
+                [],
+            ],
+            'removeNamespaceWithConst' => [
+                '<?php
+                    namespace Foo;
+
+                    const X = 1;',
+                '<?php',
+                [],
+                [],
+                ['const:foo\\X'],
+                [],
+                [],
+            ],
             'newFunctionAtEnd' => [
                 '<?php
                 namespace Foo;
@@ -2021,9 +2147,167 @@ final class FileDiffTest extends TestCase
                     }',
                 ['foo\a::foo'],
                 [],
-                [],
+                ['foo\bar'],
                 [[0, 0]],
                 [[171, 281]],
+            ],
+            'functionBodyChangeWithoutSignatureChange' => [
+                '<?php
+                namespace Foo;
+
+                function foo() : void {
+                    $a = 1;
+                }
+
+                function bar() : void {
+                    $b = 1;
+                }',
+                '<?php
+                namespace Foo;
+
+                function foo() : void {
+                    $a = 12;
+                }
+
+                function bar() : void {
+                    $b = 1;
+                }',
+                ['foo\bar'],
+                ['foo\foo'],
+                [],
+                [[1, 0]],
+                [[54, 122], [141, 209]],
+            ],
+            'functionSignatureChange' => [
+                '<?php
+                namespace Foo;
+
+                function foo() : int {
+                    return 1;
+                }
+
+                function bar() : void {
+                    $b = 1;
+                }',
+                '<?php
+                namespace Foo;
+
+                function foo() : string {
+                    return "a";
+                }
+
+                function bar() : void {
+                    $b = 1;
+                }',
+                ['foo\bar'],
+                [],
+                ['foo\foo', 'foo\foo'],
+                [[5, 0]],
+                [[54, 123], [142, 210]],
+            ],
+            'signatureChangeOfAFunctionDeclaredIfItDoesNotExist' => [
+                '<?php
+                namespace Foo;
+
+                if (!function_exists("Foo\helper")) {
+                    function helper() : int {
+                        return 1;
+                    }
+                }
+
+                function bar() : void {
+                    $b = 1;
+                }',
+                '<?php
+                namespace Foo;
+
+                if (!function_exists("Foo\helper")) {
+                    function helper() : string {
+                        return "a";
+                    }
+                }
+
+                function bar() : void {
+                    $b = 1;
+                }',
+                ['foo\bar'],
+                [],
+                ['foo\helper', 'foo\helper'],
+                [[5, 0]],
+                [[54, 210], [229, 297]],
+            ],
+            'unchangedFunctionDeclaredIfItDoesNotExist' => [
+                '<?php
+                namespace Foo;
+
+                if (!function_exists("Foo\helper")) {
+                    function helper() : int {
+                        return 1;
+                    }
+                }
+
+                function bar() : void {
+                    $b = 1;
+                }',
+                '<?php
+                namespace Foo;
+
+                if (!function_exists("Foo\helper")) {
+                    function helper() : int {
+                        return 1;
+                    }
+                }
+
+                function bar() : void {
+                    $b = 2;
+                }',
+                [],
+                ['foo\bar'],
+                [],
+                [],
+                [[54, 210], [229, 297]],
+            ],
+            'functionsOfARenamedNamespace' => [
+                '<?php
+                namespace Foo {
+                    function helper() : int {
+                        return 1;
+                    }
+                }',
+                '<?php
+                namespace Bar {
+                    function helper() : int {
+                        return 1;
+                    }
+                }',
+                [],
+                [],
+                ['foo\helper', 'bar\helper'],
+                [],
+                [],
+            ],
+            'addingAModifierInFrontOfAMethodChangesItsSignature' => [
+                '<?php
+                namespace Foo;
+
+                class A {
+                    public function foo() : void {
+                        $a = 1;
+                    }
+                }',
+                '<?php
+                namespace Foo;
+
+                class A {
+                    final public function foo() : void {
+                        $a = 1;
+                    }
+                }',
+                [],
+                [],
+                ['foo\a::foo', 'foo\a::foo'],
+                [],
+                [[84, 167]],
             ],
         ];
     }

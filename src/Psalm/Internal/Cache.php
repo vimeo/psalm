@@ -9,7 +9,9 @@ use DirectoryIterator;
 use Generator;
 use Psalm\Config;
 use Psalm\Internal\Fork\IgbinarySerializer;
+use Psalm\Type\TaintKind;
 use RuntimeException;
+use UnexpectedValueException;
 use Webmozart\Assert\Assert;
 
 use function array_filter;
@@ -35,9 +37,11 @@ use function fseek;
 use function fstat;
 use function fwrite;
 use function hash;
+use function hash_file;
 use function hash_final;
 use function hash_init;
 use function hash_update;
+use function ini_get;
 use function intdiv;
 use function is_dir;
 use function is_file;
@@ -164,7 +168,13 @@ final class Cache
         hash_update($hash, "\0");
         hash_update($hash, $this->serializer->serialize($this->serializer));
         hash_update($hash, "\0");
+        // what function_exists() finds, which the code of the project may depend on
+        hash_update($hash, (string) ini_get('disable_functions'));
+        hash_update($hash, "\0");
         hash_update($hash, self::LAYOUT_VERSION);
+        hash_update($hash, "\0");
+        // the storages hold taint bits, whose meaning the number of built-in taints sets (see ProjectCacheProvider)
+        hash_update($hash, (string) TaintKind::BUILTIN_TAINT_COUNT);
 
         $dir .= DIRECTORY_SEPARATOR . hash_final($hash);
 
@@ -219,6 +229,25 @@ final class Cache
                 }
             }
         }
+    }
+
+    /**
+     * What keys a cache on files of Psalm: their contents, not their mtimes, which a new checkout or copy of the
+     * same Psalm changes.
+     *
+     * @param non-empty-list<string> $paths
+     * @return non-empty-list<string>
+     */
+    public static function hashFiles(array $paths): array
+    {
+        return array_map(static function (string $path): string {
+            $hash = @hash_file('xxh128', $path);
+            if ($hash === false) {
+                throw new UnexpectedValueException($path . ' must be readable');
+            }
+
+            return $hash;
+        }, $paths);
     }
 
     /**

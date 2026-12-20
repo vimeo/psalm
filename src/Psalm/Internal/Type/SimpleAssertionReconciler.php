@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Codebase\ClassConstantByWildcardResolver;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
@@ -50,6 +51,7 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
+use Psalm\Type\Atomic\TEmptyScalar;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
@@ -70,6 +72,7 @@ use Psalm\Type\Atomic\TNonEmptyScalar;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyLowercaseNumericString;
 use Psalm\Type\Atomic\TNonFalsyLowercaseString;
+use Psalm\Type\Atomic\TNonFalsyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonFalsyNumericString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
@@ -148,6 +151,16 @@ final class SimpleAssertionReconciler extends Reconciler
             )) !== false
         ) {
             return $loose_type;
+        }
+
+        if ($assertion instanceof IsLooselyEqual
+            && $existing_var_type->hasMixed()
+            && ($loosely_equal_atomic = $assertion->getAtomicType())
+            && !$loosely_equal_atomic instanceof Scalar
+            && ($loosely_equal_atomic->isObjectType() || $loosely_equal_atomic instanceof TArray
+                || $loosely_equal_atomic instanceof TKeyedArray)
+        ) {
+            return self::getLooselyEqualNonScalarType($codebase, $loosely_equal_atomic);
         }
 
         $reconciled_type = self::reconcileAssertion(
@@ -452,6 +465,7 @@ final class SimpleAssertionReconciler extends Reconciler
             && $assertion_type->type_params[1]->isMixed()
         ) {
             return self::reconcileArray(
+                $codebase,
                 $assertion,
                 $existing_var_type,
                 $key,
@@ -684,7 +698,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         foreach ($existing_var_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateParam && $atomic_type->as->isNullable()) {
+            if ($atomic_type instanceof TTemplateParam && $atomic_type->canBeNull()) {
                 $as = $atomic_type->as->getBuilder();
                 $as->removeType('null');
 
@@ -731,6 +745,7 @@ final class SimpleAssertionReconciler extends Reconciler
         $existing_var_type->possibly_undefined = false;
         $existing_var_type->possibly_undefined_from_try = false;
         $existing_var_type->ignore_isset = false;
+        $existing_var_type->initialized = true;
 
         return $existing_var_type->freeze();
     }
@@ -1264,10 +1279,19 @@ final class SimpleAssertionReconciler extends Reconciler
                     [],
                     [strtolower($method_name) =>  'object::' . $method_name],
                 );
+
+                $redundant = false;
+            } elseif (($type instanceof TArrayKey || $type instanceof TScalar) && !$type instanceof TEmptyScalar) {
+                $object_types[] = new TClassString();
                 $redundant = false;
             } elseif ($type instanceof TString) {
-                // we don’t know
-                $object_types[] = $type;
+                // only the name of a class has a method, a literal may be one we don't know; a numeric string
+                // can't be one but stays as it was
+                $object_types[] = $type instanceof TClassString
+                    || $type instanceof TLiteralString
+                    || $type instanceof TNumericString
+                    ? $type
+                    : new TClassString();
                 $redundant = false;
             } elseif ($type instanceof TTemplateParam) {
                 $object_types[] = $type;
@@ -1790,9 +1814,13 @@ final class SimpleAssertionReconciler extends Reconciler
             $string_type = $existing_var_type->getAtomicTypes()['string'] ?? null;
             $refinements = $string_type instanceof TString ? StringRefinement::get($string_type) : null;
             $existing_var_type->removeType('string');
-            // e.g. lowercase-string&numeric-string for a lowercase-string
+            $numeric_refinements = $refinements !== null ? $refinements | StringRefinement::NUMERIC : null;
+            // e.g. lowercase-string&numeric-string for a lowercase-string. Psalm has no numeric literal string type
             $existing_var_type->addType(
-                ($refinements !== null ? StringRefinement::getType($refinements | StringRefinement::NUMERIC) : null)
+                ($numeric_refinements !== null
+                    ? StringRefinement::getType($numeric_refinements)
+                        ?? StringRefinement::getType($numeric_refinements & ~StringRefinement::LITERAL)
+                    : null)
                     ?? new TNumericString,
             );
         }
@@ -2079,7 +2107,7 @@ final class SimpleAssertionReconciler extends Reconciler
         if ($existing_var_type->hasMixed() || $existing_var_type->hasTemplate()) {
             return new Union([
                 Type::getArrayAtomic(),
-                new TNamedObject('Countable'),
+                (new TNamedObject('Countable'))->setFromMixed(true),
             ]);
         }
 
@@ -2090,7 +2118,7 @@ final class SimpleAssertionReconciler extends Reconciler
             if ($type->isCountable($codebase)) {
                 $iterable_types[] = $type;
             } elseif ($type instanceof TObject) {
-                $iterable_types[] = new TNamedObject('Countable');
+                $iterable_types[] = (new TNamedObject('Countable'))->setFromMixed(true);
                 $redundant = false;
             } elseif ($type instanceof TNamedObject) {
                 $countable = new TNamedObject('Countable');
@@ -2171,7 +2199,7 @@ final class SimpleAssertionReconciler extends Reconciler
             if ($type->isIterable($codebase)) {
                 $iterable_types[] = $type;
             } elseif ($type instanceof TObject) {
-                $iterable_types[] = new TNamedObject('Traversable');
+                $iterable_types[] = (new TNamedObject('Traversable'))->setFromMixed(true);
                 $redundant = false;
             } elseif ($type instanceof TNamedObject
                 && $codebase->classlike_storage_provider->has($type->value)
@@ -2303,6 +2331,8 @@ final class SimpleAssertionReconciler extends Reconciler
      */
     public static function getTypeInArray(Codebase $codebase, Union $existing_var_type, Union $new_var_type): ?Union
     {
+        $new_var_type = ArrayAnalyzer::addHiddenIntKeyComparedWith($new_var_type, $existing_var_type);
+
         $intersection = Type::intersectUnionTypes(
             $new_var_type,
             $existing_var_type,
@@ -2404,7 +2434,7 @@ final class SimpleAssertionReconciler extends Reconciler
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
 
         if ($existing_var_type->hasMixed() || $existing_var_type->hasTemplate()) {
-            return new Union([new TNamedObject('Traversable')]);
+            return new Union([(new TNamedObject('Traversable'))->setFromMixed(true)]);
         }
 
         $traversable_types = [];
@@ -2417,7 +2447,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 $traversable_types[] = AtomicParts::getTraversable($type, $type->type_params);
                 $redundant = false;
             } elseif ($type instanceof TObject) {
-                $traversable_types[] = new TNamedObject('Traversable');
+                $traversable_types[] = (new TNamedObject('Traversable'))->setFromMixed(true);
                 $redundant = false;
             } elseif ($type instanceof TNamedObject) {
                 $traversable = new TNamedObject('Traversable');
@@ -2450,6 +2480,7 @@ final class SimpleAssertionReconciler extends Reconciler
      * @param Reconciler::RECONCILIATION_* $failed_reconciliation
      */
     private static function reconcileArray(
+        Codebase $codebase,
         Assertion $assertion,
         Union $existing_var_type,
         ?string $key,
@@ -2463,20 +2494,30 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
 
+        $atomic_assertion_type = $assertion->getAtomicType();
+
+        // null and false are loosely equal to an empty array
+        $keeps_null = $assertion instanceof IsLooselyEqual
+            && $atomic_assertion_type
+            && self::getLooselyEqualJuggledAtomic(new TNull(), $atomic_assertion_type);
+
         if ($existing_var_type->hasMixed()) {
-            if ($assertion->getAtomicType()) {
-                return new Union([$assertion->getAtomicType()]);
+            if ($assertion instanceof IsLooselyEqual && $atomic_assertion_type) {
+                return self::getLooselyEqualNonScalarType($codebase, $atomic_assertion_type);
+            }
+            if ($atomic_assertion_type) {
+                return new Union([$atomic_assertion_type]);
             }
             return Type::getArray();
         }
-
-        $atomic_assertion_type = $assertion->getAtomicType();
 
         $array_types = [];
         $redundant = true;
 
         foreach ($existing_var_atomic_types as $type) {
-            if ($type instanceof TArray) {
+            if ($type instanceof TNull && $keeps_null) {
+                $array_types[] = $type;
+            } elseif ($type instanceof TArray) {
                 if ($atomic_assertion_type instanceof TNonEmptyArray) {
                     if (!$type instanceof TNonEmptyArray) {
                         $redundant = false;
@@ -2524,6 +2565,7 @@ final class SimpleAssertionReconciler extends Reconciler
                     || $bound->hasMixed()
                 ) {
                     $type = $type->replaceAs(self::reconcileArray(
+                        $codebase,
                         $assertion,
                         $type->as,
                         null,
@@ -2834,7 +2876,7 @@ final class SimpleAssertionReconciler extends Reconciler
         if ($is_any_type) {
             return new Union([
                 new TNonEmptyArray([Type::getArrayKey(), Type::getMixed()]),
-                new TNamedObject('ArrayAccess'),
+                (new TNamedObject('ArrayAccess'))->setFromMixed(true),
             ]);
         }
 
@@ -3133,7 +3175,7 @@ final class SimpleAssertionReconciler extends Reconciler
     /**
      * The object itself when it has __invoke(), else the object as a callable one, null when it can't be callable
      */
-    private static function getCallableNamedObject(Codebase $codebase, TNamedObject $type): ?Atomic
+    private static function getCallableNamedObject(Codebase $codebase, TNamedObject $type): ?TNamedObject
     {
         $invoke_member = CallableTypeComparator::getInvokeMember($codebase, $type);
         if ($invoke_member !== null
@@ -3318,7 +3360,7 @@ final class SimpleAssertionReconciler extends Reconciler
             if (!$types) {
                 throw new AssertionError("We must have some types here!");
             }
-            return $existing_var_type->setTypes($types);
+            return $existing_var_type->setTypes($types)->setProperties(['initialized' => true]);
         }
 
         if (isset($types['bool'])) {
@@ -3383,9 +3425,11 @@ final class SimpleAssertionReconciler extends Reconciler
             ) {
                 unset($types['string']);
                 $types []= new TNonFalsyLowercaseString();
-            } elseif ($string_atomic_type::class === TNonspecificLiteralString::class) {
+            } elseif ($string_atomic_type::class === TNonspecificLiteralString::class
+                || $string_atomic_type::class === TNonEmptyNonspecificLiteralString::class
+            ) {
                 unset($types['string']);
-                $types []= new TNonEmptyNonspecificLiteralString();
+                $types []= new TNonFalsyNonspecificLiteralString();
             } elseif ($string_atomic_type::class === TNonEmptyString::class) {
                 unset($types['string']);
                 $types []= new TNonFalsyString();
@@ -3462,7 +3506,9 @@ final class SimpleAssertionReconciler extends Reconciler
             /** @psalm-suppress InaccessibleProperty We just created this type */
             $new->possibly_undefined_from_try = false;
         }
-        return $new;
+
+        // a property that is not empty has been set
+        return $new->setProperties(['initialized' => true]);
     }
 
     /**
@@ -3534,7 +3580,7 @@ final class SimpleAssertionReconciler extends Reconciler
             // For value-of<MyBackedEnum>, the assertion is meant to return *ANY* value of *ANY* enum case
             if ($enum_case_to_assert === null) {
                 foreach ($class_storage->enum_cases as $enum_case) {
-                    $reconciled_types[] = $enum_case->getValue($codebase->classlikes) ?? new TMixed();
+                    $reconciled_types[] = $enum_case->getValueType($codebase->classlikes);
                 }
 
                 continue;
@@ -3545,7 +3591,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 return null;
             }
 
-            $reconciled_types[] = $enum_case->getValue($codebase->classlikes) ?? new TMixed();
+            $reconciled_types[] = $enum_case->getValueType($codebase->classlikes);
         }
 
         if ($reconciled_types === []) {
@@ -3702,17 +3748,71 @@ final class SimpleAssertionReconciler extends Reconciler
             return false;
         }
 
-        // the __toString() of an intersection can come from any of its parts
+        // the __toString() of an intersection can come from any of its parts, of a class that isn't final from a
+        // child class, and of a class Psalm doesn't know from its unseen declaration. An intersection with a final
+        // class or an enum that has no __toString() is never stringable: its object is of that class
+        $can_be_stringable = false;
+
         foreach ([$type, ...$type->extra_types] as $part) {
-            if ($part instanceof TNamedObject
-                && $codebase->classOrInterfaceExists($part->value)
-                && $codebase->methodExists(new MethodIdentifier($part->value, '__tostring'))
-            ) {
-                return true;
+            if (!$part instanceof TNamedObject) {
+                continue;
             }
+
+            if (!$codebase->classOrInterfaceOrEnumExists($part->value)
+                || $codebase->methodExists(new MethodIdentifier($part->value, '__tostring'))
+            ) {
+                $can_be_stringable = true;
+                continue;
+            }
+
+            $storage = $codebase->classlike_storage_provider->get($part->value);
+
+            if ($storage->final || $storage->is_enum) {
+                return false;
+            }
+
+            $can_be_stringable = true;
         }
 
-        return false;
+        return $can_be_stringable;
+    }
+
+    /**
+     * The values loosely equal to a non-scalar: a string where it is an object with `__toString()`, true where it can
+     * be truthy, null and false where it is an array that can be empty
+     */
+    private static function getLooselyEqualNonScalarType(Codebase $codebase, Atomic $new_type_part): Union
+    {
+        $types = [$new_type_part];
+
+        if (self::canBeStringableObject($codebase, $new_type_part)) {
+            $types[] = new TString();
+        }
+
+        if (self::canBeLooselyEqualToTrue($new_type_part)) {
+            $types[] = new TTrue();
+        }
+
+        if (self::getLooselyEqualJuggledAtomic(new TNull(), $new_type_part)) {
+            $types[] = new TNull();
+            $types[] = new TFalse();
+        }
+
+        return TypeCombiner::combine($types, $codebase);
+    }
+
+    /**
+     * Whether a non-scalar can be truthy, and so loosely equal to true: any object, and an array that can be non-empty
+     *
+     * @psalm-pure
+     */
+    private static function canBeLooselyEqualToTrue(Atomic $type): bool
+    {
+        if ($type instanceof TArray) {
+            return !$type->isEmptyArray();
+        }
+
+        return $type instanceof TKeyedArray || $type->isObjectType();
     }
 
     /**
@@ -3736,6 +3836,18 @@ final class SimpleAssertionReconciler extends Reconciler
         // every value is loosely equal to true or to false
         if ($existing_type_part instanceof TBool) {
             return $new_type_part instanceof TBool ? null : $existing_type_part;
+        }
+
+        if ($new_type_part instanceof TBool) {
+            return $existing_type_part;
+        }
+
+        // null is loosely equal to an empty array
+        if ($existing_type_part instanceof TNull
+            && (($new_type_part instanceof TArray && !$new_type_part instanceof TNonEmptyArray)
+                || ($new_type_part instanceof TKeyedArray && !$new_type_part->isNonEmpty()))
+        ) {
+            return $existing_type_part;
         }
 
         if ($new_type_part instanceof TString) {
