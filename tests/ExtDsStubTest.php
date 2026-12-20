@@ -461,6 +461,25 @@ final class ExtDsStubTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
+            'a stub-only method without params is not accepted as a callable with a param' => [
+                'code' => <<<'PHP'
+                    <?php
+                    use Ds\Vector;
+
+                    /** @param callable(int):int $cb */
+                    function takes(callable $cb): int {
+                        return $cb(1);
+                    }
+
+                    /** @param Vector<int> $vector */
+                    function run(Vector $vector): int {
+                        return takes([$vector, 'count']);
+                    }
+                    PHP,
+                'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'reading a priority queue by index' => [
                 'code' => <<<'PHP'
                     <?php

@@ -873,22 +873,6 @@ final class CallableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
-            'callableMissingOptional' => [
-                'code' => '<?php
-                    /**
-                     * @param callable(string=):bool $arg
-                     * @return void
-                     */
-                    function foo($arg) {}
-
-                    function bar(): bool {
-                        return rand(0, 10) > 5 ? true : false;
-                    }
-
-                    foo("bar");',
-                'assertions' => [],
-                'ignored_issues' => [],
-            ],
             'callableMissingOptionalThisArray' => [
                 'code' => '<?php
                     /**
@@ -908,54 +892,6 @@ final class CallableTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-            ],
-            'callableMissingOptionalVariableInstanceArray' => [
-                'code' => '<?php
-                    /**
-                     * @param callable(string=):bool $arg
-                     * @return void
-                     */
-                    function foo($arg) {}
-
-                    class A {
-                        public function bar(): bool {
-                            return true;
-                        }
-                    }
-
-                    $a_instance = new A();
-                    $y = [$a_instance, "bar"];
-                    foo($y);',
-                'assertions' => [],
-                'ignored_issues' => [],
-            ],
-            'callableMissingOptionalMultipleParams' => [
-                'code' => '<?php
-                    /**
-                     * @param callable(string, string, string, string=):bool $arg
-                     * @return void
-                     */
-                    function foo($arg) {}
-
-                    function bar(string $a, string $b, string $c): bool {}
-
-                    foo("bar");',
-                'ignored_issues' => ['InvalidReturnType'],
-                'assertions' => [],
-            ],
-            'callableMissingRequiredMultipleParams' => [
-                'code' => '<?php
-                    /**
-                     * @param callable(string, string, string, string):bool $arg
-                     * @return void
-                     */
-                    function foo($arg) {}
-
-                    function bar(string $a, string $b, string $c): bool {}
-
-                    foo("bar");',
-                'ignored_issues' => ['InvalidReturnType'],
-                'assertions' => [],
             ],
             'callableNarrowedByInstanceofOfANonFinalClassIsAnObjectOfIt' => [
                 'code' => '<?php

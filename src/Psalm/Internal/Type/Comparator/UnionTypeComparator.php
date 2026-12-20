@@ -466,11 +466,7 @@ final class UnionTypeComparator
                 }
 
                 // too few or too many non-optional params provided in callback
-                if ($container_type_part instanceof TCallable
-                    && $container_type_part->params !== null
-                    && $input_type_part instanceof TCallable
-                    && !self::acceptsParamCount($codebase, $input_type_part, $container_type_part->params)
-                ) {
+                if (!self::acceptsParamCount($codebase, $input_type_part, $container_type_part)) {
                     continue;
                 }
 
@@ -718,14 +714,21 @@ final class UnionTypeComparator
      * extra arguments it is given, so it may declare fewer params than the expected one; a builtin that is not variadic
      * throws an ArgumentCountError instead.
      *
-     * @param array<int, FunctionLikeParameter> $container_params
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function acceptsParamCount(
         Codebase $codebase,
-        TCallable $input_type_part,
-        array $container_params,
+        Atomic $input_type_part,
+        Atomic $container_type_part,
     ): bool {
+        if (!$input_type_part instanceof TCallable
+            || !$container_type_part instanceof TCallable
+            || $container_type_part->params === null
+        ) {
+            return true;
+        }
+
+        $container_params = $container_type_part->params;
         $input_params = $input_type_part->params;
         $container_fixed_param_count = count($container_params);
         $container_required_param_count = 0;
