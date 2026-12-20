@@ -57,9 +57,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     {
         $leftover_stmts = [];
 
-        if (!isset(self::$public_namespace_constants[strtolower($this->namespace_name)])) {
-            self::$public_namespace_constants[strtolower($this->namespace_name)] = [];
-        }
+        self::$public_namespace_constants[strtolower($this->namespace_name)] ??= [];
 
         foreach ($this->namespace->stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Trait_) {

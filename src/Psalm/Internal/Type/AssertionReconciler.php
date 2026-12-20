@@ -631,8 +631,6 @@ final class AssertionReconciler extends Reconciler
             return $existing_var_type;
         }
 
-        $old_var_type_string = $existing_var_type->getId();
-
         $type_variables = [];
 
         foreach ($existing_var_type->getAtomicTypes() as $existing_atomic) {
@@ -726,7 +724,7 @@ final class AssertionReconciler extends Reconciler
                 $statements_analyzer,
                 $assertion,
                 $existing_var_type,
-                $old_var_type_string,
+                $existing_var_type->getId(),
                 $key,
                 $negated,
                 $code_location,
@@ -758,7 +756,7 @@ final class AssertionReconciler extends Reconciler
                 $assertion,
                 $assertion_type,
                 $existing_var_type,
-                $old_var_type_string,
+                $existing_var_type->getId(),
                 $key,
                 $negated,
                 $code_location,

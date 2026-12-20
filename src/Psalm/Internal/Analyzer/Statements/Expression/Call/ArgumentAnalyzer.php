@@ -3216,7 +3216,6 @@ final class ArgumentAnalyzer
         $printed_in_method = $expr->getAttribute(CliOutput::PRINTED_ATTRIBUTE);
 
         foreach ($input_type->parent_nodes as $parent_node) {
-            $graph->addNode($method_node);
             $graph->addPath(
                 $parent_node,
                 $argument_value_node,

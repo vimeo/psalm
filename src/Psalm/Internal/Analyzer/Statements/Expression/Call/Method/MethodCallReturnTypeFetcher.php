@@ -497,9 +497,11 @@ final class MethodCallReturnTypeFetcher
         $fq_class_name = $method_id->fq_class_name;
         $type_params = $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null;
 
+        $fq_class_name_lc = strtolower($fq_class_name);
+
         // a mixin that declares the method is left to the provider of the declaring class
-        if (strtolower($fq_class_name) !== strtolower($premixin_method_id->fq_class_name)
-            && strtolower($fq_class_name) !== strtolower($declaring_method_id->fq_class_name ?? '')
+        if ($fq_class_name_lc !== strtolower($premixin_method_id->fq_class_name)
+            && $fq_class_name_lc !== strtolower($declaring_method_id->fq_class_name ?? '')
             && $return_type_provider->has($fq_class_name)
         ) {
             $return_type_candidate = $return_type_provider->getReturnType(

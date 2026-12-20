@@ -427,8 +427,9 @@ final class MutableUnion implements TypeNode
         }
 
         foreach ($old_type->types as $old_type_part) {
-            $had = isset($this->types[$old_type_part->getKey()]);
-            $this->removeType($old_type_part->getKey());
+            $old_key = $old_type_part->getKey();
+            $had = isset($this->types[$old_key]);
+            $this->removeType($old_key);
             if (!$had) {
                 if ($old_type_part instanceof TFalse
                     && isset($this->types['bool'])

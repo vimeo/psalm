@@ -3190,13 +3190,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $method_context = clone $class_context;
 
+        $method_name_lc = strtolower($stmt->name->name);
+
         // unserialize() creates the object without calling its constructor, and so does the Serializable method
         $starts_uninitialized = in_array(
-            strtolower($stmt->name->name),
+            $method_name_lc,
             ['__construct', '__unserialize', '__wakeup'],
             true,
         ) || (
-            strtolower($stmt->name->name) === 'unserialize'
+            $method_name_lc === 'unserialize'
             && isset($class_storage->class_implements['serializable'])
         );
 
