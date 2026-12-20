@@ -48,6 +48,7 @@ use Psalm\Internal\Crash\CrashContext;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Perf;
+use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\TypeVariableResolvingNodeTypeProvider;
 use Psalm\Internal\ReferenceConstraint;
@@ -216,6 +217,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     /** @var array<int, PhpParser\Node> by object id */
     private array $unanalyzed_code = [];
+
+    private ?ReadVariablesVisitor $read_variables = null;
 
     /**
      * Where the statements being analysed start: the code before them may not run them
@@ -406,6 +409,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         if ($this->depth++ === 0) {
             $this->outermost_statements = $stmts;
             $this->unanalyzed_code = [];
+            $this->read_variables = null;
         }
 
         $outer_block_start = $this->block_start;
@@ -501,7 +505,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         if ($this->variable_use_graph !== null) {
-            UnanalyzedCodeReferences::addVariables($this->variable_use_graph, $this->outermost_statements, $context);
+            $this->read_variables ??= UnanalyzedCodeReferences::getReadVariables($this->outermost_statements);
+            UnanalyzedCodeReferences::addVariables($this->variable_use_graph, $this->read_variables, $context);
         }
     }
 
