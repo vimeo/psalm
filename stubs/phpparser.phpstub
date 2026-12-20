@@ -172,6 +172,7 @@ class Name extends NodeAbstract {
     public function toString(): string {}
 
     /**
+     * @psalm-mutation-free
      * @return non-empty-lowercase-string
      */
     public function toLowerString(): string {}
