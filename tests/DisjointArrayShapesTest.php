@@ -1184,6 +1184,21 @@ final class DisjointArrayShapesTest extends TestCase
                         return $x["a"];
                     }',
             ],
+            'listWithThatManyItemsIsExcludedBesideTheEmptyArray' => [
+                'code' => '<?php
+                    /** @return array{}|list{"a", int}|list{"c", string, bool} */
+                    function f(): array {
+                        return [];
+                    }
+
+                    $x = f();
+                    if (count($x) === 3) {
+                        exit;
+                    }',
+                'assertions' => [
+                    '$x===' => 'array<never, never>|list{\'a\', int}',
+                ],
+            ],
             'shapesThatAllHaveThatManyKeysAreKeptByAnotherCount' => [
                 'code' => '<?php
                     /** @return array{a: int}|array{b: int} */
