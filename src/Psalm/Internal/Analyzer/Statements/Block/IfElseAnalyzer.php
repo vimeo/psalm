@@ -424,12 +424,14 @@ final class IfElseAnalyzer
         }
 
         if ($if_scope->possibly_redefined_vars) {
+            $stmt_writes = new BranchWrites([$stmt], $statements_analyzer);
+
             foreach ($if_scope->possibly_redefined_vars as $var_id => $type) {
                 if (isset($context->vars_in_scope[$var_id])) {
                     if (!$type->failed_reconciliation
                         && !isset($if_scope->updated_vars[$var_id])
                     ) {
-                        self::mergeTypeOfBranches($statements_analyzer, $context, $var_id, $type, $stmt);
+                        self::mergeTypeOfBranches($statements_analyzer, $context, $var_id, $type, $stmt_writes);
                     } else {
                         $updated_type = $context->vars_in_scope[$var_id]->addParentNodes($type->parent_nodes);
 
@@ -601,7 +603,7 @@ final class IfElseAnalyzer
         Context $context,
         string $var_id,
         Union $branch_type,
-        PhpParser\Node\Stmt\If_ $stmt,
+        BranchWrites $stmt_writes,
     ): void {
         $type_before = $context->vars_in_scope[$var_id];
         $branch_type = IfAnalyzer::widenCheckedMixedItems(
@@ -610,7 +612,7 @@ final class IfElseAnalyzer
             $branch_type,
             $type_before,
             $var_id,
-            $stmt,
+            $stmt_writes,
         );
         $combined_type = Type::combineUnionTypes($type_before, $branch_type, $statements_analyzer->codebase);
 

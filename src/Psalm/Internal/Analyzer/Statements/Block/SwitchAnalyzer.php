@@ -243,14 +243,15 @@ final class SwitchAnalyzer
             ? []
             : StatementsAnalyzer::getMixedAssignmentOffsets($context);
 
+        $case_writes = new BranchWrites($stmt->cases, $statements_analyzer);
+
         if ($all_options_matched) {
             foreach ($switch_scope->unknown_offsets as $var_id => $_) {
                 unset($context->vars_in_scope[$var_id], $context->vars_possibly_in_scope[$var_id]);
             }
 
             self::addNewVarsInScope(
-                $statements_analyzer,
-                $stmt,
+                $case_writes,
                 $context,
                 $original_context,
                 $switch_scope,
@@ -268,7 +269,7 @@ final class SwitchAnalyzer
                     ) {
                         $context->vars_in_scope[$var_id] = self::addPossiblyRedefinedType(
                             $statements_analyzer,
-                            $stmt,
+                            $case_writes,
                             $var_id,
                             $type,
                             $context->vars_in_scope[$var_id],
@@ -292,7 +293,7 @@ final class SwitchAnalyzer
                 if (isset($context->vars_in_scope[$var_id])) {
                     $context->vars_in_scope[$var_id] = self::addPossiblyRedefinedType(
                         $statements_analyzer,
-                        $stmt,
+                        $case_writes,
                         $var_id,
                         $type,
                         $context->vars_in_scope[$var_id],
@@ -371,8 +372,7 @@ final class SwitchAnalyzer
      * Gives the context the variables that the cases reaching the end of the switch type
      */
     private static function addNewVarsInScope(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Stmt\Switch_ $stmt,
+        BranchWrites $case_writes,
         Context $context,
         Context $original_context,
         SwitchScope $switch_scope,
@@ -383,13 +383,7 @@ final class SwitchAnalyzer
 
         $switch_scope->new_vars_in_scope = IfAnalyzer::typesOfCheckedMixedItems(
             $switch_scope->new_vars_in_scope,
-            static fn(string $var_id): bool => IfAnalyzer::mayAssignAsAWhole(
-                $stmt->cases,
-                $var_id,
-                $statements_analyzer,
-                true,
-                true,
-            ),
+            static fn(string $var_id): bool => $case_writes->mayAssignAsAWhole($var_id, true, true),
             $original_context->vars_in_scope,
         );
 
@@ -401,7 +395,7 @@ final class SwitchAnalyzer
      */
     private static function addPossiblyRedefinedType(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Stmt\Switch_ $stmt,
+        BranchWrites $case_writes,
         string $var_id,
         Union $case_type,
         Union $type,
@@ -414,11 +408,11 @@ final class SwitchAnalyzer
         // widen a `class-string<T>` to `ArrayObject::class|class-string<T>`. A write at an offset of a mixed variable
         // leaves it mixed, but `$a['n'] = 5` changes an `array{n: float}`
         if ((IfAnalyzer::isNarrowedMixed($statements_analyzer->codebase, $case_type, $type)
-                && !IfAnalyzer::mayAssignAsAWhole($stmt->cases, $var_id, $statements_analyzer))
+                && !$case_writes->mayAssignAsAWhole($var_id))
             || (!$case_type->possibly_undefined
                 && !$type->possibly_undefined
                 && UnionTypeComparator::isContainedBy($statements_analyzer->codebase, $case_type, $type)
-                && !IfAnalyzer::mayAssignAsAWhole($stmt->cases, $var_id, $statements_analyzer, true))
+                && !$case_writes->mayAssignAsAWhole($var_id, true))
         ) {
             return $type->addParentNodes($case_type->parent_nodes);
         }
