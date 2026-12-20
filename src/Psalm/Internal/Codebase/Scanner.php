@@ -748,9 +748,7 @@ final class Scanner
                 } elseif ($this->fileExistsForClassLike($classlikes, $fq_classlike_name)) {
                     // a name the autoloader finds a file for is declared there, whatever a class_alias() gives it
                     if (!isset($this->classlike_files[$fq_classlike_name_lc])) {
-                        $fq_classlike_name_lc = strtolower($classlikes->getUnAliasedName(
-                            $fq_classlike_name_lc,
-                        ));
+                        $fq_classlike_name_lc = $classlikes->getUnAliasedNameLc($fq_classlike_name_lc);
                     }
 
                     // even though we've checked this above, calling the method invalidates it

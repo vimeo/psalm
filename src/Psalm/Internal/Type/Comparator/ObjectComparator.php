@@ -115,10 +115,8 @@ final class ObjectComparator
             } else {
                 $container_was_static = $intersection_container_type->is_static;
 
-                $intersection_container_type_lower = strtolower(
-                    $codebase->classlikes->getUnAliasedName(
-                        $intersection_container_type->value,
-                    ),
+                $intersection_container_type_lower = $codebase->classlikes->getUnAliasedNameLc(
+                    $intersection_container_type->value,
                 );
             }
 
@@ -309,11 +307,7 @@ final class ObjectComparator
         } else {
             $input_was_static = $intersection_input_type->is_static;
 
-            $intersection_input_type_lower = strtolower(
-                $codebase->classlikes->getUnAliasedName(
-                    $intersection_input_type->value,
-                ),
-            );
+            $intersection_input_type_lower = $codebase->classlikes->getUnAliasedNameLc($intersection_input_type->value);
         }
 
         // an object with __invoke() is a callable-object, of the signature of its __invoke()

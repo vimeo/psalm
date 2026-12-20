@@ -1761,7 +1761,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         // what the methods of the traits do with the property counts too
         while ($trait_name = array_shift($traits_to_read)) {
             // a trait may be used through a class_alias() name
-            $trait_name = strtolower($codebase->classlikes->getUnAliasedName($trait_name));
+            $trait_name = $codebase->classlikes->getUnAliasedNameLc($trait_name);
 
             if (isset($read_traits[$trait_name])) {
                 continue;
@@ -2394,9 +2394,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $has_missing_trait = false;
 
             foreach ($trait_names as $trait_name) {
-                $fq_trait_name = strtolower($codebase->classlikes->getUnAliasedName(
+                $fq_trait_name = $codebase->classlikes->getUnAliasedNameLc(
                     self::getFQCLNFromNameObject($trait_name, $aliases),
-                ));
+                );
 
                 if (!$codebase->classlike_storage_provider->has($fq_trait_name)) {
                     $has_missing_trait = true;
