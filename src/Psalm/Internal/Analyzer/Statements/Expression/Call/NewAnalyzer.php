@@ -479,7 +479,7 @@ final class NewAnalyzer extends CallAnalyzer
                         $context,
                     );
 
-                    return true;
+                    return false;
                 }
 
                 if ($codebase->interfaceExists($fq_class_name, null, $context)) {
@@ -513,9 +513,7 @@ final class NewAnalyzer extends CallAnalyzer
                 new Union([$result_atomic_type]),
             );
 
-            if (strtolower($fq_class_name) !== 'stdclass' &&
-                $codebase->classlikes->classExists($fq_class_name, null, $context)
-            ) {
+            if ($codebase->classlikes->classExists($fq_class_name, null, $context)) {
                 self::analyzeNamedConstructor(
                     $statements_analyzer,
                     $codebase,
@@ -536,19 +534,6 @@ final class NewAnalyzer extends CallAnalyzer
                     null,
                     $context,
                 );
-
-                if (strtolower($fq_class_name) === 'stdclass'
-                    && ArgumentsAnalyzer::getLeastArgCount($stmt->getArgs(), $statements_analyzer->node_data) > 0
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new TooManyArguments(
-                            'stdClass::__construct() has no parameters',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
-                            'stdClass::__construct',
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
 
                 if ($codebase->classlikes->enumExists($fq_class_name, null, $context)) {
                     IssueBuffer::maybeAdd(new UndefinedClass(

@@ -308,6 +308,7 @@ class Reconciler
             $has_inverted_key_exists = false;
             $has_truthy_or_falsy_or_empty = false;
             $has_empty = false;
+            $has_truthy = false;
             $has_count_check = false;
             // a negated isset() or array_key_exists() that holds on its own, not as one alternative of a clause
             $is_surely_not_set = false;
@@ -346,6 +347,10 @@ class Reconciler
                         || $new_type_part_part instanceof HasStringArrayAccess;
 
                     $has_empty = $has_empty || $new_type_part_part instanceof Empty_;
+
+                    $has_truthy = $has_truthy
+                        || $new_type_part_part instanceof NonEmpty
+                        || $new_type_part_part instanceof Truthy;
 
                     $has_truthy_or_falsy_or_empty = $has_truthy_or_falsy_or_empty
                         || $new_type_part_part instanceof NonEmpty
@@ -921,8 +926,12 @@ class Reconciler
                 $result_type = $result_type->setProperties(['possibly_filled_by_include' => true]);
             }
 
-            // the array has the item where a missing one, which reads as null, would fail the assertions
-            if ($before_adjustment && $before_adjustment->possibly_missing_offset) {
+            // the array has the item where a missing one, which reads as null, would fail the assertions. A literal
+            // offset of a generic array may be missing too: the array gets it as an optional key
+            if ($before_adjustment
+                && ($before_adjustment->possibly_missing_offset
+                    || (self::isLiteralOffset($key) && self::isOffsetOfGenericArray($key, $existing_types)))
+            ) {
                 $result_type = $result_type->setProperties([
                     'possibly_missing_offset' => !$asserts_offset_exists && self::nullPassesAssertions(
                         $new_type_parts,
@@ -962,7 +971,11 @@ class Reconciler
                 // isset() decided what the type could not (a magic property), like it removes null from a nullable one
                 || $result_type->ignore_isset !== $before_adjustment->ignore_isset
                 // the array has the item now
-                || $result_type->possibly_missing_offset !== $before_adjustment->possibly_missing_offset;
+                || $result_type->possibly_missing_offset !== $before_adjustment->possibly_missing_offset
+                // a truthy offset the array was not known to have exists
+                || ($has_truthy
+                    && str_ends_with($key, ']')
+                    && (!$did_type_exist || self::isOffsetOfGenericArray($key, $existing_types)));
 
             $key_parts = self::breakUpPathIntoParts($key);
             $offset_possibly_unset = false;
@@ -2061,6 +2074,46 @@ class Reconciler
         }
 
         return true;
+    }
+
+    /**
+     * Whether $key is an offset by a literal key (`$a['id']`, `$a[0]`), which an array shape can have
+     *
+     * @psalm-external-mutation-free
+     */
+    private static function isLiteralOffset(string $key): bool
+    {
+        if (!str_ends_with($key, ']')) {
+            return false;
+        }
+
+        $key_parts = self::breakUpPathIntoParts($key);
+        $offset = $key_parts[count($key_parts) - 2] ?? '';
+
+        return str_starts_with($offset, "'")
+            || str_starts_with($offset, '"')
+            || preg_match('/^-?[0-9]+$/', $offset) === 1;
+    }
+
+    /**
+     * Whether the array an offset is read from has no keys of its own, so that it is not known to have the offset
+     *
+     * @param array<string, Union> $existing_types
+     * @psalm-external-mutation-free
+     */
+    private static function isOffsetOfGenericArray(string $key, array $existing_types): bool
+    {
+        $key_parts = self::breakUpPathIntoParts($key);
+        array_pop($key_parts);
+        array_pop($key_parts);
+        array_pop($key_parts);
+
+        $holder = $existing_types[implode('', $key_parts)] ?? null;
+
+        return $holder !== null && array_any(
+            $holder->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TArray,
+        );
     }
 
     /**
@@ -3730,9 +3783,11 @@ class Reconciler
                     $negated,
                 );
 
+                // an assertion that null fails may still give the asserted type (`instanceof Exception`)
                 if ($failed_reconciliation !== self::RECONCILIATION_EMPTY
                     && !$null_candidate->isUnionEmpty()
                     && !$null_candidate->isNever()
+                    && ($null_candidate->isNullable() || $null_candidate->hasMixed())
                 ) {
                     $passes = true;
 
@@ -4196,16 +4251,20 @@ class Reconciler
                             && !$base_atomic_type->properties[$array_key_offset]->possibly_undefined;
 
                         if ($base_atomic_type instanceof TArray) {
-                            $fallback_key_type = $base_atomic_type->type_params[0];
-                            $fallback_value_type = $base_atomic_type->type_params[1];
+                            // where a missing offset passes the assertions (a falsy one), the array may lack it: it
+                            // stays what it was, unless the offset is optional already (`!isset()`)
+                            if (!$result_type->possibly_missing_offset || $result_type->possibly_undefined) {
+                                $fallback_key_type = $base_atomic_type->type_params[0];
+                                $fallback_value_type = $base_atomic_type->type_params[1];
 
-                            $base_atomic_type = TKeyedArray::make(
-                                [
-                                $array_key_offset => $result_type,
-                                ],
-                                null,
-                                $fallback_key_type->isNever() ? null : [$fallback_key_type, $fallback_value_type],
-                            );
+                                $base_atomic_type = TKeyedArray::make(
+                                    [
+                                    $array_key_offset => $result_type,
+                                    ],
+                                    null,
+                                    $fallback_key_type->isNever() ? null : [$fallback_key_type, $fallback_value_type],
+                                );
+                            }
                         } elseif ($base_atomic_type instanceof TClassStringMap) {
                             // do nothing
                         } elseif (!$shape_is_impossible) {

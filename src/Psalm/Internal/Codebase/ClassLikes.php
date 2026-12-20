@@ -65,6 +65,7 @@ use ReflectionProperty;
 use UnexpectedValueException;
 
 use function array_filter;
+use function array_key_exists;
 use function array_merge;
 use function array_pop;
 use function array_values;
@@ -2286,10 +2287,11 @@ final class ClassLikes
      * be reached if both the call site and receiver class are reachable.
      *
      * @param array<string, array<string, bool>> $mixed_member_names
+     * @param array<string, mixed>|null $method_nodes the only targets to collect calls of, if not all
      * @return array<string, array<string, array<string, true>>>
      * @psalm-capabilities read-props
      */
-    public function getPotentialDynamicMethodCalls(array $mixed_member_names): array
+    public function getPotentialDynamicMethodCalls(array $mixed_member_names, ?array $method_nodes = null): array
     {
         if ($mixed_member_names === []) {
             return [];
@@ -2358,6 +2360,9 @@ final class ClassLikes
                 }
 
                 $method_node = CodeUseGraph::functionLikeNode(strtolower((string) $method_id));
+                if ($method_nodes !== null && !array_key_exists($method_node, $method_nodes)) {
+                    continue;
+                }
 
                 foreach ($references as $reference => $_) {
                     $is_method_caller = str_contains($reference, '::');

@@ -215,6 +215,7 @@ final class CallPurityResolver
 
     /**
      * @param list<string> $exempt
+     * @param FunctionLikeAnalyzer<*> $source
      */
     private static function recordUsedTemplates(Union $purity, array $exempt, FunctionLikeAnalyzer $source): void
     {
