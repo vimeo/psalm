@@ -55,4 +55,31 @@ final class WorkCountTest extends TestCase
         );
         $this->assertSame(1, $result['work']['function_like.passes']);
     }
+    public function testTheFirstPassOverTheBodyOfADoWhileIsALoopPass(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(int $i): int {
+                    do {
+                        $i++;
+                    } while ($i < 10);
+
+                    return $i;
+                }',
+        );
+
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile('somefile.php', new Context());
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertNotNull($result);
+        $this->assertSame(3, $result['work']['loop.body_passes']);
+    }
 }
