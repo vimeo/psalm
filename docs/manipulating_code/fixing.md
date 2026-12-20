@@ -474,7 +474,7 @@ new A();
 
 ### UnusedProperty
 
-This removes private unused properties.
+This removes private unused properties, except properties that are still written.
 
 Running `vendor/bin/psalter --issues=UnusedProperty` on
 
@@ -501,7 +501,7 @@ new A();
 
 ### PossiblyUnusedProperty
 
-This removes protected/public unused properties.
+This removes protected/public unused properties, except properties that are still written.
 
 Running `vendor/bin/psalter --issues=PossiblyUnusedProperty` on
 

@@ -159,7 +159,7 @@ final class AlgebraAnalyzer
             $failed_reconciliation,
         );
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         // the assertion is only known to be uncertain when this narrows the type: the reconciler may return the
         // asserted type or an empty union instead of never when it is impossible, or the type unchanged when it
@@ -478,7 +478,7 @@ final class AlgebraAnalyzer
         return $left_type
             && $right_type
             && !UnionTypeComparator::canExpressionTypesBeIdentical(
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
                 $left_type,
                 $right_type,
             );
@@ -506,7 +506,7 @@ final class AlgebraAnalyzer
                     $operand,
                     $statements_analyzer->getFQCLN(),
                     $statements_analyzer,
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                 );
                 $operand_formulas[] = [$operand, Algebra::negateFormula($operand_formula, true)];
             } catch (ComplicatedExpressionException) {
