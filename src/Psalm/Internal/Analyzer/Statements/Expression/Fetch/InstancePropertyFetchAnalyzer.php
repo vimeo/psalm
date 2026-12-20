@@ -33,6 +33,7 @@ use Psalm\Issue\PossiblyInvalidPropertyFetch;
 use Psalm\Issue\PossiblyNullPropertyFetch;
 use Psalm\Issue\UninitializedProperty;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
@@ -213,26 +214,32 @@ final class InstancePropertyFetchAnalyzer
         }
 
         if ($stmt_var_type->isNull()) {
-            return !IssueBuffer::accepts(
+            IssueBuffer::maybeAdd(
                 new NullPropertyFetch(
                     'Cannot get property on null variable ' . $name_in_message,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
+
+            $statements_analyzer->node_data->setType($stmt, Type::getNull());
+
+            return true;
         }
 
         if ($stmt_var_type->isNever()) {
             // a property of a value that can't exist is never fetched (a loop's first pass narrowing null away)
             $statements_analyzer->node_data->setType($stmt, Type::getNever());
 
-            return !IssueBuffer::accepts(
+            IssueBuffer::maybeAdd(
                 new MixedPropertyFetch(
                     'Cannot fetch property on empty var ' . $stmt_var_name,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
+
+            return true;
         }
 
         if ($stmt_var_type->hasMixed()) {
@@ -276,6 +283,8 @@ final class InstancePropertyFetchAnalyzer
             && $stmt->name instanceof PhpParser\Node\Identifier
             // the null of a `?->` short-circuit is added to the result below, it is not a fetch on null
             && !$receiver_state->isNullOnlyByShortCircuit()
+            // a static fetch reports its null class itself, on the whole type of the class
+            && !$is_static_access
         ) {
             IssueBuffer::maybeAdd(
                 new PossiblyNullPropertyFetch(
@@ -329,6 +338,7 @@ final class InstancePropertyFetchAnalyzer
         // a static fetch is analysed in parts: the other types of the variable it is on may be objects
         $has_valid_fetch_type = $other_parts_are_valid;
         $missing_in_isset = false;
+        $has_missing_class = false;
 
         // a name that is one of several literals reads the property of each of them
         foreach ($prop_names as $prop_name) {
@@ -346,6 +356,18 @@ final class InstancePropertyFetchAnalyzer
                     continue;
                 }
 
+                if ($lhs_type_part instanceof TNamedObject) {
+                    $lhs_type_part = ClassLikeAnalyzer::putExistingClassFirst(
+                        $codebase,
+                        $lhs_type_part,
+                        static fn(ClassLikeStorage $storage): bool
+                            => isset($storage->declaring_property_ids[$prop_name])
+                            || isset($storage->pseudo_property_get_types['$' . $prop_name]),
+                    );
+                }
+
+                $receiver_is_missing = false;
+
                 AtomicPropertyFetchAnalyzer::analyze(
                     $statements_analyzer,
                     $stmt,
@@ -360,11 +382,19 @@ final class InstancePropertyFetchAnalyzer
                     $invalid_fetch_types,
                     $is_static_access,
                     $missing_in_isset,
+                    has_missing_class: $receiver_is_missing,
                 );
+
+                $has_missing_class = $has_missing_class || $receiver_is_missing;
             }
         }
 
         $stmt_type = $statements_analyzer->node_data->getType($stmt);
+
+        // one missing class is enough for what the property holds to be unknown
+        if ($has_missing_class && !$in_assignment && !$context->inside_isset && !$context->inside_unset) {
+            return false;
+        }
 
         // the value of an enum of a template type is one of the values of that type
         if ($prop_names === ['value']
@@ -405,7 +435,9 @@ final class InstancePropertyFetchAnalyzer
         }
 
         // isset()/empty()/`??` only skip the null of the fetch itself, the `?->` short-circuit stays in the result
+        // a static fetch on null throws, it has no null value
         if ($stmt_var_type->isNullable()
+            && !$is_static_access
             && ($short_circuit_null || !$context->inside_isset)
             && $stmt_type
         ) {

@@ -101,6 +101,13 @@ final class TypeExpander
     private static ?WeakMap $combined = null;
 
     /**
+     * The constants whose types are being expanded around this one
+     *
+     * @var array<string, true>
+     */
+    private static array $expanding_constants = [];
+
+    /**
      * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
@@ -656,7 +663,12 @@ final class TypeExpander
                 }
 
                 if ($class_constant) {
-                    return array_values($class_constant->getAtomicTypes());
+                    return array_values(self::expandClassConstantType(
+                        $codebase,
+                        $class_constant,
+                        $return_type->fq_classlike_name,
+                        $return_type->const_name,
+                    )->getAtomicTypes());
                 }
             }
 
@@ -2180,6 +2192,38 @@ final class TypeExpander
                 $final,
             ) !== null,
         );
+    }
+
+    /**
+     * The type $type of the constant $const_name of $fq_class_name, with the constants it names where its docblock does
+     * (`@var self::STATUS_*`, as a stub constant has for its value) expanded
+     */
+    public static function expandClassConstantType(
+        Codebase $codebase,
+        Union $type,
+        string $fq_class_name,
+        string $const_name,
+    ): Union {
+        $class_storage = $codebase->classlikes->getStorageFor($fq_class_name);
+        $constant_id = strtolower($fq_class_name) . '::' . $const_name;
+
+        // a constant whose docblock names itself
+        if ($class_storage === null || isset(self::$expanding_constants[$constant_id])) {
+            return $type;
+        }
+
+        self::$expanding_constants[$constant_id] = true;
+
+        try {
+            $expanded = ClassConstAnalyzer::expandDeclaredType($codebase, $type, $class_storage, $const_name);
+        } finally {
+            unset(self::$expanding_constants[$constant_id]);
+        }
+
+        // a constant that may be a float from an overflow stays one where it is fetched
+        return $expanded->from_calculation === $type->from_calculation
+            ? $expanded
+            : $expanded->setProperties(['from_calculation' => $type->from_calculation]);
     }
 
     /**

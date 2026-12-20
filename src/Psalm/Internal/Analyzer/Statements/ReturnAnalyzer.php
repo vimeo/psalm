@@ -62,6 +62,7 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
@@ -231,21 +232,9 @@ final class ReturnAnalyzer
         if ($stmt->expr) {
             // a `return` of a file included in the returned expression must not end that expression's use
             $was_inside_return = $context->inside_return;
-            $context->inside_return = true;
 
-            if ($stmt->expr instanceof PhpParser\Node\Expr\Closure
-                || $stmt->expr instanceof PhpParser\Node\Expr\ArrowFunction
-            ) {
-                self::potentiallyInferTypesOnClosureFromParentReturnType(
-                    $statements_analyzer,
-                    $stmt->expr,
-                    $context,
-                );
-            }
-
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context) === false) {
+            if (!self::analyzeReturnedExpression($statements_analyzer, $stmt->expr, $context)) {
                 $context->inside_return = $was_inside_return;
-                $context->has_returned = true;
 
                 return;
             }
@@ -317,29 +306,8 @@ final class ReturnAnalyzer
 
             $storage = $source->getFunctionLikeStorage($statements_analyzer);
 
-            if ($storage->signature_return_type
-                && $storage->signature_return_type->by_ref
-                && $stmt->expr !== null
-                && !($stmt->expr instanceof PhpParser\Node\Expr\Variable
-                    || (($stmt->expr instanceof PhpParser\Node\Expr\PropertyFetch
-                            || $stmt->expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
-                            || $stmt->expr instanceof PhpParser\Node\Expr\ArrayDimFetch)
-                        && !self::isNullsafeChain($stmt->expr))
-                    // the result of a call keeps being a reference if the function returns one
-                    || (($stmt->expr instanceof PhpParser\Node\Expr\FuncCall
-                            || $stmt->expr instanceof PhpParser\Node\Expr\MethodCall
-                            || $stmt->expr instanceof PhpParser\Node\Expr\StaticCall)
-                        && !self::isNullsafeChain($stmt->expr)
-                        && $statements_analyzer->node_data->getType($stmt->expr)?->by_ref)
-                )
-            ) {
-                IssueBuffer::maybeAdd(
-                    new NonVariableReferenceReturn(
-                        'Only variable references should be returned by reference',
-                        new CodeLocation($source, $stmt->expr),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
+            if ($storage->signature_return_type?->by_ref && $stmt->expr !== null) {
+                self::checkReferenceReturned($statements_analyzer, $stmt->expr);
             }
 
             $cased_method_id = $source->getCorrectlyCasedMethodId();
@@ -490,32 +458,11 @@ final class ReturnAnalyzer
 
                         $statements_analyzer->countMixed($context, true);
 
+                        self::reportMixedReturnStatement($statements_analyzer, $stmt_type, $stmt->expr);
+
                         if ($stmt_type->isMixed()) {
-                            $return_location = new CodeLocation($source, $stmt->expr);
-
-                            IssueBuffer::maybeAdd(
-                                new MixedReturnStatement(
-                                    'Could not infer a return type',
-                                    $return_location,
-                                    TypeMismatchReporter::getOriginLocation(
-                                        $statements_analyzer,
-                                        $stmt_type,
-                                        $return_location,
-                                    ),
-                                ),
-                                $statements_analyzer->getSuppressedIssues(),
-                            );
-
                             return;
                         }
-
-                        IssueBuffer::maybeAdd(
-                            new MixedReturnStatement(
-                                'Possibly-mixed return value',
-                                new CodeLocation($source, $stmt->expr),
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
                     }
 
                     if ($local_return_type->hasUnconstrainedMixed()) {
@@ -603,53 +550,20 @@ final class ReturnAnalyzer
                         new CodeLocation($source, $stmt->expr),
                         $stmt_type,
                         $cased_method_id,
-                        $context->strict_types,
+                        $context,
                     );
 
                     $mismatch_reporter->reportComparison($is_contained_by, $union_comparison_results);
 
-                    if ($union_comparison_results->type_coerced) {
-                        foreach ($local_return_type->getAtomicTypes() as $local_type_part) {
-                            if ($local_type_part instanceof TClassString
-                                && $stmt->expr instanceof PhpParser\Node\Scalar\String_
-                            ) {
-                                if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
-                                    $statements_analyzer,
-                                    $stmt->expr->value,
-                                    new CodeLocation($source, $stmt->expr),
-                                    $context,
-                                    $statements_analyzer->getSuppressedIssues(),
-                                    new ClassLikeNameOptions(true),
-                                ) === false
-                                ) {
-                                    return;
-                                }
-                            } elseif ($local_type_part instanceof TArray
-                                && $stmt->expr instanceof PhpParser\Node\Expr\Array_
-                            ) {
-                                $value_param = $local_type_part->type_params[1];
-
-                                foreach ($value_param->getAtomicTypes() as $local_array_type_part) {
-                                    if ($local_array_type_part instanceof TClassString) {
-                                        foreach ($stmt->expr->items as $item) {
-                                            if ($item->value instanceof PhpParser\Node\Scalar\String_) {
-                                                if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
-                                                    $statements_analyzer,
-                                                    $item->value->value,
-                                                    new CodeLocation($source, $item->value),
-                                                    $context,
-                                                    $statements_analyzer->getSuppressedIssues(),
-                                                    new ClassLikeNameOptions(true),
-                                                ) === false
-                                                ) {
-                                                    return;
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    if ($union_comparison_results->type_coerced
+                        && !self::checkClassStringsOfACoercedReturn(
+                            $statements_analyzer,
+                            $local_return_type,
+                            $stmt->expr,
+                            $context,
+                        )
+                    ) {
+                        return;
                     }
 
                     $mismatch_reporter->reportNullAndFalse();
@@ -669,6 +583,89 @@ final class ReturnAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * Reports a returned value that is mixed, or possibly so
+     */
+    private static function reportMixedReturnStatement(
+        StatementsAnalyzer $statements_analyzer,
+        Union $stmt_type,
+        PhpParser\Node\Expr $expr,
+    ): void {
+        $location = new CodeLocation($statements_analyzer->getSource(), $expr);
+
+        if ($stmt_type->isMixed()) {
+            IssueBuffer::maybeAdd(
+                new MixedReturnStatement(
+                    'Could not infer a return type',
+                    $location,
+                    TypeMismatchReporter::getOriginLocation($statements_analyzer, $stmt_type, $location),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new MixedReturnStatement('Possibly-mixed return value', $location),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
+     * Checks the class names a coerced return of class-strings gives, false if one is not usable
+     */
+    private static function checkClassStringsOfACoercedReturn(
+        StatementsAnalyzer $statements_analyzer,
+        Union $local_return_type,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): bool {
+        foreach ($local_return_type->getAtomicTypes() as $local_type_part) {
+            if ($local_type_part instanceof TClassString
+                && $expr instanceof PhpParser\Node\Scalar\String_
+            ) {
+                if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                    $statements_analyzer,
+                    $expr->value,
+                    new CodeLocation($statements_analyzer->getSource(), $expr),
+                    $context,
+                    $statements_analyzer->getSuppressedIssues(),
+                    new ClassLikeNameOptions(true),
+                ) === false
+                ) {
+                    return false;
+                }
+            } elseif ($local_type_part instanceof TArray
+                && $expr instanceof PhpParser\Node\Expr\Array_
+            ) {
+                $value_param = $local_type_part->type_params[1];
+
+                foreach ($value_param->getAtomicTypes() as $local_array_type_part) {
+                    if ($local_array_type_part instanceof TClassString) {
+                        foreach ($expr->items as $item) {
+                            if ($item->value instanceof PhpParser\Node\Scalar\String_) {
+                                if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                                    $statements_analyzer,
+                                    $item->value->value,
+                                    new CodeLocation($statements_analyzer->getSource(), $item->value),
+                                    $context,
+                                    $statements_analyzer->getSuppressedIssues(),
+                                    new ClassLikeNameOptions(true),
+                                ) === false
+                                ) {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -1252,6 +1249,30 @@ final class ReturnAnalyzer
     }
 
     /**
+     * @return bool false when the expression isn't analysed: what the code returns isn't known
+     */
+    private static function analyzeReturnedExpression(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): bool {
+        $context->inside_return = true;
+
+        if ($expr instanceof PhpParser\Node\Expr\Closure || $expr instanceof PhpParser\Node\Expr\ArrowFunction) {
+            self::potentiallyInferTypesOnClosureFromParentReturnType($statements_analyzer, $expr, $context);
+        }
+
+        if (ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context) === false) {
+            $statements_analyzer->addUnanalyzedExit($expr, $context);
+            $context->has_returned = true;
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
      * If a function returns a closure, we try to infer the param/return types of
      * the inner closure.
      *
@@ -1343,6 +1364,84 @@ final class ReturnAnalyzer
             return $parent_return_type;
         }
         return $return_type;
+    }
+
+    private static function checkReferenceReturned(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+    ): void {
+        if (!self::isReferenceable($statements_analyzer, $expr)) {
+            IssueBuffer::maybeAdd(
+                new NonVariableReferenceReturn(
+                    'Only variable references should be returned by reference',
+                    new CodeLocation($statements_analyzer->getSource(), $expr),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
+
+    /**
+     * Whether a function that returns by reference returns a reference to what the expression gives
+     */
+    private static function isReferenceable(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): bool
+    {
+        if ($expr instanceof PhpParser\Node\Expr\Variable) {
+            return true;
+        }
+
+        if (self::isNullsafeChain($expr)) {
+            return false;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\PropertyFetch
+            || $expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
+        ) {
+            return true;
+        }
+
+        // the result of a call keeps being a reference if the function returns one
+        if ($expr instanceof PhpParser\Node\Expr\FuncCall
+            || $expr instanceof PhpParser\Node\Expr\MethodCall
+            || $expr instanceof PhpParser\Node\Expr\StaticCall
+        ) {
+            return (bool) $statements_analyzer->node_data->getType($expr)?->by_ref;
+        }
+
+        if (!$expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            return false;
+        }
+
+        // the item of what a call returns is one too, while that of a constant or a literal array is a temporary
+        if (!$expr->var instanceof PhpParser\Node\Expr\CallLike
+            && !self::isReferenceable($statements_analyzer, $expr->var)
+        ) {
+            return false;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        foreach ($statements_analyzer->node_data->getType($expr->var)?->getAtomicTypes() ?? [] as $atomic_type) {
+            // no reference points to a character of a string
+            if ($atomic_type instanceof TString) {
+                return false;
+            }
+
+            // an object of a class of the code gives a reference to an item only through an offsetGet() that returns
+            // one, while the native ArrayObject gives one itself
+            if ($atomic_type instanceof TNamedObject
+                && $codebase->classlikes->classImplements($atomic_type->value, 'ArrayAccess')
+                && ($offset_get_id = $codebase->methods->getDeclaringMethodId(
+                    new MethodIdentifier($atomic_type->value, 'offsetget'),
+                ))
+                && $codebase->classlike_storage_provider->get($offset_get_id->fq_class_name)->user_defined
+                && !$codebase->methods->getMethodReturnsByRef($offset_get_id)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
