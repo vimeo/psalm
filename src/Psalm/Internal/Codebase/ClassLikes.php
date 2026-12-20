@@ -3188,7 +3188,8 @@ final class ClassLikes
                         );
                     }
                 } elseif (!isset($classlike_storage->declaring_method_ids['__get'])) {
-                    $has_variable_calls = $codebase->analyzer->hasMixedMemberName('$' . $property_name);
+                    $has_variable_calls = $codebase->analyzer->hasMixedMemberName('$' . $property_name)
+                        || $codebase->analyzer->hasMixedMemberName(strtolower($classlike_storage->name) . '::$');
 
                     $issue = new UnusedProperty(
                         'Cannot find ' . ($has_variable_calls ? 'explicit' : 'any')
