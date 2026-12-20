@@ -178,6 +178,7 @@ final class ReturnTypeAnalyzer
     /**
      * @param Closure|Function_|ClassMethod|ArrowFunction $function
      * @param PhpParser\Node\Stmt[] $function_stmts
+     * @param FunctionLikeAnalyzer<*> $function_like_analyzer
      * @param string[]            $compatible_method_ids
      * @param ?Union             $localized_return_type $return_type in the terms of the analysed class only, when
      *                                                  $return_type also names the templates of a trait
@@ -275,6 +276,11 @@ final class ReturnTypeAnalyzer
                 $function_like_analyzer,
                 $function instanceof Closure || $function instanceof ArrowFunction ? $function : $function->name,
             );
+        }
+
+        // what the code that wasn't analysed returns or yields isn't known
+        if ($return_type && $function_like_analyzer->analysis_stopped) {
+            return null;
         }
 
         $inferred_yield_types = [];
@@ -1067,6 +1073,7 @@ final class ReturnTypeAnalyzer
 
     /**
      * @param Closure|Function_|ClassMethod|ArrowFunction $function
+     * @param FunctionLikeAnalyzer<*> $function_like_analyzer
      * @return false|null
      */
     public static function checkReturnType(
@@ -1497,6 +1504,8 @@ final class ReturnTypeAnalyzer
     /**
      * The types a conditional return type tests its subject against are not part of the expanded type, which
      * only keeps the branch that applies
+     *
+     * @param FunctionLikeAnalyzer<*> $function_like_analyzer
      */
     private static function checkConditionTypes(
         Union $return_type,
@@ -1542,6 +1551,7 @@ final class ReturnTypeAnalyzer
      * method: a covariant template may be there, but not in the parameter types of a callable in it (see
      * TypeChecker)
      *
+     * @param FunctionLikeAnalyzer<*> $function_like_analyzer
      * @param array<string> $suppressed_issues
      * @psalm-pure
      */

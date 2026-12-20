@@ -2242,6 +2242,100 @@ final class ClosureTest extends TestCase
                         $callback();
                     }',
             ],
+            'emptyArrayCapturedByRefThenAssignedInTheEnclosingScope' => [
+                'code' => '<?php
+                    function total(): int {
+                        $items = [];
+                        $count = function () use (&$items): int {
+                            if ($items !== []) {
+                                return count($items);
+                            }
+
+                            return 0;
+                        };
+                        $items = [1];
+
+                        return $count();
+                    }',
+            ],
+            'emptyArrayCapturedByRefThenGivenAnOffset' => [
+                'code' => '<?php
+                    function total(): int {
+                        $items = [];
+                        $count = function () use (&$items): int {
+                            if ($items !== []) {
+                                return count($items);
+                            }
+
+                            return 0;
+                        };
+                        $items[] = 1;
+
+                        return $count();
+                    }',
+            ],
+            'emptyArrayCapturedByRefThenGivenAnOffsetReference' => [
+                'code' => '<?php
+                    function total(): int {
+                        $items = [];
+                        $y = 1;
+                        $count = function () use (&$items): int {
+                            if ($items !== []) {
+                                return count($items);
+                            }
+
+                            return 0;
+                        };
+                        $items["k"] = &$y;
+
+                        return $count();
+                    }',
+            ],
+            'emptyArrayCapturedByRefThenPassedByReference' => [
+                'code' => '<?php
+                    /** @param-out non-empty-list<int> $out */
+                    function fill(array &$out): void {
+                        $out = [1];
+                    }
+
+                    function total(): int {
+                        $items = [];
+                        $reset = [];
+                        $count = function () use (&$items, &$reset): int {
+                            if ($reset !== []) {
+                                echo "filled";
+                                $reset = [];
+                            }
+
+                            if ($items !== []) {
+                                return count($items);
+                            }
+
+                            return 0;
+                        };
+                        fill($items);
+                        fill($reset);
+
+                        return $count();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+            ],
+            'emptyArrayCapturedByRefThenWrittenThroughAnOffsetAlias' => [
+                'code' => '<?php
+                    function f(): void {
+                        $x = [];
+                        $c = function () use (&$x): void {
+                            if (is_string($x)) {
+                                echo $x;
+                            }
+                        };
+                        $holder = [];
+                        $holder["k"] = &$x;
+                        $holder["k"] = "str";
+                        $c();
+                    }',
+            ],
             'byRefCaptureChangedAfterTheClosureIsMadeGivesTheDeclaredReturnType' => [
                 'code' => '<?php
                     function inspect(callable $run): string {
@@ -2737,6 +2831,21 @@ final class ClosureTest extends TestCase
                         $alias = 5;
 
                         return $get();
+                    }',
+            ],
+            'nullCapturedByRefThenWrittenThroughAnOffsetAlias' => [
+                'code' => '<?php
+                    function f(): void {
+                        $x = null;
+                        $c = function () use (&$x): void {
+                            if (is_string($x)) {
+                                echo $x;
+                            }
+                        };
+                        $holder = [];
+                        $holder["k"] = &$x;
+                        $holder["k"] = "str";
+                        $c();
                     }',
             ],
             'nullCapturedByRefThenAssignedAnArrayGivenMoreOffsets' => [
@@ -3563,6 +3672,95 @@ final class ClosureTest extends TestCase
                     class Goat {
                         use Clones;
                     }',
+            ],
+            'propertiesInAStaticClosure' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class P {
+                        /** @var T */
+                        public $templated;
+                        /** @param T $templated */
+                        public function __construct($templated) { $this->templated = $templated; }
+                    }
+
+                    final class B {
+                        public ?string $name = null;
+                    }
+
+                    /** @extends P<int> */
+                    final class A extends P {
+                        public static int $count = 0;
+                        public ?string $name = null;
+
+                        public function __construct(public B $b) { parent::__construct(1); }
+
+                        public function f(): void {
+                            $this->name = "a";
+                            if ($this->b->name === null) {
+                                return;
+                            }
+
+                            (static function (): void {
+                                $count = self::$count;
+                                /** @psalm-check-type-exact $count = int */
+                                $name = $this->name;
+                                /** @psalm-check-type-exact $name = string|null */
+                                $templated = $this->templated;
+                                /** @psalm-check-type-exact $templated = int */
+                                $b_name = $this->b->name;
+                                /** @psalm-check-type-exact $b_name = string|null */
+
+                                (function (): void {
+                                    $name = $this->name;
+                                    /** @psalm-check-type-exact $name = string|null */
+                                })();
+
+                                (static function (): void {
+                                    $name = $this->name;
+                                    /** @psalm-check-type-exact $name = string|null */
+                                })();
+                            })();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScope'],
+                'php_version' => '8.0',
+            ],
+            'propertiesInAStaticClosureOfAStaticMethod' => [
+                'code' => '<?php
+                    final class A {
+                        public ?string $name = null;
+
+                        /** @return Closure():?string */
+                        public static function getter(): Closure {
+                            return static function (): ?string {
+                                $name = $this->name;
+                                /** @psalm-check-type-exact $name = string|null */
+
+                                return $name;
+                            };
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScope'],
+            ],
+            'propertiesInAClosureOfAStaticMethod' => [
+                'code' => '<?php
+                    final class A {
+                        public ?string $name = null;
+
+                        /** @return Closure():?string */
+                        public static function getter(): Closure {
+                            return function (): ?string {
+                                $name = $this->name;
+                                /** @psalm-check-type-exact $name = string|null */
+
+                                return $name;
+                            };
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScope'],
             ],
             'closureWithStaticReturnInATrait' => [
                 'code' => '<?php
@@ -6425,6 +6623,36 @@ final class ClosureTest extends TestCase
                         $get();
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33',
+            ],
+            'emptyArrayCapturedByRefThatNothingElseWrites' => [
+                'code' => '<?php
+                    function f(): void {
+                        $items = [];
+                        $get = function () use (&$items): void {
+                            if ($items !== []) {
+                                echo "set";
+                            }
+                        };
+                        $get();
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'emptyArrayCapturedByRefThenAssignedAScalar' => [
+                'code' => '<?php
+                    function f(): int {
+                        $items = [];
+                        $count = function () use (&$items): int {
+                            if ($items !== []) {
+                                return count($items);
+                            }
+
+                            return 0;
+                        };
+                        $items = "x";
+
+                        return $count();
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'nullCapturedByRefThenDecremented' => [
                 'code' => '<?php

@@ -84,6 +84,7 @@ use function in_array;
 use function is_string;
 use function ltrim;
 use function preg_match;
+use function spl_object_id;
 use function str_contains;
 use function strpos;
 use function strtolower;
@@ -135,6 +136,8 @@ final class ExpressionAnalyzer
         if ($event_dispatcher->before_expression_checks !== []
             && self::dispatchBeforeExpressionAnalysis($stmt, $context, $statements_analyzer, $codebase) === false
         ) {
+            $statements_analyzer->exprs_stopped_by_plugin[] = $stmt;
+
             return false;
         }
 
@@ -155,6 +158,8 @@ final class ExpressionAnalyzer
         if ($leaves_isset_mode) {
             $context->inside_isset = false;
         }
+
+        $analysis_was_stopped = $statements_analyzer->analysis_stopped;
 
         $handled = self::handleExpression(
             $statements_analyzer,
@@ -177,7 +182,15 @@ final class ExpressionAnalyzer
 
         $context->if_body_context = $if_body_context;
 
-        if ($handled === false) {
+        if ($statements_analyzer->node_data->getType($stmt) === null) {
+            $statements_analyzer->analyzed_exprs_without_type[spl_object_id($stmt)] = $stmt;
+        }
+
+        // a part of the expression may have stopped it, whether or not what analyses the expression looks at that
+        if ($handled === false || ($statements_analyzer->analysis_stopped && !$analysis_was_stopped)) {
+            $statements_analyzer->analysis_stopped = true;
+            $statements_analyzer->addStoppingExpr($stmt);
+
             return false;
         }
 
@@ -225,6 +238,8 @@ final class ExpressionAnalyzer
         if ($event_dispatcher->after_expression_checks !== []
             && self::dispatchAfterExpressionAnalysis($stmt, $context, $statements_analyzer, $codebase) === false
         ) {
+            $statements_analyzer->exprs_stopped_by_plugin[] = $stmt;
+
             return false;
         }
 
