@@ -116,7 +116,7 @@ final class OverloadSelector
         $trial_context->inside_call = true;
 
         $statements_analyzer->node_data->startTrial();
-        IssueBuffer::startRecording();
+        $edits_before = IssueBuffer::startDiscardedRecording();
 
         $types = [];
 
@@ -126,8 +126,7 @@ final class OverloadSelector
                 $types[] = $statements_analyzer->node_data->getType($arg->value);
             }
         } finally {
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopDiscardedRecording($edits_before);
             $statements_analyzer->node_data->rollbackTrial();
         }
 
