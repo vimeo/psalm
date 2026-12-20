@@ -1611,7 +1611,7 @@ final class WhileTest extends TestCase
                             for ($j = 0; $j < 3; $j++) {
                                 $previous = [$previous ?? 0];
                             }
-                            /** @psalm-check-type-exact $previous = list{0|list{0}} */;
+                            /** @psalm-check-type-exact $previous = list{0|list{0|list{0|list{0|array<array-key, mixed>}}}} */;
                             unset($previous);
                         }
                     }',
