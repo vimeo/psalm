@@ -21098,6 +21098,24 @@ final class TaintTest extends TestCase
                     echo Magic::pick((string) $_GET["a"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'magicStaticCallThroughAMixinReturnsItsArgument' => [
+                'code' => '<?php // --taint-analysis
+                    final class Picker {
+                        public function pick(string $a): string {
+                            return "x";
+                        }
+                    }
+
+                    /** @mixin Picker */
+                    final class Magic {
+                        public static function __callStatic(string $name, array $arguments): string {
+                            return (string) $arguments[0];
+                        }
+                    }
+
+                    echo Magic::pick((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
             'magicStaticCallPassesItsArgumentToASink' => [
                 'code' => '<?php // --taint-analysis
                     /** @method static void run(string $a) */
