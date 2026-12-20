@@ -94,7 +94,7 @@ final class FunctionAnalyzer extends FunctionLikeAnalyzer
             }
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$codebase->register_stub_files
             && !$codebase->register_autoload_files

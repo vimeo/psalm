@@ -79,7 +79,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         $lhs_type = null;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         // unlike static::, a class it names (parent::, self::, A::) has the call run that method, and no override
         if ($stmt->class instanceof PhpParser\Node\Name
@@ -138,7 +138,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                         return !IssueBuffer::acceptsOrRecords(
                             new ParentNotFound(
                                 'Cannot call method on parent as this class does not extend another',
-                                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                                new CodeLocation($statements_analyzer, $stmt),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
@@ -163,7 +163,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     return !IssueBuffer::acceptsOrRecords(
                         new NonStaticSelfCall(
                             'Cannot use ' . $stmt->class->getFirst() . ' outside class context',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -220,7 +220,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     $does_class_exist = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                         $statements_analyzer,
                         $fq_class_name,
-                        new CodeLocation($statements_analyzer->getSource(), $stmt->class),
+                        new CodeLocation($statements_analyzer, $stmt->class),
                         !$context->collect_initializations
                             ? $context
                             : null,
@@ -370,7 +370,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $stmt->getArgs(),
                 new TemplateResult([], []),
                 $context,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer,
             );
         }
@@ -392,7 +392,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         }
 
         if ($statements_analyzer->node_data->getType($stmt)?->isNever()) {
-            ThrowAnalyzer::addThrowToTries($statements_analyzer->getCodebase(), $context, null);
+            ThrowAnalyzer::addThrowToTries($statements_analyzer->codebase, $context, null);
             ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
         }
 
@@ -583,7 +583,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     && $fq_class_name !== null
                     && $method_name instanceof PhpParser\Node\Identifier
                     && UnionReceiverAssertions::neverReturn(
-                        $statements_analyzer->getCodebase(),
+                        $statements_analyzer->codebase,
                         [$fq_class_name . '::' . $method_name->toLowerString()],
                     ));
 
@@ -611,12 +611,12 @@ final class StaticCallAnalyzer extends CallAnalyzer
             }
         }
 
-        $targets_vars?->endCall($context, $statements_analyzer->getCodebase());
+        $targets_vars?->endCall($context, $statements_analyzer->codebase);
         $context->has_returned = $had_returned
             || $arguments_exited
             || ($found_any_target && $all_targets_exited);
 
-        $union_receiver_assertions?->endCall($context, $statements_analyzer->getCodebase());
+        $union_receiver_assertions?->endCall($context, $statements_analyzer->codebase);
 
         self::setCommonAssertions(
             $statements_analyzer->node_data,
@@ -789,7 +789,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
             return false;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         // in a hook a trait declares, the parent is the one of the class using the trait
         $parent_fq_class_name = $context->self !== null && $codebase->classlike_storage_provider->has($context->self)
@@ -849,16 +849,16 @@ final class StaticCallAnalyzer extends CallAnalyzer
             return;
         }
 
-        $node_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $node_location = new CodeLocation($statements_analyzer, $stmt);
 
         $specialization_location = $method_storage && TaintFlowGraph::isCallSpecialized(
             $statements_analyzer->getTaintFlowGraphWithSuppressed(),
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             $method_storage,
             $node_location,
         ) ? $node_location : null;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         // the return of the body the call runs, keyed like the nodes of its parameters: that of the class the
         // method is analyzed as one of, not the class the call names, which may inherit it

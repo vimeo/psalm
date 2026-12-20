@@ -195,8 +195,8 @@ final class MissingMethodCallHandler
         if ($found_method_and_class_storage && !$context->isSuppressingExceptions($statements_analyzer)) {
             $context->mergeFunctionExceptions(
                 $found_method_and_class_storage[0],
-                new CodeLocation($statements_analyzer->getSource(), $stmt->name),
-                $statements_analyzer->getCodebase(),
+                new CodeLocation($statements_analyzer, $stmt->name),
+                $statements_analyzer->codebase,
             );
         }
 
@@ -211,7 +211,7 @@ final class MissingMethodCallHandler
                     $method_name_lc,
                     $stmt,
                     $context,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                    new CodeLocation($statements_analyzer, $stmt->name),
                     $type_params,
                 )
                 : null);
@@ -234,7 +234,7 @@ final class MissingMethodCallHandler
                 $method_name_lc,
                 $stmt,
                 $context,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                new CodeLocation($statements_analyzer, $stmt->name),
                 $type_params,
                 $fq_class_name,
                 $method_name_lc,
@@ -748,7 +748,7 @@ final class MissingMethodCallHandler
         Context $context,
         ?Closure $analyze_pseudo_method_args = null,
     ): void {
-        $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $code_location = new CodeLocation($statements_analyzer, $stmt);
 
         if ($analyze_pseudo_method_args === null
             && $codebase->methods->getDeclaringMethodId($method_id) === null
@@ -894,7 +894,7 @@ final class MissingMethodCallHandler
                 $context->mergeFunctionExceptions(
                     $pseudo_method_storage,
                     new CodeLocation($statements_analyzer, $stmt->name),
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                 );
             }
 

@@ -308,7 +308,7 @@ final class ArrayFetchAnalyzer
         $offset_call_nodes = [];
 
         if ($stmt_var_type) {
-            $codebase = $statements_analyzer->getCodebase();
+            $codebase = $statements_analyzer->codebase;
 
             if ($stmt_var_type->isNull()) {
                 // an offset passed by reference turns null into an array
@@ -320,7 +320,7 @@ final class ArrayFetchAnalyzer
                         new NullArrayAccess(
                             'Cannot access array value on null variable ' .
                                 self::describeArrayVar($extended_var_id, $stmt),
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -480,7 +480,7 @@ final class ArrayFetchAnalyzer
                         'Possibly undefined array key '
                             . ExpressionIdentifier::getNameForMessage($keyed_array_var_id, $stmt)
                             . ' on ' . $stmt_var_type->getId(),
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 )) {
@@ -597,8 +597,8 @@ final class ArrayFetchAnalyzer
 
         $taint_source = DataFlowNode::getForTaint(
             $label,
-            new CodeLocation($statements_analyzer->getSource(), $var),
-            $statements_analyzer->getCodebase()->getInputTaints(),
+            new CodeLocation($statements_analyzer, $var),
+            $statements_analyzer->codebase->getInputTaints(),
         );
         $graph->addSource($taint_source);
 
@@ -670,7 +670,7 @@ final class ArrayFetchAnalyzer
                 return;
             }
 
-            $var_location = new CodeLocation($statements_analyzer->getSource(), $var);
+            $var_location = new CodeLocation($statements_analyzer, $var);
 
             $new_parent_node = DataFlowNode::getForAssignment(
                 $keyed_array_var_id ?: 'arrayvalue-fetch',
@@ -956,7 +956,7 @@ final class ArrayFetchAnalyzer
     ): Union {
         $offset_type = $offset_type_original->getBuilder();
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         // A bare type variable minted for a class template stands for the shape
         // inferred at its construction site; resolve it so the array it holds is
@@ -1023,7 +1023,7 @@ final class ArrayFetchAnalyzer
                 new NullArrayOffset(
                     'Cannot access value on variable ' .
                         self::describeArrayVar($extended_var_id, $stmt) . ' using null offset',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1049,7 +1049,7 @@ final class ArrayFetchAnalyzer
                     new PossiblyNullArrayOffset(
                         'Cannot access value on variable ' . self::describeArrayVar($extended_var_id, $stmt)
                             . ' using possibly null offset ' . $offset_type,
-                        new CodeLocation($statements_analyzer->getSource(), $stmt->var),
+                        new CodeLocation($statements_analyzer, $stmt->var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1215,7 +1215,7 @@ final class ArrayFetchAnalyzer
                                 'Cannot access array value on possibly null variable ' .
                                     self::describeArrayVar($extended_var_id, $stmt) .
                                     ' of type ' . $array_type,
-                                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                                new CodeLocation($statements_analyzer, $stmt),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
@@ -1232,7 +1232,7 @@ final class ArrayFetchAnalyzer
                                 'Cannot access array value on possibly null variable ' .
                                     self::describeArrayVar($extended_var_id, $stmt) .
                                     ' of type ' . $array_type,
-                                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                                new CodeLocation($statements_analyzer, $stmt),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
@@ -1378,7 +1378,7 @@ final class ArrayFetchAnalyzer
                         new PossiblyInvalidArrayAssignment(
                             'Cannot access array value on non-array variable ' .
                             self::describeArrayVar($extended_var_id, $stmt) . ' of type ' . $non_array_types[0],
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1388,7 +1388,7 @@ final class ArrayFetchAnalyzer
                             'Cannot access array value on non-array variable ' .
                             self::describeArrayVar($extended_var_id, $stmt) . ' of type '
                                 . ($context->inside_isset ? $non_indexable_object_types[0] : $non_array_types[0]),
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1399,7 +1399,7 @@ final class ArrayFetchAnalyzer
                         new InvalidArrayAssignment(
                             'Cannot access array value on non-array variable ' .
                             self::describeArrayVar($extended_var_id, $stmt) . ' of type ' . $non_array_types[0],
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1408,7 +1408,7 @@ final class ArrayFetchAnalyzer
                         new InvalidArrayAccess(
                             'Cannot access array value on non-array variable ' .
                             self::describeArrayVar($extended_var_id, $stmt) . ' of type ' . $non_array_types[0],
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1432,7 +1432,7 @@ final class ArrayFetchAnalyzer
                     new MixedArrayOffset(
                         'Cannot access value on variable ' .
                             self::describeArrayVar($extended_var_id, $stmt) . ' using mixed offset',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1462,7 +1462,7 @@ final class ArrayFetchAnalyzer
                                 'Cannot access value on variable ' .
                                     self::describeArrayVar($extended_var_id, $stmt) . ' ' . $used_offset
                                     . ', expecting ' . $invalid_offset_type,
-                                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                                new CodeLocation($statements_analyzer, $stmt),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
@@ -1485,7 +1485,7 @@ final class ArrayFetchAnalyzer
                                 'Cannot access value on variable ' .
                                     self::describeArrayVar($extended_var_id, $stmt) . ' ' . $used_offset
                                     . ', expecting ' . $invalid_offset_type,
-                                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                                new CodeLocation($statements_analyzer, $stmt),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
@@ -1504,7 +1504,7 @@ final class ArrayFetchAnalyzer
                     new PossiblyInvalidArrayOffset(
                         'Cannot access value on variable ' . self::describeArrayVar($extended_var_id, $stmt)
                             . ' using possibly false offset ' . $offset_type->getId() . ', which is 0',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1532,7 +1532,7 @@ final class ArrayFetchAnalyzer
                     new MixedArrayOffset(
                         'Cannot access value on variable ' . self::describeArrayVar($extended_var_id, $stmt)
                             . ' using an offset of type ' . $offset_type->getId() . ', which may be anything',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1659,7 +1659,7 @@ final class ArrayFetchAnalyzer
                     . 'is risky given expected type \''
                     . $expected_offset_type->getId() . '\'.'
                     . ' Consider using isset beforehand.',
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
             ),
             $statements_analyzer->getSuppressedIssues(),
         );
@@ -1722,7 +1722,7 @@ final class ArrayFetchAnalyzer
                             . 'is risky given expected type \''
                             . $expected_offset_type->getId() . '\'.'
                             . ' Consider using isset beforehand.',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1836,7 +1836,7 @@ final class ArrayFetchAnalyzer
                     new MixedArrayAssignment(
                         'Cannot access array value on mixed variable ' .
                             self::describeArrayVar($extended_var_id, $stmt),
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1845,7 +1845,7 @@ final class ArrayFetchAnalyzer
                     new MixedArrayAccess(
                         'Cannot access array value on mixed variable ' .
                             self::describeArrayVar($extended_var_id, $stmt),
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1856,7 +1856,7 @@ final class ArrayFetchAnalyzer
             && ($stmt_var_type = $statements_analyzer->node_data->getType($stmt->var))
         ) {
             if ($stmt_var_type->parent_nodes) {
-                $var_location = new CodeLocation($statements_analyzer->getSource(), $stmt->var);
+                $var_location = new CodeLocation($statements_analyzer, $stmt->var);
 
                 $new_parent_node = DataFlowNode::getForAssignment('mixed-var-array-access', $var_location);
 
@@ -2270,7 +2270,7 @@ final class ArrayFetchAnalyzer
                             new MixedArrayTypeCoercion(
                                 'Coercion from array offset type \'' . $offset_type->getId() . '\' '
                                 . 'to the expected type \'' . $expected_offset_type->getId() . '\'',
-                                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                                new CodeLocation($statements_analyzer, $stmt),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
@@ -2327,7 +2327,7 @@ final class ArrayFetchAnalyzer
             IssueBuffer::maybeAdd(
                 new EmptyArrayAccess(
                     'Cannot access value on empty array variable ' . self::describeArrayVar($extended_var_id, $stmt),
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -3145,7 +3145,7 @@ final class ArrayFetchAnalyzer
         if (IssueBuffer::accepts(
             new LiteralKeyUnshapedArray(
                 'Literal offset ' . implode('|', $literal_offsets) . ' was used on unshaped array '.$array_type,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
             ),
             $statements_analyzer->getSuppressedIssues(),
         )) {
@@ -3353,7 +3353,7 @@ final class ArrayFetchAnalyzer
     ): void {
         $has_array_access = true;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         if (strtolower($type->value) === 'simplexmlelement'
             || ($codebase->classExists($type->value, null, $context)
                 && $codebase->classExtendsOrImplements($type->value, 'SimpleXMLElement'))
@@ -3583,7 +3583,8 @@ final class ArrayFetchAnalyzer
                         $call_array_access_type = Type::getVoid();
                     } elseif ($context->inside_isset && $context->isset_root_id === spl_object_id($stmt)) {
                         // a plain isset() never calls offsetGet: only its declared type is of interest
-                        $call_array_access_type = self::getDeclaredOffsetGetType($codebase, $type) ?? Type::getMixed();
+                        $call_array_access_type = self::getDeclaredOffsetGetType($codebase, $type, $statements_analyzer)
+                            ?? Type::getMixed();
                     } else {
                         $fake_get_method_call = new VirtualMethodCall(
                             $stmt->var,
@@ -3689,7 +3690,7 @@ final class ArrayFetchAnalyzer
                 'Possibly undefined string offset ' . $offset_type->getId() . ': '
                     . self::describeArrayVar($extended_var_id, $stmt) . ' of type ' . $type->getId()
                     . ' may be empty. Consider using isset beforehand.',
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
             ),
             $statements_analyzer->getSuppressedIssues(),
         );
@@ -3718,7 +3719,7 @@ final class ArrayFetchAnalyzer
                 IssueBuffer::maybeAdd(
                     new MixedStringOffsetAssignment(
                         'Right-hand-side of string offset assignment cannot be mixed',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
