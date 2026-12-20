@@ -1240,7 +1240,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             new MethodIdentifier($mixin_storage->name, $method_name_lc),
             $context->calling_method_id,
             $codebase->collect_locations
-                ? new CodeLocation($statements_analyzer->getSource(), $stmt->name)
+                ? new CodeLocation($statements_analyzer, $stmt->name)
                 : null,
             !$context->collect_initializations
                 ? $statements_analyzer
@@ -1340,7 +1340,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     null,
                     $template_result,
                     // `$c()` is a virtual call of __invoke(): only its name has a location
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                    new CodeLocation($statements_analyzer, $stmt->name),
                     $context,
                 );
             }
@@ -1394,7 +1394,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         FunctionCallAnalyzer::forgetWhatCallablesMayWrite(
             $context,
-            $statements_analyzer->getCodebase()->config,
+            $statements_analyzer->codebase->config,
             MethodCallPurityAnalyzer::getCapabilitiesForReceiver($capabilities, false, false),
             [],
         );

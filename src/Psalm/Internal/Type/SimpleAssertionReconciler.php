@@ -629,6 +629,22 @@ final class SimpleAssertionReconciler extends Reconciler
             );
         }
 
+        if ($assertion_type instanceof TFloat
+            && $assertion_type::class === TFloat::class
+            && !$assertion instanceof IsLooselyEqual
+            && $existing_var_type->hasTemplate()
+        ) {
+            return self::reconcileFloat(
+                $assertion,
+                $existing_var_type,
+                $key,
+                $negated,
+                $code_location,
+                $suppressed_issues,
+                $failed_reconciliation,
+            );
+        }
+
         if ($assertion_type instanceof TClassConstant) {
             return self::reconcileClassConstant(
                 $codebase,
@@ -1081,14 +1097,16 @@ final class SimpleAssertionReconciler extends Reconciler
                                 ? $properties[$x]->setPossiblyUndefined(false)
                                 : $array_atomic_type->fallback_params[1];
                         }
-                        $array_atomic_type = TKeyedArray::make(
+                        $list = TKeyedArray::make(
                             $properties,
                             null,
                             $shape_count < $assertion->count ? $array_atomic_type->fallback_params : null,
                             true,
                         );
                         $existing_var_type->removeType('array');
-                        $existing_var_type->addType($array_atomic_type);
+                        $existing_var_type->addType(
+                            $list instanceof TKeyedArray ? $list->keepFlagsOf($array_atomic_type) : $list,
+                        );
                     } else {
                         $redundant = false;
                         $required_properties = array_filter(
@@ -1489,7 +1507,8 @@ final class SimpleAssertionReconciler extends Reconciler
                 // a non-strict comparison with an int juggles the types: `"1" == 1`, `1.0 == 1`
                 $int_types[] = $assertion instanceof IsLooselyEqual ? $type : new TInt;
                 $redundant = false;
-            } elseif ($type instanceof TTemplateParam && $assertion instanceof IsLooselyEqual) {
+            } elseif ($type instanceof TTemplateParam) {
+                // the bound narrowed as the variable is; a bound that holds no int drops the template
                 $bound_failed_reconciliation = Reconciler::RECONCILIATION_OK;
                 $as = self::reconcileInt(
                     $assertion,
@@ -1503,24 +1522,6 @@ final class SimpleAssertionReconciler extends Reconciler
 
                 if (!$as->isNever()) {
                     $int_types[] = $type->replaceAs($as);
-                }
-
-                $redundant = false;
-            } elseif ($type instanceof TTemplateParam) {
-                $bound = self::getTemplateBound($type);
-
-                if ($bound->hasInt() || $bound->hasMixed() || $bound->hasScalar() || $bound->hasNumeric()) {
-                    $type = $type->replaceAs(self::reconcileInt(
-                        $assertion,
-                        $type->as,
-                        null,
-                        false,
-                        null,
-                        $suppressed_issues,
-                        $failed_reconciliation,
-                    ));
-
-                    $int_types[] = $type;
                 }
 
                 $redundant = false;
@@ -1549,6 +1550,77 @@ final class SimpleAssertionReconciler extends Reconciler
             // strings that are never numeric can't be loosely equal to an int
             $assertion instanceof IsType
                 || ($assertion instanceof IsLooselyEqual && !$int_types && $existing_var_type->isString()),
+            false,
+            $existing_var_type,
+            $old_var_type_string,
+            $key,
+            $assertion,
+            $negated,
+            $code_location,
+            $suppressed_issues,
+            $failed_reconciliation,
+        );
+    }
+
+    /**
+     * A float asserted of a union with a template keeps the template with its bound narrowed, like an int
+     *
+     * @param   string[]  $suppressed_issues
+     * @param Reconciler::RECONCILIATION_* $failed_reconciliation
+     */
+    private static function reconcileFloat(
+        Assertion $assertion,
+        Union $existing_var_type,
+        ?string $key,
+        bool $negated,
+        ?CodeLocation $code_location,
+        array $suppressed_issues,
+        int &$failed_reconciliation,
+    ): Union {
+        if ($existing_var_type->hasMixed()) {
+            return Type::getFloat();
+        }
+
+        $old_var_type_string = $existing_var_type->getId();
+        $float_types = [];
+        $redundant = true;
+
+        foreach ($existing_var_type->getAtomicTypes() as $type) {
+            if ($type instanceof TFloat) {
+                $float_types[] = $type::class === TFloat::class ? $type->setFromDocblock(false) : $type;
+            } elseif ($type instanceof TScalar) {
+                array_push($float_types, ...AtomicParts::getScalarPartsOfKind($type, TFloat::class));
+                $redundant = false;
+            } elseif ($type instanceof TNumeric) {
+                $float_types[] = new TFloat();
+                $redundant = false;
+            } elseif ($type instanceof TTemplateParam) {
+                // the bound narrowed as the variable is; a bound that holds no float drops the template
+                $bound_failed_reconciliation = Reconciler::RECONCILIATION_OK;
+                $as = self::reconcileFloat(
+                    $assertion,
+                    $type->as,
+                    null,
+                    false,
+                    null,
+                    $suppressed_issues,
+                    $bound_failed_reconciliation,
+                );
+
+                if (!$as->isNever()) {
+                    $float_types[] = $type->replaceAs($as);
+                }
+
+                $redundant = false;
+            } else {
+                $redundant = false;
+            }
+        }
+
+        return self::finishReconciliation(
+            $float_types ? new Union($float_types) : null,
+            $redundant,
+            !$assertion instanceof IsLooselyEqual,
             false,
             $existing_var_type,
             $old_var_type_string,

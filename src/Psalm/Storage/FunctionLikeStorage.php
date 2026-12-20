@@ -275,7 +275,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     /**
      * The properties of the objects its parameters (and, of a closure, its captured variables) hold that the body
      * writes, by variable name: true when it assigns the property itself, false when it only writes items or
-     * properties of what it holds
+     * properties of what it holds. Of a method, `this` has those that the closures it passes to a call write.
      *
      * @var array<string, array<string, bool>>
      */

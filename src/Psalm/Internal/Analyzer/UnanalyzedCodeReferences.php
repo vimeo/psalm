@@ -121,9 +121,10 @@ final class UnanalyzedCodeReferences
      */
     public static function add(StatementsAnalyzer $statements_analyzer, array $nodes, Context $context): void
     {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $aliases = $statements_analyzer->getAliases();
-        $caller = $context->calling_method_id ?? $statements_analyzer->getFileName();
+        $caller = $context->calling_method_id
+            ?? ($context->self !== null ? $context->self . '::' : $statements_analyzer->getFileName());
 
         $written_nodes = self::getWrittenNodes($nodes);
 
@@ -363,7 +364,7 @@ final class UnanalyzedCodeReferences
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $fq_class_name = self::getClassName($node->class, $statements_analyzer, $context);
 

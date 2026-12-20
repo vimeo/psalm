@@ -6154,6 +6154,92 @@ final class ArrayAssignmentTest extends TestCase
                         return $rows;
                     }',
             ],
+            'writeUnderTheCountOfAListMinusOneKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<string> $rows
+                     * @return non-empty-list<string>
+                     */
+                    function f(array $rows): array {
+                        $rows[count($rows) - 1] .= ".";
+                        $rows[\sizeof($rows) - 1] = "a";
+                        $rows[count($rows, COUNT_NORMAL) - 1] = "b";
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderAVariableHoldingTheCountOfAListMinusOneKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $last = count($rows) - 1;
+                        $rows[] = 1;
+                        $rows[$last] = 2;
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheCountOfAListMinusOneInALoopKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @param list<int> $items
+                     * @return list<int>
+                     */
+                    function f(array $rows, array $items): array {
+                        foreach ($items as $item) {
+                            if ($rows === [] || $item > 5) {
+                                $rows[] = $item;
+                            } else {
+                                $rows[count($rows) - 1] += $item;
+                            }
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheCountOfAListMinusTwoWhenItHasTwoItemsKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param list{int, int, ...<int>} $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $rows[count($rows) - 2] = 1;
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheCountOfANestedListMinusOneKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, non-empty-list<array{n: int}>> $rows
+                     * @return array<string, non-empty-list<array{n: int}>>
+                     */
+                    function f(array $rows, string $k): array {
+                        if (isset($rows[$k])) {
+                            $rows[$k][count($rows[$k]) - 1]["n"] = 1;
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheCountOfAListOfAPropertyMinusOneKeepsItAList' => [
+                'code' => '<?php
+                    final class Lines {
+                        /** @var list<string> */
+                        public array $lines = [];
+
+                        public function close(): void {
+                            if ($this->lines !== []) {
+                                $this->lines[count($this->lines) - 1] = "end";
+                            }
+                        }
+                    }',
+            ],
             'writeUnderTheKeyOfAListReplacedWithItsKeyInABranch' => [
                 'code' => '<?php
                     /**
@@ -7561,6 +7647,50 @@ final class ArrayAssignmentTest extends TestCase
                     '$rows===' => 'non-empty-array<string, array{age: int, email: string, name: string}>',
                 ],
             ],
+            'nestedWriteInALoopToAnItemCheckedUnderACallKeepsTheOtherKeysDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function getKey(string $name): string {
+                        return strtoupper($name);
+                    }
+                    /** @return list<string> */
+                    function getNames(): array {
+                        return [];
+                    }
+
+                    $isset = [];
+                    foreach (getNames() as $name) {
+                        if (isset($isset[getKey($name)])) {
+                            $isset[getKey($name)]["lengths"][] = strlen($name);
+                            continue;
+                        }
+                        $isset[getKey($name)] = ["first" => $name, "lengths" => [strlen($name)]];
+                    }
+
+                    $not_empty = [];
+                    foreach (getNames() as $name) {
+                        if (!empty($not_empty[getKey($name)])) {
+                            $not_empty[getKey($name)]["last"] = $name;
+                        } else {
+                            $not_empty[getKey($name)] = ["first" => $name, "last" => $name];
+                        }
+                    }
+
+                    $key_exists = [];
+                    foreach (getNames() as $name) {
+                        if (array_key_exists(getKey($name), $key_exists)) {
+                            $key_exists[getKey($name)]["last"] = $name;
+                        } else {
+                            $key_exists[getKey($name)] = ["first" => $name, "last" => $name];
+                        }
+                    }
+                PHP,
+                'assertions' => [
+                    '$isset===' => 'array<string, array{first: string, lengths: list{0: int<0, max>, 1?: int<0, max>, ...<int<0, max>>}}>',
+                    '$not_empty===' => 'array<string, array{first: string, last: string}>',
+                    '$key_exists===' => 'array<string, array{first: string, last: string}>',
+                ],
+            ],
             'offsetWriteKeepsAnEmptyCheckOnAnotherKey' => [
                 'code' => <<<'PHP'
                     <?php
@@ -8418,6 +8548,121 @@ final class ArrayAssignmentTest extends TestCase
                         return $rows;
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheCountMinusOneOfAListThatMayBeEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $rows[count($rows) - 1] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32',
+            ],
+            'writeUnderTheCountMinusTwoOfAListThatMayHaveOneItem' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $rows[count($rows) - 2] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32',
+            ],
+            'writeUnderTheCountOfAListPlusOne' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $rows[count($rows) + 1] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32',
+            ],
+            'writeUnderTheCountOfAnotherListMinusOne' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @param non-empty-list<int> $other
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows, array $other): array {
+                        $rows[count($other) - 1] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+            ],
+            'writeUnderTheCountMinusOneOfAListThatShrankSince' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $last = count($rows) - 1;
+                        array_pop($rows);
+                        $rows[$last] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
+            ],
+            'writeUnderTheRecursiveCountOfAListMinusOne' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<list<int>> $rows
+                     * @return non-empty-list<list<int>>
+                     */
+                    function f(array $rows): array {
+                        $rows[count($rows, COUNT_RECURSIVE) - 1] = [];
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32',
+            ],
+            'writeUnderTheCountOfTheListUnpackedFromAnotherMinusOne' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return list<list<int>>
+                     */
+                    function f(array $rows): array {
+                        $args = [$rows];
+                        $args[count(...$args) - 1] = [];
+
+                        return $args;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+            ],
+            'writeUnderTheResultOfANamespacedCountFunctionMinusOne' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    /** @return int<1, max> */
+                    function count(array $a): int {
+                        return \count($a) + 5;
+                    }
+
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $rows[count($rows) - 1] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:32',
             ],
             'writeUnderTheForeachKeysOfANestedListAfterItWasUnset' => [
                 'code' => '<?php

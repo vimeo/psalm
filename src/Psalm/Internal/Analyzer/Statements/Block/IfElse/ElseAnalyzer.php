@@ -86,14 +86,14 @@ final class ElseAnalyzer
                     $else_context->inside_loop,
                     match (true) {
                         $else !== null => new CodeLocation(
-                            $statements_analyzer->getSource(),
+                            $statements_analyzer,
                             $else,
                             $outer_context->include_location,
                         ),
                         // no else: the code after the if where its condition is false, like the else
                         // IfElseAnalyzer reconciles first
                         $if_cond !== null && $outer_context->check_variables => new CodeLocation(
-                            $statements_analyzer->getSource(),
+                            $statements_analyzer,
                             $if_cond instanceof PhpParser\Node\Expr\BooleanNot ? $if_cond->expr : $if_cond,
                             $outer_context->include_location,
                         ),
@@ -240,7 +240,7 @@ final class ElseAnalyzer
                 $has_leaving_statements,
                 array_keys($if_scope->negatable_if_types),
                 $if_scope->updated_vars,
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
             );
         }
 

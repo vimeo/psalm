@@ -31,7 +31,7 @@ use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
-use Psalm\Internal\TypeVisitor\KnownArraySizesCollector;
+use Psalm\Internal\TypeVisitor\DetailsMissingFromIdCollector;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\MissingDependency;
 use Psalm\Issue\MixedIssue;
@@ -46,6 +46,7 @@ use Psalm\Storage\Assertion;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
@@ -54,11 +55,13 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_any;
 use function array_diff_key;
 use function array_fill_keys;
@@ -148,7 +151,7 @@ final class LoopAnalyzer
 
         $pre_condition_clauses = [];
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $inner_do_context = null;
 
@@ -279,7 +282,7 @@ final class LoopAnalyzer
             $original_parent_context = clone $loop_parent_context;
             $original_protected_var_ids = $loop_parent_context->protected_var_ids;
 
-            $analyzer = $statements_analyzer->getCodebase()->analyzer;
+            $analyzer = $statements_analyzer->codebase->analyzer;
 
             $original_mixed_counts = $analyzer->getMixedCountsForFile($statements_analyzer->getFilePath());
 
@@ -1033,7 +1036,7 @@ final class LoopAnalyzer
         $loop_parent_context->mergeConstraintsOfReferencesReboundIn(
             $continue_context,
             $loop_nodes,
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
         );
 
         $left_by_breaks_or_an_iteration = [];
@@ -1112,7 +1115,10 @@ final class LoopAnalyzer
                             $loop_parent_context->vars_in_scope[$var_id],
                             $continue_context->vars_in_scope[$var_id],
                         )
-                        : $continue_context->vars_in_scope[$var_id];
+                        : self::getMixedAfterLoop(
+                            $loop_parent_context->vars_in_scope[$var_id],
+                            $continue_context->vars_in_scope[$var_id],
+                        );
 
                     // what the clauses say of a variable the loop did not change still holds where it is left
                     if (($continue_context->parent_remove_vars[$var_id] ?? 0)
@@ -1249,7 +1255,7 @@ final class LoopAnalyzer
                 $loop_scope->condition_always_written_var_ids,
                 $is_do ? null : $loop_scope->vars_changed_by_condition,
                 $exit_context,
-                $does_sometimes_break ? null : new CodeLocation($statements_analyzer->getSource(), $pre_conditions[0]),
+                $does_sometimes_break ? null : new CodeLocation($statements_analyzer, $pre_conditions[0]),
             );
 
             if ($does_sometimes_break) {
@@ -1505,7 +1511,7 @@ final class LoopAnalyzer
         PhpParser\Node\Expr $condition,
     ): bool {
         return SimpleTypeInferer::infer(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             new NodeDataProvider(),
             $condition,
             $statements_analyzer->getAliases(),
@@ -1564,7 +1570,7 @@ final class LoopAnalyzer
         $for_context->inside_loop = true;
         $for_context->break_types[] = 'loop';
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($codebase->alter_code && $for_context->branch_point === null) {
             $for_context->branch_point = (int) $stmt->getAttribute('startFilePos');
@@ -2062,7 +2068,7 @@ final class LoopAnalyzer
                             $statements_analyzer,
                             [],
                             true,
-                            new CodeLocation($statements_analyzer->getSource(), $expr),
+                            new CodeLocation($statements_analyzer, $expr),
                         );
 
                         $assigned_type = $reconciled_vars[$var_id] ?? $assigned_type;
@@ -2373,7 +2379,7 @@ final class LoopAnalyzer
                 $condition,
                 $context->self,
                 $statements_analyzer,
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
                 cache: false,
             ));
         } catch (ComplicatedExpressionException) {
@@ -2618,7 +2624,7 @@ final class LoopAnalyzer
                 continue;
             }
 
-            $type = $closure->getTypeWithTypesAtExits($type, $var_id, $statements_analyzer->getCodebase());
+            $type = $closure->getTypeWithTypesAtExits($type, $var_id, $statements_analyzer->codebase);
 
             if ($type === null) {
                 $continue_context->remove($var_id, false);
@@ -2941,7 +2947,7 @@ final class LoopAnalyzer
                 $pre_condition,
                 $loop_context->self,
                 $statements_analyzer,
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
                 cache: false,
             );
 
@@ -3024,7 +3030,7 @@ final class LoopAnalyzer
                 $statements_analyzer,
                 [],
                 true,
-                new CodeLocation($statements_analyzer->getSource(), $pre_condition),
+                new CodeLocation($statements_analyzer, $pre_condition),
             );
         }
 
@@ -4081,6 +4087,28 @@ final class LoopAnalyzer
     }
 
     /**
+     * The mixed type a loop leaves a variable with, which stands for the type before the loop too: it is only known to
+     * be a number if that one is
+     *
+     * @psalm-pure
+     */
+    private static function getMixedAfterLoop(Union $type_before, Union $mixed): Union
+    {
+        if (!$mixed->isMixedNumber()
+            || array_all(
+                $type_before->getAtomicTypes(),
+                static fn(Atomic $type): bool => $type instanceof TInt
+                    || $type instanceof TFloat
+                    || $type instanceof TNull,
+            )
+        ) {
+            return $mixed;
+        }
+
+        return $mixed->forgetMixedNumber();
+    }
+
+    /**
      * Whether a pass starting with either type goes the same way: each pass makes new data-flow nodes, with the
      * same ids
      *
@@ -4095,8 +4123,8 @@ final class LoopAnalyzer
 
     /**
      * Types that read the same may still differ: closures made from different functions or methods do, and so do
-     * an empty array an unanalyzed include may have filled, what comes from a type variable and arrays of different
-     * known sizes
+     * an empty array an unanalyzed include may have filled, what comes from a type variable, arrays of different
+     * known sizes and mixed values of which one is known to be a number
      *
      * @psalm-pure
      */
@@ -4116,19 +4144,19 @@ final class LoopAnalyzer
             || array_diff_key($type->getAtomicTypes(), $other_type->getAtomicTypes()) !== []
             || array_diff_key($other_type->getAtomicTypes(), $type->getAtomicTypes()) !== []
             || $type->containsFromTypeVariable() !== $other_type->containsFromTypeVariable()
-            || self::getKnownArraySizes($type) !== self::getKnownArraySizes($other_type);
+            || self::getDetailsMissingFromId($type) !== self::getDetailsMissingFromId($other_type);
     }
 
     /**
-     * @return list<array{int|null, int|null}>
+     * @return list<array{int|null, int|null}|bool>
      * @psalm-pure
      */
-    private static function getKnownArraySizes(Union $type): array
+    private static function getDetailsMissingFromId(Union $type): array
     {
-        $collector = new KnownArraySizesCollector();
+        $collector = new DetailsMissingFromIdCollector();
         $collector->traverse($type);
 
-        return $collector->getSizes();
+        return $collector->getDetails();
     }
 
     /**
