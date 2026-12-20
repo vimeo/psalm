@@ -818,6 +818,25 @@ final class ReferenceTest extends TestCase
                     }
                 ',
             ],
+            'arrayOrObjectWrittenThroughAReferenceToANestedItemInALoopReachesTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $cols
+                     * @param array<string, int>|stdClass $v
+                     */
+                    function f(array $cols, array|stdClass $v): void {
+                        $rows = [];
+                        foreach ($cols as $col) {
+                            $ref = &$rows["r"][$col];
+                            $ref = $v;
+                        }
+                        /** @psalm-check-type-exact $rows = array{r?: array<string, array<string, int>|stdClass>} */
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'itemOfNestedItemBoundByReferenceIsNarrowedByIssetInAnElseif' => [
                 'code' => '<?php
                     /**
