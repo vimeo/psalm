@@ -13,6 +13,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\UndefinedGlobalVariable;
@@ -40,7 +41,7 @@ final class DoAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Do_ $stmt,
         Context $context,
-    ): ?bool {
+    ): void {
         $vars_possibly_in_scope_before_loop = $context->vars_possibly_in_scope;
         $do_context = clone $context;
         $do_context->break_types[] = 'loop';
@@ -70,7 +71,7 @@ final class DoAnalyzer
         IssueBuffer::startCollectingRaisedIssues();
 
         try {
-            $loop_result = LoopAnalyzer::analyze(
+            LoopAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt->stmts,
                 WhileAnalyzer::getAndExpressions($stmt->cond),
@@ -95,10 +96,6 @@ final class DoAnalyzer
             $loop_raised_issue_keys,
         );
 
-        if ($loop_result === false) {
-            return false;
-        }
-
         // because it's a do {} while, inner loop vars belong to the main context
         if (!$inner_loop_context) {
             throw new UnexpectedValueException('There should be an inner loop context');
@@ -119,12 +116,14 @@ final class DoAnalyzer
 
         $cond_clauses = $while_clauses;
 
+        $checked_set_items = FormulaGenerator::getItemsCheckedWhereSet($while_clauses);
+
         // a clause on an offset or property of a mixed variable says nothing, but its negation is not true either
         $while_clauses = array_map(
             static fn(Clause $c): Clause => $c->forgetItemsOfMixedVars(
                 array_diff_key($mixed_vars, $c->possibilities),
                 $cond_id,
-                [],
+                $checked_set_items,
             ),
             $while_clauses,
         );
@@ -234,11 +233,28 @@ final class DoAnalyzer
             $is_only_left_by_break,
         );
 
+        $context->mergeVariableChecks($inner_loop_context);
+
+        if ($loop_scope->jumps_skip_variable_checks) {
+            $context->check_variables = false;
+        }
+
+        // nothing after the loop runs if its body, which runs at least once, always returns or throws, or if its
+        // condition is always true and nothing leaves it; a goto may leave it either way
+        if ((ScopeAnalyzer::getControlActions($stmt->stmts, $statements_analyzer->node_data, []) === [
+                    ScopeAnalyzer::ACTION_END,
+                ]
+                || ($is_only_left_by_break
+                    && !in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true)
+                    && !self::hasExitToTheLoop($stmt->stmts, 0, leaves_the_loop: true)))
+            && !ScopeAnalyzer::containsGoto($stmt->stmts)
+        ) {
+            $context->has_returned = true;
+        }
+
         if ($context->collect_exceptions) {
             $context->mergeExceptions($inner_loop_context);
         }
-
-        return null;
     }
 
     /**
@@ -287,6 +303,8 @@ final class DoAnalyzer
 
         $bounds_before = $statements_analyzer->type_variable_tracker->snapshotBounds();
 
+        $edits_before = FileManipulationBuffer::getEdits();
+
         IssueBuffer::startRecording();
 
         $statements_analyzer->analyze($stmt->stmts, $do_context);
@@ -295,6 +313,9 @@ final class DoAnalyzer
 
         $issues = IssueBuffer::clearRecordingLevel();
         IssueBuffer::stopRecording();
+
+        // the loop analysis makes the edits again, with the types of all the iterations
+        FileManipulationBuffer::restoreEdits($edits_before);
 
         // the loop analysis records the bounds of the first iteration again, with the types of all of them
         $statements_analyzer->type_variable_tracker->discardBoundsRecordedBetween($bounds_before);
@@ -606,12 +627,22 @@ final class DoAnalyzer
      * @param array<PhpParser\Node> $nodes
      * @param int $depth the loops and switches between the statements and the loop
      * @param bool $to_the_next_iteration only a `continue` to the loop, or a `goto`, which may jump there
+     * @param bool $leaves_the_loop a `continue` of the loop itself goes on to its condition and is no exit: only a
+     *     `break` of more levels than $depth, or a `continue` of more than $depth + 1, is
      */
-    private static function hasExitToTheLoop(array $nodes, int $depth, bool $to_the_next_iteration = false): bool
-    {
+    private static function hasExitToTheLoop(
+        array $nodes,
+        int $depth,
+        bool $to_the_next_iteration = false,
+        bool $leaves_the_loop = false,
+    ): bool {
         foreach ($nodes as $node) {
             if ($node instanceof PhpParser\Node\Stmt\Break_ || $node instanceof PhpParser\Node\Stmt\Continue_) {
                 $levels = $node->num instanceof PhpParser\Node\Scalar\Int_ ? $node->num->value : 1;
+
+                if ($leaves_the_loop && $node instanceof PhpParser\Node\Stmt\Continue_) {
+                    $levels--;
+                }
 
                 if ($levels > $depth && (!$to_the_next_iteration || $node instanceof PhpParser\Node\Stmt\Continue_)) {
                     return true;
@@ -648,7 +679,7 @@ final class DoAnalyzer
                         }
                     }
 
-                    if (self::hasExitToTheLoop($children, $nested_depth, $to_the_next_iteration)) {
+                    if (self::hasExitToTheLoop($children, $nested_depth, $to_the_next_iteration, $leaves_the_loop)) {
                         return true;
                     }
                 }

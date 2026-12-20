@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -55,6 +56,66 @@ final class SwitchTypeTest extends TestCase
         self::assertSame(
             ['ParadoxicalCondition'],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
+    public function testGroupOfImpossibleCasesIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param bool|null $a */
+                function nonNumericStrings($a): string {
+                    if (is_bool($a)) {
+                        return "bool";
+                    }
+                    switch ($a) {
+                        case "on":
+                        case "yes":
+                            return "on";
+                    }
+                    return "auto";
+                }
+
+                /** @param 1|2 $a */
+                function withStatements(int $a): void {
+                    switch ($a) {
+                        case 5:
+                            echo 5;
+                        case 6:
+                            echo 6;
+                        case 7:
+                            echo 7;
+                    }
+                }
+
+                /** @param 1|2 $a */
+                function looselyCompared(int $a): void {
+                    switch ($a) {
+                        case "5":
+                        case "6":
+                            echo 6;
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            [
+                "8 DocblockTypeContradiction: 'on' does not contain null",
+                '18 DocblockTypeContradiction: 5 does not contain 1|2',
+                '20 DocblockTypeContradiction: 6 does not contain 1|2',
+                '30 TypeDoesNotContainType: Type never for $a is never ~string(5)',
+            ],
+            array_map(
+                static fn(IssueData $issue): string =>
+                    $issue->line_from . ' ' . $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
         );
     }
 
@@ -270,6 +331,104 @@ final class SwitchTypeTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['UnusedVariable'],
+            ],
+            'classStringMapIsWrittenWithATemplateKeyAfterASwitchOnIt' => [
+                'code' => '<?php
+                    interface MockObject {}
+
+                    abstract class TestCase {
+                        /** @var class-string-map<T, T&MockObject> */
+                        protected array $mocks = [];
+
+                        /**
+                         * @template T of object
+                         * @param class-string<T> $class
+                         * @return T&MockObject
+                         */
+                        abstract protected function createMock(string $class): MockObject;
+
+                        /**
+                         * @template T of object
+                         * @param class-string<T> $className
+                         * @return T&MockObject
+                         */
+                        protected function createAutoMock(string $className): MockObject {
+                            $mock = $this->createMock($className);
+
+                            switch ($className) {
+                                case ArrayObject::class:
+                                    echo 1;
+                                    break;
+                                case ArrayIterator::class:
+                                    echo 2;
+                                    break;
+                            }
+
+                            $this->mocks[$className] = $mock;
+
+                            return $mock;
+                        }
+                    }',
+            ],
+            'variableAssignedInACaseIsNotKeptAsItWasBeforeTheSwitch' => [
+                'code' => '<?php
+                    /** @param array{n: float} $a */
+                    function f(array $a, int $i): void {
+                        switch ($i) {
+                            case 1:
+                                $a = ["n" => 5];
+                                break;
+                        }
+
+                        if (is_int($a["n"])) {
+                            echo "assigned";
+                        }
+                    }',
+            ],
+            'arrayWrittenAtAnOffsetInACaseIsNotKeptAsItWasBeforeTheSwitch' => [
+                'code' => '<?php
+                    /** @param array{n: float} $a */
+                    function f(array $a, int $i): void {
+                        switch ($i) {
+                            case 1:
+                                $a["n"] = 5;
+                                break;
+                        }
+
+                        if (is_int($a["n"])) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'arrayWrittenAtANestedOffsetInACaseIsNotKeptAsItWasBeforeTheSwitch' => [
+                'code' => '<?php
+                    /** @param array{n: array{m: float}} $a */
+                    function f(array $a, int $i): void {
+                        switch ($i) {
+                            case 1:
+                                $a["n"]["m"] = 5;
+                                break;
+                        }
+
+                        if (is_int($a["n"]["m"])) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'offsetPassedByReferenceInACaseIsNotKeptAsItWasBeforeTheSwitch' => [
+                'code' => '<?php
+                    /** @param array{n: float} $a */
+                    function f(array $a, int $i): void {
+                        switch ($i) {
+                            case 1:
+                                settype($a["n"], "int");
+                                break;
+                        }
+
+                        if (is_int($a["n"])) {
+                            echo "written";
+                        }
+                    }',
             ],
             'variableSomeCasesDefineKeepsTheTypesOfEveryCase' => [
                 'code' => '<?php
@@ -1711,6 +1870,65 @@ final class SwitchTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'switchOnAnIntCanMatchANonNumericStringBeforePhp8' => [
+                'code' => '<?php
+                    function isBar(int $x): bool {
+                        switch ($x) {
+                            case "bar":
+                                return true;
+                            default:
+                                return false;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'switchComparesNumericStringsNullBoolsAndFloatsLoosely' => [
+                'code' => '<?php
+                    function int(int $x): string {
+                        switch ($x) {
+                            case "1 ":
+                                return "one";
+                            case " 2":
+                                return "two";
+                            case "3.0":
+                                return "three";
+                            default:
+                                return "other";
+                        }
+                    }
+
+                    function nullableInt(?int $x): string {
+                        switch ($x) {
+                            case "":
+                                return "null";
+                            default:
+                                return "other";
+                        }
+                    }
+
+                    function bool(bool $x): string {
+                        switch ($x) {
+                            case "foo":
+                                return "true";
+                            default:
+                                return "false";
+                        }
+                    }
+
+                    function float(float $x): string {
+                        switch ($x) {
+                            case "INF":
+                                return "infinite";
+                            default:
+                                return "other";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'getClassConstArg' => [
                 'code' => '<?php
                     class A {
@@ -2083,7 +2301,7 @@ final class SwitchTypeTest extends TestCase
                             case 3:
                             case "b":
                             case 4:
-                                /** @psalm-check-type-exact $s = "a"|"b"|1|2|3|4 */
+                                /** @psalm-check-type-exact $s = 1|2|3|4|non-empty-string */
                                 return 1;
                             default:
                                 return 2;
@@ -3518,6 +3736,22 @@ final class SwitchTypeTest extends TestCase
                     }',
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
             ],
+            'groupedCasesWithALabelAnIntOrStringCannotBe' => [
+                'code' => '<?php
+                    /** @param "a"|"b"|int $s */
+                    function f(int|string $s): void {
+                        switch ($s) {
+                            case "a":
+                            case "z":
+                            case "b":
+                                echo $s;
+                                break;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'groupedCasesOnAPropertyRepeatingALabelOfAnEarlierGroup' => [
                 'code' => '<?php
                     final class P {
@@ -4446,6 +4680,49 @@ final class SwitchTypeTest extends TestCase
                             echo "impossible";
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11',
+            ],
+            'nonNumericCaseOfAnInt' => [
+                'code' => '<?php
+                    function isBar(int $x): bool {
+                        switch ($x) {
+                            case "bar":
+                                return true;
+                            default:
+                                return false;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nonNumericCaseOfANullableInt' => [
+                'code' => '<?php
+                    function isBar(?int $x): bool {
+                        switch ($x) {
+                            case "bar":
+                                return true;
+                            default:
+                                return false;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nonNumericCaseOfADocblockInt' => [
+                'code' => '<?php
+                    /** @param int $x */
+                    function isBar($x): bool {
+                        switch ($x) {
+                            case "bar":
+                                return true;
+                            default:
+                                return false;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:5',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'impossibleCaseDefault' => [
                 'code' => '<?php

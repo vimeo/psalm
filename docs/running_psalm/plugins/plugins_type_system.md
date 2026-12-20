@@ -60,6 +60,8 @@ The classes are as follows:
 
 `TValueOf` - Represents a value of an array or enum (e.g. `value-of<MyClass::CLASS_CONSTANT>`).
 
+`TIndexedAccess` - Represents what an array type gives at an offset (e.g. `array{id: int}['id']`, `MyClass::CLASS_CONSTANT[K]`), until the template, type alias or class constant it depends on is known. `T[K]` with a template `T` alone is a `TTemplateIndexedAccess`.
+
 `TTemplateIndexedAccess` - To be documented
 
 `TTemplateKeyOf` - Represents the type used when using TKeyOf when the type of the array is a template

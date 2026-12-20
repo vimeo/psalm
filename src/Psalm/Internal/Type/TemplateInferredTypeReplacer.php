@@ -25,6 +25,7 @@ use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
@@ -101,29 +102,266 @@ final class TemplateInferredTypeReplacer
         );
 
         if (!$codebase
-            || !array_any($union->getAtomicTypes(), static fn(Atomic $type): bool => $type instanceof TIntersection)
+            || !array_any(
+                $union->getAtomicTypes(),
+                static fn(Atomic $type): bool => $type instanceof TIntersection || $type instanceof TIndexedAccess,
+            )
         ) {
             return $union;
         }
 
-        // an intersection is intersected once its templates are replaced
+        // an intersection is intersected, and an offset read, once their templates are replaced
         $atomic_types = [];
 
         foreach ($union->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TIntersection) {
+            if (!$atomic_type instanceof TIntersection && !$atomic_type instanceof TIndexedAccess) {
                 $atomic_types[] = $atomic_type;
                 continue;
             }
 
+            // the templates an offset access still holds are read at their bounds, except in a pass that replaces
+            // only the star marks, which leaves them to the pass binding them
             /** @psalm-suppress ImpureMethodCall reads codebase storage */
-            foreach (TypeParser::resolveIntersection($atomic_type, $codebase) as $resolved_type) {
+            $resolved_types = $atomic_type instanceof TIntersection
+                ? TypeParser::resolveIntersection($atomic_type, $codebase)
+                : TypeExpander::expandAtomic(
+                    $codebase,
+                    $atomic_type,
+                    null,
+                    null,
+                    null,
+                    true,
+                    !$template_result->star_marks_only,
+                );
+
+            foreach ($resolved_types as $resolved_type) {
                 $atomic_types[] = $resolved_type;
             }
         }
 
-        return $union->getBuilder()
-            ->setTypes(TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes())
-            ->freeze();
+        return self::combineReplacedTypes($union, $atomic_types, false, $codebase);
+    }
+
+    /**
+     * Replaces the templates generated for the parameters that conditional types are about, and for the `_` purity of
+     * parameters, with their bounds
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public static function replaceGeneratedTemplates(Union $type, Codebase $codebase): Union
+    {
+        $generated_templates = [];
+
+        foreach ($type->getTemplateTypes() as $template_type) {
+            $name = $template_type->param_name;
+
+            if (str_starts_with($name, 'TGeneratedFromParam') || PurityWildcard::isTemplateName($name)) {
+                // a parameter narrowed in between has the same template with another bound
+                $generated_templates[$name][$template_type->defining_class] = Type::combineUnionTypes(
+                    $generated_templates[$name][$template_type->defining_class] ?? null,
+                    $template_type->as,
+                    $codebase,
+                );
+            }
+        }
+
+        return $generated_templates === []
+            ? $type
+            : self::replace($type, new TemplateResult([], $generated_templates), $codebase);
+    }
+
+    /**
+     * The type as a docblock can name it, or null if there is none to write: a mixed type, or one that promises more
+     * than $type once its generated templates are replaced (`Closure(Closure[_]): int` doesn't accept the impure
+     * closures `Closure(Closure[impure]): int` does)
+     */
+    public static function getWritableType(Union $type, Codebase $codebase): ?Union
+    {
+        // the bounds of a type variable may hold a generated template
+        $resolved_type = $type;
+        (new TypeVariableResolver($codebase, construction_site_only: false))->traverse($resolved_type);
+
+        $writable_type = self::replaceGeneratedTemplates($resolved_type, $codebase);
+
+        if ($writable_type === $resolved_type) {
+            $writable_type = $type;
+        } elseif (!UnionTypeComparator::isContainedBy($codebase, $type, $writable_type)) {
+            return null;
+        }
+
+        // a template generated for a mixed parameter is no mixed type before it is replaced
+        return $writable_type->hasMixed() ? null : $writable_type;
+    }
+
+    /**
+     * Whether a param of a callable of $type is a conditional type, or holds one
+     *
+     * @psalm-mutation-free
+     */
+    public static function hasConditionalInCallableParams(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if (!($atomic_type instanceof TCallable || $atomic_type instanceof TClosure)
+                || $atomic_type->templates !== null
+                || $atomic_type->params === null
+            ) {
+                continue;
+            }
+
+            foreach ($atomic_type->params as $param) {
+                foreach ($param->type?->getAtomicTypes() ?? [] as $param_part) {
+                    if ($param_part instanceof TConditional) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * $type with each conditional in the params of its callables that $template_result decides replaced by the
+     * branches it takes, as declared: the templates of the branches are then replaced as those of any param. A
+     * closure given for $type takes these params, and a callable that takes a narrower param accepts more closures.
+     *
+     * @param bool $with_mixed whether a conditional whose branches hold `mixed` is decided too
+     */
+    public static function decideConditionalsInCallableParams(
+        Union $type,
+        TemplateResult $template_result,
+        Codebase $codebase,
+        bool $with_mixed = true,
+    ): Union {
+        $atomic_types = $type->getAtomicTypes();
+        $changed = false;
+
+        foreach ($atomic_types as $key => $atomic_type) {
+            if (!($atomic_type instanceof TCallable || $atomic_type instanceof TClosure)
+                || $atomic_type->templates !== null
+                || $atomic_type->params === null
+            ) {
+                continue;
+            }
+
+            $params = $atomic_type->params;
+
+            foreach ($params as $offset => $param) {
+                if (!$param->type) {
+                    continue;
+                }
+
+                $param_parts = [];
+                $decided = false;
+
+                foreach ($param->type->getAtomicTypes() as $param_part) {
+                    $branches = $param_part instanceof TConditional
+                        ? self::getDecidedBranches($param_part, $template_result, $codebase)
+                        : null;
+
+                    if ($branches === null || (!$with_mixed && $branches->hasMixed())) {
+                        $param_parts[] = $param_part;
+                    } else {
+                        $param_parts = [...$param_parts, ...array_values($branches->getAtomicTypes())];
+                        $decided = true;
+                    }
+                }
+
+                if ($decided) {
+                    $params[$offset] = $param->setType($param->type->getBuilder()->setTypes(
+                        TypeCombiner::combine($param_parts, $codebase)->getAtomicTypes(),
+                    )->freeze());
+                }
+            }
+
+            if ($params !== $atomic_type->params) {
+                $atomic_types[$key] = $atomic_type->replace($params, $atomic_type->return_type);
+                $changed = true;
+            }
+        }
+
+        return $changed ? $type->getBuilder()->setTypes($atomic_types)->freeze() : $type;
+    }
+
+    /**
+     * The branches of $conditional that the bound of its template takes, as declared, or null when the bound does not
+     * decide it
+     */
+    private static function getDecidedBranches(
+        TConditional $conditional,
+        TemplateResult $template_result,
+        Codebase $codebase,
+    ): ?Union {
+        if (!isset($template_result->lower_bounds[$conditional->param_name][$conditional->defining_class])) {
+            return null;
+        }
+
+        $conditional = self::expandStaticOfCall($codebase, $conditional, $template_result);
+
+        // a `static` left in the condition may be a class that changes it
+        $static_visitor = new ContainsStaticVisitor(false, true);
+        $static_visitor->traverse($conditional->conditional_type);
+
+        if ($static_visitor->matches()) {
+            return null;
+        }
+
+        // the templates the condition names are compared by their bounds, as for a return type
+        $conditional_type = self::replace($conditional->conditional_type, $template_result, $codebase);
+
+        if ($conditional_type->getTemplateTypes() !== []) {
+            return null;
+        }
+
+        $conditional = $conditional->setTypes(null, $conditional_type);
+
+        [, $if_candidate_type, $else_candidate_type, $from_type_variable] = self::getBranchCandidates(
+            $template_result,
+            $codebase,
+            $conditional,
+            $template_result->getLowerBounds(),
+        );
+
+        // the value of a type variable may be of the other branch
+        if ($from_type_variable || (!$if_candidate_type && !$else_candidate_type)) {
+            return null;
+        }
+
+        return Type::combineUnionTypes(
+            $if_candidate_type
+                ? self::refineBranch($conditional, $conditional->if_type, $if_candidate_type)
+                : null,
+            $else_candidate_type
+                ? self::refineBranch($conditional, $conditional->else_type, $else_candidate_type)
+                : null,
+            $codebase,
+        );
+    }
+
+    /**
+     * $branch_type with the template of $conditional as what the candidates of the branch are, when they hold no
+     * template nor `static`, which the bounds of the call would replace again: the other templates are left as
+     * declared, for these bounds to replace
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function refineBranch(TConditional $conditional, Union $branch_type, Union $candidate_type): Union
+    {
+        $static_visitor = new ContainsStaticVisitor();
+        $static_visitor->traverse($candidate_type);
+
+        if ($conditional->subject_type !== null
+            || $candidate_type->getTemplateTypes() !== []
+            || $static_visitor->matches()
+        ) {
+            return $branch_type;
+        }
+
+        return self::replace(
+            $branch_type,
+            new TemplateResult([], [$conditional->param_name => [$conditional->defining_class => $candidate_type]]),
+            null,
+        );
     }
 
     /**
@@ -263,6 +501,7 @@ final class TemplateInferredTypeReplacer
         $new_types = [];
 
         $is_mixed = false;
+        $from_array_key = false;
 
         $inferred_lower_bounds = $template_result->getLowerBounds();
 
@@ -288,6 +527,7 @@ final class TemplateInferredTypeReplacer
 
                 if ($template_type) {
                     $should_set = false;
+                    $from_array_key = $from_array_key || $template_type->from_array_key;
 
                     foreach ($template_type->getAtomicTypes() as $template_type_part) {
                         if ($template_type_part instanceof TMixed) {
@@ -296,6 +536,8 @@ final class TemplateInferredTypeReplacer
 
                         $new_types[] = $template_type_part;
                     }
+                } else {
+                    $atomic_type = self::readBoundInPosition($atomic_type, $template_result, $codebase);
                 }
             } elseif ($atomic_type instanceof TTemplateParamClass) {
                 $class_template_types = self::replaceTemplateParamClass(
@@ -351,13 +593,7 @@ final class TemplateInferredTypeReplacer
                     $new_types = [...$new_types, ...$properties_of_types];
                 }
             } elseif ($atomic_type instanceof TIntersection) {
-                $intersected_types = [];
-
-                foreach ($atomic_type->types as $intersected_type) {
-                    $intersected_types[] = self::replace($intersected_type, $template_result, $codebase);
-                }
-
-                $atomic_type = $atomic_type->setTypes($intersected_types);
+                $atomic_type = self::replaceInIntersection($atomic_type, $template_result, $codebase);
             } elseif ($atomic_type instanceof TConditional
                 && $codebase
             ) {
@@ -380,15 +616,41 @@ final class TemplateInferredTypeReplacer
             }
         }
 
-        return self::combineReplacedTypes($union, $is_mixed ? $new_types : [...$types, ...$new_types], $codebase);
+        return self::combineReplacedTypes(
+            $union,
+            $is_mixed ? $new_types : [...$types, ...$new_types],
+            $from_array_key,
+            $codebase,
+        );
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function replaceInIntersection(
+        TIntersection $intersection,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): TIntersection {
+        $intersected_types = [];
+
+        foreach ($intersection->types as $intersected_type) {
+            $intersected_types[] = self::replace($intersected_type, $template_result, $codebase);
+        }
+
+        return $intersection->setTypes($intersected_types);
     }
 
     /**
      * @param list<Atomic> $atomic_types
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function combineReplacedTypes(Union $union, array $atomic_types, ?Codebase $codebase): Union
-    {
+    private static function combineReplacedTypes(
+        Union $union,
+        array $atomic_types,
+        bool $from_array_key,
+        ?Codebase $codebase,
+    ): Union {
         // a union with no template is kept, so that the types it shares with others are not rebuilt for each of them
         if ($atomic_types === array_values($union->getAtomicTypes())) {
             return $union;
@@ -403,7 +665,9 @@ final class TemplateInferredTypeReplacer
                 $atomic_types,
                 $codebase,
             )->getAtomicTypes(),
-        )->freeze();
+        )->freeze()->setProperties([
+            'from_array_key' => $from_array_key || $union->from_array_key,
+        ]);
     }
 
     /**
@@ -414,6 +678,13 @@ final class TemplateInferredTypeReplacer
         TemplateResult $template_result,
         ?Codebase $codebase,
     ): Atomic {
+        if ($atomic_type instanceof TIndexedAccess) {
+            return $atomic_type->setTypes(
+                self::replace($atomic_type->array_type, $template_result, $codebase),
+                self::replace($atomic_type->offset, $template_result, $codebase),
+            );
+        }
+
         if ((!$atomic_type instanceof TCallable && !$atomic_type instanceof TClosure)
             || $atomic_type->templates === null
         ) {
@@ -529,13 +800,20 @@ final class TemplateInferredTypeReplacer
 
     /**
      * The type that each array of `$array_type` gives at each key of `$offset_type`, or null if one of them has
-     * nothing there; for a shape, the keys that fit a type that is not a literal are read together
+     * nothing there; for a shape, the keys that fit a type that is not a literal are read together, and null, as PHP
+     * reads it, gives null at any offset
      */
     public static function getIndexedAccessType(Union $array_type, Union $offset_type, ?Codebase $codebase): ?Union
     {
         $types = [];
 
         foreach ($array_type->getAtomicTypes() as $array_atomic) {
+            if ($array_atomic instanceof TNull) {
+                $types[] = Type::getNull(true);
+
+                continue;
+            }
+
             foreach ($offset_type->getAtomicTypes() as $offset_atomic) {
                 foreach (self::getOffsetKeys($offset_atomic) as $key_atomic) {
                     if (!($array_atomic instanceof TKeyedArray
@@ -699,26 +977,54 @@ final class TemplateInferredTypeReplacer
 
         $class_template_types = [];
 
+        $template_bound = $atomic_type->template_bound;
+
+        // the template is not known, but the template it is bounded by is
+        if (!$template_type
+            && $template_bound
+            && isset($inferred_lower_bounds[$template_bound->param_name][$template_bound->defining_class])
+        ) {
+            return [
+                $atomic_type->replaceTemplateBound(TemplateStandinTypeReplacer::getReadTypeFromBounds(
+                    $inferred_lower_bounds[$template_bound->param_name][$template_bound->defining_class],
+                    $codebase,
+                )),
+            ];
+        }
+
         if ($template_type) {
             foreach ($template_type->getAtomicTypes() as $template_type_part) {
                 if ($template_type_part instanceof TMixed
                     || $template_type_part instanceof TObject
                 ) {
-                    $class_template_types[] = new TClassString();
+                    $class_template_types[] = new TClassString(
+                        is_interface: $atomic_type->is_interface,
+                        is_enum: $atomic_type->is_enum,
+                    );
                 } elseif ($template_type_part instanceof TNamedObject) {
                     $class_template_types[] = new TClassString(
                         $template_type_part->value,
                         $template_type_part,
+                        is_interface: $atomic_type->is_interface,
+                        is_enum: $atomic_type->is_enum,
                     );
                 } elseif ($template_type_part instanceof TTemplateParam) {
                     $first_atomic_type = $template_type_part->as->getSingleAtomic();
 
-                    $class_template_types[] = new TTemplateParamClass(
-                        $template_type_part->param_name,
-                        $template_type_part->as->hasMixed() ? 'object' : $template_type_part->as->getId(),
-                        $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
-                        $template_type_part->defining_class,
-                    );
+                    $class_template_types[] = TTemplateParamClass::ofTemplateBoundedByTemplate(
+                        $template_type_part,
+                        false,
+                        $atomic_type->is_interface,
+                        $atomic_type->is_enum,
+                    )
+                        ?? new TTemplateParamClass(
+                            $template_type_part->param_name,
+                            $template_type_part->as->hasMixed() ? 'object' : $template_type_part->as->getId(),
+                            $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
+                            $template_type_part->defining_class,
+                            is_interface: $atomic_type->is_interface,
+                            is_enum: $atomic_type->is_enum,
+                        );
                 }
             }
         }
@@ -749,26 +1055,6 @@ final class TemplateInferredTypeReplacer
         );
 
         return $fit_types === [] ? ['never' => new TNever()] : $fit_types;
-    }
-
-    /**
-     * Whether the bound of a template of the method (`@template U of T`) names a template bound to a `*`: no value
-     * is known to be of it
-     *
-     * @psalm-pure
-     */
-    private static function isBoundedByAStarTemplate(Union $as, TemplateResult $template_result): bool
-    {
-        $collector = new TemplateTypeCollector(true);
-        $collector->traverseArray($as->getAtomicTypes());
-
-        return array_any(
-            $collector->getTemplateTypes(),
-            static fn(TTemplateParam $template): bool => $template_result->isStarInput(
-                $template->param_name,
-                $template->defining_class,
-            ),
-        );
     }
 
     /**
@@ -807,20 +1093,20 @@ final class TemplateInferredTypeReplacer
             $atomic_type instanceof TTemplateKeyOf,
             $atomic_type instanceof TTemplateValueOf,
             $atomic_type instanceof TTemplateParam
-                => $template_result->isStarInput($atomic_type->param_name, $atomic_type->defining_class)
-                    ? self::isNeverTemplateAsInput(
-                        $atomic_type->param_name,
-                        $atomic_type->defining_class,
-                        $template_result,
-                    )
-                    : $atomic_type instanceof TTemplateParam
-                        && self::isBoundedByAStarTemplate($atomic_type->as, $template_result),
+                => self::isNeverTemplateAsInput(
+                    $atomic_type->param_name,
+                    $atomic_type->defining_class,
+                    $template_result,
+                ),
             $atomic_type instanceof TTemplateIndexedAccess
                 => self::isNeverTemplateAsInput(
                     $atomic_type->array_param_name,
                     $atomic_type->defining_class,
                     $template_result,
                 ) || self::isNeverOffsetAsInput($atomic_type->offset, $template_result),
+            $atomic_type instanceof TIndexedAccess
+                => self::isNeverOffsetAsInput($atomic_type->array_type, $template_result)
+                    || self::isNeverOffsetAsInput($atomic_type->offset, $template_result),
             // unlike the types above, these do not grow with the template: what they give for the `X` of a
             // `contravariant X` may not be what they give for the unknown type around it
             $atomic_type instanceof TTemplatePropertiesOf,
@@ -875,6 +1161,19 @@ final class TemplateInferredTypeReplacer
             $union->getAtomicTypes(),
             static fn(Atomic $atomic_type): bool => self::isNeverAsInput($atomic_type, $template_result, $codebase),
         );
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function readBoundInPosition(
+        TTemplateParam $template,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): TTemplateParam {
+        return $template_result->star_marks_only && $template_result->star_input
+            ? $template->replaceAs(self::replace($template->as, $template_result, $codebase))
+            : $template;
     }
 
     /**
@@ -1105,6 +1404,83 @@ final class TemplateInferredTypeReplacer
         TConditional &$atomic_type,
         array $inferred_lower_bounds,
     ): Union {
+        [$as_type, $if_candidate_type, $else_candidate_type, $from_type_variable] = self::getBranchCandidates(
+            $template_result,
+            $codebase,
+            $atomic_type,
+            $inferred_lower_bounds,
+        );
+
+        $if_type = $atomic_type->if_type;
+        $else_type = $atomic_type->else_type;
+
+        if ($if_candidate_type || $else_candidate_type) {
+            $class_template_type = Type::combineUnionTypes(
+                $if_candidate_type
+                    ? self::replaceConditionalBranch(
+                        $codebase,
+                        $atomic_type,
+                        $template_result,
+                        $if_type,
+                        $if_candidate_type,
+                    )
+                    : null,
+                $else_candidate_type
+                    ? self::replaceConditionalBranch(
+                        $codebase,
+                        $atomic_type,
+                        $template_result,
+                        $else_type,
+                        $else_candidate_type,
+                    )
+                    : null,
+                $codebase,
+            );
+        } else {
+            $if_type = self::replace(
+                $if_type,
+                $template_result,
+                $codebase,
+            );
+
+            $else_type = self::replace(
+                $else_type,
+                $template_result,
+                $codebase,
+            );
+
+            $class_template_type = Type::combineUnionTypes(
+                $if_type,
+                $else_type,
+                $codebase,
+            );
+        }
+
+        $atomic_type = $atomic_type->setTypes(
+            $as_type,
+            $atomic_type->conditional_type,
+            $if_type,
+            $else_type,
+        );
+
+        // the value may be of the other branch
+        return $from_type_variable ? $class_template_type->setFromTypeVariable(true) : $class_template_type;
+    }
+
+    /**
+     * The candidates of the template a conditional is on that take its `if` branch and those that take its `else`
+     * one, both null when the bounds don't decide it
+     *
+     * @param array<string, array<string, non-empty-list<TemplateBound>>> $inferred_lower_bounds
+     * @return array{Union, ?Union, ?Union, bool} the bound of the template with its templates replaced, the
+     *     candidates, and whether a type variable gave the bound
+     */
+    private static function getBranchCandidates(
+        TemplateResult $template_result,
+        Codebase $codebase,
+        TConditional $atomic_type,
+        array $inferred_lower_bounds,
+    ): array {
         $template_type = isset($inferred_lower_bounds[$atomic_type->param_name][$atomic_type->defining_class])
             ? TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
                 $inferred_lower_bounds[$atomic_type->param_name][$atomic_type->defining_class],
@@ -1115,6 +1491,10 @@ final class TemplateInferredTypeReplacer
         if ($template_type) {
             // the condition is on what the result of a call holds
             $template_type = TypeVariableResolver::resolveTopLevel($template_type, $codebase, from_call: true);
+
+            // the condition is decided on the values the variables of an array hold so far, not on a variable that
+            // accepts any type
+            $template_type = TypeVariableResolver::resolveInArrays($template_type, $codebase);
         }
 
         $subject_type = $atomic_type->subject_type;
@@ -1143,15 +1523,13 @@ final class TemplateInferredTypeReplacer
             }
         }
 
-        $if_template_type = null;
-        $else_template_type = null;
+        $if_candidate_type = null;
+        $else_branch_candidate_type = null;
         $has_overlapping_candidate = false;
         $has_unresolved_branch = false;
 
         $as_type = $atomic_type->as_type;
         $conditional_type = $atomic_type->conditional_type;
-        $if_type = $atomic_type->if_type;
-        $else_type = $atomic_type->else_type;
 
         if ($template_type) {
             $as_type = self::replace(
@@ -1274,16 +1652,6 @@ final class TemplateInferredTypeReplacer
                 ? TypeCombiner::combine($matching_else_types, $codebase)
                 : null;
 
-            if ($if_candidate_type) {
-                $if_template_type = self::replaceConditionalBranch(
-                    $codebase,
-                    $atomic_type,
-                    $template_result,
-                    $if_type,
-                    $if_candidate_type,
-                );
-            }
-
             $else_comparison_result = new TypeComparisonResult();
             if ($else_candidate_type
                 && ($subject_type !== null
@@ -1298,13 +1666,7 @@ final class TemplateInferredTypeReplacer
                         false,
                     ))
             ) {
-                $else_template_type = self::replaceConditionalBranch(
-                    $codebase,
-                    $atomic_type,
-                    $template_result,
-                    $else_type,
-                    $else_candidate_type,
-                );
+                $else_branch_candidate_type = $else_candidate_type;
             } elseif ($else_candidate_type
                 && ($else_candidate_type->hasTemplateOrStatic() || $else_comparison_result->type_coerced_from_mixed)
             ) {
@@ -1312,44 +1674,12 @@ final class TemplateInferredTypeReplacer
             }
         }
 
-        if ((!$if_template_type && !$else_template_type)
-            // Failure to refine an unresolved generic is not proof that its branch is impossible.
-            || ($has_overlapping_candidate && $has_unresolved_branch)
-        ) {
-            $if_type = self::replace(
-                $if_type,
-                $template_result,
-                $codebase,
-            );
-
-            $else_type = self::replace(
-                $else_type,
-                $template_result,
-                $codebase,
-            );
-
-            $class_template_type = Type::combineUnionTypes(
-                $if_type,
-                $else_type,
-                $codebase,
-            );
-        } else {
-            $class_template_type = Type::combineUnionTypes(
-                $if_template_type,
-                $else_template_type,
-                $codebase,
-            );
+        // Failure to refine an unresolved generic is not proof that its branch is impossible.
+        if ($has_overlapping_candidate && $has_unresolved_branch) {
+            return [$as_type, null, null, $from_type_variable];
         }
 
-        $atomic_type = $atomic_type->setTypes(
-            $as_type,
-            $conditional_type,
-            $if_type,
-            $else_type,
-        );
-
-        // the value may be of the other branch
-        return $from_type_variable ? $class_template_type->setFromTypeVariable(true) : $class_template_type;
+        return [$as_type, $if_candidate_type, $else_branch_candidate_type, $from_type_variable];
     }
 
     /**
@@ -1454,12 +1784,59 @@ final class TemplateInferredTypeReplacer
             return true;
         }
 
+        // between a shape with a fallback (a list, or an unsealed shape) and a generic array the branch is only
+        // chosen when one contains the other: this keeps the conservative answer of the comparison, as the values of
+        // both can still be the same (`[1]` is a `non-empty-list<int|string>` and an `array<int, int>`)
+        foreach ($overlapping_atomic_types as $offset => $conditional_atomic_type) {
+            if (self::isShapeWithFallback($candidate) && $conditional_atomic_type instanceof TArray
+                || $candidate instanceof TArray && self::isShapeWithFallback($conditional_atomic_type)
+            ) {
+                $candidate_result = new TypeComparisonResult();
+                $conditional_result = new TypeComparisonResult();
+
+                if (AtomicTypeComparator::isContainedBy(
+                    $codebase,
+                    $candidate,
+                    $conditional_atomic_type,
+                    false,
+                    false,
+                    $candidate_result,
+                )
+                    || AtomicTypeComparator::isContainedBy(
+                        $codebase,
+                        $conditional_atomic_type,
+                        $candidate,
+                        false,
+                        false,
+                        $conditional_result,
+                    )
+                    || ($candidate_result->type_coerced && $conditional_result->type_coerced)
+                ) {
+                    return false;
+                }
+
+                unset($overlapping_atomic_types[$offset]);
+            }
+        }
+
+        if (!$overlapping_atomic_types) {
+            return true;
+        }
+
         return !UnionTypeComparator::canExpressionTypesBeIdentical(
             $codebase,
             new Union([$candidate]),
             new Union($overlapping_atomic_types),
             false,
         );
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isShapeWithFallback(Atomic $type): bool
+    {
+        return $type instanceof TKeyedArray && $type->fallback_params !== null;
     }
 
     /**

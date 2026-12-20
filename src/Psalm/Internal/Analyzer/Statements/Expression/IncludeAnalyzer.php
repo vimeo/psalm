@@ -200,7 +200,7 @@ final class IncludeAnalyzer
                                 in_array($stmt->type, [
                                     PhpParser\Node\Expr\Include_::TYPE_INCLUDE_ONCE,
                                     PhpParser\Node\Expr\Include_::TYPE_REQUIRE_ONCE,
-                                ])
+                                ], true)
                                 // its top-level code analyzed as command-line code may run outside of it from here
                                 && ($cli_only || !$current_file_analyzer->isRequiredOnlyFromCliOnlyCode($path_to_file))
                             )
@@ -255,6 +255,11 @@ final class IncludeAnalyzer
                         $context,
                         $global_context,
                     );
+
+                    if ($include_file_analyzer->analysis_stopped) {
+                        // the code that isn't analysed may define any variable
+                        $context->check_variables = false;
+                    }
 
                     // the included code can't make `$this` another object: what it checks about it narrows the type
                     // (`$this instanceof Child`), anything else is not what `$this` is

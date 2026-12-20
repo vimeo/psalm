@@ -54,11 +54,13 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -229,21 +231,9 @@ final class ReturnAnalyzer
         if ($stmt->expr) {
             // a `return` of a file included in the returned expression must not end that expression's use
             $was_inside_return = $context->inside_return;
-            $context->inside_return = true;
 
-            if ($stmt->expr instanceof PhpParser\Node\Expr\Closure
-                || $stmt->expr instanceof PhpParser\Node\Expr\ArrowFunction
-            ) {
-                self::potentiallyInferTypesOnClosureFromParentReturnType(
-                    $statements_analyzer,
-                    $stmt->expr,
-                    $context,
-                );
-            }
-
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context) === false) {
+            if (!self::analyzeReturnedExpression($statements_analyzer, $stmt->expr, $context)) {
                 $context->inside_return = $was_inside_return;
-                $context->has_returned = true;
 
                 return;
             }
@@ -293,19 +283,16 @@ final class ReturnAnalyzer
 
         if ($context->finally_scope) {
             foreach ($context->vars_in_scope as $var_id => $type) {
-                if (isset($context->finally_scope->vars_in_scope[$var_id])) {
-                    $context->finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
-                        $context->finally_scope->vars_in_scope[$var_id],
-                        $type,
-                        $statements_analyzer->getCodebase(),
-                    );
-                } else {
-                    $context->finally_scope->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true, true);
-                }
+                $context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->getCodebase());
             }
         }
 
         $context->has_returned = true;
+
+        // a `finally` block may still write the properties
+        if ($source instanceof FunctionLikeAnalyzer && $context->finally_scope === null) {
+            $source->examineUnsetProperties($statements_analyzer, $context);
+        }
 
         if ($source instanceof FunctionLikeAnalyzer
             && $source->getSource() instanceof TraitAnalyzer
@@ -322,8 +309,16 @@ final class ReturnAnalyzer
                 && $storage->signature_return_type->by_ref
                 && $stmt->expr !== null
                 && !($stmt->expr instanceof PhpParser\Node\Expr\Variable
-                    || $stmt->expr instanceof PhpParser\Node\Expr\PropertyFetch
-                    || $stmt->expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                    || (($stmt->expr instanceof PhpParser\Node\Expr\PropertyFetch
+                            || $stmt->expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                            || $stmt->expr instanceof PhpParser\Node\Expr\ArrayDimFetch)
+                        && !self::isNullsafeChain($stmt->expr))
+                    // the result of a call keeps being a reference if the function returns one
+                    || (($stmt->expr instanceof PhpParser\Node\Expr\FuncCall
+                            || $stmt->expr instanceof PhpParser\Node\Expr\MethodCall
+                            || $stmt->expr instanceof PhpParser\Node\Expr\StaticCall)
+                        && !self::isNullsafeChain($stmt->expr)
+                        && $statements_analyzer->node_data->getType($stmt->expr)?->by_ref)
                 )
             ) {
                 IssueBuffer::maybeAdd(
@@ -418,6 +413,7 @@ final class ReturnAnalyzer
                     $local_return_type = $source->getLocalReturnType(
                         $declared_return_type,
                         $storage instanceof MethodStorage && $storage->final,
+                        $context->self,
                     );
 
                     if ($storage instanceof MethodStorage) {
@@ -482,32 +478,11 @@ final class ReturnAnalyzer
 
                         $statements_analyzer->countMixed($context, true);
 
+                        self::reportMixedReturnStatement($statements_analyzer, $stmt_type, $stmt->expr);
+
                         if ($stmt_type->isMixed()) {
-                            $return_location = new CodeLocation($source, $stmt->expr);
-
-                            IssueBuffer::maybeAdd(
-                                new MixedReturnStatement(
-                                    'Could not infer a return type',
-                                    $return_location,
-                                    TypeMismatchReporter::getOriginLocation(
-                                        $statements_analyzer,
-                                        $stmt_type,
-                                        $return_location,
-                                    ),
-                                ),
-                                $statements_analyzer->getSuppressedIssues(),
-                            );
-
                             return;
                         }
-
-                        IssueBuffer::maybeAdd(
-                            new MixedReturnStatement(
-                                'Possibly-mixed return value',
-                                new CodeLocation($source, $stmt->expr),
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
                     }
 
                     if ($local_return_type->hasUnconstrainedMixed()) {
@@ -521,8 +496,8 @@ final class ReturnAnalyzer
                         $local_return_type = TypeExpander::expandUnion(
                             $codebase,
                             $storage->signature_return_type,
-                            $source->getFQCLN(),
-                            $source->getFQCLN(),
+                            $context->self ?? $source->getFQCLN(),
+                            $context->self ?? $source->getFQCLN(),
                             $source->getParentFQCLN(),
                             true,
                             true,
@@ -595,53 +570,20 @@ final class ReturnAnalyzer
                         new CodeLocation($source, $stmt->expr),
                         $stmt_type,
                         $cased_method_id,
-                        $context->strict_types,
+                        $context,
                     );
 
                     $mismatch_reporter->reportComparison($is_contained_by, $union_comparison_results);
 
-                    if ($union_comparison_results->type_coerced) {
-                        foreach ($local_return_type->getAtomicTypes() as $local_type_part) {
-                            if ($local_type_part instanceof TClassString
-                                && $stmt->expr instanceof PhpParser\Node\Scalar\String_
-                            ) {
-                                if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
-                                    $statements_analyzer,
-                                    $stmt->expr->value,
-                                    new CodeLocation($source, $stmt->expr),
-                                    $context,
-                                    $statements_analyzer->getSuppressedIssues(),
-                                    new ClassLikeNameOptions(true),
-                                ) === false
-                                ) {
-                                    return;
-                                }
-                            } elseif ($local_type_part instanceof TArray
-                                && $stmt->expr instanceof PhpParser\Node\Expr\Array_
-                            ) {
-                                $value_param = $local_type_part->type_params[1];
-
-                                foreach ($value_param->getAtomicTypes() as $local_array_type_part) {
-                                    if ($local_array_type_part instanceof TClassString) {
-                                        foreach ($stmt->expr->items as $item) {
-                                            if ($item->value instanceof PhpParser\Node\Scalar\String_) {
-                                                if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
-                                                    $statements_analyzer,
-                                                    $item->value->value,
-                                                    new CodeLocation($source, $item->value),
-                                                    $context,
-                                                    $statements_analyzer->getSuppressedIssues(),
-                                                    new ClassLikeNameOptions(true),
-                                                ) === false
-                                                ) {
-                                                    return;
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    if ($union_comparison_results->type_coerced
+                        && !self::checkClassStringsOfACoercedReturn(
+                            $statements_analyzer,
+                            $local_return_type,
+                            $stmt->expr,
+                            $context,
+                        )
+                    ) {
+                        return;
                     }
 
                     $mismatch_reporter->reportNullAndFalse();
@@ -661,6 +603,89 @@ final class ReturnAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * Reports a returned value that is mixed, or possibly so
+     */
+    private static function reportMixedReturnStatement(
+        StatementsAnalyzer $statements_analyzer,
+        Union $stmt_type,
+        PhpParser\Node\Expr $expr,
+    ): void {
+        $location = new CodeLocation($statements_analyzer->getSource(), $expr);
+
+        if ($stmt_type->isMixed()) {
+            IssueBuffer::maybeAdd(
+                new MixedReturnStatement(
+                    'Could not infer a return type',
+                    $location,
+                    TypeMismatchReporter::getOriginLocation($statements_analyzer, $stmt_type, $location),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new MixedReturnStatement('Possibly-mixed return value', $location),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
+     * Checks the class names a coerced return of class-strings gives, false if one is not usable
+     */
+    private static function checkClassStringsOfACoercedReturn(
+        StatementsAnalyzer $statements_analyzer,
+        Union $local_return_type,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): bool {
+        foreach ($local_return_type->getAtomicTypes() as $local_type_part) {
+            if ($local_type_part instanceof TClassString
+                && $expr instanceof PhpParser\Node\Scalar\String_
+            ) {
+                if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                    $statements_analyzer,
+                    $expr->value,
+                    new CodeLocation($statements_analyzer->getSource(), $expr),
+                    $context,
+                    $statements_analyzer->getSuppressedIssues(),
+                    new ClassLikeNameOptions(true),
+                ) === false
+                ) {
+                    return false;
+                }
+            } elseif ($local_type_part instanceof TArray
+                && $expr instanceof PhpParser\Node\Expr\Array_
+            ) {
+                $value_param = $local_type_part->type_params[1];
+
+                foreach ($value_param->getAtomicTypes() as $local_array_type_part) {
+                    if ($local_array_type_part instanceof TClassString) {
+                        foreach ($expr->items as $item) {
+                            if ($item->value instanceof PhpParser\Node\Scalar\String_) {
+                                if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                                    $statements_analyzer,
+                                    $item->value->value,
+                                    new CodeLocation($statements_analyzer->getSource(), $item->value),
+                                    $context,
+                                    $statements_analyzer->getSuppressedIssues(),
+                                    new ClassLikeNameOptions(true),
+                                ) === false
+                                ) {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -935,7 +960,8 @@ final class ReturnAnalyzer
         $method_id = MethodIdentifier::wrap($cased_method_id);
         $declared_type = self::mustReturnThis($codebase, $storage, $method_id)
             ? '$this'
-            : self::returnsOtherThanThisMember($statements_analyzer, $expr, $storage, $method_id);
+            : self::returnsOtherThanThisMember($statements_analyzer, $expr, $storage, $method_id)
+                ?? self::returnsOtherThanThisBranch($statements_analyzer, $expr, $storage, $method_id);
 
         if ($declared_type !== null) {
             IssueBuffer::maybeAdd(
@@ -1004,6 +1030,126 @@ final class ReturnAnalyzer
         return self::mayReturnObjectOutside($statements_analyzer, $expr, $other_members)
             ? $declaring_storage->this_member_return_type
             : null;
+    }
+
+    /**
+     * The declared conditional return type, if the return may give back an object that only its `$this` branch
+     * accepts. Overrides keep the promise of every method they override.
+     */
+    private static function returnsOtherThanThisBranch(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        MethodStorage $storage,
+        MethodIdentifier $method_id,
+    ): ?string {
+        $codebase = $statements_analyzer->getCodebase();
+
+        foreach (self::getConditionalThisStorages($codebase, $storage, $method_id) as $declaring_storage) {
+            if ($declaring_storage->conditional_this_return_type !== null
+                && self::mayReturnObjectOutside(
+                    $statements_analyzer,
+                    $expr,
+                    self::getOtherThanThisBranches(
+                        $codebase,
+                        $declaring_storage->conditional_this_return_type,
+                        $method_id,
+                    ),
+                )
+            ) {
+                return $declaring_storage->conditional_this_docblock_return_type;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The method and the methods it overrides whose conditional return type has a `$this` branch
+     *
+     * @return list<MethodStorage>
+     * @psalm-mutation-free
+     */
+    private static function getConditionalThisStorages(
+        Codebase $codebase,
+        MethodStorage $storage,
+        MethodIdentifier $method_id,
+    ): array {
+        $storages = $storage->conditional_this_return_type !== null ? [$storage] : [];
+
+        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+
+        foreach ($class_storage->overridden_method_ids[$method_id->method_name] ?? [] as $overridden_method_id) {
+            $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
+
+            if ($overridden_storage->conditional_this_return_type !== null) {
+                $storages[] = $overridden_storage;
+            }
+        }
+
+        return $storages;
+    }
+
+    /**
+     * The types the branches of a conditional return type other than `$this` accept, expanded in the class
+     */
+    public static function getOtherThanThisBranches(
+        Codebase $codebase,
+        Union $conditional_this_return_type,
+        MethodIdentifier $method_id,
+    ): Union {
+        $class = $method_id->fq_class_name;
+        $class_storage = $codebase->classlike_storage_provider->get($class);
+
+        return TypeExpander::expandUnion(
+            $codebase,
+            new Union(self::getOtherThanThisBranchTypes($conditional_this_return_type) ?: [new TNever()]),
+            $class,
+            $class,
+            $class_storage->parent_class,
+            final: $class_storage->final,
+            expand_templates: true,
+        );
+    }
+
+    /** @psalm-pure */
+    public static function hasThisBranch(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TConditional
+                ? self::hasThisBranch($atomic->if_type) || self::hasThisBranch($atomic->else_type)
+                : $atomic instanceof TTemplateParam
+                    && $atomic->param_name === MethodCallPurityAnalyzer::RECEIVER_TEMPLATE
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function getOtherThanThisBranchTypes(Union $type): array
+    {
+        $types = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TConditional) {
+                $types = [
+                    ...$types,
+                    ...self::getOtherThanThisBranchTypes($atomic->if_type),
+                    ...self::getOtherThanThisBranchTypes($atomic->else_type),
+                ];
+            } elseif (!$atomic instanceof TTemplateParam
+                || $atomic->param_name !== MethodCallPurityAnalyzer::RECEIVER_TEMPLATE
+            ) {
+                $types[] = $atomic;
+            }
+        }
+
+        return $types;
     }
 
     private static function mayReturnObjectOutside(
@@ -1123,6 +1269,30 @@ final class ReturnAnalyzer
     }
 
     /**
+     * @return bool false when the expression isn't analysed: what the code returns isn't known
+     */
+    private static function analyzeReturnedExpression(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): bool {
+        $context->inside_return = true;
+
+        if ($expr instanceof PhpParser\Node\Expr\Closure || $expr instanceof PhpParser\Node\Expr\ArrowFunction) {
+            self::potentiallyInferTypesOnClosureFromParentReturnType($statements_analyzer, $expr, $context);
+        }
+
+        if (ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context) === false) {
+            $statements_analyzer->addUnanalyzedExit($expr, $context);
+            $context->has_returned = true;
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
      * If a function returns a closure, we try to infer the param/return types of
      * the inner closure.
      *
@@ -1214,5 +1384,38 @@ final class ReturnAnalyzer
             return $parent_return_type;
         }
         return $return_type;
+    }
+
+    /**
+     * PHP can't take a reference of a nullsafe chain
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isNullsafeChain(PhpParser\Node\Expr $expr): bool
+    {
+        while (true) {
+            if ($expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                || $expr instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                return true;
+            }
+
+            if ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+                || $expr instanceof PhpParser\Node\Expr\PropertyFetch
+                || $expr instanceof PhpParser\Node\Expr\MethodCall
+            ) {
+                $expr = $expr->var;
+
+                continue;
+            }
+
+            if ($expr instanceof PhpParser\Node\Expr\StaticCall && $expr->class instanceof PhpParser\Node\Expr) {
+                $expr = $expr->class;
+
+                continue;
+            }
+
+            return false;
+        }
     }
 }

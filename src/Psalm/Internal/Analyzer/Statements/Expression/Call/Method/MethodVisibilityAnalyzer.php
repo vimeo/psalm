@@ -65,7 +65,7 @@ final class MethodVisibilityAnalyzer
                     return false;
                 }
             } elseif ($method_visible === true) {
-                return false;
+                return null;
             }
         }
 

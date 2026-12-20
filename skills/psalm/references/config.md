@@ -20,6 +20,10 @@ Paths in `<projectFiles>`, `<extraFiles>`, `<ignoreFiles>` and an issue handler'
 A class Psalm can't find (`UndefinedClass` for code that exists) is usually outside both: check the Composer
 autoloader (`composer dump-autoload`) or add the directory to `<extraFiles>`.
 
+`UnanalyzedCode` means that Psalm stopped at the issue reported just before it, often the `UndefinedClass` of a
+dependency that isn't installed: nothing is checked from that line to the end of the function. Fix that issue, then
+run Psalm again, as the rest of the function may have issues of its own.
+
 ## Extensions
 
 Code using a function or class of an extension `composer.json` doesn't declare is
@@ -53,6 +57,14 @@ anyway.
 `<globals><var name="x" type="int|null"/></globals>` declares the type of a global variable. In a function,
 `global $x` gives `$x` that type, whatever the file scope assigned to it; an inline `@var` or a `@global` tag of
 the function wins over it. At file scope, `$x` keeps the type it was assigned.
+
+## Classes compared by value
+
+PHP's `==` compares every pair of objects of the same class by value.
+`<classesComparedByValue><class name="Money\Money"/></classesComparedByValue>` lists the classes where that is intended,
+with their subclasses and implementations: `LooseEqualityComparison` isn't reported for `==` between two of them,
+nullable ones included (`$money == null` is reported). `DateTimeInterface`, `DateTimeZone`, `GMP` and
+`BcMath\Number` are always listed.
 
 ## Forbidden functions and methods
 
