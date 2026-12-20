@@ -39,16 +39,21 @@ use Psalm\Type\Union;
 use Symfony\Component\Filesystem\Path;
 
 use function array_any;
+use function array_change_key_case;
 use function array_filter;
+use function array_intersect_key;
+use function array_key_last;
 use function array_unshift;
 use function array_values;
 use function assert;
+use function count;
 use function defined;
 use function dirname;
 use function explode;
 use function implode;
 use function in_array;
 use function is_string;
+use function preg_match;
 use function str_contains;
 use function str_starts_with;
 use function strlen;
@@ -235,15 +240,8 @@ final class ExpressionScanner
         ?PhpParser\Comment\Doc $statement_doc_comment = null,
     ): void {
         if ($functionlike_storage) {
-            self::scanGlobalWrites($codebase, $node, $aliases, $functionlike_storage);
+            self::scanCalls($codebase, $node, $aliases, $functionlike_storage);
             self::scanObjectHandOffs($node, $aliases, $functionlike_storage);
-
-            if ($functionlike_storage->params
-                || ($functionlike_storage instanceof FunctionStorage && $functionlike_storage->captured_vars)
-                || $functionlike_storage instanceof MethodStorage
-            ) {
-                self::scanParamCalls($codebase, $node, $aliases, $functionlike_storage);
-            }
         }
 
         if ($node instanceof PhpParser\Node\Expr\Include_ && !$skip_if_descendants) {
@@ -305,6 +303,166 @@ final class ExpressionScanner
             }
         } elseif ($node instanceof PhpParser\Node\Scalar\String_) {
             self::addReferencedExtensions($file_storage, ExtensionStubSymbols::getExtensionsOfString($node->value));
+        }
+    }
+
+    /**
+     * Records the globals $node writes, and what the function-like it calls may write
+     */
+    public static function scanCalls(
+        Codebase $codebase,
+        PhpParser\Node\Expr $node,
+        Aliases $aliases,
+        FunctionLikeStorage $storage,
+    ): void {
+        self::scanGlobalWrites($codebase, $node, $aliases, $storage);
+
+        if ($storage->params
+            || ($storage instanceof FunctionStorage && $storage->captured_vars)
+            || $storage instanceof MethodStorage
+        ) {
+            self::scanParamCalls($codebase, $node, $aliases, $storage);
+        }
+    }
+
+    /**
+     * What $node may call besides the function-like it names: the expression it calls, and the arguments that may hold
+     * a callable, unless a builtin only reads them
+     *
+     * @return list<PhpParser\Node\Expr>
+     */
+    public static function getCallbacks(PhpParser\Node\Expr\CallLike $node, Aliases $aliases): array
+    {
+        $callbacks = $node instanceof PhpParser\Node\Expr\FuncCall && $node->name instanceof PhpParser\Node\Expr
+            ? [$node->name]
+            : [];
+
+        foreach ($node->getArgs() as $offset => $arg) {
+            if ($arg->unpack
+                || !($arg->value instanceof PhpParser\Node\Expr\Closure
+                    || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction
+                    || $arg->value instanceof PhpParser\Node\Expr\Variable
+                    || self::getCallOfCallable($arg->value) !== null)
+            ) {
+                continue;
+            }
+
+            if ($node instanceof PhpParser\Node\Expr\FuncCall && $node->name instanceof PhpParser\Node\Name) {
+                foreach (self::getFunctionIds($node->name, $aliases) as $function_id) {
+                    $params = InternalCallMapHandler::getCallablesFromCallMap($function_id)[0]->params ?? [];
+                    $param = ArgumentsAnalyzer::getParamOfArg(
+                        $params,
+                        $params ? $params[array_key_last($params)] : null,
+                        $arg,
+                        $offset,
+                    );
+
+                    if (ArgumentsAnalyzer::isBuiltinOnlyReadingCallable($function_id, $param)) {
+                        continue 2;
+                    }
+                }
+            }
+
+            $callbacks[] = $arg->value;
+        }
+
+        return $callbacks;
+    }
+
+    /**
+     * The call, without arguments, that calling `[$object, 'method']` or `$object->method(...)` makes, null for any
+     * other expression: `foo(...)` and `Foo::method(...)` are already recorded as the calls they name
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getCallOfCallable(PhpParser\Node\Expr $callable): ?PhpParser\Node\Expr\MethodCall
+    {
+        if ($callable instanceof PhpParser\Node\Expr\MethodCall) {
+            return $callable->isFirstClassCallable()
+                ? new PhpParser\Node\Expr\MethodCall($callable->var, $callable->name)
+                : null;
+        }
+
+        if (!$callable instanceof PhpParser\Node\Expr\Array_ || count($callable->items) !== 2) {
+            return null;
+        }
+
+        $object = $callable->items[0]->value ?? null;
+        $method_name = $callable->items[1]->value ?? null;
+
+        return $object !== null
+            && $method_name instanceof PhpParser\Node\Scalar\String_
+            && preg_match('/^\w+$/D', $method_name->value) === 1
+                ? new PhpParser\Node\Expr\MethodCall($object, $method_name->value)
+                : null;
+    }
+
+    /**
+     * Adds what the body of a closure writes of the variables it captures, and the calls it makes, to those of the
+     * function-like it is written in
+     */
+    public static function addWritesOfClosure(FunctionStorage $closure_storage, FunctionLikeStorage $storage): void
+    {
+        $shared_vars = [];
+
+        foreach ($closure_storage->captured_vars as $name => $_) {
+            if (($name === 'this' && $storage instanceof MethodStorage)
+                || self::isParamOrCapture($storage, $name)
+            ) {
+                $shared_vars[$name] = true;
+            }
+        }
+
+        $written_properties = array_intersect_key($closure_storage->param_property_mutations, $shared_vars);
+
+        foreach ($written_properties as $var_name => $written) {
+            foreach ($written as $name => $writes_property) {
+                if ($var_name !== 'this' || !$storage instanceof MethodStorage) {
+                    $storage->param_property_mutations[$var_name][$name] = $writes_property
+                        || ($storage->param_property_mutations[$var_name][$name] ?? false);
+
+                    continue;
+                }
+
+                $storage->this_property_mutations[$name] = $writes_property
+                    || ($storage->this_property_mutations[$name] ?? false);
+
+                if (!$writes_property) {
+                    // which items or properties of what it holds are written is not recorded
+                    $storage->this_property_item_mutations[$name][''] ??= false;
+                }
+            }
+        }
+
+        $storage->called_function_like_ids += $closure_storage->called_function_like_ids;
+
+        foreach ($closure_storage->param_calls as [$var_name, $callee_id, $arg, $property]) {
+            if (!isset($shared_vars[$var_name])) {
+                continue;
+            }
+
+            if (str_starts_with($callee_id, '$')) {
+                [$receiver_name, $method_name] = explode('::', substr($callee_id, 1), 2) + [1 => ''];
+
+                if (!isset(array_change_key_case($shared_vars)[$receiver_name])) {
+                    continue;
+                }
+
+                // in a method, the class of `$this` is known
+                if ($receiver_name === 'this' && $storage instanceof MethodStorage) {
+                    $callee_id = strtolower($storage->defining_fqcln . '::' . $method_name);
+
+                    if ($arg === null) {
+                        $storage->called_function_like_ids[$callee_id] = true;
+
+                        continue;
+                    }
+                }
+            }
+
+            if (!in_array([$var_name, $callee_id, $arg, $property], $storage->param_calls, true)) {
+                $storage->param_calls[] = [$var_name, $callee_id, $arg, $property];
+            }
         }
     }
 
