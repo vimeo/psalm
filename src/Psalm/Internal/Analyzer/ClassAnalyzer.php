@@ -660,8 +660,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         ClassConstAnalyzer::analyze($storage, $this->getCodebase());
 
-        // the missing trait may have the constructor, or a method it calls
-        if ($class instanceof PhpParser\Node\Stmt\Class_ && !$this->uses_missing_trait) {
+        if ($this->uses_missing_trait) {
+            // the missing trait may have the constructor or a method it calls, and assign any property
+            $this->inferred_property_types = [];
+        } elseif ($class instanceof PhpParser\Node\Stmt\Class_) {
             $config = Config::getInstance();
 
             $this->checkPropertyInitialization(
@@ -709,7 +711,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $trait_analyzer = new TraitAnalyzer(
                         $trait_node,
                         $trait_file_analyzer,
-                        $fq_trait_name,
+                        $trait_storage->name,
                         $trait_aliases,
                         $this->parent_fq_class_name,
                         $this->fq_class_name,
