@@ -28,6 +28,7 @@ use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
@@ -1287,8 +1288,13 @@ final class TypeParseTest extends TestCase
 
     public function testTKeyedArrayWithClassConstantKey(): void
     {
-        $this->expectException(TypeParseTreeException::class);
-        Type::parseString('array{self::FOO: string}');
+        $this->assertSame('array{self::FOO: string}', Type::parseString('array{self::FOO: string}')->getId());
+        $this->assertSame(
+            'array{Foo::A: int, b?: string, ...<string, int>}',
+            Type::parseString('array{Foo::A: int, b?: string, ...<string, int>}')->getId(),
+        );
+        $this->assertSame('object{Foo::A?: int}', Type::parseString('object{Foo::A?: int}')->getId());
+        $this->assertCount(2, Type::parseString('array{Foo::A: int}|array{Foo::B: int}')->getAtomicTypes());
     }
 
     public function testTKeyedArrayWithQuotedClassConstantKey(): void
@@ -3911,6 +3917,24 @@ final class TypeParseTest extends TestCase
         self::assertSame('Foo&\Countable', $same_classes->toPhpString('Ns', [], null, 8_02_00));
     }
 
+    public function testUnionWithIterableDeclaresNoTraversable(): void
+    {
+        $countable = ['Countable' => new TNamedObject('Countable')];
+        $traversable = ['Traversable' => new TNamedObject('Traversable')];
+        $iterable = new TIterable([Type::getMixed(), Type::getInt()]);
+
+        foreach ([
+            new TNamedObject('Traversable', false, false, $countable),
+            new TNamedObject('Countable', false, false, $traversable),
+        ] as $intersection) {
+            $type = new Union([$intersection, $iterable]);
+            self::assertSame('iterable', $type->toPhpString(null, [], null, 8_02_00));
+        }
+
+        $iterator = new Union([new TNamedObject('Iterator', false, false, $countable), $iterable]);
+        self::assertSame('(\Iterator&\Countable)|iterable', $iterator->toPhpString('Ns', [], null, 8_02_00));
+    }
+
     public function testStaticGenericObjectIsDeclaredSelfBeforePhp8(): void
     {
         $type = new Union([new TGenericObject('Ns\Foo', [Type::getInt()], false, true)]);
@@ -3963,6 +3987,31 @@ final class TypeParseTest extends TestCase
         yield 'object before PHP 7.2' => ['object', 7_01_00, null, false];
         yield 'object shape before PHP 7.2' => ['object{a: int}', 7_01_00, null, false];
         yield 'object shape' => ['object{a: int}', 7_02_00, 'object', false];
+        yield 'object shape and class' => ['object{a: int}|stdClass', 8_00_00, 'object', false];
+        yield 'object shape, class, null and false' => [
+            'object{a: int}|stdClass|null|false',
+            8_00_00,
+            'object|false|null',
+            false,
+        ];
+        yield 'object shape and static' => ['object{a: int}|static', 8_00_00, 'object', false];
+        yield 'object shape and Closure' => ['object{a: int}|Closure', 8_00_00, 'object', false];
+        yield 'object shape and intersection before PHP 8.2' => [
+            'object{a: int}|(Iterator&Countable)',
+            8_01_00,
+            'object',
+            false,
+        ];
+        yield 'object shape and intersection' => ['object{a: int}|(Iterator&Countable)', 8_02_00, 'object', false];
+        yield 'object shape and other types' => [
+            'object{a: int}|stdClass|array<int>|callable|string',
+            8_00_00,
+            'array|object|callable|string',
+            false,
+        ];
+        yield 'callable-object and class' => ['callable-object|stdClass', 8_00_00, 'object', false];
+        yield 'object shape and iterable' => ['object{a: int}|iterable', 8_00_00, 'object|iterable', false];
+        yield 'array shape and iterable' => ['array{a: int}|iterable', 8_00_00, 'iterable', false];
         yield 'array-key before PHP 8' => ['array-key', 7_04_00, null, false];
         yield 'array-key' => ['array-key', 8_00_00, 'int|string', true];
         yield 'nullable array-key' => ['array-key|null', 8_00_00, 'int|string|null', true];

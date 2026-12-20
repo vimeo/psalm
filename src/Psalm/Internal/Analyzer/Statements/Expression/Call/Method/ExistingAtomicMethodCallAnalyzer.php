@@ -268,16 +268,20 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             && !$static_type->extra_types
             && (strtolower($static_type->value) === strtolower($method_id->fq_class_name)
                 || $codebase->classExtendsOrImplements($static_type->value, $method_id->fq_class_name))
-            && !self::isStaticOfTraitUser(
+        ) {
+            if (self::isStaticOfTraitUser(
                 $statements_analyzer,
                 $context,
                 $static_type->value,
                 $static_type->is_static,
-            )
-        ) {
-            $template_result->static_class_type = $static_type;
-            $template_result->static_class_is_final = $codebase->classlike_storage_provider->get($static_type->value)
-                ->final;
+            )) {
+                $template_result->trait_user_static_type = $static_type;
+            } else {
+                $template_result->static_class_type = $static_type;
+                $template_result->static_class_is_final = $codebase->classlike_storage_provider
+                    ->get($static_type->value)
+                    ->final;
+            }
         }
 
         // what is read from a `*` receiver is as unknown as the receiver, and what is written to it is never
@@ -290,6 +294,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         );
 
         $is_first_class_callable = $stmt->isFirstClassCallable();
+
+        if ($is_first_class_callable) {
+            $codebase->analyzer->addMethodCallable($codebase, $method_id);
+        }
 
         $overload = null;
 
@@ -369,8 +377,12 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         );
 
         // set here rather than in fetch(), whose early returns (e.g. for a return type provider) would skip it
-        if (!$is_first_class_callable && $codebase->methods->getMethodReturnsByRef($method_id)) {
-            $result->returns_by_ref = true;
+        if (!$is_first_class_callable) {
+            if ($codebase->methods->getMethodReturnsByRef($method_id)) {
+                $result->returns_by_ref = true;
+            } else {
+                $result->returns_by_value = true;
+            }
         }
 
         if (($method_storage?->has_yield || $method_storage?->returns_fresh) && !$is_first_class_callable) {

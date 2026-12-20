@@ -21,6 +21,13 @@ final class ArrayCreationInfo
     public array $item_key_atomic_types = [];
 
     /**
+     * The key type of each item whose key is an expression, to report what is invalid in each of them
+     *
+     * @var list<Union>
+     */
+    public array $written_item_key_types = [];
+
+    /**
      * @var list<Atomic>
      */
     public array $item_value_atomic_types = [];

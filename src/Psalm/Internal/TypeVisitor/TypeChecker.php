@@ -51,6 +51,7 @@ use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TResource;
+use Psalm\Type\Atomic\TShapeWithConstantKeys;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTypeAlias;
@@ -248,6 +249,11 @@ final class TypeChecker extends TypeVisitor
             $this->checkGlobalConstant($type);
         } elseif ($type instanceof TIntMask) {
             $this->checkIntMaskConstants($type);
+        } elseif ($type instanceof TShapeWithConstantKeys) {
+            $this->checkShapeConstantKeys($type);
+
+            // its values are checked in the shape it expands to
+            return self::DONT_TRAVERSE_CHILDREN;
         } elseif ($type instanceof TTemplateParam) {
             $this->checkTemplateParam($type);
 
@@ -858,6 +864,58 @@ final class TypeChecker extends TypeVisitor
         }
     }
 
+    /**
+     * A class constant that is a key of a shape must be a single int or string, and the keys must differ
+     */
+    private function checkShapeConstantKeys(TShapeWithConstantKeys $atomic): void
+    {
+        $self_class = $this->context->self ?? $this->source->getFQCLN();
+        $seen_keys = [];
+
+        foreach (array_keys($atomic->properties) as $key) {
+            if (isset($atomic->constant_keys[$key])) {
+                $constant = $atomic->constant_keys[$key];
+                $this->checkScalarClassConstant($constant);
+
+                $key = TypeExpander::getShapeConstantKey(TypeExpander::expandAtomic(
+                    $this->source->getCodebase(),
+                    $constant,
+                    $self_class,
+                    $self_class,
+                    $this->source->getParentFQCLN(),
+                ));
+
+                if ($key === null) {
+                    continue;
+                }
+
+                if ($key === false) {
+                    $this->reportInvalidShapeKey(
+                        'Class constant ' . $constant->getId() . ' must be a single int or string literal '
+                            . 'to be a shape key',
+                    );
+
+                    return;
+                }
+            }
+
+            if (isset($seen_keys[$key])) {
+                $this->reportInvalidShapeKey('Duplicate key ' . $key . ' detected');
+
+                return;
+            }
+
+            $seen_keys[$key] = true;
+        }
+    }
+
+    private function reportInvalidShapeKey(string $message): void
+    {
+        $this->has_errors = true;
+
+        IssueBuffer::maybeAdd(new InvalidDocblock($message, $this->code_location), $this->suppressed_issues);
+    }
+
     private function checkGlobalConstant(TGlobalConstant $atomic): void
     {
         $codebase = $this->source->getCodebase();
@@ -952,11 +1010,13 @@ final class TypeChecker extends TypeVisitor
     }
 
     /**
-     * Checks the intersections and offset accesses of a declared type that were deferred until the class constants
-     * and type aliases they refer to are known: expanding the type replaces them, so that checking the expanded type
-     * doesn't check them
+     * Checks the intersections, offset accesses and class constant keys of shapes of a declared type that were
+     * deferred until the class constants and type aliases they refer to are known: expanding the type replaces them,
+     * so that checking the expanded type doesn't check them
      *
      * @param array<string> $suppressed_issues
+     * @param bool $only_shape_keys whether only the shape keys are checked: checking them marks no type as checked,
+     *                              so a type shared by several classes is checked for each of them
      * @psalm-capabilities read-props
      */
     public static function checkDeferredIntersections(
@@ -965,11 +1025,16 @@ final class TypeChecker extends TypeVisitor
         CodeLocation $code_location,
         array $suppressed_issues,
         ?Context $context = null,
+        bool $only_shape_keys = false,
     ): void {
         $collector = new DeferredIntersectionCollector();
         $collector->traverseArray($type->getAtomicTypes());
 
         foreach ($collector->getIntersections() as $intersection) {
+            if ($only_shape_keys && !$intersection instanceof TShapeWithConstantKeys) {
+                continue;
+            }
+
             (new self($source, $code_location, $suppressed_issues, [], false, false, null, $context))
                 ->traverse($intersection);
         }

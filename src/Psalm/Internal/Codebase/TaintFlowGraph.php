@@ -1519,7 +1519,17 @@ final class TaintFlowGraph extends DataFlowGraph
             return;
         }
 
-        $cli_only_methods = CliOutput::getCliOnlyMethods($codebase);
+        $method_ids = [];
+        foreach ($this->cli_output_sinks as $sink_method_ids) {
+            $method_ids += $sink_method_ids;
+        }
+        foreach ($this->cli_output_paths as $paths) {
+            foreach ($paths as $path_method_ids) {
+                $method_ids += $path_method_ids;
+            }
+        }
+
+        $cli_only_methods = CliOutput::getCliOnlyMethods($codebase, $method_ids);
         if ($cli_only_methods === []) {
             return;
         }
@@ -2679,7 +2689,7 @@ final class TaintFlowGraph extends DataFlowGraph
         Perf\Collector::step('taint.prepare.despecialize');
         $this->despecializeImpureCalls($codebase);
 
-        if ($this->generator_sends) {
+        if ($this->hasSendFromOutsideGenerators()) {
             Perf\Collector::step('taint.prepare.reverse_edges');
             $reverse = $this->getReverseEdges();
             Perf\Collector::step('taint.prepare.generator_sends');
@@ -3638,6 +3648,33 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Whether something is sent to a generator. A `yield from` only passes on what its own generator is sent: without
+     * a call of Generator::send(), the links of linkGeneratorSends() carry no taint, and their specializations would
+     * only make isETag() see unspecialized calls. HardcodedSecretSearch follows the links from the strings written in
+     * the code that are sent.
+     *
+     * @psalm-mutation-free
+     */
+    private function hasSendFromOutsideGenerators(): bool
+    {
+        if ($this->generator_sends === []) {
+            return false;
+        }
+
+        if ($this->literal_generator_sends !== []) {
+            return true;
+        }
+
+        $sent_ids = [];
+
+        foreach ($this->generator_sent_nodes as $sent_node) {
+            $sent_ids[$sent_node->id] = true;
+        }
+
+        return array_diff_key($this->generator_sends, $sent_ids) !== [];
+    }
+
+    /**
      * Links what is sent to a generator (see Generator::send()) to the yield expressions of the
      * generator function-likes it can come from, and what is sent to a generator delegating to another
      * (`yield from`) to the yield expressions of the latter.
@@ -3996,8 +4033,11 @@ final class TaintFlowGraph extends DataFlowGraph
     {
         $reverse = [];
 
+        // most ids are of no specialization: they are told apart here rather than by a call for each
         foreach ($this->forward_edges as $from_id => $destinations) {
-            self::linkSpecialization($reverse, $from_id);
+            if (str_contains($from_id, self::SPECIALIZATION_SEPARATOR)) {
+                self::linkSpecialization($reverse, $from_id);
+            }
 
             foreach ($destinations as $to_id => $_) {
                 // addOrigin(), inline: once per edge
@@ -4009,11 +4049,18 @@ final class TaintFlowGraph extends DataFlowGraph
                     $reverse[$to_id] = [$reverse[$to_id] => true, $from_id => true];
                 }
 
-                self::linkSpecialization($reverse, $to_id);
+                if (str_contains($to_id, self::SPECIALIZATION_SEPARATOR)) {
+                    self::linkSpecialization($reverse, $to_id);
+                }
             }
         }
 
         foreach ($this->nodes as $id => $row) {
+            // a row the table encodes is specialized only with the id of its specialization (see NodeTable::encode())
+            if (is_string($row) && !str_contains($id, self::SPECIALIZATION_SEPARATOR)) {
+                continue;
+            }
+
             $unspecialized_id = $this->table->getUnspecializedId($id, $row);
 
             if ($unspecialized_id !== null) {
