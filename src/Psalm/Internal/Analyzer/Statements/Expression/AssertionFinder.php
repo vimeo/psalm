@@ -2639,11 +2639,17 @@ final class AssertionFinder
      */
     public static function getCountedArray(PhpParser\Node\Expr $expr, FileSource $source): ?PhpParser\Node\Expr
     {
-        return $expr instanceof PhpParser\Node\Expr\FuncCall
-            && self::isFunctionCallToOneOf($expr, $source, ['count', 'sizeof'], 1)
-            && self::isTopLevelCount($expr, $source)
-                ? $expr->getArgs()[0]->value
-                : null;
+        if (!$expr instanceof PhpParser\Node\Expr\FuncCall
+            || !self::isFunctionCallToOneOf($expr, $source, ['count', 'sizeof'])
+            || !self::isTopLevelCount($expr, $source)
+        ) {
+            return null;
+        }
+
+        $array_arg = $expr->getArgs()[0] ?? null;
+
+        // `count(...$args)` counts the first item of $args
+        return $array_arg !== null && !$array_arg->unpack ? $array_arg->value : null;
     }
 
     /**
