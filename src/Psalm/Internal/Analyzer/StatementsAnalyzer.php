@@ -94,6 +94,7 @@ use function array_slice;
 use function array_values;
 use function assert;
 use function count;
+use function end;
 use function explode;
 use function fwrite;
 use function in_array;
@@ -226,11 +227,11 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /** The innermost of them the analysis is now stopped at */
     public ?PhpParser\Node $stopping_node = null;
 
-    /** The innermost expression the analysis stopped at */
-    public ?PhpParser\Node\Expr $stopping_expr = null;
+    /** @var list<PhpParser\Node\Expr> the innermost expressions the analysis stopped at */
+    public array $stopping_exprs = [];
 
-    /** The expression a plugin didn't want analysed, or the analysis to go on after */
-    public ?PhpParser\Node\Expr $expr_stopped_by_plugin = null;
+    /** @var list<PhpParser\Node\Expr> the ones a plugin didn't want analysed, or the analysis to go on after */
+    public array $exprs_stopped_by_plugin = [];
 
     /** @var array<int, PhpParser\Node\Expr> by object id */
     public array $analyzed_exprs_without_type = [];
@@ -572,6 +573,18 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
     }
 
+    public function addStoppingExpr(PhpParser\Node\Expr $expr): void
+    {
+        $last_expr = end($this->stopping_exprs);
+
+        // it stopped because of an expression in it
+        if ($last_expr !== false && self::contains($expr, $last_expr)) {
+            return;
+        }
+
+        $this->stopping_exprs[] = $expr;
+    }
+
     /**
      * An expression that a `return` or a `throw` takes, and that isn't analysed: nothing runs after it in its scope, so
      * its value doesn't have to be known, and the analysis goes on
@@ -581,7 +594,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $this->analysis_stopped = false;
         $this->addUnanalyzedCode([$expr], $context);
         $this->reportUnanalyzedExpr($this->findUnanalyzedExpr($expr), [], $context);
-        $this->stopping_expr = null;
+        $this->stopping_exprs = [];
     }
 
     /**
@@ -601,7 +614,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     {
         $this->analysis_stopped = false;
         $this->stopping_node = null;
-        $this->stopping_expr = null;
+        $this->stopping_exprs = [];
         $this->unanalyzed_expr = null;
         $this->unanalyzed_expr_suppressions = [];
         $this->unanalyzed_code_is_reported = false;
@@ -706,14 +719,21 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     private function findUnanalyzedExpr(PhpParser\Node $node): ?PhpParser\Node\Expr
     {
-        if ($this->stopping_expr === null
-            || ($this->expr_stopped_by_plugin !== null
-                && self::contains($this->stopping_expr, $this->expr_stopped_by_plugin))
-        ) {
-            return null;
+        foreach ($this->stopping_exprs as $stopping_expr) {
+            foreach ($this->exprs_stopped_by_plugin as $expr_stopped_by_plugin) {
+                if (self::contains($stopping_expr, $expr_stopped_by_plugin)) {
+                    continue 2;
+                }
+            }
+
+            $unanalyzed_expr = $this->findUnanalyzedExprAfter($node, $stopping_expr, $stopping_expr->getEndFilePos());
+
+            if ($unanalyzed_expr !== null) {
+                return $unanalyzed_expr;
+            }
         }
 
-        return $this->findUnanalyzedExprAfter($node, $this->stopping_expr, $this->stopping_expr->getEndFilePos());
+        return null;
     }
 
     /**
@@ -728,7 +748,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
         foreach ($node->getSubNodeNames() as $name) {
             $is_sub_target = self::isTarget($node, $name, $is_target);
             // what is assigned is analysed before where it goes
-            $sub_position = $node instanceof PhpParser\Node\Expr\Assign
+            $sub_position = ($node instanceof PhpParser\Node\Expr\Assign
+                    || $node instanceof PhpParser\Node\Expr\AssignRef)
                 && $name === 'var'
                 && self::contains($node->expr, $stopping_expr) ? -1 : $position;
 
@@ -773,9 +794,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
         return null;
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     private static function contains(PhpParser\Node $node, PhpParser\Node $sub_node): bool
     {
         return $node->getStartFilePos() <= $sub_node->getStartFilePos()
@@ -791,6 +809,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     {
         return match (true) {
             $node instanceof PhpParser\Node\Expr\Assign,
+            $node instanceof PhpParser\Node\Expr\AssignRef,
             $node instanceof PhpParser\Node\StaticVar => $name === 'var',
             $node instanceof PhpParser\Node\Stmt\Foreach_ => $name === 'keyVar' || $name === 'valueVar',
             $node instanceof PhpParser\Node\Stmt\Unset_ => true,
@@ -806,7 +825,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /**
      * Whether nothing is lost when an expression isn't analysed, the ones in it aside: a constant value, or a target
      *
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function needsNoAnalysis(PhpParser\Node\Expr $expr, bool $is_target): bool
     {
@@ -892,13 +911,30 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * @return list<PhpParser\Comment>
+     */
+    private static function getComments(PhpParser\Node\Stmt $stmt): array
+    {
+        $comments = $stmt->getComments();
+
+        // a short echo tag has no room for a docblock before it: one before an echoed expression is the echo's
+        if ($stmt instanceof PhpParser\Node\Stmt\Echo_) {
+            foreach ($stmt->exprs as $echoed_expr) {
+                $comments = [...$comments, ...$echoed_expr->getComments()];
+            }
+        }
+
+        return $comments;
+    }
+
+    /**
      * @return array<int, string> the issues the docblocks of a statement suppress, by offset
      */
     private static function getDocblockSuppressions(PhpParser\Node\Stmt $stmt): array
     {
         $suppressed_issues = [];
 
-        foreach ($stmt->getComments() as $comment) {
+        foreach (self::getComments($stmt) as $comment) {
             if (!$comment instanceof Doc) {
                 continue;
             }
@@ -1340,16 +1376,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $checked_types = [];
         $hasParsed = false;
 
-        $comments = $stmt->getComments();
-
-        // a short echo tag has no room for a docblock before it: one before an echoed expression is the echo's
-        if ($stmt instanceof PhpParser\Node\Stmt\Echo_) {
-            foreach ($stmt->exprs as $echoed_expr) {
-                $comments = [...$comments, ...$echoed_expr->getComments()];
-            }
-        }
-
-        foreach ($comments as $docblock) {
+        foreach (self::getComments($stmt) as $docblock) {
             if (!$docblock instanceof Doc) {
                 continue;
             }
