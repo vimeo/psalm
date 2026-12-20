@@ -445,6 +445,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         if (!$does_class_exist) {
+            $result->has_missing_class = $result->has_missing_class || $does_class_exist === false;
+
             return;
         }
 
@@ -653,12 +655,13 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         $all_intersection_return_type = null;
         $all_intersection_existent_method_ids = [];
+        $intersects_with_missing_class = false;
 
         // intersection types are also fun, they also complicate matters
         if ($intersection_types) {
             $members_vars = CallTargetsVars::startCall($context, count($intersection_types) + 1, true);
 
-            [$all_intersection_return_type, $all_intersection_existent_method_ids]
+            [$all_intersection_return_type, $all_intersection_existent_method_ids, $intersects_with_missing_class]
                 = self::getIntersectionReturnType(
                     $statements_analyzer,
                     $stmt,
@@ -786,6 +789,13 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             || ($codebase->config->use_phpdoc_method_without_magic_or_parent
                 && isset($class_storage->pseudo_methods[$method_name_lc]))
         ) {
+            // the missing class may have the method
+            if ($intersects_with_missing_class && !$all_intersection_existent_method_ids) {
+                $result->has_missing_class = true;
+
+                return;
+            }
+
             $intersection_method_id = $intersection_types
                 ? '(' . $lhs_type_part->getId() . ')'  . '::' . $stmt->name->name
                 : null;
@@ -876,7 +886,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
      * @param  TNamedObject|TTemplateParam $receiver_type_part
      * @param   array<string, Atomic> $intersection_types
      * @param   list<Atomic> $intersection_siblings
-     * @return  array{?Union, array<string, bool>}
+     * @return  array{?Union, array<string, bool>, bool} the last one is whether the class of a member is missing
      */
     private static function getIntersectionReturnType(
         StatementsAnalyzer $statements_analyzer,
@@ -894,6 +904,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
     ): array {
         $all_intersection_return_type = null;
         $all_intersection_existent_method_ids = [];
+        $intersects_with_missing_class = false;
 
         foreach ($intersection_types as $key => $intersection_type) {
             $siblings = $intersection_types;
@@ -906,6 +917,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             /** @var ?Union $intersection_result->return_type */
             $intersection_result->return_type = null;
             $intersection_result->existent_method_ids = [];
+            $intersection_result->has_missing_class = false;
 
             self::analyze(
                 $statements_analyzer,
@@ -936,6 +948,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $result->check_visibility = $intersection_result->check_visibility;
             $result->too_many_arguments = $intersection_result->too_many_arguments;
             $result->magic_call_classes += $intersection_result->magic_call_classes;
+            $intersects_with_missing_class = $intersects_with_missing_class
+                || $intersection_result->has_missing_class;
 
             $all_intersection_existent_method_ids = array_merge(
                 $all_intersection_existent_method_ids,
@@ -955,7 +969,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             }
         }
 
-        return [$all_intersection_return_type, $all_intersection_existent_method_ids];
+        return [$all_intersection_return_type, $all_intersection_existent_method_ids, $intersects_with_missing_class];
     }
 
     /**
@@ -1297,14 +1311,16 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             );
             $template_result = $inferred_template_result ?? new TemplateResult([], []);
 
-            ArgumentsAnalyzer::analyze(
+            if (ArgumentsAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt->getArgs(),
                 $lhs_type_part_callable->params,
                 $method_id,
                 $context,
                 $template_result,
-            );
+            ) === false) {
+                return;
+            }
 
             if ($lhs_type_part_callable->params !== null) {
                 ArgumentsAnalyzer::checkArgumentsMatch(

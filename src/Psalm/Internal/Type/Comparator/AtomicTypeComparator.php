@@ -358,9 +358,7 @@ final class AtomicTypeComparator
                 return true;
             }
 
-            if ($container_type_part instanceof TTemplateParam
-                && $container_type_part->as->isNullable()
-            ) {
+            if ($container_type_part instanceof TTemplateParam && $container_type_part->canBeNull()) {
                 return true;
             }
 
@@ -470,10 +468,11 @@ final class AtomicTypeComparator
             return true;
         }
 
-        // a string may name a function
+        // a string may name a function, which is never numeric
         if ($container_type_part instanceof TCallable
             && $input_type_part instanceof TString
             && !$input_type_part instanceof TLiteralString
+            && !StringRefinement::isNumeric($input_type_part)
         ) {
             if ($atomic_comparison_result) {
                 $atomic_comparison_result->type_coerced = true;
