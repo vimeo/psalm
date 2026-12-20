@@ -449,9 +449,7 @@ final class ConcatAnalyzer
                 $combinations = count($left_type_parts) * count($right_type_parts);
                 if ($combinations >= self::MAX_LITERALS) {
                     Perf\Collector::cap('concat.literal_combinations');
-                }
-
-                if ($combinations < self::MAX_LITERALS) {
+                } else {
                     $literal_concat = true;
                     $result_type_parts = [];
                     $config = Config::getInstance();
@@ -472,12 +470,10 @@ final class ConcatAnalyzer
                     }
 
                     if ($literal_concat) {
-                        if (count($result_type_parts) === 0) {
+                        if ($result_type_parts === []) {
                             throw new AssertionError("The number of parts cannot be 0!");
                         }
-                        if (count($result_type_parts) !== $combinations) {
-                            throw new AssertionError("The number of parts does not match!");
-                        }
+
                         $result_type = new Union($result_type_parts);
                     }
                 }
