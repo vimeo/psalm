@@ -87,11 +87,8 @@ final class TIntRange extends TInt
 
     public function contains(int $i): bool
     {
-        return
-            ($this->min_bound === null && $this->max_bound === null) ||
-            ($this->min_bound === null && $this->max_bound >= $i) ||
-            ($this->max_bound === null && $this->min_bound <= $i) ||
-            ($this->min_bound <= $i && $this->max_bound >= $i);
+        return ($this->min_bound === null || $this->min_bound <= $i)
+            && ($this->max_bound === null || $this->max_bound >= $i);
     }
 
     /**
