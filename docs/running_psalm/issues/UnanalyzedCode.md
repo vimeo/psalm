@@ -6,7 +6,7 @@ Emitted when Psalm stops the analysis of a function, because what follows may de
 <?php
 
 function foo(): void {
-    $a = new Missing(); // UndefinedClass
+    $a = Missing::create(); // UndefinedClass
     $a->run(); // UnanalyzedCode: from here on, Psalm reports nothing in the function
     echo strlen([]); // not analyzed
 }
