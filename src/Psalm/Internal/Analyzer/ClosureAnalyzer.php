@@ -67,6 +67,7 @@ use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
 use function strlen;
+use function strspn;
 use function strtolower;
 use function substr;
 
@@ -1078,8 +1079,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
                 $use_context->vars_possibly_in_scope[$use_var_id] = true;
 
+                $use_var_prefix_length = strlen($use_var_id);
+
                 foreach ($context->vars_in_scope as $var_id => $type) {
-                    if (preg_match('/^\$' . $use->var->name . '[\[\-]/', $var_id)
+                    if (str_starts_with($var_id, $use_var_id)
+                        && strspn($var_id, '[-', $use_var_prefix_length, 1) === 1
                         && !self::usesUncapturedVar($var_id, $stmt->uses)
                     ) {
                         // the enclosing scope can change what a variable captured by reference holds after the

@@ -1051,34 +1051,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 );
             }
 
-            if ($this->function->getStmts() === null) {
-                $isVoid = $storage->return_type
-                    ? $storage->return_type->isVoid()
-                    : false;
-            } elseif ($storage->has_yield) {
-                // a generator returns the generator, whatever its own return statements return
-                $isVoid = false;
-            } else {
-                $yield_types = [];
-                $inferred_return_types = ReturnTypeCollector::getReturnTypes(
-                    $codebase,
-                    $type_provider,
-                    $function_stmts,
-                    $yield_types,
-                    collect_yields: false,
-                );
-
-                $inferred_return = $inferred_return_types
-                    ? Type::combineUnionTypeArray(
-                        $inferred_return_types,
-                        $codebase,
-                    )
-                    : Type::getVoid();
-
-                $isVoid = $inferred_return->isVoid();
-            }
-            if ($isVoid
-                && !$this->function instanceof Closure
+            if (!$this->function instanceof Closure
                 && !$this->function instanceof ArrowFunction
                 && !(
                     $storage->throw_locations
@@ -1087,19 +1060,42 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 // its effects may be those of the closures it is given
                 && $storage->purity_from_templates === []
             ) {
-                // a function that may neither read state nor have an effect (no write, no
-                // by-reference write, no IO) and returns nothing is useless: not pure by intent
-                $this->signalMutationOnlyInferred(Capabilities::MUTATION_FREE);
-
-                if (Capabilities::allowsAnyOf(Capabilities::READ_GLOBALS, $context->capabilities)) {
-                    IssueBuffer::maybeAdd(
-                        new ImpureFunctionCall(
-                            'pure functions cannot have void return type'
-                            . ' (at least one non-empty return statement or @throws annotation is required)',
-                            new CodeLocation($this, $this->function),
-                        ),
-                        $this->getSuppressedIssues(),
+                if ($this->function->getStmts() === null) {
+                    $isVoid = $storage->return_type
+                        ? $storage->return_type->isVoid()
+                        : false;
+                } elseif ($storage->has_yield) {
+                    // a generator returns the generator, whatever its own return statements return
+                    $isVoid = false;
+                } else {
+                    $yield_types = [];
+                    $inferred_return_types = ReturnTypeCollector::getReturnTypes(
+                        $codebase,
+                        $type_provider,
+                        $function_stmts,
+                        $yield_types,
+                        collect_yields: false,
                     );
+
+                    $isVoid = !$inferred_return_types
+                        || Type::combineUnionTypeArray($inferred_return_types, $codebase)->isVoid();
+                }
+
+                if ($isVoid) {
+                    // a function that may neither read state nor have an effect (no write, no
+                    // by-reference write, no IO) and returns nothing is useless: not pure by intent
+                    $this->signalMutationOnlyInferred(Capabilities::MUTATION_FREE);
+
+                    if (Capabilities::allowsAnyOf(Capabilities::READ_GLOBALS, $context->capabilities)) {
+                        IssueBuffer::maybeAdd(
+                            new ImpureFunctionCall(
+                                'pure functions cannot have void return type'
+                                . ' (at least one non-empty return statement or @throws annotation is required)',
+                                new CodeLocation($this, $this->function),
+                            ),
+                            $this->getSuppressedIssues(),
+                        );
+                    }
                 }
             }
 

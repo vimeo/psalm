@@ -118,6 +118,7 @@ use Psalm\Type\Union;
 use ReflectionClass;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_key_first;
@@ -541,6 +542,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $analyze_trait_use();
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
+                if (!$storage->is_enum
+                    && array_any(
+                        $stmt->props,
+                        static fn(PhpParser\Node\PropertyItem $prop): bool => $prop->default !== null,
+                    )
+                ) {
+                    $member_stmts[] = $stmt;
+                }
+
                 foreach ($stmt->props as $prop) {
                     if ($storage->is_enum) {
                         IssueBuffer::maybeAdd(new NoEnumProperties(
@@ -549,9 +559,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             $fq_class_name,
                         ));
                         continue;
-                    }
-                    if ($prop->default) {
-                        $member_stmts[] = $stmt;
                     }
 
                     if ($codebase->alter_code) {
