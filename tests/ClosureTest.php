@@ -2303,6 +2303,71 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'byRefCaptureTheBodyOnlyAssignsKeepsWhatItsBodyReturns' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param Closure():T $f
+                     * @return T
+                     */
+                    function run(Closure $f): mixed {
+                        return $f();
+                    }
+
+                    /** @return array{traits: list<string>} */
+                    function read(): array {
+                        return ["traits" => []];
+                    }
+
+                    $done = false;
+                    $templated = run(static function () use (&$done): array {
+                        $result = read();
+                        $done = true;
+                        return $result;
+                    });
+
+                    $get = static function () use (&$done): array {
+                        $done = true;
+                        return read();
+                    };
+                    $done = true;
+                    $called = $get();',
+                'assertions' => [
+                    '$templated===' => 'array{traits: list<string>}',
+                    '$called===' => 'array{traits: list<string>}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefCaptureTheBodyAppendsToGivesTheDeclaredTypeToEveryConsumer' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param Closure():T $f
+                     * @return T
+                     */
+                    function run(Closure $f): mixed {
+                        return $f();
+                    }
+
+                    $items = [];
+                    $appended = run(static function () use (&$items): array {
+                        $items[] = 1;
+                        return $items;
+                    });
+
+                    $name = "items";
+                    $dynamic = run(static function () use (&$items, $name): array {
+                        $items = [1];
+                        return $$name;
+                    });',
+                'assertions' => [
+                    '$appended===' => 'array<array-key, mixed>',
+                    '$dynamic===' => 'array<array-key, mixed>',
+                ],
+                'ignored_issues' => ['MixedReturnStatement'],
+                'php_version' => '8.0',
+            ],
             'byRefCaptureUnchangedSinceTheClosureIsMadeKeepsWhatItsBodyReturns' => [
                 'code' => '<?php
                     $count = null;
