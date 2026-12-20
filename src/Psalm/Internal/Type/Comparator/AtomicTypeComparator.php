@@ -168,6 +168,7 @@ final class AtomicTypeComparator
                 $container_type_part,
                 $allow_interface_equality,
                 $atomic_comparison_result,
+                $allow_float_int_equality,
             );
         }
 
@@ -398,6 +399,7 @@ final class AtomicTypeComparator
                 $container_type_part,
                 $allow_interface_equality,
                 $atomic_comparison_result,
+                $allow_float_int_equality,
             );
         }
 
@@ -547,6 +549,7 @@ final class AtomicTypeComparator
                 $container_type_part,
                 $allow_interface_equality,
                 $atomic_comparison_result,
+                $allow_float_int_equality,
             );
         }
 
@@ -573,6 +576,7 @@ final class AtomicTypeComparator
                 $container_type_part,
                 $allow_interface_equality,
                 $atomic_comparison_result,
+                $allow_float_int_equality,
             );
         }
 
@@ -644,6 +648,7 @@ final class AtomicTypeComparator
                 $container_type_part,
                 $allow_interface_equality,
                 $atomic_comparison_result,
+                $allow_float_int_equality,
             );
 
             if (!$type_params_contained
@@ -2007,6 +2012,7 @@ final class AtomicTypeComparator
         Atomic $container_type_part,
         bool $allow_interface_equality,
         ?TypeComparisonResult $atomic_comparison_result,
+        bool $allow_float_int_equality = true,
     ): bool {
         if (!$container_type_part->extra_types) {
             $container_is_generic = $container_type_part instanceof TGenericObject
@@ -2023,6 +2029,7 @@ final class AtomicTypeComparator
                     $container_type_part,
                     $allow_interface_equality,
                     $atomic_comparison_result,
+                    $allow_float_int_equality,
                 );
             }
         }
@@ -2087,6 +2094,7 @@ final class AtomicTypeComparator
                     $container_part,
                     $allow_interface_equality,
                     $part_comparison_result,
+                    $allow_float_int_equality,
                 )) {
                     if ($atomic_comparison_result) {
                         $atomic_comparison_result->addTypeVariableBounds($part_comparison_result);
