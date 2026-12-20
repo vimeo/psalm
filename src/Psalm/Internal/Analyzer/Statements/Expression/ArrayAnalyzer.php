@@ -212,7 +212,7 @@ final class ArrayAnalyzer
     ): TArray|TKeyedArray {
         // the items of a shape are all at keys of known value, and its implicit keys are valid
         if ($array_creation_info->can_create_objectlike && count($array_creation_info->property_types) !== 0) {
-            return self::getKeyedArrayType($array_creation_info, null);
+            return self::getKeyedArrayType($array_creation_info, $array_creation_info->property_types, null);
         }
 
         if (count($array_creation_info->item_key_atomic_types) !== 0) {
@@ -331,6 +331,7 @@ final class ArrayAnalyzer
         if (count($array_creation_info->property_types) !== 0) {
             return self::getKeyedArrayType(
                 $array_creation_info,
+                $array_creation_info->property_types,
                 [$item_key_type ?? Type::getArrayKey(), $item_value_type ?? Type::getMixed()],
             );
         }
@@ -357,14 +358,17 @@ final class ArrayAnalyzer
     }
 
     /**
+     * @param non-empty-array<int|string, Union> $property_types
      * @param array{Union, Union}|null $fallback_params
+     * @psalm-capabilities read-props
      */
     private static function getKeyedArrayType(
         ArrayCreationInfo $array_creation_info,
+        array $property_types,
         ?array $fallback_params,
     ): TArray|TKeyedArray {
         $atomic_type = TKeyedArray::make(
-            $array_creation_info->property_types,
+            $property_types,
             $array_creation_info->class_strings,
             $fallback_params,
             $array_creation_info->all_list,

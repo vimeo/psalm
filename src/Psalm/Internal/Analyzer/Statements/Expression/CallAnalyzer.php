@@ -3276,7 +3276,7 @@ abstract class CallAnalyzer
     ): void {
         $name_type = $statements_analyzer->node_data->getType($name);
 
-        if (!$statements_analyzer->getTaintFlowGraphWithSuppressed()
+        if (!$statements_analyzer->taint_flow_graph
             || $name_type === null
             || $name_type->parent_nodes === []
             || !self::canBeMethodName($name_type)

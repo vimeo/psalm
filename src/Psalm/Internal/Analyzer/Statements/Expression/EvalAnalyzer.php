@@ -35,10 +35,7 @@ final class EvalAnalyzer
 
         $expr_type = $statements_analyzer->node_data->getType($stmt->expr);
 
-        if ($expr_type
-            && $expr_type->parent_nodes
-            && $statements_analyzer->getTaintFlowGraphWithSuppressed()
-        ) {
+        if ($expr_type && $expr_type->parent_nodes && $statements_analyzer->taint_flow_graph) {
             $statements_analyzer->addValueSink(
                 $stmt,
                 $context,

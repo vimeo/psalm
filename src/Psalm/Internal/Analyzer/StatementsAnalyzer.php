@@ -428,7 +428,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Makes $value_type flow into $sink, which is also the source of the taints the handlers add to $expr
+     * Makes $value_type flow into $sink, which is also the source of the taints the handlers add to $expr, unless
+     * TaintedInput is suppressed
      */
     public function addValueSink(
         PhpParser\Node\Expr $expr,
@@ -437,21 +438,22 @@ final class StatementsAnalyzer extends SourceAnalyzer
         DataFlowNode $sink,
         string $path_type,
     ): void {
-        if (!$this->taint_flow_graph) {
+        $taint_flow_graph = $this->getTaintFlowGraphWithSuppressed();
+        if (!$taint_flow_graph) {
             return;
         }
 
-        $this->taint_flow_graph->addSink($sink);
+        $taint_flow_graph->addSink($sink);
 
         [$added_taints, $removed_taints] = $this->getHandlerTaints($expr, $context);
 
         $taints = $added_taints & ~$removed_taints;
         if ($taints !== 0) {
-            $this->taint_flow_graph->addSource($sink->setTaints($taints));
+            $taint_flow_graph->addSource($sink->setTaints($taints));
         }
 
         foreach ($value_type->parent_nodes as $parent_node) {
-            $this->taint_flow_graph->addPath($parent_node, $sink, $path_type, $added_taints, $removed_taints);
+            $taint_flow_graph->addPath($parent_node, $sink, $path_type, $added_taints, $removed_taints);
         }
     }
 
