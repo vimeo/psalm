@@ -184,7 +184,7 @@ final class VariableUseGraph extends DataFlowGraph
     }
 
     /**
-     * The location a value of $type comes from, when it comes from one other place than $location
+     * The location a value of $type comes from, when it comes from a single place other than $location
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */

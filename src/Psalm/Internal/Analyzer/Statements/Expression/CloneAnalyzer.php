@@ -672,10 +672,9 @@ final class CloneAnalyzer
             $location,
             $property_id,
             $property_id,
-            false,
-            defers_mismatch: true,
+            strict_types: false,
         );
-        $reporter->reportDeferredMismatch($reporter->canFit());
+        $reporter->reportMismatch($reporter->canFit());
     }
 
     /** Returns the single named class behind $object_type, or null if not exactly one. */
