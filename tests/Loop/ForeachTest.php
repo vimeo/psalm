@@ -1583,6 +1583,64 @@ final class ForeachTest extends TestCase
                         return 0;
                     }',
             ],
+            'foreachTreeNestedPastTheAnalysedDepthTakesTheTypesOfTheLaterNodes' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function h(array $names): string {
+                        $tree = ["children" => [], "name" => ""];
+                        foreach ($names as $name) {
+                            $tree = ["children" => [$tree], "name" => $name];
+                        }
+                        $t4 = $tree["children"][0]["children"][0]["children"][0]["children"][0] ?? null;
+                        /** @psalm-check-type-exact $t4 = array{children: array<array-key, mixed>, name: string}|null */;
+                        if ($t4 !== null && $t4["name"] !== "") {
+                            return $t4["name"];
+                        }
+                        return "";
+                    }',
+            ],
+            'foreachLinkedListNestedPastTheAnalysedDepthTakesTheTypesOfTheLaterNodes' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function h(array $names): string {
+                        $node = ["name" => "", "next" => null];
+                        foreach ($names as $name) {
+                            $node = ["name" => $name, "next" => $node];
+                        }
+                        $n4 = $node["next"]["next"]["next"]["next"] ?? null;
+                        /** @psalm-check-type-exact $n4 = array{name: string, next: array<array-key, mixed>|null}|null */;
+                        if ($n4 !== null && $n4["name"] !== "") {
+                            return $n4["name"];
+                        }
+                        return "";
+                    }',
+            ],
+            'foreachListNodesNestedPastTheAnalysedDepthTakeTheTypesOfTheLaterNodes' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function h(array $names): void {
+                        $node = ["", null];
+                        foreach ($names as $name) {
+                            $node = [$name, $node];
+                        }
+                        $n4 = $node[1][1][1][1] ?? null;
+                        /** @psalm-check-type-exact $n4 = list{string, array<array-key, mixed>|null}|null */;
+                    }',
+            ],
+            'foreachNodesOfTwoShapesNestedPastTheAnalysedDepthTakeTheKeysOfBoth' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function h(array $names): void {
+                        $node = ["name" => "", "next" => null];
+                        foreach ($names as $i => $name) {
+                            $node = $i % 2
+                                ? ["name" => $name, "next" => $node]
+                                : ["name" => $name, "next" => $node, "odd" => true];
+                        }
+                        $n4 = $node["next"]["next"]["next"]["next"] ?? null;
+                        /** @psalm-check-type-exact $n4 = array{name: string, next: array<array-key, mixed>|null, odd?: true}|null */;
+                    }',
+            ],
             'foreachShapeReplacedByOneOfTheSameDepthIsNotWidened' => [
                 'code' => '<?php
                     /** @param list<string> $a */
