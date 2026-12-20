@@ -233,9 +233,10 @@ final class ReturnAnalyzer
             // a `return` of a file included in the returned expression must not end that expression's use
             $was_inside_return = $context->inside_return;
 
-            if (!self::analyzeReturnedExpression($statements_analyzer, $stmt->expr, $context)) {
-                $context->inside_return = $was_inside_return;
+            $analyzed = self::analyzeReturnedExpression($statements_analyzer, $stmt->expr, $context);
+            $context->inside_return = $was_inside_return;
 
+            if (!$analyzed) {
                 return;
             }
 
@@ -247,8 +248,6 @@ final class ReturnAnalyzer
                 if ($stmt_expr_type && $stmt_expr_type->parent_nodes) {
                     $stmt_type = $stmt_type->setParentNodes($stmt_expr_type->parent_nodes);
                 }
-
-                $statements_analyzer->node_data->setType($stmt, $var_comment_type);
             } elseif ($stmt_expr_type) {
                 $stmt_type = $stmt_expr_type;
 
@@ -272,8 +271,6 @@ final class ReturnAnalyzer
             } else {
                 $stmt_type = Type::getMixed();
             }
-
-            $context->inside_return = $was_inside_return;
         } else {
             $stmt_type = Type::getVoid();
         }
@@ -282,11 +279,7 @@ final class ReturnAnalyzer
 
         $context->try_scope?->addChanges($context->parent_remove_vars);
 
-        if ($context->finally_scope) {
-            foreach ($context->vars_in_scope as $var_id => $type) {
-                $context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->codebase);
-            }
-        }
+        $context->finally_scope?->addVarsAtExit($context->vars_in_scope, $statements_analyzer->codebase);
 
         $context->has_returned = true;
 
@@ -368,23 +361,17 @@ final class ReturnAnalyzer
                     );
                 }
 
-                // a docblock type that the signature rules out is reported where the function is checked; what the
-                // body returns is checked against what PHP enforces
+                // a value the docblock accepts as mixed still has to be what PHP enforces, and a docblock type that
+                // the signature rules out is reported where the function is checked: what the body returns is checked
+                // against what PHP enforces
                 if ($storage->signature_return_type
-                    && ReturnTypeAnalyzer::isDocblockReturnTypeRejected(
-                        $codebase,
-                        $storage,
-                        $context->self,
-                        $statements_analyzer->getSource() instanceof ClosureAnalyzer,
-                    )
-                ) {
-                    $declared_return_type = $storage->signature_return_type;
-                }
-
-                // a value the docblock accepts as mixed still has to be what PHP enforces
-                if ($declared_return_type
-                    && $declared_return_type->hasUnconstrainedMixed()
-                    && $storage->signature_return_type
+                    && ($declared_return_type?->hasUnconstrainedMixed()
+                        || ReturnTypeAnalyzer::isDocblockReturnTypeRejected(
+                            $codebase,
+                            $storage,
+                            $context->self,
+                            $source instanceof ClosureAnalyzer,
+                        ))
                 ) {
                     $declared_return_type = $storage->signature_return_type;
                 }

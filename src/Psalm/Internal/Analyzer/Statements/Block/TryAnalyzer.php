@@ -678,11 +678,7 @@ final class TryAnalyzer
                 $finally_vars_possibly_in_scope += $catch_context->vars_possibly_in_scope;
             }
 
-            if ($try_context->finally_scope) {
-                foreach ($catch_context->vars_in_scope as $var_id => $type) {
-                    $try_context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->codebase);
-                }
-            }
+            $try_context->finally_scope?->addVarsAtExit($catch_context->vars_in_scope, $statements_analyzer->codebase);
         }
 
         if ($context->loop_scope

@@ -448,13 +448,13 @@ final class ArrayAssignmentAnalyzer
             return;
         }
 
-        $referenced_id = self::getReferencedVarId($context, $var_id);
+        $referenced_id = $context->getReferencedVarId($var_id);
 
         foreach ([$referenced_id => $referenced_id] + $context->references_in_scope as $item_id => $_) {
             if ($item_id !== $var_id
                 && str_ends_with($item_id, ']')
                 && isset($context->vars_in_scope[$item_id])
-                && self::getReferencedVarId($context, $item_id) === $referenced_id
+                && $context->getReferencedVarId($item_id) === $referenced_id
             ) {
                 self::updateArraysHoldingItem($statements_analyzer, $context, $item_id, $location);
             }
@@ -861,23 +861,6 @@ final class ArrayAssignmentAnalyzer
         }
 
         return false;
-    }
-
-    /**
-     * The variable the reference chain from $var_id ends at
-     *
-     * @psalm-mutation-free
-     */
-    private static function getReferencedVarId(Context $context, string $var_id): string
-    {
-        $seen = [];
-
-        while (isset($context->references_in_scope[$var_id]) && !isset($seen[$var_id])) {
-            $seen[$var_id] = true;
-            $var_id = $context->references_in_scope[$var_id];
-        }
-
-        return $var_id;
     }
 
     private static function updateArraysHoldingItem(
