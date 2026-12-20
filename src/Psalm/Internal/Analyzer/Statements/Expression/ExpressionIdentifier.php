@@ -439,7 +439,7 @@ final class ExpressionIdentifier
                     $resolved_name = $this_class_name;
                 }
 
-                return $resolved_name . '::' . $stmt->name;
+                return $resolved_name . '::' . $stmt->name->name;
             }
         }
 
