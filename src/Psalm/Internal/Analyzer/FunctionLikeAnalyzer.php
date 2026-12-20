@@ -4511,6 +4511,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         }
                     }
 
+                    $guide_visibility = $parent_storage->is_trait
+                        ? MethodComparator::getOverriddenTraitMethodVisibility(
+                            $codebase,
+                            $classlike_storage_provider->get($fq_class_name),
+                            $method_id->method_name,
+                            $overridden_method_id,
+                            $parent_method_storage,
+                        )
+                        : $parent_method_storage->visibility;
+
                     // we've already checked this in the class checker
                     if (!isset($appearing_class_storage->class_implements[strtolower($overridden_fq_class_name)])) {
                         MethodComparator::compare(
@@ -4524,6 +4534,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             $implementer_visibility,
                             $codeLocation,
                             $storage->suppressed_issues,
+                            true,
+                            true,
+                            $guide_visibility,
                         );
                     }
                 }
