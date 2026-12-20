@@ -309,7 +309,17 @@ final class FunctionCallReturnTypeFetcher
             TypeVariableTracker::resolveTypeVariables($stmt_type ?: Type::getMixed(), $codebase),
         );
 
-        if (!$stmt->isFirstClassCallable()) {
+        // For a first-class callable (`foo(...)`) the value produced here is the closure
+        // itself, not foo()'s return value. Attributing foo()'s return taint to the closure
+        // would be wrong (e.g. it would make invoking the closure trip the variable-call sink,
+        // and would leak the source/flow re-applied on invocation back onto the closure value).
+        // The underlying function's taint behavior is re-dispatched onto the invocation's
+        // return value in taintCallableReturnType() instead.
+        if ($stmt->isFirstClassCallable()) {
+            return $stmt_type;
+        }
+
+        if ($statements_analyzer->taint_flow_graph) {
             self::taintPhpInputSource(
                 $statements_analyzer,
                 $stmt,
@@ -373,26 +383,14 @@ final class FunctionCallReturnTypeFetcher
         }
 
         if (!$statements_analyzer->data_flow_graph || !$function_storage) {
-            return $stmt->isFirstClassCallable()
-                ? $stmt_type
-                : UrlHosts::recordParseUrl(
-                    $statements_analyzer,
-                    $context,
-                    $stmt,
-                    $function_id,
-                    $stmt->getArgs(),
-                    $stmt_type,
-                );
-        }
-
-        // For a first-class callable (`foo(...)`) the value produced here is the closure
-        // itself, not foo()'s return value. Attributing foo()'s return taint to the closure
-        // would be wrong (e.g. it would make invoking the closure trip the variable-call sink,
-        // and would leak the source/flow re-applied on invocation back onto the closure value).
-        // The underlying function's taint behavior is re-dispatched onto the invocation's
-        // return value in taintCallableReturnType() instead.
-        if ($stmt->isFirstClassCallable()) {
-            return $stmt_type;
+            return UrlHosts::recordParseUrl(
+                $statements_analyzer,
+                $context,
+                $stmt,
+                $function_id,
+                $stmt->getArgs(),
+                $stmt_type,
+            );
         }
 
         $return_node = self::taintReturnType(
