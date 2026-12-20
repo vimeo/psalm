@@ -2476,6 +2476,7 @@ final class ArgumentAnalyzer
         int $argument_offset,
         Union $input_type,
         CodeLocation $arg_location,
+        int $param_sinks,
     ): array {
         $codebase = $statements_analyzer->getCodebase();
         $dispatcher = $codebase->config->eventDispatcher;
@@ -2495,9 +2496,10 @@ final class ArgumentAnalyzer
             new AddRemoveCallTaintsEvent($codebase, $cased_method_id, $argument_offset, $input_type, $arg_location),
         );
 
-        // an int the code capped to a delay (min($seconds, 5)) can't make a call wait for as long as the client
-        // chooses, but a speed limit given to curl_setopt() is the slowest when it is the smallest
-        if (strtolower($cased_method_id) !== 'curl_setopt' && self::isCappedDelay($input_type)) {
+        // an int the code capped to a delay (min($seconds, 5)) can't make a parameter that sleeps wait for as long as
+        // the client chooses. Any other one may scale it, and curl_setopt() takes speed limits too, which are the
+        // slowest when they are the smallest
+        if (($param_sinks & TaintKind::INPUT_SLEEP) !== 0 && self::isCappedDelay($input_type)) {
             $removed_taints |= TaintKind::INPUT_SLEEP;
         }
 
@@ -2876,6 +2878,7 @@ final class ArgumentAnalyzer
             $argument_offset,
             $input_type,
             $arg_location,
+            $function_param->sinks,
         );
 
         $callable_kind = $in_call_map ? 'builtin' : ($method_id ? 'magic-method' : 'callable-object');

@@ -14099,12 +14099,13 @@ final class TaintTest extends TestCase
                         sleep($n);
                     }',
             ],
-            'sleepSinkNotTaintedByAnIntCappedBeforeAFunctionThatSleeps' => [
+            'sleepSinkOfAFunctionNotTaintedByAnIntCappedBeforeTheCall' => [
                 'code' => '<?php
-                    /** @psalm-impure */
-                    function wait(int $seconds): void {
-                        sleep($seconds);
-                    }
+                    /**
+                     * @psalm-taint-sink sleep $seconds
+                     * @psalm-impure
+                     */
+                    function wait(int $seconds): void {}
 
                     wait(min((int) $_GET["a"], 5));',
             ],
@@ -43249,6 +43250,16 @@ final class TaintTest extends TestCase
                     /** @psalm-taint-sink sleep $s */
                     function mysleep($s): void {}
                     mysleep((float) $_GET["seconds"]);',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepInAFunctionKeepsTheTaintOfAnIntCappedBeforeTheCall' => [
+                'code' => '<?php
+                    /** @psalm-impure */
+                    function wait(int $seconds): void {
+                        sleep($seconds * 1000);
+                    }
+
+                    wait(min((int) $_GET["a"], 5));',
                 'error_message' => 'TaintedSleep',
             ],
             'sleepSurvivesAnIntCappedOnlyFromBelow' => [
