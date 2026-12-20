@@ -2997,7 +2997,7 @@ final class StubTest extends DeferredAnalyzerTestCase
     public function testOwnPropertyOfClassUsingStubbedTraitConstructorIsNotInitialized(): void
     {
         $this->expectException(CodeException::class);
-        $this->expectExceptionMessage('PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33');
+        $this->expectExceptionMessage('somefile.php:7:33 - Property App\\Person::$age is not defined in constructor');
 
         $this->analyzeUserOfStubbedLibrary(
             '<?php
@@ -3036,7 +3036,7 @@ final class StubTest extends DeferredAnalyzerTestCase
     public function testPropertyShadowingAPrivateOneOfStubbedParentIsNotInitialized(): void
     {
         $this->expectException(CodeException::class);
-        $this->expectExceptionMessage('MissingConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36');
+        $this->expectExceptionMessage('somefile.php:5:36 - App\\Child has an uninitialized property App\\Child::$secret');
 
         $this->analyzeUserOfStubbedLibrary(
             '<?php
