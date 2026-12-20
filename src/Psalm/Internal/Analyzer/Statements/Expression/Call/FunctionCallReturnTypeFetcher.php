@@ -2171,7 +2171,7 @@ final class FunctionCallReturnTypeFetcher
             return;
         }
 
-        $location = new CodeLocation($statements_analyzer, $stmt);
+        $location = null;
 
         foreach ($stmt->getArgs() as $i => $arg) {
             $type = ($arg->name === null ? $i === $offset : $arg->name->name === 'callback')
@@ -2182,6 +2182,7 @@ final class FunctionCallReturnTypeFetcher
                 continue;
             }
 
+            $location ??= new CodeLocation($statements_analyzer, $stmt);
             $source = InternalTaintSourceMap::addSource(
                 $graph,
                 $statements_analyzer,
@@ -2755,7 +2756,7 @@ final class FunctionCallReturnTypeFetcher
 
                     $delimiter = substr($first_arg_value, 0, 1);
                     $pattern = substr($first_arg_value, 1, -1);
-                    if (strlen(trim($pattern)) > 0) {
+                    if (trim($pattern) !== '') {
                         $pattern = trim($pattern);
                         if (str_starts_with($pattern, '[^')
                             && str_ends_with($pattern, ']')

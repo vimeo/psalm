@@ -110,7 +110,7 @@ final class ScopeAnalyzer
         bool $return_is_exit = true,
         bool $skip_impossible_else = false,
     ): array {
-        if (empty($stmts)) {
+        if ($stmts === []) {
             return [self::ACTION_NONE];
         }
 
@@ -520,7 +520,7 @@ final class ScopeAnalyzer
      */
     public static function onlyThrowsOrExits(NodeTypeProvider $type_provider, array $stmts): bool
     {
-        if (empty($stmts)) {
+        if ($stmts === []) {
             return false;
         }
 

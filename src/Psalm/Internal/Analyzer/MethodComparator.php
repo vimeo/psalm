@@ -2462,19 +2462,17 @@ final class MethodComparator
                     $new_bases[] = $mapped_atomic_type->defining_class;
                 }
 
-                if ($new_bases) {
-                    foreach ($new_bases as $new_base_class_name) {
-                        self::transformTemplates(
-                            $template_extended_params,
-                            $new_base_class_name,
-                            $mapped_type,
-                            $codebase,
-                            $self_class,
-                            $static_class,
-                            $parent_class,
-                            $final,
-                        );
-                    }
+                foreach ($new_bases as $new_base_class_name) {
+                    self::transformTemplates(
+                        $template_extended_params,
+                        $new_base_class_name,
+                        $mapped_type,
+                        $codebase,
+                        $self_class,
+                        $static_class,
+                        $parent_class,
+                        $final,
+                    );
                 }
 
                 // a type argument such as `@implements ArrayAccess<int, static>` belongs to the implementer
