@@ -23,8 +23,8 @@ autoloader (`composer dump-autoload`) or add the directory to `<extraFiles>`.
 `UnanalyzedCode` means that Psalm stopped at the issue reported just before it, often the `UndefinedClass` of a
 dependency that isn't installed: nothing is checked from there to the end of the function, or only to the end of the
 statement when the message says so (a `return`, a `throw` or the last statement). A class whose parent, interface or trait is
-missing, or that doesn't implement an abstract method, isn't checked either, nor is the body of a function with a missing
-class in its signature. Fix that issue, then run Psalm again, as the code that wasn't checked may have issues of its own.
+missing isn't checked either, nor is the body of a function with a missing class in its signature. Fix that issue, then run
+Psalm again, as the code that wasn't checked may have issues of its own.
 
 ## Extensions
 
