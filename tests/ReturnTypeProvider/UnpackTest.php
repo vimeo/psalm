@@ -113,6 +113,22 @@ final class UnpackTest extends TestCase
             'php_version' => '8.0',
         ];
 
+        yield 'offsetOutsideTheDataBeforePhp8' => [
+            'code' => '<?php
+                $values = unpack("C*", "ab", 3);',
+            'assertions' => ['$values===' => 'array<int, int<0, 255>>|false'],
+            'ignored_issues' => [],
+            'php_version' => '7.4',
+        ];
+
+        yield 'offsetOutsideTheDataThrowsSincePhp8' => [
+            'code' => '<?php
+                $values = unpack("C*", "ab", offset: 3);',
+            'assertions' => ['$values===' => 'array<int, int<0, 255>>'],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
         yield 'spreadArguments' => [
             'code' => '<?php
                 /** @var array{string, string} $arguments */

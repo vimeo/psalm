@@ -49,6 +49,7 @@ final class UnpackReturnTypeProvider implements FunctionReturnTypeProviderInterf
     {
         $statements_source = $event->getStatementsSource();
         $format_type = null;
+        $has_offset = false;
 
         foreach ($event->getCallArgs() as $i => $arg) {
             if ($arg->unpack) {
@@ -57,6 +58,8 @@ final class UnpackReturnTypeProvider implements FunctionReturnTypeProviderInterf
 
             if ($arg->name === null ? $i === 0 : $arg->name->name === 'format') {
                 $format_type = $statements_source->getNodeTypeProvider()->getType($arg->value);
+            } elseif ($arg->name === null ? $i === 2 : $arg->name->name === 'offset') {
+                $has_offset = true;
             }
         }
 
@@ -64,8 +67,10 @@ final class UnpackReturnTypeProvider implements FunctionReturnTypeProviderInterf
             return null;
         }
 
-        $config = $statements_source->getCodebase()->config;
-        $return_type = null;
+        $codebase = $statements_source->getCodebase();
+        $config = $codebase->config;
+        // before PHP 8.0, an offset outside of the data returns false
+        $return_type = $has_offset && $codebase->analysis_php_version_id < 8_00_00 ? Type::getFalse() : null;
 
         foreach ($format_type->getAtomicTypes() as $format) {
             $array = $format instanceof TLiteralString
@@ -79,7 +84,7 @@ final class UnpackReturnTypeProvider implements FunctionReturnTypeProviderInterf
             $return_type = Type::combineUnionTypes($return_type, $array);
         }
 
-        return $return_type?->setProperties(['ignore_falsable_issues' => $config->ignore_internal_falsable_issues]);
+        return $return_type->setProperties(['ignore_falsable_issues' => $config->ignore_internal_falsable_issues]);
     }
 
     /**
