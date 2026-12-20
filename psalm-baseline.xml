@@ -773,12 +773,6 @@
       <code><![CDATA[$appearing_method_name]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/Method/MissingMethodCallHandler.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$intersection_method_id]]></code>
-      <code><![CDATA[$intersection_method_id]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/MethodCallAnalyzer.php">
     <ImplicitToStringCast>
       <code><![CDATA[$error_method_id]]></code>
