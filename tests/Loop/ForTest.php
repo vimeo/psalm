@@ -434,6 +434,36 @@ final class ForTest extends TestCase
                         return $x;
                     }',
             ],
+            'forListNestedOnEveryIterationIsWidened' => [
+                'code' => '<?php
+                    function f(int $n): bool {
+                        $f = [1];
+                        for ($i = 0; $i < $n; $i++) {
+                            $f = [$f];
+                        }
+                        return is_array($f[0][0][0] ?? null);
+                    }',
+            ],
+            'forShapeWrappedOnEveryIterationIsWidened' => [
+                'code' => '<?php
+                    function f(Exception $e, int $n): bool {
+                        $wrapped = ["e" => $e];
+                        for ($i = 0; $i < $n; $i++) {
+                            $wrapped = ["inner" => $wrapped];
+                        }
+                        return isset($wrapped["inner"]["inner"]["inner"]);
+                    }',
+            ],
+            'forShapeWrappedUnderAlternatingKeysIsWidened' => [
+                'code' => '<?php
+                    function f(int $n): bool {
+                        $t = ["a" => 1];
+                        for ($i = 0; $i < $n; $i++) {
+                            $t = $i % 2 ? ["x" => $t] : ["y" => $t];
+                        }
+                        return isset($t["x"]["y"]["x"]["y"]);
+                    }',
+            ],
             'forIntRangeShiftedByThePostExpressionOfABodyEndingInAReturnIsWidened' => [
                 'code' => '<?php
                     function f(): void {

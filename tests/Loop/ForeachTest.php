@@ -1553,6 +1553,68 @@ final class ForeachTest extends TestCase
                         return count($l);
                     }',
             ],
+            'foreachLinkedListBuiltByNestingIsWidened' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function f(array $names): string {
+                        $node = null;
+                        foreach ($names as $name) {
+                            $node = ["name" => $name, "next" => $node];
+                        }
+                        if ($node !== null && $node["next"] !== null && $node["next"]["next"] !== null) {
+                            return $node["next"]["next"]["name"];
+                        }
+                        return "";
+                    }',
+            ],
+            'foreachLinkedListWithAPayloadKeepsThePayloadType' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function f(array $ids): int {
+                        $node = null;
+                        foreach ($ids as $id) {
+                            $node = ["data" => ["k" => $id], "next" => $node];
+                        }
+                        if ($node !== null && $node["next"] !== null && $node["next"]["next"] !== null) {
+                            $k = $node["next"]["next"]["data"]["k"];
+                            /** @psalm-check-type-exact $k = int */;
+                            return $k;
+                        }
+                        return 0;
+                    }',
+            ],
+            'foreachShapeReplacedByOneOfTheSameDepthIsNotWidened' => [
+                'code' => '<?php
+                    /** @param list<string> $a */
+                    function f(array $a): void {
+                        $x = null;
+                        foreach ($a as $v) {
+                            $x = ["k" => $v];
+                        }
+                        /** @psalm-check-type-exact $x = array{k: string}|null */;
+                    }',
+            ],
+            'foreachListOfListsFilledFromAnEmptyListIsNotWidened' => [
+                'code' => '<?php
+                    /** @param list<array{0: string, 1: list<int>, 2?: bool}> $tokens */
+                    function f(array $tokens): void {
+                        $items = [];
+                        $item = [];
+                        $depth = 0;
+                        foreach ($tokens as $token) {
+                            if ($token[0] === "(") {
+                                $depth++;
+                            } elseif ($token[0] === "," && $depth === 0) {
+                                $items[] = $item;
+                                $item = [];
+                                continue;
+                            }
+                            $item[] = $token;
+                        }
+                        $items[] = $item;
+                        /** @psalm-check-type-exact $items = non-empty-list<list<array{0: string, 1: list<int>, 2?: bool}>> */;
+                    }',
+            ],
             'foreachCounterIncrementedFromACoalesceIsNotAUnionOfLiterals' => [
                 'code' => '<?php
                     /** @param list<string> $words */
