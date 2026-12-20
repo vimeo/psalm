@@ -2945,8 +2945,10 @@ final class SimpleAssertionReconciler extends Reconciler
             return $existing_var_type;
         }
 
-        if ($existing_var_type->hasMixed()) {
-            return $existing_var_type;
+        foreach ($existing_var_atomic_types as $type) {
+            if ($type instanceof TMixed && !$type instanceof TNonEmptyMixed) {
+                return Type::getMixed();
+            }
         }
 
         $array_types = [];
@@ -2969,7 +2971,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 } else {
                     $array_types[] = $type;
                 }
-            } elseif ($type instanceof TTemplateParam) {
+            } elseif ($type instanceof TTemplateParam || $type instanceof TNonEmptyMixed) {
                 $array_types[] = $type;
             }
         }
