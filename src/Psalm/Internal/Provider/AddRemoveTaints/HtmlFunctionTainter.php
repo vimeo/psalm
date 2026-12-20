@@ -59,7 +59,7 @@ final class HtmlFunctionTainter implements RemoveTaintsInterface
         $flags_arg = self::getFlagsArg($item);
 
         if ($flags_arg === null) {
-            return $statements_analyzer->getCodebase()->analysis_php_version_id >= 8_01_00
+            return $statements_analyzer->codebase->analysis_php_version_id >= 8_01_00
                 ? TaintKind::INPUT_HTML | TaintKind::INPUT_HAS_QUOTES
                 : TaintKind::INPUT_HTML;
         }

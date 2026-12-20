@@ -3595,6 +3595,143 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'uArrayCallbackGetsTheValuesOfTheArrays' => [
+                'code' => '<?php
+                    final class Tag {
+                        public function __construct(public string $name) {}
+                    }
+
+                    /** @return list<Tag> */
+                    function tags(): array { return []; }
+
+                    /**
+                     * @param list<Tag> $old
+                     * @param list<Tag> $new
+                     */
+                    function f(array $old, array $new): void {
+                        array_udiff($old, $new, fn($a, $b) => $a->name <=> $b->name);
+                        array_udiff_assoc($old, $new, fn($a, $b) => $a->name <=> $b->name);
+                        array_uintersect($old, $new, fn($a, $b) => $a->name <=> $b->name);
+                        array_uintersect_assoc($old, $new, fn($a, $b) => $a->name <=> $b->name);
+                        array_udiff(tags(), tags(), $new, fn($a, $b) => $a->name <=> $b->name);
+                        array_udiff($old, [], static function ($a, $b): int { return $a->name <=> $b->name; });
+                        array_udiff($old, $new, fn(...$tags) => $tags[0]->name <=> $tags[1]->name);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'uArrayCallbackGetsTheValuesOfEveryArray' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $ints
+                     * @param list<string> $strings
+                     */
+                    function f(array $ints, array $strings): void {
+                        array_udiff($ints, $strings, function ($a, $b): int {
+                            /** @psalm-check-type-exact $a = int|string */
+                            /** @psalm-check-type-exact $b = int|string */
+                            return strcmp((string) $a, (string) $b);
+                        });
+                    }',
+            ],
+            'uArrayCallbacksGetTheValuesThenTheKeys' => [
+                'code' => '<?php
+                    /** @return array<positive-int, float> */
+                    function floats(): array { return []; }
+
+                    $_diff = array_udiff_uassoc(
+                        floats(),
+                        floats(),
+                        function ($a, $b): int {
+                            /** @psalm-check-type-exact $a = float */
+                            /** @psalm-check-type-exact $b = float */
+                            return $a <=> $b;
+                        },
+                        function ($a, $b): int {
+                            /** @psalm-check-type-exact $a = positive-int */
+                            /** @psalm-check-type-exact $b = positive-int */
+                            return $a <=> $b;
+                        },
+                    );
+                    $_intersect = array_uintersect_uassoc(
+                        floats(),
+                        floats(),
+                        fn($a, $b) => (int) ($a - $b),
+                        fn($a, $b) => $a - $b,
+                    );',
+            ],
+            'uArrayAssocCallbackGetsAValueOfTheFirstArrayThenOneOfTheOthers' => [
+                'code' => '<?php
+                    final class Tag {
+                        public function __construct(public string $name) {}
+                    }
+
+                    /**
+                     * @param array<string, Tag> $tags
+                     * @param array<string, string> $names
+                     * @param array<string, int> $ids
+                     */
+                    function f(array $tags, array $names, array $ids): void {
+                        array_udiff_assoc($tags, $names, $ids, function ($a, $b): int {
+                            /** @psalm-check-type-exact $a = Tag */
+                            /** @psalm-check-type-exact $b = int|string */
+                            return $a->name <=> (string) $b;
+                        });
+                        array_uintersect_assoc($tags, $names, fn($a, $b) => $a->name <=> $b);
+                        array_udiff_assoc($tags, $names, function (...$items): int {
+                            /** @psalm-check-type-exact $items = array<array-key, Tag|string> */
+                            return count($items);
+                        });
+                        array_udiff_assoc($tags, [], fn($a, $b) => $a->name <=> $b->name);
+                        array_udiff_assoc([], $tags, fn($a, $b) => $a->name <=> $b->name);
+                        array_udiff_uassoc($tags, $names, fn($a, $b) => $a->name <=> $b, "strcmp");
+                        array_uintersect_uassoc($tags, $names, fn($a, $b) => $a->name <=> $b, "strcmp");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'uArrayKeyCallbackGetsTheKeysOfTheArrays' => [
+                'code' => '<?php
+                    /** @return array<non-empty-string, float> */
+                    function floats(): array { return []; }
+
+                    $_diff = array_diff_ukey(floats(), floats(), function ($a, $b): int {
+                        /** @psalm-check-type-exact $a = non-empty-string */
+                        /** @psalm-check-type-exact $b = non-empty-string */
+                        return strcmp($a, $b);
+                    });
+                    $_assoc = array_diff_uassoc(floats(), floats(), fn($a, $b) => strcmp($a, $b));
+                    $_intersect = array_intersect_ukey(floats(), floats(), fn($a, $b) => strcmp($a, $b));
+                    $_both = array_intersect_uassoc(floats(), floats(), fn($a, $b) => strcmp($a, $b));',
+            ],
+            'uArrayCallablesTakingWhatTheArraysHold' => [
+                'code' => '<?php
+                    /** @return array<positive-int, non-empty-string> */
+                    function names(): array { return []; }
+
+                    /**
+                     * @param callable(non-empty-string, non-empty-string): int $values
+                     * @param callable(positive-int, positive-int): int $keys
+                     */
+                    function f(callable $values, callable $keys): void {
+                        array_udiff(names(), names(), $values);
+                        array_diff_ukey(names(), names(), $keys);
+                        array_diff_ukey(names(), $keys);
+                        Array_Diff_Ukey(names(), names(), $keys);
+                        Array_Diff_Ukey(names(), names(), fn($a, $b) => $a - $b);
+                        array_udiff_uassoc(names(), names(), $values, $keys);
+                    }',
+            ],
+            'uArrayCallbackOfArraysOfUnknownValues' => [
+                'code' => '<?php
+                    /** @param list<int> $ints */
+                    function f(array $ints, array $unknown): void {
+                        array_udiff($ints, $unknown, fn($a, $b) => $a === $b ? 0 : 1);
+                        array_udiff([], [], fn($a, $b) => $a === $b ? 0 : 1);
+                    }',
+            ],
             'arrayPopMixed' => [
                 'code' => '<?php
                     /** @var mixed */
@@ -9225,6 +9362,18 @@ final class ArrayFunctionCallTest extends TestCase
                         array_diff_ukey($a, $b, $kcmp);
                     }',
                 'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'uArrayCallbackUsingAnUnknownPropertyOfTheValues' => [
+                'code' => '<?php
+                    final class Tag {
+                        public string $name = "";
+                    }
+
+                    /** @param list<Tag> $tags */
+                    function f(array $tags): void {
+                        array_udiff($tags, $tags, fn($a, $b) => $a->name <=> $b->label);
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
             ],
             'usortCallbackOfASubtypeOfAMemberOfTheValueUnionIsPossiblyInvalid' => [
                 'code' => '<?php

@@ -218,7 +218,7 @@ final class ForeachAnalyzer
 
         $doc_comment = $stmt->getDocComment();
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($doc_comment) {
             // reported where the assignment of the value reports it, so that it is reported once
@@ -765,7 +765,7 @@ final class ForeachAnalyzer
                 },
             ) !== null);
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($offset_types as $offset_var_id => $types) {
             if ($may_change($offset_var_id)) {
@@ -880,7 +880,7 @@ final class ForeachAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $written_type = null;
 
@@ -1278,7 +1278,7 @@ final class ForeachAnalyzer
             }
         }
 
-        $functions = $statements_analyzer->getCodebase()->functions;
+        $functions = $statements_analyzer->codebase->functions;
         $function_name = $call->name->toString();
 
         foreach ([
@@ -1382,7 +1382,7 @@ final class ForeachAnalyzer
 
         $array_node = DataFlowNode::getForAssignment(
             $array_var_id,
-            new CodeLocation($statements_analyzer->getSource(), $stmt->expr),
+            new CodeLocation($statements_analyzer, $stmt->expr),
         );
 
         $graph->addNode($array_node);
@@ -1406,7 +1406,7 @@ final class ForeachAnalyzer
             && $object_type->isSingleAtomic()
             && ($object_atomic_type = $object_type->getSingleAtomic()) instanceof TNamedObject
         ) {
-            $codebase = $statements_analyzer->getCodebase();
+            $codebase = $statements_analyzer->codebase;
             $property_id = $object_atomic_type->value . '::$' . $stmt->expr->name->name;
             $declaring_class = $codebase->properties->getDeclaringClassForProperty($property_id, true);
 
@@ -1475,7 +1475,7 @@ final class ForeachAnalyzer
             return [$key_type, $value_type];
         }
 
-        $location = new CodeLocation($statements_analyzer->getSource(), $expr);
+        $location = new CodeLocation($statements_analyzer, $expr);
 
         $key_node = DataFlowNode::getForAssignment('foreach key', $location);
         $value_node = DataFlowNode::getForAssignment('foreach value', $location);
@@ -1505,7 +1505,7 @@ final class ForeachAnalyzer
         Union $type,
         Context $context,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         [$key_type, $value_type] = self::taintObjectIteration($statements_analyzer, $expr, $type, null, null);
 
@@ -1663,7 +1663,7 @@ final class ForeachAnalyzer
             IssueBuffer::maybeAdd(
                 new NullIterator(
                     'Cannot iterate over null',
-                    new CodeLocation($statements_analyzer->getSource(), $expr),
+                    new CodeLocation($statements_analyzer, $expr),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1682,7 +1682,7 @@ final class ForeachAnalyzer
             IssueBuffer::maybeAdd(
                 new PossiblyNullIterator(
                     'Cannot iterate over nullable var ' . $iterator_type,
-                    new CodeLocation($statements_analyzer->getSource(), $expr),
+                    new CodeLocation($statements_analyzer, $expr),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1692,7 +1692,7 @@ final class ForeachAnalyzer
             IssueBuffer::maybeAdd(
                 new PossiblyFalseIterator(
                     'Cannot iterate over falsable var ' . $iterator_type,
-                    new CodeLocation($statements_analyzer->getSource(), $expr),
+                    new CodeLocation($statements_analyzer, $expr),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1935,7 +1935,7 @@ final class ForeachAnalyzer
                     if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                         $statements_analyzer,
                         $iterator_atomic_type->value,
-                        new CodeLocation($statements_analyzer->getSource(), $expr),
+                        new CodeLocation($statements_analyzer, $expr),
                         $context,
                         $statements_analyzer->getSuppressedIssues(),
                         new ClassLikeNameOptions(true),
@@ -2002,7 +2002,7 @@ final class ForeachAnalyzer
                 IssueBuffer::maybeAdd(
                     new PossibleRawObjectIteration(
                         'Possibly undesired iteration over regular object ' . reset($raw_object_types),
-                        new CodeLocation($statements_analyzer->getSource(), $expr),
+                        new CodeLocation($statements_analyzer, $expr),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -2010,7 +2010,7 @@ final class ForeachAnalyzer
                 IssueBuffer::maybeAdd(
                     new RawObjectIteration(
                         'Possibly undesired iteration over regular object ' . reset($raw_object_types),
-                        new CodeLocation($statements_analyzer->getSource(), $expr),
+                        new CodeLocation($statements_analyzer, $expr),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -2024,7 +2024,7 @@ final class ForeachAnalyzer
                 IssueBuffer::maybeAdd(
                     new PossiblyInvalidIterator(
                         $message,
-                        new CodeLocation($statements_analyzer->getSource(), $expr),
+                        new CodeLocation($statements_analyzer, $expr),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -2032,7 +2032,7 @@ final class ForeachAnalyzer
                 IssueBuffer::maybeAdd(
                     new InvalidIterator(
                         $message,
-                        new CodeLocation($statements_analyzer->getSource(), $expr),
+                        new CodeLocation($statements_analyzer, $expr),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -2783,7 +2783,7 @@ final class ForeachAnalyzer
 
         // the iterated expression was analysed and counted by the loop, which also may have side effects
         // (`$a ??= new B()`)
-        $analyzer = $statements_analyzer->getCodebase()->analyzer;
+        $analyzer = $statements_analyzer->codebase->analyzer;
         $file_path = $statements_analyzer->getFilePath();
         $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
 

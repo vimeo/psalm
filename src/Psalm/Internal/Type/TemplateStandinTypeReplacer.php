@@ -3817,6 +3817,8 @@ final class TemplateStandinTypeReplacer
      * @param-out array<int, true> $input_unbound_offsets the offsets of the returned params that hold a template of
      *                                                    an input without type params (`Impl` for `Sink<T>`): an
      *                                                    unknown type, not the bound the template stands for
+     * @param-out array<int, int> $input_offsets the offset of the type argument of the input that each returned param
+     *                                           stands for, left out for one that isn't exactly a type argument
      * @return list<Union>
      */
     public static function getMappedGenericTypeParams(
@@ -3827,6 +3829,7 @@ final class TemplateStandinTypeReplacer
         ?array &$input_star_offsets = null,
         ?array &$container_type_params_contravariant = null,
         ?array &$input_unbound_offsets = null,
+        ?array &$input_offsets = null,
     ): array {
         $input_unbound_offsets = [];
 
@@ -3889,6 +3892,8 @@ final class TemplateStandinTypeReplacer
                 $input_star_offsets[$offset] = $projection;
             }
         }
+
+        $input_offsets = array_keys($input_type_params);
 
         $container_class_storage = $codebase->classlike_storage_provider->has($container_type_part->value)
             ? $codebase->classlike_storage_provider->get($container_type_part->value)
@@ -3975,6 +3980,7 @@ final class TemplateStandinTypeReplacer
 
                 $new_input_params = [];
                 $mapped_star_offsets = [];
+                $mapped_offsets = [];
 
                 foreach ($params as $extended_input_param_type) {
                     $new_input_param = null;
@@ -4064,6 +4070,10 @@ final class TemplateStandinTypeReplacer
                         }
                     }
 
+                    if (count($candidate_offsets) === 1 && $extended_input_param_type->isSingleAtomic()) {
+                        $mapped_offsets[count($new_input_params)] = $candidate_offsets[0];
+                    }
+
                     if (!$input_type_part instanceof TGenericObject
                         && !$input_type_part instanceof TIterable
                         && $input_template_types !== null
@@ -4079,6 +4089,7 @@ final class TemplateStandinTypeReplacer
 
                 $input_type_params = $new_input_params;
                 $input_star_offsets = $mapped_star_offsets;
+                $input_offsets = $mapped_offsets;
             }
         }
 

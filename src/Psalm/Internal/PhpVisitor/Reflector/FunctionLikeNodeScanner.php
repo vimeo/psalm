@@ -1673,6 +1673,7 @@ final class FunctionLikeNodeScanner
             $storage = $this->storage = $this->file_storage->functions[$function_id] = new FunctionStorage();
 
             $storage->is_static = $stmt->static;
+            $storage->defining_fqcln = $this->classlike_storage?->name;
 
             if (!$stmt->static) {
                 $storage->captured_vars['this'] = true;

@@ -1718,7 +1718,7 @@ final class Context
                     if (!$negated_result_type->isNever()
                         && $failed_reconciliation !== Reconciler::RECONCILIATION_EMPTY
                         && UnionTypeComparator::isContainedBy(
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                             $negated_result_type,
                             $new_type,
                         )

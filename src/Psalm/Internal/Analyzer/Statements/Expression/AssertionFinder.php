@@ -541,7 +541,8 @@ final class AssertionFinder
                 }
 
                 if ($var_name) {
-                    $if_types[$var_name] = [[new IsEqualIsset]];
+                    // an array that has an offset is not empty, whatever the offset is
+                    $if_types[$var_name] = [[new IsEqualIsset], [new NonEmptyCountable(false)]];
                 }
             }
 
@@ -2632,6 +2633,24 @@ final class AssertionFinder
             && !$expr->isPartialFunctionApplication()
             && in_array(self::getCalledFunctionId($expr, $source), $lowercase_names, true)
             && count($expr->getArgs()) >= $min_args;
+    }
+
+    /**
+     * The array a count() or sizeof() call counts the items of, if $expr is one
+     */
+    public static function getCountedArray(PhpParser\Node\Expr $expr, FileSource $source): ?PhpParser\Node\Expr
+    {
+        if (!$expr instanceof PhpParser\Node\Expr\FuncCall
+            || !self::isFunctionCallToOneOf($expr, $source, ['count', 'sizeof'])
+            || !self::isTopLevelCount($expr, $source)
+        ) {
+            return null;
+        }
+
+        $array_arg = $expr->getArgs()[0] ?? null;
+
+        // `count(...$args)` counts the first item of $args
+        return $array_arg !== null && !$array_arg->unpack ? $array_arg->value : null;
     }
 
     /**
@@ -5719,6 +5738,8 @@ final class AssertionFinder
                     && !strpos($first_var_name, '[')
                 ) {
                     $if_types[$array_root . '[' . $first_var_name . ']'] = [[new ArrayKeyExists()]];
+                } elseif (!isset($if_types[$array_root])) {
+                    $if_types[$array_root] = [[new NonEmptyCountable(false)]];
                 }
             }
         }

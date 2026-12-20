@@ -93,9 +93,6 @@ final class UnionReceiverAssertions
 
     private bool $has_last_callee = false;
 
-    /** Whether the params of the callee the arguments are analysed for are unknown */
-    private bool $has_unknown_params = false;
-
     private bool $is_trial = false;
 
     /**
@@ -213,11 +210,10 @@ final class UnionReceiverAssertions
      * Starts the analysis of the arguments for one of the callables a call may run, from the variables the call starts
      * with: the arguments are evaluated once
      */
-    public function startCallee(Context $context, bool $has_unknown_params = false): void
+    public function startCallee(Context $context): void
     {
         $this->startReceiver();
         $this->callees_vars?->startTarget($context);
-        $this->has_unknown_params = $has_unknown_params;
     }
 
     public function endCallee(Context $context): void
@@ -228,9 +224,9 @@ final class UnionReceiverAssertions
     /**
      * Starts the callee that the rest of the analysis of the call is for
      */
-    public function startLastCallee(Context $context, bool $has_unknown_params): void
+    public function startLastCallee(Context $context): void
     {
-        $this->startCallee($context, $has_unknown_params);
+        $this->startCallee($context);
         $this->has_last_callee = true;
     }
 
@@ -263,8 +259,7 @@ final class UnionReceiverAssertions
             $traverser->traverse($this->closures);
         }
 
-        if ($this->has_unknown_params) {
-            $this->has_unknown_params = false;
+        if ($this->is_new_receiver) {
             $this->forgetInferredParamTypes($statements_analyzer);
         }
 
@@ -272,8 +267,8 @@ final class UnionReceiverAssertions
     }
 
     /**
-     * A callee whose params are unknown gives a closure no parameter types: it leaves it the types it declares, not
-     * those another callee gave it
+     * A receiver or callee gives a closure the parameter types of its own params, or none: it leaves it the types it
+     * declares, not those another receiver or an earlier analysis of the call (a loop pass) gave it
      */
     private function forgetInferredParamTypes(StatementsAnalyzer $statements_analyzer): void
     {
@@ -281,7 +276,7 @@ final class UnionReceiverAssertions
 
         foreach ($this->closures as $closure) {
             try {
-                $closure_storage = $statements_analyzer->getCodebase()->getClosureStorage(
+                $closure_storage = $statements_analyzer->codebase->getClosureStorage(
                     $file_path,
                     strtolower($file_path)
                         . ':' . $closure->getLine()

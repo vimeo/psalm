@@ -1562,7 +1562,7 @@ final class CallableTypeComparator
         Context $context,
         bool $is_property_default = false,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $non_callable_container_types = [];
 
         foreach ($container_type->getAtomicTypes() as $container_atomic) {

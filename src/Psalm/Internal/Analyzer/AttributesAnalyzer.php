@@ -448,7 +448,7 @@ final class AttributesAnalyzer
 
         $class_string = $arg_type->getSingleStringLiteral();
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$codebase->classExists($class_string->value)) {
             return;
