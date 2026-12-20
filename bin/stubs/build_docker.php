@@ -71,11 +71,12 @@ const EXCLUDES = [
 
 /** Extension versions pinned for specific versions, by base extension name. */
 const PINS = [
-    // event 4 requires PHP 8.1
-    '7.0' => ['event' => '3.2.0'],
+    // event 4 requires PHP 8.1; newer grpc releases need a newer GCC than that of the Alpine 3.7 base image
+    '7.0' => ['grpc' => '1.52.1', 'event' => '3.2.0'],
     // grpc 1.85.0 needs GCC 10, newer than that of the Alpine 3.10 base image
     '7.1' => ['grpc' => '1.84.0', 'event' => '3.2.0'],
-    '7.2' => ['event' => '3.2.0'],
+    // grpc 1.81.0 crashes the GCC of the Alpine 3.12 base image
+    '7.2' => ['grpc' => '1.80.0', 'event' => '3.2.0'],
     '7.3' => ['event' => '3.2.0'],
     '7.4' => ['event' => '3.2.0'],
     '8.0' => ['event' => '3.2.0'],
@@ -738,12 +739,12 @@ function generateDockerfile(string $version, array $extensions, array $pieInstal
         => PIE_PACKAGES[explode('-', $extension, 2)[0]]['own_layer'] ?? false;
     $ownLayerInstalls = array_filter($pieInstalls, $hasOwnLayer, ARRAY_FILTER_USE_KEY);
     $ownLayerStep = pieStep($ownLayerInstalls, $cppflags);
-    // where PIE doesn't install it, the layer also depends on install-php-extensions. The version is only
-    // echoed: install-php-extensions picks an older one on the base images that can't build the newest
+    // where PIE doesn't install it, the layer also depends on install-php-extensions. It is given the exact
+    // version: the one it would pick from the PECL CDN can be out of date, and would stay cached
     $installerOwnLayerSteps = '';
     foreach (array_filter($installerExtensions, $hasOwnLayer) as $extension) {
-        $installerOwnLayerSteps .= "\n\nRUN echo \"$extension: " . extensionVersion($extension, '') . "\" && \\\n"
-            . "    {$packageStep}{$cppflags}install-php-extensions $extension";
+        $installerOwnLayerSteps .= "\n\nRUN {$packageStep}{$cppflags}install-php-extensions "
+            . explode('-', $extension, 2)[0] . '-' . substr(extensionVersion($extension, ''), strlen('pecl@'));
     }
     $extensionList = implode(' ', array_filter(
         $installerExtensions,
