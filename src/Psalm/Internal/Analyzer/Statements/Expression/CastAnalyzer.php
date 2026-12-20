@@ -779,6 +779,7 @@ final class CastAnalyzer
                 && !$atomic_type instanceof TClosedResource
                 && !$atomic_type instanceof TNever
                 && !$atomic_type instanceof TVoid
+                && !($atomic_type instanceof TMixed && $atomic_type->is_number)
             ) {
                 return true;
             }
