@@ -121,8 +121,7 @@ final class CheckReportTest extends TestCase
     public function testAnInvalidReportKeepsTheJsonError(): void
     {
         try {
-            CheckReport::create('short', '{', ['InvalidReturnType'], self::PATH);
-            $this->fail('Expected a ToolError');
+            $this->fail('Expected a ToolError, got ' . CheckReport::create('short', '{', ['InvalidReturnType'], self::PATH));
         } catch (ToolError $e) {
             $this->assertInstanceOf(JsonException::class, $e->getPrevious());
         }
@@ -131,8 +130,7 @@ final class CheckReportTest extends TestCase
     public function testAnInvalidTaintReportKeepsTheJsonError(): void
     {
         try {
-            TaintReport::create('{', null, null, []);
-            $this->fail('Expected a ToolError');
+            $this->fail('Expected a ToolError, got ' . TaintReport::create('{', null, null, []));
         } catch (ToolError $e) {
             $this->assertInstanceOf(JsonException::class, $e->getPrevious());
         }
