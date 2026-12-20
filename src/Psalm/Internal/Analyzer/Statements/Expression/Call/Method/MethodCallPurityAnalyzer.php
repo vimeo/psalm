@@ -1079,9 +1079,9 @@ final class MethodCallPurityAnalyzer
             self::RETURNS_THIS,
             $stmt->getAttribute(self::RETURNS_THIS, true) === true
                 && !$stmt->isFirstClassCallable()
-                && (((ReturnAnalyzer::mustReturnThis($codebase, $method_storage, $method_id)
-                            || self::selectsThisBranch($codebase, $method_storage, $method_id, $template_result))
-                        && self::isReceiverThis($stmt->var))
+                && ((self::isReceiverThis($stmt->var)
+                        && (ReturnAnalyzer::mustReturnThis($codebase, $method_storage, $method_id)
+                            || self::selectsThisBranch($codebase, $method_storage, $method_id, $template_result)))
                     || self::returnsThisArgument($codebase, $method_storage, $stmt->getArgs(), $template_result)),
         );
 
@@ -2306,6 +2306,10 @@ final class MethodCallPurityAnalyzer
         array $class_template_params,
         int $template_capabilities,
     ): int {
+        if ($method_storage->purity_from_templates === []) {
+            return $template_capabilities;
+        }
+
         $marked_class_template_params = PurityWildcardInference::markReceiverTemplates(
             $statements_analyzer,
             $codebase,
