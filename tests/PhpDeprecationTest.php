@@ -698,6 +698,15 @@ final class PhpDeprecationTest extends TestCase
                     }',
                 'error_message' => 'The method SplObjectStorage::attach is deprecated since PHP 8.5, use SplObjectStorage::offsetSet',
             ],
+            'methodOfAPdoDriverDeprecatedInPhp85' => [
+                'code' => '<?php
+                    function f(PDO $pdo): void {
+                        $pdo->sqliteCreateFunction("f", "strtoupper");
+                    }',
+                'error_message' => 'The method PDO::sqliteCreateFunction is deprecated since PHP 8.5',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
             'constantDeprecatedInPhp81' => [
                 'code' => '<?php
                     $a = filter_var("a", FILTER_SANITIZE_STRING);',
