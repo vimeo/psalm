@@ -60,6 +60,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\GeneratedParamNamer;
+use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\ImpureFunctionCall;
@@ -153,6 +154,9 @@ use const SORT_NUMERIC;
  */
 abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 {
+    /** Whether the analysis stopped before the end of the body */
+    public bool $analysis_stopped = false;
+
     use HasSuppressedIssues;
 
     private const MAGIC_METHODS_WITH_REQUIRED_PARAMS = [
@@ -615,6 +619,18 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         $this->checkDeprecatedSignature();
 
+        if ($cased_method_id !== null && !$context->collect_initializations) {
+            $this->checkMissingTypeArguments(
+                $codebase,
+                $storage,
+                $params,
+                // an inherited constructor and the method of a trait are analyzed for each class that has them
+                $storage instanceof MethodStorage && $storage->defining_fqcln !== null
+                    ? $storage->defining_fqcln . '::' . (string) $storage->cased_name
+                    : $cased_method_id,
+            );
+        }
+
         $check_stmts = $this->processParams(
             $statements_analyzer,
             $storage,
@@ -941,7 +957,20 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $statements_analyzer->cli_instance_guard = $function_stmts[0] ?? null;
         }
 
-        $analysis_stopped = $statements_analyzer->analyze($function_stmts, $context, $global_context) === false;
+        $statements_analyzer->analyze($function_stmts, $context, $global_context);
+        $this->analysis_stopped = $statements_analyzer->analysis_stopped;
+
+        if ($this->analysis_stopped) {
+            if ($context->constructor_exits !== null) {
+                $context->constructor_exits->analysis_stopped = true;
+            }
+
+            // nor is what it writes known
+            foreach ($byref_vars as $var_id => $_) {
+                $byref_vars[$var_id] = Type::getMixed();
+                $context->vars_in_scope[$var_id] = Type::getMixed();
+            }
+        }
 
         if ($statements_analyzer->hasUnanalyzedCode()) {
             // the code that wasn't analysed may need them, those of its class included
@@ -1153,7 +1182,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         );
 
         // a method without a body (abstract, interface) assigns nothing to its by-reference parameters
-        if ($final_actions !== [ScopeAnalyzer::ACTION_END] && $this->function->getStmts() !== null) {
+        if ($final_actions !== [ScopeAnalyzer::ACTION_END]
+            && $this->function->getStmts() !== null
+            && !$this->analysis_stopped
+        ) {
             $this->examineParamTypes($statements_analyzer, $context, $codebase);
             $this->examineUnsetProperties($statements_analyzer, $context);
         }
@@ -1398,7 +1430,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $storage,
                 $appearing_class_storage,
                 $context,
-                $analysis_stopped,
             );
         }
 
@@ -1759,11 +1790,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         FunctionLikeStorage $storage,
         ?ClassLikeStorage $class_storage,
         Context $context,
-        bool $analysis_stopped,
     ): void {
         // after `eval`, `extract` or an include the uses of the params are unknown, as they are when the analysis
         // stopped (at a missing class) before it saw them all
-        $unused_params = $context->check_variables && !$analysis_stopped
+        $unused_params = $context->check_variables && !$this->analysis_stopped
             ? $this->detectUnusedParameters($statements_analyzer, $storage, $context)
             : [];
 
@@ -2819,6 +2849,59 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             new DeprecatedSyntax($message, new CodeLocation($this, $node)),
             $this->getSuppressedIssues(),
         );
+    }
+
+    /**
+     * A type taken from an overridden method is checked where it is written
+     *
+     * @param list<FunctionLikeParameter> $params
+     */
+    private function checkMissingTypeArguments(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        array $params,
+        string $name,
+    ): void {
+        $own_params = ($storage instanceof MethodStorage ? $storage->own_signature?->params : null) ?? $storage->params;
+
+        foreach ($params as $offset => $param) {
+            $own_param = $own_params[$offset] ?? null;
+
+            if ($param->type === null
+                || $param->type_location === null
+                || $own_param === null
+                || ($param->has_docblock_type && !$own_param->has_docblock_type)
+            ) {
+                continue;
+            }
+
+            $param_atomic = $param->type->isSingleAtomic() ? $param->type->getSingleAtomic() : null;
+
+            MissingTypeArgumentsChecker::check(
+                $codebase,
+                // a parameter a conditional return type names has a template, whose bound is the declared type
+                $param_atomic instanceof TTemplateParam
+                    && str_starts_with($param_atomic->param_name, 'TGeneratedFromParam')
+                        ? $param_atomic->as
+                        : $param->type,
+                '$' . $param->name . ' of ' . $name,
+                $param->type_location,
+                $this->getSuppressedIssues(),
+            );
+        }
+
+        if ($storage->return_type !== null
+            && $storage->return_type_location !== null
+            && !($storage instanceof MethodStorage && $storage->inherited_return_type)
+        ) {
+            MissingTypeArgumentsChecker::check(
+                $codebase,
+                $storage->return_type,
+                'what ' . $name . ' returns',
+                $storage->return_type_location,
+                $this->getSuppressedIssues(),
+            );
+        }
     }
 
     /**
