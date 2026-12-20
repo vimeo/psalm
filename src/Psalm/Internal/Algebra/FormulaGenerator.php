@@ -1262,7 +1262,8 @@ final class FormulaGenerator
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if (($atomic_type instanceof TMixed && !$atomic_type instanceof TNonEmptyMixed)
-                || ($atomic_type instanceof TTemplateParam && self::canBeNull($atomic_type->as))
+                || ($atomic_type instanceof TTemplateParam
+                    && self::canEveryBoundBeNull($atomic_type))
                 || $atomic_type instanceof TConditional
             ) {
                 return true;
@@ -1270,6 +1271,28 @@ final class FormulaGenerator
         }
 
         return false;
+    }
+
+    /**
+     * Whether the template and every template it is intersected with can be null
+     *
+     * @psalm-pure
+     */
+    private static function canEveryBoundBeNull(TTemplateParam $template): bool
+    {
+        $bounds = $template->getIntersectedBounds();
+
+        if ($bounds === null) {
+            return false;
+        }
+
+        foreach ($bounds as $bound) {
+            if (!self::canBeNull($bound)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
