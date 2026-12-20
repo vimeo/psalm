@@ -207,6 +207,7 @@ final class FileScannerTest extends TestCase
 
     /**
      * @return iterable<string, list{string, bool, array<string, true>}>
+     * @psalm-pure
      */
     public static function providerDynamicDeclarations(): iterable
     {
