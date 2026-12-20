@@ -2424,8 +2424,8 @@ final class ArgTest extends TestCase
                         return "$title ($pages)";
                     }
 
-                    echo book(...["pages" => 3, "Dune"]);',
-                'error_message' => 'TooFewArguments',
+                    echo book(...["Dune", "pages" => 3, 4]);',
+                'error_message' => 'Cannot use positional argument after named argument',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -3284,6 +3284,20 @@ final class ArgTest extends TestCase
 
                     echo book(...["Dune", 3], pages: 4);',
                 'error_message' => 'Parameter $pages has already been used in book',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'unpackedNameAfterPositionalValuesThatMayBeMissingIsChecked' => [
+                'code' => '<?php
+                    function book(string $title, int $pages = 0, string $language = "en"): string {
+                        return "$title ($pages, $language)";
+                    }
+
+                    /** @param array{0: string, 1?: int, language: string} $arguments */
+                    function show(array $arguments): string {
+                        return book(...$arguments, ...["pages" => "many"]);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

@@ -3206,6 +3206,15 @@ final class ArgumentsAnalyzer
 
                 $param_offset = $param_offsets[$argument_offset];
 
+                // the arguments before may pass fewer values than this offset counts
+                for ($i = 0; $i < min($param_offset, $function_param_count); $i++) {
+                    if (!$function_params[$i]->is_variadic
+                        && in_array($function_params[$i]->name, $unpacked_names ?? [], true)
+                    ) {
+                        $arg_function_params[$argument_offset][$i] = $function_params[$i];
+                    }
+                }
+
                 if ($function_param_count > $param_offset) {
                     for ($i = $param_offset; $i < $function_param_count; $i++) {
                         if (!$function_params[$i]->is_variadic
@@ -3241,20 +3250,36 @@ final class ArgumentsAnalyzer
                     $array_type = $arg_value_type->getArray();
 
                     if ($array_type instanceof TKeyedArray) {
-                        // a later name cannot give a parameter that a value of the array takes by position
-                        if ($param_offsets_known[$argument_offset] && $arg_value_type->isSingleAtomic()) {
-                            $position = $param_offset;
+                        if ($arg_value_type->isSingleAtomic()) {
+                            $position = $param_offsets_known[$argument_offset] ? $param_offset : null;
+                            $has_name = false;
 
                             foreach ($array_type->properties as $key => $property) {
-                                if (is_string($key)
-                                    || $property->possibly_undefined
-                                    || !isset($function_params[$position])
-                                    || $function_params[$position]->is_variadic
-                                ) {
-                                    break;
-                                }
+                                if ($property->possibly_undefined) {
+                                    $position = null;
+                                } elseif (is_string($key)) {
+                                    $has_name = true;
+                                } elseif ($has_name) {
+                                    // the merged shape of a union does not have the order of each of its shapes
+                                    if (!$array_type->hasDisjointMembers()) {
+                                        IssueBuffer::maybeAdd(
+                                            new InvalidNamedArgument(
+                                                'Cannot use positional argument after named argument',
+                                                new CodeLocation($statements_analyzer, $arg),
+                                                (string)$method_id,
+                                            ),
+                                            $statements_analyzer->getSuppressedIssues(),
+                                        );
+                                    }
 
-                                $matched_args[$function_params[$position++]->name] = true;
+                                    break;
+                                } elseif ($position !== null
+                                    && isset($function_params[$position])
+                                    && !$function_params[$position]->is_variadic
+                                ) {
+                                    // a later name cannot give this parameter another value
+                                    $matched_args[$function_params[$position++]->name] = true;
+                                }
                             }
                         }
 
