@@ -256,6 +256,11 @@ final class IncludeAnalyzer
                         $global_context,
                     );
 
+                    if ($include_file_analyzer->analysis_stopped) {
+                        // the code that isn't analysed may define any variable
+                        $context->check_variables = false;
+                    }
+
                     // the included code can't make `$this` another object: what it checks about it narrows the type
                     // (`$this instanceof Child`), anything else is not what `$this` is
                     if ($this_type !== null
