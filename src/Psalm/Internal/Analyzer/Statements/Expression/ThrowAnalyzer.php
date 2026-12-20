@@ -75,7 +75,7 @@ final class ThrowAnalyzer
                 $throw_type_candidate = new Union([$throw_type_part]);
 
                 if (!UnionTypeComparator::isContainedBy($codebase, $throw_type_candidate, $exception_type)) {
-                    if (IssueBuffer::accepts(
+                    IssueBuffer::maybeAdd(
                         new InvalidThrow(
                             'Cannot throw ' . $throw_type_part
                                 . ' as it does not extend Exception or implement Throwable',
@@ -83,17 +83,11 @@ final class ThrowAnalyzer
                             (string) $throw_type_part,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
-                    )) {
-                        return false;
-                    }
+                    );
                 } elseif (!$context->isSuppressingExceptions($statements_analyzer)) {
                     $codelocation = new CodeLocation($file_analyzer, $stmt);
                     $hash = $codelocation->getHash();
-                    $throw_atomic_types = [];
-
-                    foreach ($throw_type->getAtomicTypes() as $throw_atomic_type) {
-                        $throw_atomic_types[] = [$throw_atomic_type, []];
-                    }
+                    $throw_atomic_types = [[$throw_type_part, []]];
 
                     // a value of a template type is thrown as what its bound is
                     while (($throw_atomic = array_pop($throw_atomic_types)) !== null) {
