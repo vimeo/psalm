@@ -930,47 +930,45 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            if ($docblock_info->properties) {
-                foreach ($docblock_info->properties as $property) {
-                    try {
-                        $pseudo_property_type_tokens = TypeTokenizer::getFullyQualifiedTokens(
-                            $property['type'],
-                            $this->aliases,
-                            $this->class_template_types,
-                            $this->type_aliases,
-                            $fq_classlike_name,
-                            $storage->parent_class,
-                        );
+            foreach ($docblock_info->properties as $property) {
+                try {
+                    $pseudo_property_type_tokens = TypeTokenizer::getFullyQualifiedTokens(
+                        $property['type'],
+                        $this->aliases,
+                        $this->class_template_types,
+                        $this->type_aliases,
+                        $fq_classlike_name,
+                        $storage->parent_class,
+                    );
 
-                        $pseudo_property_type = TypeParser::parseTokens(
-                            $pseudo_property_type_tokens,
-                            null,
-                            $this->class_template_types,
-                            $this->type_aliases,
-                            true,
-                        );
-                        /** @psalm-suppress UnusedMethodCall */
-                        $pseudo_property_type->queueClassLikesForScanning(
-                            $this->codebase,
-                            $this->file_storage,
-                            $storage->template_types ?: [],
-                        );
+                    $pseudo_property_type = TypeParser::parseTokens(
+                        $pseudo_property_type_tokens,
+                        null,
+                        $this->class_template_types,
+                        $this->type_aliases,
+                        true,
+                    );
+                    /** @psalm-suppress UnusedMethodCall */
+                    $pseudo_property_type->queueClassLikesForScanning(
+                        $this->codebase,
+                        $this->file_storage,
+                        $storage->template_types ?: [],
+                    );
 
-                        if ($property['tag'] !== 'property-read' && $property['tag'] !== 'psalm-property-read') {
-                            $storage->pseudo_property_set_types[$property['name']] = $pseudo_property_type;
-                            $storage->declared_pseudo_property_set_names[$property['name']] = true;
-                        }
-
-                        if ($property['tag'] !== 'property-write' && $property['tag'] !== 'psalm-property-write') {
-                            $storage->pseudo_property_get_types[$property['name']] = $pseudo_property_type;
-                            $storage->declared_pseudo_property_get_names[$property['name']] = true;
-                        }
-                    } catch (TypeParseTreeException $e) {
-                        $storage->docblock_issues[] = new InvalidDocblock(
-                            $e->getMessage() . ' in docblock for ' . $fq_classlike_name,
-                            $name_location ?? $class_location,
-                        );
+                    if ($property['tag'] !== 'property-read' && $property['tag'] !== 'psalm-property-read') {
+                        $storage->pseudo_property_set_types[$property['name']] = $pseudo_property_type;
+                        $storage->declared_pseudo_property_set_names[$property['name']] = true;
                     }
+
+                    if ($property['tag'] !== 'property-write' && $property['tag'] !== 'psalm-property-write') {
+                        $storage->pseudo_property_get_types[$property['name']] = $pseudo_property_type;
+                        $storage->declared_pseudo_property_get_names[$property['name']] = true;
+                    }
+                } catch (TypeParseTreeException $e) {
+                    $storage->docblock_issues[] = new InvalidDocblock(
+                        $e->getMessage() . ' in docblock for ' . $fq_classlike_name,
+                        $name_location ?? $class_location,
+                    );
                 }
             }
 

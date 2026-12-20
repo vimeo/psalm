@@ -182,7 +182,7 @@ final class MethodVisibilityAnalyzer
                 ) {
                     array_pop($overridden_method_ids);
                 }
-                if (empty($overridden_method_ids)) {
+                if ($overridden_method_ids === []) {
                     // the appearing method id, not the declaring one, which could be a trait
                     $oldest_ancestor_declaring_method_id = $appearing_method_id;
                 } else {

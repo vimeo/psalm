@@ -1084,7 +1084,7 @@ final class CallableTypeComparator
                         }
                     }
 
-                    if (!empty($type_params)) {
+                    if ($type_params !== []) {
                         $input_with_templates = new Atomic\TGenericObject($invokable->value, $type_params);
                         $template_result = new TemplateResult($invokable_storage->template_types ?? [], []);
 

@@ -1238,7 +1238,7 @@ final class LanguageServer extends Dispatcher
             return;
         }
 
-        if (!empty($context)) {
+        if ($context !== []) {
             $message .= "\n" . (string) json_encode($context, JSON_PRETTY_PRINT);
         }
         try {
