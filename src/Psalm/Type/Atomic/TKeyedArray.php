@@ -37,7 +37,6 @@ use function min;
 use function ord;
 use function preg_match;
 use function preg_replace_callback;
-use function reset;
 use function sort;
 use function sprintf;
 use function str_replace;
@@ -582,9 +581,11 @@ final class TKeyedArray extends Atomic
 
     public function getGenericValueType(bool $possibly_undefined = false): Union
     {
+        $value_type = $this->combinePropertyTypes();
+
         return Type::combineUnionTypes(
             $this->fallback_params[1] ?? null,
-            $this->combinePropertyTypes(),
+            $value_type,
             null,
             false,
             true,
@@ -595,28 +596,23 @@ final class TKeyedArray extends Atomic
 
     private function combinePropertyTypes(): Union
     {
-        if ($this->holdsManyLiterals()) {
-            $types = $this->properties;
+        $types = $this->properties;
+        // adding many literals one at a time would recombine all those already held for each of them
+        $group_size = $this->holdsManyLiterals() ? 2 : count($types);
 
-            // adding the literals one at a time would recombine all those already held for each of them
-            while (count($types) > 1) {
-                $combined_types = [];
-                foreach (array_chunk($types, 2) as $pair) {
-                    $combined_types[] = Type::combineUnionTypes($pair[1] ?? null, $pair[0]);
+        do {
+            $combined_types = [];
+            foreach (array_chunk($types, $group_size) as $group) {
+                $value_type = null;
+                foreach ($group as $property) {
+                    $value_type = Type::combineUnionTypes($property, $value_type);
                 }
-                $types = $combined_types;
+                $combined_types[] = $value_type;
             }
+            $types = $combined_types;
+        } while (count($types) > 1);
 
-            return reset($types);
-        }
-
-        $value_type = null;
-
-        foreach ($this->properties as $property) {
-            $value_type = Type::combineUnionTypes($property, $value_type);
-        }
-
-        return $value_type;
+        return $types[0];
     }
 
     /**
@@ -631,12 +627,16 @@ final class TKeyedArray extends Atomic
             // the combiner widens the literals that reach the limit
             && $count < TypeCombiner::LITERAL_LIMIT
             && array_all($this->properties, static function (Union $property): bool {
+                if (!$property->isSingleAtomic()
+                    || $property->failed_reconciliation
+                    || $property->int_mask_bits !== null
+                ) {
+                    return false;
+                }
+
                 $type = $property->getSingleAtomic();
 
-                return ($type::class === TLiteralString::class || $type::class === TLiteralInt::class)
-                    && $property->isSingleAtomic()
-                    && !$property->failed_reconciliation
-                    && $property->int_mask_bits === null;
+                return $type::class === TLiteralString::class || $type::class === TLiteralInt::class;
             });
     }
 

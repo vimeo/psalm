@@ -209,6 +209,10 @@ final class TypeCombinationTest extends TestCase
             static fn(string $type): Union => Type::parseString($type),
             ['array{}', 'array{a: 1}', 'array{}', ...array_fill(0, 13, 'array{b: 2}')],
         );
+        $literals_and_shapes = array_map(
+            static fn(Union $shape): Union => new Union([new TLiteralInt(1), $shape->getSingleAtomic()]),
+            $shapes,
+        );
 
         $with_failed_reconciliation = $properties;
         $with_failed_reconciliation[10] = $properties[10]->setProperties([
@@ -225,18 +229,18 @@ final class TypeCombinationTest extends TestCase
             new Union([new TLiteralInt(4)]),
             new Union([new TLiteralInt(1)]),
             new Union([new TLiteralInt(1)], ['int_mask_bits' => 1]),
-            ...array_map(static fn(): Union => new Union([new TLiteralInt(1)]), range(1, 16)),
+            ...array_fill(0, 16, new Union([new TLiteralInt(1)])),
         ];
 
-        // less than the limit of different literals
         $more_than_the_limit = array_map(
             static fn(int $i): Union => new Union([new TLiteralInt($i)]),
-            [...range(1, 500), ...range(1, 100)],
+            [-1, ...range(1, 599)],
         );
 
         foreach ([
             $properties,
             $shapes,
+            $literals_and_shapes,
             $with_failed_reconciliation,
             $with_type_variable,
             $with_masks,
