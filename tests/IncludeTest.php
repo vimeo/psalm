@@ -231,6 +231,62 @@ final class IncludeTest extends TestCase
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'a' . DIRECTORY_SEPARATOR . 'script.php',
                 ],
             ],
+            'requireInTheElseOfAnElseifCheckedByIsFile' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        /** @return mixed */
+                        function load(?int $n, string $file) {
+                            if ($n !== null) {
+                                return $n;
+                            } elseif (!is_file($file)) {
+                                return null;
+                            } else {
+                                return include $file;
+                            }
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+            ],
+            'requireAfterAnIfWithAnElseifCheckedByIsFile' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        /** @return mixed */
+                        function load(?int $n, string $file) {
+                            if ($n !== null) {
+                                return $n;
+                            } elseif (!is_file($file)) {
+                                return null;
+                            }
+
+                            return include $file;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+            ],
+            'requireAfterAnIfWithAnElseifCheckedByIsFileAndAnElse' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        /** @return mixed */
+                        function load(?int $n, string $file) {
+                            if ($n !== null) {
+                                return $n;
+                            } elseif (!is_file($file)) {
+                                return null;
+                            } else {
+                                echo $file;
+                            }
+
+                            return include $file;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+            ],
             'basicRequire' => [
                 'files' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php' => '<?php
