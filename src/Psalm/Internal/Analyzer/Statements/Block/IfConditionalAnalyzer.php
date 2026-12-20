@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Block;
 
 use Closure;
-use Override;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
@@ -44,6 +43,7 @@ use function array_values;
 use function count;
 use function explode;
 use function in_array;
+use function is_array;
 use function is_string;
 use function preg_match;
 use function preg_quote;
@@ -1063,57 +1063,66 @@ final class IfConditionalAnalyzer
         PhpParser\Node\Expr $cond,
         bool $only_unconditional = false,
     ): array {
-        $visitor = new class ($only_unconditional) extends PhpParser\NodeVisitorAbstract {
-            /** @var list<PhpParser\Node\Expr\Assign|PhpParser\Node\Expr\AssignOp\Coalesce> */
-            public array $assignments = [];
+        $assignments = [];
+        self::addAssignmentsInCondition($cond, $only_unconditional, $assignments);
 
-            public function __construct(private readonly bool $only_unconditional)
-            {
+        return $assignments;
+    }
+
+    /**
+     * @param list<PhpParser\Node\Expr\Assign|PhpParser\Node\Expr\AssignOp\Coalesce> $assignments
+     * @param-out list<PhpParser\Node\Expr\Assign|PhpParser\Node\Expr\AssignOp\Coalesce> $assignments
+     */
+    private static function addAssignmentsInCondition(
+        PhpParser\Node $node,
+        bool $only_unconditional,
+        array &$assignments,
+    ): void {
+        if ($node instanceof PhpParser\Node\Expr\Closure
+            || $node instanceof PhpParser\Node\Expr\ArrowFunction
+            || $node instanceof PhpParser\Node\Stmt\ClassLike
+        ) {
+            return;
+        }
+
+        // `$a ??= $b` always gives `$a` its value, but its right operand may not run
+        if ($node instanceof PhpParser\Node\Expr\AssignOp\Coalesce) {
+            $assignments[] = $node;
+        }
+
+        if ($only_unconditional
+            && ($node instanceof PhpParser\Node\Expr\Ternary
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+                || $node instanceof PhpParser\Node\Expr\AssignOp\Coalesce
+                || $node instanceof PhpParser\Node\Expr\Match_
+                || $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall)
+        ) {
+            return;
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\Assign) {
+            $assignments[] = $node;
+        }
+
+        foreach ($node->getSubNodeNames() as $name) {
+            /** @var mixed $sub_node */
+            $sub_node = $node->$name;
+
+            if ($sub_node instanceof PhpParser\Node) {
+                self::addAssignmentsInCondition($sub_node, $only_unconditional, $assignments);
+            } elseif (is_array($sub_node)) {
+                /** @var mixed $item */
+                foreach ($sub_node as $item) {
+                    if ($item instanceof PhpParser\Node) {
+                        self::addAssignmentsInCondition($item, $only_unconditional, $assignments);
+                    }
+                }
             }
-
-            /** @psalm-capabilities read-props|write-this-props|write-refs */
-            #[Override]
-            public function enterNode(PhpParser\Node $node): ?int
-            {
-                if ($node instanceof PhpParser\Node\Expr\Closure
-                    || $node instanceof PhpParser\Node\Expr\ArrowFunction
-                    || $node instanceof PhpParser\Node\Stmt\ClassLike
-                ) {
-                    return PhpParser\NodeVisitor::DONT_TRAVERSE_CHILDREN;
-                }
-
-                // `$a ??= $b` always gives `$a` its value, but its right operand may not run
-                if ($node instanceof PhpParser\Node\Expr\AssignOp\Coalesce) {
-                    $this->assignments[] = $node;
-                }
-
-                if ($this->only_unconditional
-                    && ($node instanceof PhpParser\Node\Expr\Ternary
-                        || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
-                        || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                        || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
-                        || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
-                        || $node instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
-                        || $node instanceof PhpParser\Node\Expr\AssignOp\Coalesce
-                        || $node instanceof PhpParser\Node\Expr\Match_
-                        || $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch
-                        || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall)
-                ) {
-                    return PhpParser\NodeVisitor::DONT_TRAVERSE_CHILDREN;
-                }
-
-                if ($node instanceof PhpParser\Node\Expr\Assign) {
-                    $this->assignments[] = $node;
-                }
-
-                return null;
-            }
-        };
-
-        $traverser = new PhpParser\NodeTraverser();
-        $traverser->addVisitor($visitor);
-        $traverser->traverse([$cond]);
-
-        return $visitor->assignments;
+        }
     }
 }
