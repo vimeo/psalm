@@ -308,6 +308,9 @@ final class DocumentationTest extends TestCase
         foreach ($ignored_issues as $error_level) {
             $this->project_analyzer->getCodebase()->config->setCustomErrorLevel($error_level, Config::REPORT_SUPPRESS);
         }
+        $this->project_analyzer->getConfig()->report_missing_type_arguments
+            = $error_message === 'MissingTypeArguments' || $error_message === 'MissingIterableValueType';
+
         $purity_suggestions = [
             'MissingAbstractPureAnnotation',
             'MissingImmutableAnnotation',

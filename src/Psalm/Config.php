@@ -529,6 +529,8 @@ final class Config
 
     public bool $suggest_purity_annotations = false;
 
+    public bool $report_missing_type_arguments = false;
+
     public bool $assume_getters_mutation_free = true;
 
     /**
@@ -1521,6 +1523,7 @@ final class Config
             'strictOptionalCallableParams' => 'strict_optional_callable_params',
             'ensureOverrideAttribute' => 'ensure_override_attribute',
             'suggestPurityAnnotations' => 'suggest_purity_annotations',
+            'reportMissingTypeArguments' => 'report_missing_type_arguments',
             'assumeGettersMutationFree' => 'assume_getters_mutation_free',
             'reportMixedIssues' => 'show_mixed_issues',
             'skipChecksOnUnresolvableIncludes' => 'skip_checks_on_unresolvable_includes',
