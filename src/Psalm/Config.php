@@ -2658,6 +2658,9 @@ final class Config
             }
         }
 
+        new HtmlFunctionTainter();
+        new JsonFunctionTainter();
+
         $socket->registerHooksFromClass(HtmlFunctionTainter::class);
         $socket->registerHooksFromClass(JsonFunctionTainter::class);
 
