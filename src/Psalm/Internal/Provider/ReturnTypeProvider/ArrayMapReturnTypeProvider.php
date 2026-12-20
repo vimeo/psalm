@@ -625,10 +625,9 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             return [];
         }
 
-        $location = new CodeLocation($statements_analyzer, $event->getStmt());
-        $fetched_keys_node = DataFlowNode::getForAssignment('array_map keys', $location);
-        $array_node = DataFlowNode::getForAssignment('array_map unpacked array', $location);
-        $has_keys = false;
+        $location = null;
+        $fetched_keys_node = null;
+        $array_node = null;
 
         foreach ($array_args as $array_arg) {
             $array_type = $statements_analyzer->node_data->getType($array_arg->value);
@@ -636,11 +635,13 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 continue;
             }
 
-            $has_keys = true;
+            $location ??= new CodeLocation($statements_analyzer, $event->getStmt());
+            $fetched_keys_node ??= DataFlowNode::getForAssignment('array_map keys', $location);
             $graph->addNode($fetched_keys_node);
 
             if ($array_arg->unpack) {
                 // the arrays are the elements of the unpacked one, whose keys name parameters
+                $array_node ??= DataFlowNode::getForAssignment('array_map unpacked array', $location);
                 $graph->addNode($array_node);
 
                 foreach ($array_type->parent_nodes as $parent_node) {
@@ -662,7 +663,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             }
         }
 
-        if (!$has_keys) {
+        if ($location === null || $fetched_keys_node === null) {
             return [];
         }
 
