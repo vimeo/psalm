@@ -3181,6 +3181,29 @@ final class ArrayAccessTest extends TestCase
                     '$a===' => 'string',
                 ],
             ],
+            'offsetOfAnArrayOrArrayAccessAfterIssetHasTheSignatureTypeOfOffsetGet' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, int> */
+                    final class Counts implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(mixed $offset): int { return 1; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @var array<string, int>|Counts $counts */
+                    $counts = $_GET["x"];
+                    /** @var string $key */
+                    $key = $_GET["k"];
+                    $a = isset($counts["a"]) ? $counts["a"] : 0;
+                    $b = isset($counts[$key]) ? $counts[$key] : 0;',
+                'assertions' => [
+                    '$a===' => 'int',
+                    '$b===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'isArrayOfAnOffsetByAVariableIsKeptAfterAnIfThatNarrowsTheVariableAndHasALoop' => [
                 'code' => '<?php
                     final class Parts {

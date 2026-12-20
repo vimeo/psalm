@@ -3582,7 +3582,8 @@ final class ArrayFetchAnalyzer
                         $call_array_access_type = Type::getVoid();
                     } elseif ($context->inside_isset && $context->isset_root_id === spl_object_id($stmt)) {
                         // a plain isset() never calls offsetGet: only its declared type is of interest
-                        $call_array_access_type = self::getDeclaredOffsetGetType($codebase, $type) ?? Type::getMixed();
+                        $call_array_access_type = self::getDeclaredOffsetGetType($codebase, $type, $statements_analyzer)
+                            ?? Type::getMixed();
                     } else {
                         $fake_get_method_call = new VirtualMethodCall(
                             $stmt->var,
