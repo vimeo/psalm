@@ -8,6 +8,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TNamedObject;
@@ -18,6 +19,7 @@ use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
 
 use function count;
+use function strtolower;
 
 /**
  * @internal
@@ -33,6 +35,7 @@ final class GenericTypeComparator
         Atomic $container_type_part,
         bool $allow_interface_equality = false,
         ?TypeComparisonResult $atomic_comparison_result = null,
+        bool $allow_float_int_equality = true,
     ): bool {
         $all_types_contain = true;
         $container_was_iterable = false;
@@ -218,6 +221,7 @@ final class GenericTypeComparator
                 $input_param->ignore_falsable_issues,
                 $param_comparison_result,
                 $allow_interface_equality,
+                $allow_float_int_equality,
             )) {
                 if ($contravariant) {
                     // what is mixed is the param the container asks for, not the value given
@@ -281,7 +285,9 @@ final class GenericTypeComparator
                 && !$container_param->hasTemplate()
                 && !$input_param->hasTemplate()
             ) {
-                if ($input_param->containsAnyLiteral()) {
+                if ($input_param->containsAnyLiteral()
+                    || self::areCasesOfEnumsOf($input_param, $container_param)
+                ) {
                     // the receiver may give a mutable object any value of the container's argument, so the object is
                     // then known by that argument; a covariant argument or an immutable object keeps its literal
                     if ($atomic_comparison_result_type_params !== null
@@ -310,6 +316,7 @@ final class GenericTypeComparator
                             $container_param->ignore_falsable_issues,
                             $param_comparison_result,
                             $allow_interface_equality,
+                            $allow_float_int_equality,
                         );
 
                         // lower bounds this reverse check recorded are mirrors
@@ -508,5 +515,29 @@ final class GenericTypeComparator
         }
 
         return $own;
+    }
+
+    /**
+     * The cases of an enum stand for the enum as an argument, as a literal does for its type: `Box<Suit::Hearts>`
+     * is a `Box<Suit>`, but not a `Box<Suit::Hearts|Suit::Spades>`
+     *
+     * @psalm-pure
+     */
+    private static function areCasesOfEnumsOf(Union $input_param, Union $container_param): bool
+    {
+        $enum_names = [];
+        foreach ($container_param->getAtomicTypes() as $container_atomic) {
+            if ($container_atomic::class === TNamedObject::class && !$container_atomic->extra_types) {
+                $enum_names[strtolower($container_atomic->value)] = true;
+            }
+        }
+
+        foreach ($input_param->getAtomicTypes() as $input_atomic) {
+            if (!$input_atomic instanceof TEnumCase || !isset($enum_names[strtolower($input_atomic->value)])) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

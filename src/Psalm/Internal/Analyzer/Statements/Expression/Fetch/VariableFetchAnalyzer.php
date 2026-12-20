@@ -84,24 +84,25 @@ final class VariableFetchAnalyzer
 
         if ($stmt->name === 'this') {
             if ($statements_analyzer->isStatic()) {
-                return !IssueBuffer::accepts(
+                return !IssueBuffer::acceptsOrRecords(
                     new InvalidScope(
                         'Invalid reference to $this in a static context',
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
-                );
+                ) || $context->inside_isset;
             }
 
             if (!isset($context->vars_in_scope['$this'])) {
-                if (IssueBuffer::accepts(
+                if (IssueBuffer::acceptsOrRecords(
                     new InvalidScope(
                         'Invalid reference to $this in a non-class context',
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 )) {
-                    return false;
+                    // `isset($this)` is a bool whatever the scope is
+                    return $context->inside_isset;
                 }
 
                 $context->vars_in_scope['$this'] = Type::getMixed();
