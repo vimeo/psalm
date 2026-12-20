@@ -36,6 +36,7 @@ use Psalm\Report\JsonReport;
 use Psalm\Report\ReportOptions;
 use Throwable;
 
+use function array_intersect_key;
 use function array_keys;
 use function array_slice;
 use function array_values;
@@ -114,6 +115,22 @@ final class Session
      * @var array<string, int>
      */
     private array $analyzed_in = [];
+
+    /**
+     * The issues found before the analysis, while scanning and populating the project and by the plugins that handle
+     * AfterCodebasePopulated: Psalm finds them again only when their files change, and a changed file keeps only those
+     * found when it is scanned again
+     *
+     * @var array<string, list<IssueData>>
+     */
+    private array $setup_issues = [];
+
+    /**
+     * How many issues each `issueHandlers` suppression suppressed before the analysis, as Config counts them
+     *
+     * @var array{type: string, index: int, count: int}[]
+     */
+    private array $setup_suppressions = [];
 
     /**
      * @param array<string,array<string,array{o:int, s: list<string>}>> $issue_baseline
@@ -239,6 +256,8 @@ final class Session
     /** @psalm-external-mutation-free */
     public function setReady(): void
     {
+        $this->setup_issues = IssueBuffer::getIssuesData();
+        $this->setup_suppressions = $this->config->getIssueHandlerSuppressions();
         $this->ready = true;
     }
 
@@ -255,7 +274,7 @@ final class Session
         $replaced = $this->codebase->file_provider->useDiskContents();
 
         if ($replaced !== []) {
-            $this->codebase->reloadFiles($this->project_analyzer, $replaced);
+            $this->reloadFiles($replaced);
         }
     }
 
@@ -340,6 +359,7 @@ final class Session
         }
 
         $this->analyze($files);
+        IssueBuffer::addIssues(array_intersect_key($this->setup_issues, $files));
 
         $issue_baseline = $this->issue_baseline;
         $issues = [];
@@ -409,6 +429,8 @@ final class Session
         // the suppressions that the last run used
         IssueBuffer::clearCache();
         $this->config->clearIssueHandlerSuppressions();
+        $this->config->combineIssueHandlerSuppressions($this->setup_suppressions);
+        IssueBuffer::addIssues($this->setup_issues);
 
         try {
             $codebase->reloadFiles($this->project_analyzer, array_keys($files));
@@ -1072,10 +1094,40 @@ final class Session
 
         foreach ($deleted as $file_path) {
             $this->codebase->invalidateInformationForFile($file_path);
+            unset($this->setup_issues[$file_path]);
         }
 
         if ($changed !== []) {
-            $this->codebase->reloadFiles($this->project_analyzer, $changed);
+            $this->reloadFiles($changed);
+        }
+    }
+
+    /**
+     * Scans files again, and keeps the issues found in them in place of those found before
+     *
+     * @param list<string> $file_paths
+     */
+    private function reloadFiles(array $file_paths): void
+    {
+        // what the buffer still has belongs to no answer
+        IssueBuffer::clear();
+        $suppressions_before = $this->config->getIssueHandlerSuppressions();
+        $this->codebase->reloadFiles($this->project_analyzer, $file_paths);
+        $issues = IssueBuffer::clear();
+
+        $suppressions = $this->config->getIssueHandlerSuppressions();
+        foreach ($suppressions as $i => $suppression) {
+            $suppressions[$i]['count'] = ($this->setup_suppressions[$i]['count'] ?? 0)
+                + $suppression['count'] - $suppressions_before[$i]['count'];
+        }
+        $this->setup_suppressions = $suppressions;
+
+        foreach ($file_paths as $file_path) {
+            if (isset($issues[$file_path])) {
+                $this->setup_issues[$file_path] = $issues[$file_path];
+            } else {
+                unset($this->setup_issues[$file_path]);
+            }
         }
     }
 
@@ -1094,6 +1146,8 @@ final class Session
             new AfterCodebasePopulatedEvent($this->codebase),
         );
 
+        $this->setup_issues = IssueBuffer::clear();
+        $this->setup_suppressions = $this->config->getIssueHandlerSuppressions();
         $this->ready = true;
     }
 
