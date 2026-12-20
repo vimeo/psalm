@@ -661,7 +661,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         $null_at_capture = $type->isNull();
 
         foreach (SharedVariableVisitor::getWrites($stmt->stmts, $var_name, $stmt) as $write) {
-            $written_type = self::getWrittenType($statements_analyzer, $write, $context);
+            $written_type = self::getWrittenType($statements_analyzer, $write, $var_name, $context);
             $leaves_it_as_captured = $null_at_capture ? $written_type->isNull() : $written_type->isEmptyArray();
 
             if (!$write instanceof PhpParser\Node\Expr\CallLike && !$leaves_it_as_captured) {
@@ -699,7 +699,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 continue;
             }
 
-            $written_type = self::getWrittenType($statements_analyzer, $write, $context);
+            $written_type = self::getWrittenType($statements_analyzer, $write, $var_name, $context);
 
             if (!$closure_fills_it || !$written_type->isMixed()) {
                 $type = Type::combineUnionTypes($type, $written_type, $statements_analyzer->getCodebase());
@@ -718,6 +718,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     private static function getWrittenType(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node $write,
+        string $var_name,
         Context $context,
     ): Union {
         if (($write instanceof PhpParser\Node\Expr\Assign
@@ -729,7 +730,15 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 || $write instanceof PhpParser\Node\Expr\PostDec)
             && $write->var instanceof PhpParser\Node\Expr\ArrayDimFetch
         ) {
-            return new Union([new TNonEmptyArray([Type::getArrayKey(), Type::getMixed()])]);
+            $offset_root = $write->var;
+
+            while ($offset_root instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                $offset_root = $offset_root->var;
+            }
+
+            if ($offset_root instanceof PhpParser\Node\Expr\Variable && $offset_root->name === $var_name) {
+                return new Union([new TNonEmptyArray([Type::getArrayKey(), Type::getMixed()])]);
+            }
         }
 
         if ((!$write instanceof PhpParser\Node\Expr\Assign && !$write instanceof PhpParser\Node\Expr\AssignOp\Coalesce)
