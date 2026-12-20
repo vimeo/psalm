@@ -3713,7 +3713,7 @@ final class ArgumentsAnalyzer
      * An object whose type argument is inferred (TypeArgumentProjection::Inferred) is known, once given as a `Box<T>`,
      * by what all the arguments of the call bound `T` to: the function may give it any value of that type
      *
-     * @param list<PhpParser\Node\Arg> $args
+     * @param array<int, PhpParser\Node\Arg> $args
      * @param array<int, non-empty-array<int, FunctionLikeParameter>> $arg_function_params
      */
     private static function settleInferredArguments(
@@ -3728,9 +3728,17 @@ final class ArgumentsAnalyzer
         $codebase = $statements_analyzer->getCodebase();
 
         foreach ($args as $argument_offset => $arg) {
-            $param = isset($arg_function_params[$argument_offset])
-                ? reset($arg_function_params[$argument_offset])
-                : null;
+            if ($arg->unpack || !isset($arg_function_params[$argument_offset])) {
+                continue;
+            }
+
+            $param = reset($arg_function_params[$argument_offset]);
+            $param_type = $param->type;
+
+            if ($param->by_ref || $param_type === null || $param_type->getTemplateTypes() === []) {
+                continue;
+            }
+
             $var_id = ExpressionIdentifier::getVarId(
                 $arg->value,
                 $statements_analyzer->getFQCLN(),
@@ -3740,9 +3748,6 @@ final class ArgumentsAnalyzer
 
             if ($var_id === null
                 || $arg_type === null
-                || $arg->unpack
-                || !$param?->type?->getTemplateTypes()
-                || $param->by_ref
                 || !array_any(
                     $arg_type->getAtomicTypes(),
                     static fn(Atomic $type): bool => $type instanceof TGenericObject
@@ -3759,7 +3764,7 @@ final class ArgumentsAnalyzer
                 $arg_type,
                 TypeExpander::expandUnion(
                     $codebase,
-                    TemplateInferredTypeReplacer::replace($param->type, $template_result, $codebase),
+                    TemplateInferredTypeReplacer::replace($param_type, $template_result, $codebase),
                     $self_fq_class_name,
                     $static_fq_class_name,
                     null,

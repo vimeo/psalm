@@ -184,10 +184,11 @@ final class ReturnTypeVariables
         }
 
         // `class-string<R>` names the type exactly
-        if (NewAnalyzer::isTemplateBoundThroughClassString(
-            $params,
-            [[$template->defining_class, $template->param_name]],
-        )) {
+        $templates = [[$template->defining_class, $template->param_name]];
+
+        if (NewAnalyzer::isTemplateBoundThroughClassString($params, $templates)
+            || NewAnalyzer::isTemplateBoundThroughObject($codebase, $params, $templates)
+        ) {
             return false;
         }
 
