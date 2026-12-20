@@ -542,7 +542,13 @@ final class ClassConstAnalyzer
             }
         }
 
-        $lhs_classes = self::getClassesOfAVariable($statements_analyzer, $codebase, $stmt->class, $lhs_type);
+        $lhs_classes = self::getClassesOfAVariable(
+            $statements_analyzer,
+            $codebase,
+            $stmt->class,
+            $stmt->name,
+            $lhs_type,
+        );
 
         if ($lhs_classes === null) {
             return true;
@@ -1634,13 +1640,19 @@ final class ClassConstAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         PhpParser\Node\Expr $class,
+        PhpParser\Node $name,
         Union $lhs_type,
     ): ?array {
         $lhs_classes = [];
 
         foreach ($lhs_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TNamedObject) {
-                $atomic_type = ClassLikeAnalyzer::putExistingClassFirst($codebase, $atomic_type);
+                $atomic_type = ClassLikeAnalyzer::putExistingClassFirst(
+                    $codebase,
+                    $atomic_type,
+                    static fn(ClassLikeStorage $storage): bool => !$name instanceof PhpParser\Node\Identifier
+                        || isset($storage->constants[$name->name]),
+                );
             }
 
             if ($atomic_type instanceof TNamedObject || $atomic_type instanceof TLiteralClassString) {
