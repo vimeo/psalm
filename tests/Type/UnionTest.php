@@ -341,6 +341,14 @@ final class UnionTest extends TestCase
         self::assertSame($expected, $frozen->{$flag});
     }
 
+    public function testConstructorMakesAnUncheckedUnion(): void
+    {
+        $union = new Union([new TInt()], ['checked' => true, 'from_property' => true]);
+
+        self::assertFalse($union->checked);
+        self::assertTrue($union->from_property);
+    }
+
     public function testBuilderAndFreezeDeriveTheFlagsOfTheTypes(): void
     {
         self::assertTrue((new Union([new TNever()]))->getBuilder()->freeze()->explicit_never);

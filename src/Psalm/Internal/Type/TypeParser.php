@@ -80,6 +80,7 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TPropertiesOf;
 use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TScalar;
+use Psalm\Type\Atomic\TShapeWithConstantKeys;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
@@ -858,13 +859,14 @@ final class TypeParser
                 }
 
                 return new TTemplateParamClass(
-                    $t->param_name,
+                    $param_name,
                     $t_atomic_type->value ?? 'object',
                     $t_atomic_type,
-                    $t->defining_class,
+                    $defining_class,
                     $from_docblock,
                     $is_interface,
                     $is_enum,
+                    $t,
                 );
             }
 
@@ -1823,7 +1825,7 @@ final class TypeParser
             }
 
             // the key type may be left out, and both
-            $value_type = array_pop($generic_params) ?? new Union([new TMixed(false, $from_docblock)]);
+            $value_type = array_pop($generic_params) ?? new Union([TMixed::omitted($from_docblock)]);
             $key_type = array_pop($generic_params) ?? new Union([new TMixed(false, $from_docblock)]);
 
             return new TIterable([$key_type, $value_type], [], $from_docblock, $purity_params[0]);
@@ -1834,6 +1836,10 @@ final class TypeParser
         if (in_array($generic_type_value_lc, ['traversable', 'iterator', 'iteratoraggregate'], true)
             || ($generic_type_value_lc === 'generator' && count($generic_params) < 2)
         ) {
+            if ($generic_params === []) {
+                $generic_params[] = new Union([TMixed::omitted($from_docblock)]);
+            }
+
             while (count($generic_params) < 2) {
                 array_unshift($generic_params, new Union([new TMixed(false, $from_docblock)]));
             }
@@ -2342,7 +2348,8 @@ final class TypeParser
             || $type instanceof TPropertiesOf
             || $type instanceof TGlobalConstant
             || $type instanceof TIntersection
-            || $type instanceof TIndexedAccess;
+            || $type instanceof TIndexedAccess
+            || $type instanceof TShapeWithConstantKeys;
     }
 
     /**
@@ -3404,9 +3411,10 @@ final class TypeParser
         array $template_type_map,
         array $type_aliases,
         bool $from_docblock,
-    ): TKeyedArray|TObjectWithProperties|TArray {
+    ): TKeyedArray|TObjectWithProperties|TArray|TShapeWithConstantKeys {
         $properties = [];
         $class_strings = [];
+        $constant_keys = [];
 
         $type = $parse_tree->value;
 
@@ -3434,8 +3442,6 @@ final class TypeParser
         }
 
         foreach ($parse_tree->children as $i => $property_branch) {
-            $class_string = false;
-
             if ($property_branch instanceof FieldEllipsis) {
                 if ($i !== count($parse_tree->children) - 1) {
                     throw new TypeParseTreeException(
@@ -3482,12 +3488,20 @@ final class TypeParser
                     [$fq_classlike_name, $const_name] = explode('::', $property_branch->value);
                     if ($const_name === 'class') {
                         $property_key = $fq_classlike_name;
-                        $class_string = true;
+                        $class_strings[$fq_classlike_name] = true;
                     } elseif ($property_branch->value[0] === '"' || $property_branch->value[0] === "'") {
                         $property_key = $property_branch->value;
-                    } else {
+                    } elseif (str_contains($const_name, '*')) {
                         throw new TypeParseTreeException(
-                            ':: in array key is only allowed for ::class',
+                            'Invalid array shape key ' . $property_branch->value
+                                . ', a class constant key must name a single constant',
+                        );
+                    } else {
+                        $property_key = $property_branch->value;
+                        $constant_keys[$property_key] = new TClassConstant(
+                            $fq_classlike_name,
+                            $const_name,
+                            $from_docblock,
                         );
                     }
                 } elseif (preg_match('/^(?![\'"]).*\*/', $property_branch->value)) {
@@ -3533,9 +3547,6 @@ final class TypeParser
             }
 
             $properties[$property_key] = $property_type;
-            if ($class_string) {
-                $class_strings[$property_key] = true;
-            }
         }
 
         if ($had_explicit && $had_implicit) {
@@ -3543,7 +3554,9 @@ final class TypeParser
         }
 
         if ($type === 'object') {
-            return new TObjectWithProperties($properties, [], [], $from_docblock);
+            return $constant_keys
+                ? new TShapeWithConstantKeys($properties, $constant_keys, [], 'object', false, null, $from_docblock)
+                : new TObjectWithProperties($properties, [], [], $from_docblock);
         }
 
         $callable = str_starts_with($type, 'callable-');
@@ -3624,6 +3637,18 @@ final class TypeParser
             return $is_list
                 ? Type::getListAtomic($fallback_params[1], $from_docblock)
                 : new TArray($fallback_params, $from_docblock);
+        }
+
+        if ($constant_keys) {
+            return new TShapeWithConstantKeys(
+                $properties,
+                $constant_keys,
+                $class_strings,
+                $callable ? 'callable-array' : 'array',
+                $non_empty,
+                $fallback_params ?? ($sealed ? null : [Type::getArrayKey(), Type::getMixed()]),
+                $from_docblock,
+            );
         }
 
         $keyed_array = $callable

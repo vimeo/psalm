@@ -1139,6 +1139,8 @@ final class FormulaGenerator
         }
 
         $chain = null;
+        // what is evaluated after a receiver is read, and may change it
+        $evaluated_after = [];
 
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
@@ -1165,11 +1167,17 @@ final class FormulaGenerator
                     : self::isNullLiteral($other_operand)
                 ) {
                     $chain = $operand;
+
+                    if ($operand === $conditional->left) {
+                        $evaluated_after[] = $other_operand;
+                    }
+
                     break;
                 }
             }
         } elseif ($conditional instanceof PhpParser\Node\Expr\Instanceof_) {
             $chain = $holds ? $conditional->expr : null;
+            $evaluated_after[] = $conditional->class;
         } else {
             $chain = AssertionFinder::getArgumentCheckedNotToBeNull($conditional, $holds, $source);
         }
@@ -1179,8 +1187,6 @@ final class FormulaGenerator
         }
 
         $receiver_ids = [];
-        // what is evaluated after a receiver is read, and may change it
-        $evaluated_after = $conditional instanceof PhpParser\Node\Expr\Instanceof_ ? [$conditional->class] : [];
 
         // `($x = $a?->p) !== null` checks the chain that is assigned, and the assignment may change a receiver
         if ($chain instanceof PhpParser\Node\Expr\Assign) {
@@ -1256,7 +1262,8 @@ final class FormulaGenerator
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if (($atomic_type instanceof TMixed && !$atomic_type instanceof TNonEmptyMixed)
-                || ($atomic_type instanceof TTemplateParam && self::canBeNull($atomic_type->as))
+                || ($atomic_type instanceof TTemplateParam
+                    && self::canEveryBoundBeNull($atomic_type))
                 || $atomic_type instanceof TConditional
             ) {
                 return true;
@@ -1264,6 +1271,28 @@ final class FormulaGenerator
         }
 
         return false;
+    }
+
+    /**
+     * Whether the template and every template it is intersected with can be null
+     *
+     * @psalm-pure
+     */
+    private static function canEveryBoundBeNull(TTemplateParam $template): bool
+    {
+        $bounds = $template->getIntersectedBounds();
+
+        if ($bounds === null) {
+            return false;
+        }
+
+        foreach ($bounds as $bound) {
+            if (!self::canBeNull($bound)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -1760,7 +1789,7 @@ final class FormulaGenerator
     /**
      * @param list<array<string, non-empty-list<non-empty-list<Assertion>>>> $anded_assertions
      * @return list<Clause>
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function getClausesOfAssertions(
         array $anded_assertions,
