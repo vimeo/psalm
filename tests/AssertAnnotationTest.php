@@ -2342,6 +2342,28 @@ final class AssertAnnotationTest extends TestCase
                     '$unknownKey' => 'array<array-key, mixed>',
                 ],
             ],
+            'assertIfFalseOfAUnionOfAnArgumentOffsetNarrowsTheOffsetWhereTheCallIsTrue' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-false int|string $array[$key] */
+                    function other(array $array, string $key): bool {
+                        return !is_int($array[$key]) && !is_string($array[$key]);
+                    }
+
+                    /** @param array{k: int|string|float} $a */
+                    function f(array $a): void {
+                        if (other($a, "k")) {
+                            /** @psalm-check-type-exact $a = array{k: float} */
+                        } else {
+                            /** @psalm-check-type-exact $a = array{k: int|string} */
+                        }
+                        if (other($a, "k") === true) {
+                            /** @psalm-check-type-exact $a = array{k: float} */
+                        }
+                        if (($b = other($a, "k")) === true) {
+                            /** @psalm-check-type-exact $a = array{k: float} */
+                        }
+                    }',
+            ],
             'assertArrayKeyExistsOfAMethodArgumentOffset' => [
                 'code' => '<?php
                     final class Asserter {
@@ -9546,6 +9568,16 @@ final class AssertAnnotationTest extends TestCase
                         echo "Ma chaine " . $myString;
                     }',
                 'error_message' => 'PossiblyNullOperand',
+            ],
+            'assertIfFalseOfThisOfAFunction' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-false int $this */
+                    function f(): bool {
+                        return true;
+                    }
+
+                    if (f()) {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Assertion of $this can be done only on method of a class',
             ],
             'assertIfFalseNoAnnotation' => [
                 'code' => '<?php

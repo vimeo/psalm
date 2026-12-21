@@ -210,12 +210,11 @@ final class ExpressionAnalyzer
             self::addCallableLiteralUse($statements_analyzer, $stmt, $context);
         }
 
+        // the checks that are reported when they always or never hold
         if (!$context->inside_conditional
-            && ($stmt instanceof PhpParser\Node\Expr\BinaryOp
+            && (AssertionFinder::isComparison($stmt)
                 || $stmt instanceof PhpParser\Node\Expr\Instanceof_
                 || $stmt instanceof PhpParser\Node\Expr\BooleanNot
-                || $stmt instanceof PhpParser\Node\Expr\Empty_
-                || $stmt instanceof PhpParser\Node\Expr\Isset_
                 || $stmt instanceof PhpParser\Node\Expr\FuncCall)
         ) {
             $assertions = $statements_analyzer->node_data->getAssertions($stmt);
