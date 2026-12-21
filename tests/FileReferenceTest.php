@@ -528,7 +528,7 @@ final class FileReferenceTest extends TestCase
 
         $file_path = $this->scanFileWithReferenceCache($cache);
         $this->project_analyzer->getCodebase()->analyzer->analyzeFiles($this->project_analyzer, 1, false);
-        self::assertArrayHasKey($file_path, $cache->getAnalyzedMethodCache() ?: []);
+        self::assertArrayHasKey('b::foo', $cache->getAnalyzedMethodCache()[$file_path] ?? []);
 
         FileReferenceProvider::clearCache();
         $provider = new FileReferenceProvider($this->file_provider, $cache);
