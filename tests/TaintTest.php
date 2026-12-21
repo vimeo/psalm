@@ -10102,9 +10102,24 @@ final class TaintTest extends TestCase
                         public function get(): string;
                     }
 
-                    function show(HtmlSafeInput $i, OwnSource $o): void {
+                    interface CondInput {
+                        /** @psalm-taint-source ($name is "a" ? "input" : null) */
+                        public function get(string $name): string;
+                    }
+
+                    interface HtmlSafeCondInput extends CondInput {
+                        /**
+                         * @psalm-taint-escape html
+                         * @psalm-taint-escape has_quotes
+                         */
+                        #[Override]
+                        public function get(string $name): string;
+                    }
+
+                    function show(HtmlSafeInput $i, OwnSource $o, HtmlSafeCondInput $c): void {
                         echo $i->get("a");
                         echo $o->get();
+                        echo $c->get("a");
                     }',
             ],
             'valueEscapedForXpathByTheCodeInAStringLiteral' => [
@@ -24343,6 +24358,25 @@ final class TaintTest extends TestCase
                         public function clean(string $s): string;
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - '
+                    . '@psalm-taint-escape on an abstract or interface method has no effect without a @psalm-flow or a'
+                    . ' taint source: put it on the implementations',
+            ],
+            'taintEscapeOnAnInterfaceMethodOptingOutOfTheSourceItOverridesIsAnInvalidDocblock' => [
+                'code' => '<?php
+                    interface Input {
+                        /** @psalm-taint-source input */
+                        public function get(string $name): string;
+                    }
+
+                    interface Plain extends Input {
+                        /**
+                         * @psalm-taint-source none
+                         * @psalm-taint-escape html
+                         */
+                        #[Override]
+                        public function get(string $name): string;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - '
                     . '@psalm-taint-escape on an abstract or interface method has no effect without a @psalm-flow or a'
                     . ' taint source: put it on the implementations',
             ],

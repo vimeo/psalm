@@ -629,7 +629,6 @@ final class FunctionLikeDocblockScanner
                 $storage->removed_taints |= TaintFlowGraph::withSecretKeys($t);
             }
         }
-
         $invalid_annotations = [
             ...$invalid_annotations,
             ...self::handleTaintConditionals(
