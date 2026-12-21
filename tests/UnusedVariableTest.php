@@ -5427,6 +5427,27 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'error_message' => 'UnnecessaryVarAnnotation',
             ],
+            'unnecessaryVarOnAVariableDestructuredByKey' => [
+                'code' => '<?php
+                    /** @param array{a: string} $row */
+                    function f(array $row): void {
+                        /** @var string $a */
+                        ["a" => $a] = $row;
+                        echo $a;
+                    }',
+                'error_message' => 'UnnecessaryVarAnnotation',
+            ],
+            'unnecessaryVarOnAVariableAForeachDestructuresByKey' => [
+                'code' => '<?php
+                    /** @param list<array{a: string}> $rows */
+                    function f(array $rows): void {
+                        /** @var string $a */
+                        foreach ($rows as ["a" => $a]) {
+                            echo $a;
+                        }
+                    }',
+                'error_message' => 'UnnecessaryVarAnnotation',
+            ],
             'unnecessaryVarOnOtherVariableOfDestructuringAssignment' => [
                 'code' => '<?php
                     /** @param array{a: int} $arr */

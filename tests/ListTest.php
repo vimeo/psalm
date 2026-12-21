@@ -189,6 +189,69 @@ final class ListTest extends TestCase
                     '$arr===' => 'array{n: string}',
                 ],
             ],
+            'destructuringByReferenceIntoAReferenceLeavesWhatItWasBoundTo' => [
+                'code' => '<?php
+                    /** @var array{k: string} $row */
+                    $row = ["k" => "a"];
+                    $arr = ["n" => 1];
+                    $item = &$arr["n"];
+                    ["k" => &$item] = $row;
+
+                    /** @var array{string} $list */
+                    $list = ["a"];
+                    $other = ["n" => 1];
+                    $otherItem = &$other["n"];
+                    [&$otherItem] = $list;',
+                'assertions' => [
+                    '$arr===' => 'array{n: 1}',
+                    '$item===' => 'string',
+                    '$other===' => 'array{n: 1}',
+                    '$otherItem===' => 'string',
+                ],
+            ],
+            'destructuringByReferenceIntoAByReferenceParameterIsPure' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int} $row
+                     * @psalm-pure
+                     */
+                    function byKey(int &$x, array $row): int {
+                        ["a" => &$x] = $row;
+                        return $x;
+                    }
+                    /**
+                     * @param array{int} $row
+                     * @psalm-pure
+                     */
+                    function byPosition(int &$x, array $row): int {
+                        [&$x] = $row;
+                        return $x;
+                    }',
+            ],
+            'varOfADestructuredOffsetKeepsTheNullOfANullValueInTheArray' => [
+                'code' => '<?php
+                    /** @var array{a: string}|null $row */
+                    $row = null;
+                    $arr = [];
+                    /** @var string $arr[\'x\'] */
+                    ["a" => $arr[\'x\']] = $row;',
+                'assertions' => [
+                    '$arr===' => 'array{x: null|string}',
+                ],
+            ],
+            'suppressedDestructuringGivesNullToANestedOptionalItem' => [
+                'code' => '<?php
+                    /** @var array{0: int, 1?: array{int}, k?: array{int}} $s */
+                    $s = [1];
+                    /** @psalm-suppress PossiblyUndefinedArrayOffset */
+                    @[$a, [$b]] = $s;
+                    /** @psalm-suppress PossiblyUndefinedArrayOffset */
+                    @["k" => [$c]] = $s;',
+                'assertions' => [
+                    '$b===' => 'int|null',
+                    '$c===' => 'int|null',
+                ],
+            ],
             'destructuringIntoAnOffsetInALoopTakesTheValueOfEachPass' => [
                 'code' => '<?php
                     $arr = ["x" => 0];
