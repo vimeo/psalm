@@ -63,7 +63,6 @@ use function array_fill_keys;
 use function array_filter;
 use function array_flip;
 use function array_intersect_key;
-use function array_key_exists;
 use function array_keys;
 use function array_pop;
 use function array_reverse;
@@ -231,14 +230,6 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $non_object_returns = [];
 
     private NodeTable $table;
-
-    /**
-     * While the body of a trait is analyzed for a class using it (see analyzeTraitBody()): the paths added since, with
-     * those they replaced, if any
-     *
-     * @var array<string, array<string, Path|null>>|null
-     */
-    private ?array $replaced_paths = null;
 
     /**
      * Whether the graph keeps its edges once resolved, for --dump-taint-graph to print them
@@ -826,11 +817,11 @@ final class TaintFlowGraph extends DataFlowGraph
                 foreach (explode('+', $steps) as $step) {
                     $next_node = DataFlowNode::getForPathVariant($step_node->id, $step_node, $step);
                     $this->addNode($next_node);
-                    $this->replacePath($step_node, $next_node, $step);
+                    parent::addPath($step_node, $next_node, $step);
                     $step_node = $next_node;
                 }
 
-                $this->replacePath(
+                parent::addPath(
                     $step_node,
                     $to,
                     '=',
@@ -842,35 +833,6 @@ final class TaintFlowGraph extends DataFlowGraph
             }
 
             return;
-        }
-
-        $this->replacePath(
-            $from,
-            $to,
-            $path_type,
-            $added_taints,
-            $removed_taints,
-            $position_removed_taints,
-            $restored_taints,
-        );
-    }
-
-    /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
-     */
-    private function replacePath(
-        DataFlowNode $from,
-        DataFlowNode $to,
-        string $path_type,
-        int $added_taints = 0,
-        int $removed_taints = 0,
-        int $position_removed_taints = 0,
-        int $restored_taints = 0,
-    ): void {
-        if ($this->replaced_paths !== null
-            && !array_key_exists($to->id, $this->replaced_paths[$from->id] ?? [])
-        ) {
-            $this->replaced_paths[$from->id][$to->id] = $this->forward_edges[$from->id][$to->id] ?? null;
         }
 
         parent::addPath(
@@ -885,44 +847,10 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Runs the analysis of the body of a trait for a class using it. The nodes at its locations are those of the
-     * analyses for the other classes too: a flow can take the paths any of them adds, as if other workers had
-     * analyzed the other classes (see mergePath()).
-     *
-     * @param callable(): void $analyze
-     */
-    public function analyzeTraitBody(callable $analyze): void
-    {
-        $outer_replaced_paths = $this->replaced_paths;
-        $this->replaced_paths = [];
-
-        try {
-            $analyze();
-        } finally {
-            $replaced_paths = $this->replaced_paths;
-            $this->replaced_paths = $outer_replaced_paths;
-
-            foreach ($replaced_paths as $from_id => $paths) {
-                foreach ($paths as $to_id => $path) {
-                    if ($path !== null) {
-                        $this->mergePath(
-                            $from_id,
-                            $this->nodes[$from_id] ?? $this->sources[$from_id] ?? null,
-                            $to_id,
-                            $path,
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * Adds a path between two nodes from the graph of another worker (see addGraph()), or from the analysis of a
-     * trait for another class (see analyzeTraitBody()), where there may be one already: then a flow can take
-     * either. Whichever came first, so that the resolution doesn't depend on the order the workers' graphs are
-     * merged in, or the classes using a trait are analyzed in. (The analysis of a file adds
-     * a path again to replace it, e.g. with the taints a call escapes: see addPath().)
+     * Adds a path between two nodes from the graph of another worker (see addGraph()), which may have added one
+     * already, from another file: then a flow can take either. Whichever came first, so that the resolution doesn't
+     * depend on the order the workers' graphs are merged in. (The analysis of a file adds a path again to replace
+     * it, e.g. with the taints a call escapes: see addPath().)
      *
      * Two paths of the same type are merged into one: a flow keeps the taints either keeps, and gets those
      * either adds or gives back. Two paths of different types aren't: they handle open assignments differently (see
@@ -2164,7 +2092,6 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['variadic_overrides'],
             $data['memory_streams'],
             $data['keep_edges'],
-            $data['replaced_paths'],
             $data['object_parameters'],
             $data['output_streams'],
             $data['string_starts'],

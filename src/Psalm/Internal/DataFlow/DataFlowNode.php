@@ -132,6 +132,12 @@ final class DataFlowNode implements Stringable
     public static ?string $body_suffix = null;
 
     /**
+     * Taint analysis of the body of a trait, which is analyzed for each class using it: the suffix of the ids of the
+     * nodes at its locations, empty elsewhere
+     */
+    public static string $trait_suffix = '';
+
+    /**
      * Method id (lowercase) => the suffix of the ids of the nodes of its parameters and return value: those of
      * its body analyzed for a class inheriting it (see InheritedMethodTaints)
      *
@@ -173,7 +179,7 @@ final class DataFlowNode implements Stringable
     public static function getSpecializationKey(CodeLocation $specialization_location): string
     {
         return strtolower($specialization_location->file_name) . ':' . $specialization_location->raw_file_start
-            . (self::$body_suffix ?? '');
+            . self::getLocationSuffix();
     }
 
     /**
@@ -946,7 +952,15 @@ final class DataFlowNode implements Stringable
             }
         }
 
-        return self::$body_suffix ?? '';
+        return self::getLocationSuffix();
+    }
+
+    /**
+     * The suffix of the nodes at the locations of a body analyzed for several classes: that of the class it is for
+     */
+    private static function getLocationSuffix(): string
+    {
+        return (self::$body_suffix ?? '') . self::$trait_suffix;
     }
 
     /**

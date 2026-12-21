@@ -355,7 +355,38 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
-     * The paths of the analysis of a trait for a class still replace each other, as those of what a call escapes.
+     * The code of a trait has the types of the class it is analyzed for, not those of the last class analyzed.
+     */
+    public function testSourcesOfTraitsDoNotDependOnTheOrderOfTheClasses(): void
+    {
+        $files = [
+            'Reads.php' => '<?php
+                trait Reads {
+                    public function show(): void { echo (string) filter_input(INPUT_GET, "id", $this->filter); }
+                }',
+            'Number.php' => '<?php
+                final class Number {
+                    use Reads;
+                    /** @var 519 */
+                    private int $filter = FILTER_SANITIZE_NUMBER_INT;
+                }',
+            'Text.php' => '<?php
+                final class Text {
+                    use Reads;
+                    /** @var 516 */
+                    private int $filter = FILTER_UNSAFE_RAW;
+                }',
+        ];
+
+        $this->assertSameIssuesInAnyWorkers(
+            $files,
+            [['Reads.php', 'Number.php', 'Text.php'], ['Reads.php', 'Text.php', 'Number.php']],
+            'TaintedHtml src' . DIRECTORY_SEPARATOR . 'Reads.php:3',
+        );
+    }
+
+    /**
+     * The paths of the analysis of a trait for a class replace each other, as those of what a call escapes.
      */
     public function testTraitsKeepWhatACallEscapes(): void
     {
