@@ -16,7 +16,7 @@ interface AfterExpressionAnalysisInterface
      *
      * @return null|false Whether to continue
      *  + `null` continues with next event handler
-     *  + `false` skips the code after the expression, up to the end of the function
+     *  + `false` stops event handling, and may skip the code after the expression, up to the end of the function
      */
     public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool;
 }

@@ -7,12 +7,12 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call\Method;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Issue\InaccessibleMethod;
 use Psalm\IssueBuffer;
-use Psalm\StatementsSource;
 use UnexpectedValueException;
 
 use function array_pop;
@@ -31,11 +31,11 @@ final class MethodVisibilityAnalyzer
     public static function analyze(
         MethodIdentifier $method_id,
         Context $context,
-        StatementsSource $source,
+        StatementsAnalyzer $statements_analyzer,
         CodeLocation $code_location,
         array $suppressed_issues,
     ): ?bool {
-        $codebase = $source->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $codebase_methods = $codebase->methods;
 
         $fq_classlike_name = $method_id->fq_class_name;
@@ -45,7 +45,7 @@ final class MethodVisibilityAnalyzer
 
         if ($codebase_methods->visibility_provider->has($fq_classlike_name)) {
             $method_visible = $codebase_methods->visibility_provider->isMethodVisible(
-                $source,
+                $statements_analyzer,
                 $fq_classlike_name,
                 $method_name,
                 $context,
@@ -90,7 +90,7 @@ final class MethodVisibilityAnalyzer
             $method_id,
             $declaring_method_id,
             $context,
-            $source,
+            $statements_analyzer,
             $with_pseudo,
         );
 
@@ -110,10 +110,10 @@ final class MethodVisibilityAnalyzer
         MethodIdentifier $method_id,
         MethodIdentifier $declaring_method_id,
         Context $context,
-        StatementsSource $source,
+        StatementsAnalyzer $statements_analyzer,
         bool $with_pseudo,
     ): ?string {
-        $codebase = $source->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $codebase_methods = $codebase->methods;
         $codebase_classlikes = $codebase->classlikes;
 
@@ -137,8 +137,8 @@ final class MethodVisibilityAnalyzer
 
         $declaring_method_class = $declaring_method_id->fq_class_name;
 
-        if ($source->getSource() instanceof TraitAnalyzer
-            && strtolower($declaring_method_class) === strtolower((string) $source->getFQCLN())
+        if ($statements_analyzer->getSource()->getSource() instanceof TraitAnalyzer
+            && strtolower($declaring_method_class) === strtolower((string) $statements_analyzer->getFQCLN())
         ) {
             return null;
         }
