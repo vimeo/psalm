@@ -376,7 +376,8 @@ final class ForeachAnalyzer
             && is_string($stmt->valueVar->name)
         ) {
             // TODO support references with destructuring
-            $foreach_context->references_to_external_scope['$' . $stmt->valueVar->name] = true;
+            $foreach_context->references_to_external_scope['$' . $stmt->valueVar->name]
+                = AssignmentAnalyzer::isItemExternal($statements_analyzer, $stmt->expr, $context);
             $foreach_context->forgetReferencesPossiblyBound('$' . $stmt->valueVar->name);
 
             $iterated_var_id = ExpressionIdentifier::getExtendedVarId(
