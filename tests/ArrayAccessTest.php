@@ -1449,9 +1449,9 @@ final class ArrayAccessTest extends TestCase
                 '3 InvalidArrayOffset: Cannot access value on variable $a using a false offset, expecting array-key',
                 '6 PossiblyInvalidArrayOffset: Cannot access value on variable $s using a false|string offset, '
                     . 'expecting \'a\'|\'b\'',
-                '9 InvalidArrayOffset: Cannot access value on variable $a[$k] using a false|float offset, '
+                '9 InvalidArrayOffset: Cannot access value on variable $a using a false|float offset, '
                     . 'expecting array-key',
-                '12 PossiblyInvalidArrayOffset: Cannot access value on variable $a[$k] using possibly false offset '
+                '12 PossiblyInvalidArrayOffset: Cannot access value on variable $a using possibly false offset '
                     . 'false|int, which is 0',
                 '15 PossiblyInvalidArrayOffset: Cannot access value on variable $l using possibly false offset '
                     . 'false|int<0, max>, which is 0',
@@ -1465,7 +1465,7 @@ final class ArrayAccessTest extends TestCase
                     . 'expecting string',
                 '44 PossiblyInvalidArrayOffset: Cannot access value on variable $a using possibly false offset '
                     . 'false|int, which is 0',
-                '51 PossiblyInvalidArrayOffset: Cannot access value on variable $a[$k] using possibly false offset '
+                '51 PossiblyInvalidArrayOffset: Cannot access value on variable $a using possibly false offset '
                     . 'false|int, which is 0',
                 '58 PossiblyInvalidArrayOffset: Cannot access value on variable $a using possibly false offset '
                     . 'false|int, which is 0',
@@ -1533,7 +1533,7 @@ final class ArrayAccessTest extends TestCase
                 '20 MixedArrayOffset: Cannot access value on variable $a using mixed offset',
                 '20 MixedArrayOffset: Cannot access value on variable $a[$k] using mixed offset',
                 '25 MixedArrayOffset: Cannot access value on variable $a using mixed offset',
-                '30 PossiblyInvalidArrayOffset: Cannot access value on variable $a[$k] using a stdClass|string offset, '
+                '30 PossiblyInvalidArrayOffset: Cannot access value on variable $a using a stdClass|string offset, '
                     . 'expecting array-key',
             ],
             $messages,
@@ -1850,7 +1850,7 @@ final class ArrayAccessTest extends TestCase
         }
 
         $read = 'ArrayAccess Cannot access array value on non-array variable $s of type ';
-        $write = 'ArrayAssignment Cannot access array value on non-array variable $s[0] of type ';
+        $write = 'ArrayAssignment Cannot access array value on non-array variable $s of type ';
         self::assertSame(
             [
                 '2 PossiblyInvalid' . $read . 'false',
@@ -7812,7 +7812,7 @@ final class ArrayAccessTest extends TestCase
                     function f(Markup $m): void {
                         $m["k"] = 1;
                     }',
-                'error_message' => 'InvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25 - Cannot access array value on non-array variable $m[\'k\'] of type Markup',
+                'error_message' => 'InvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25 - Cannot access array value on non-array variable $m of type Markup',
             ],
             'arrayAppendOnAnObjectNotImplementingArrayAccess' => [
                 'code' => '<?php
@@ -7896,7 +7896,7 @@ final class ArrayAccessTest extends TestCase
                     function f($u): void {
                         $u["k"] = 1;
                     }',
-                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Cannot access array value on non-array variable $u[\'k\'] of type Markup',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Cannot access array value on non-array variable $u of type Markup',
             ],
             'arrayAccessOnAStringOrFalse' => [
                 'code' => '<?php
@@ -7913,7 +7913,7 @@ final class ArrayAccessTest extends TestCase
                         $bytes[0] = "a";
                         echo $bytes;
                     }',
-                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Cannot access array value on non-array variable $bytes[0] of type false',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Cannot access array value on non-array variable $bytes of type false',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -7935,7 +7935,7 @@ final class ArrayAccessTest extends TestCase
                     function f($u): void {
                         $u["k"] = 1;
                     }',
-                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Cannot access array value on non-array variable $u[\'k\'] of type Markup',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Cannot access array value on non-array variable $u of type Markup',
             ],
             'issetOnAnArrayAccessObjectOrAnObjectNotImplementingIt' => [
                 'code' => '<?php
@@ -8024,7 +8024,7 @@ final class ArrayAccessTest extends TestCase
                     function f($k): void {
                         $k[0] = "a";
                     }',
-                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - Cannot access array value on non-array variable $k[0] of type int',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - Cannot access array value on non-array variable $k of type int',
             ],
             'insideIssetDisabledForDim' => [
                 'code' => '<?php
@@ -8215,7 +8215,7 @@ final class ArrayAccessTest extends TestCase
                     function foo(iterable $i): void {
                         $i[0] = 1;
                     }',
-                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Cannot access array value on non-array variable $i[0] of type Traversable',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Cannot access array value on non-array variable $i of type Traversable',
             ],
             'arrayAccessOnCallable' => [
                 'code' => '<?php
@@ -8245,7 +8245,7 @@ final class ArrayAccessTest extends TestCase
                     function f(callable $handler): void {
                         $handler[0] = "Foo";
                     }',
-                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Cannot access array value on non-array variable $handler[0] of type callable-object',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Cannot access array value on non-array variable $handler of type callable-object',
             ],
             'destructuredCallable' => [
                 'code' => '<?php

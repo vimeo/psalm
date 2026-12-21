@@ -2746,7 +2746,11 @@ final class ArrayAssignmentAnalyzer
                 $array_type,
                 $child_stmt_dim_type_or_int,
                 true,
-                $extended_var_id,
+                ExpressionIdentifier::getExtendedVarId(
+                    $child_stmt->var,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                ),
                 $context,
                 $assign_value,
                 !$is_last ? null : $assignment_type,

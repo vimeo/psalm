@@ -10515,6 +10515,15 @@ final class ArrayAssignmentTest extends TestCase
                 PHP,
                 'error_message' => 'PossiblyInvalidArrayOffset',
             ],
+            'nestedWriteUnderANullableItemNamesTheArrayThatMayBeNull' => [
+                'code' => '<?php
+                    /** @param array{a: array{b: null|array{c: int}}} $x */
+                    function f(array $x): array {
+                        $x["a"]["b"]["c"]["d"] = 1;
+                        return $x;
+                    }',
+                'error_message' => 'PossiblyNullArrayAssignment - src' . DIRECTORY_SEPARATOR . "somefile.php:4:25 - Cannot access array value on possibly null variable \$x['a']['b'] of type array{c: int}|null",
+            ],
             'writeToAnOffsetOfATemplateBoundedByAnArrayOrAnInt' => [
                 'code' => '<?php
                     /**
@@ -10524,7 +10533,7 @@ final class ArrayAssignmentTest extends TestCase
                     function f($p): void {
                         $p["a"] = 3;
                     }',
-                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . "somefile.php:7:25 - Cannot access array value on non-array variable \$p['a'] of type int",
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . "somefile.php:7:25 - Cannot access array value on non-array variable \$p of type int",
             ],
             'writeToAnOffsetOfATemplateBoundedByAnIterable' => [
                 'code' => '<?php
@@ -10535,7 +10544,7 @@ final class ArrayAssignmentTest extends TestCase
                     function f($p): void {
                         $p["a"] = 3;
                     }',
-                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . "somefile.php:7:25 - Cannot access array value on non-array variable \$p['a'] of type Traversable",
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . "somefile.php:7:25 - Cannot access array value on non-array variable \$p of type Traversable",
             ],
             'writeOfAWrongValueToATemplateBoundedByAnArrayAccessOrAShape' => [
                 'code' => '<?php
