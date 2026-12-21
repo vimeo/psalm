@@ -770,6 +770,12 @@ final class NewAnalyzer extends CallAnalyzer
         $constructor_id = new MethodIdentifier($fq_class_name, '__construct');
 
         if ($statements_analyzer->codebase->methodExists($constructor_id)) {
+            MethodCallProhibitionAnalyzer::checkDeprecated(
+                $statements_analyzer,
+                $constructor_id,
+                new CodeLocation($statements_analyzer, $stmt),
+                $statements_analyzer->getSuppressedIssues(),
+            );
             MethodCallProhibitionAnalyzer::checkForbidden(
                 $statements_analyzer,
                 $constructor_id,
