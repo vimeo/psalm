@@ -732,6 +732,95 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testAReassignmentOfThisLeavesItUnchangedAlsoInALoop(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public function foo(): int {
+                        return 1;
+                    }
+
+                    public function f(int $v): void {
+                        $this = $v;
+                        $this->foo();
+                    }
+
+                    public function g(array $arr, int $v): void {
+                        foreach ($arr as $_) {
+                            $this = $v;
+                            $this->foo();
+                        }
+                    }
+
+                    public function fList(int $v): void {
+                        [$this] = [$v];
+                        $this->foo();
+                    }
+
+                    public function gList(array $arr, int $v): void {
+                        foreach ($arr as $_) {
+                            [$this] = [$v];
+                            $this->foo();
+                        }
+                    }
+
+                    public function fBefore(int $v): void {
+                        $this->bar();
+                        $this = $v;
+                    }
+
+                    public function gBefore(array $arr, int $v): void {
+                        foreach ($arr as $_) {
+                            $this->bar();
+                            $this = $v;
+                        }
+                    }
+
+                    public function fSuppressed(int $v): void {
+                        /** @psalm-suppress InvalidScope */
+                        $this = $v;
+                        $this->foo();
+                    }
+
+                    public function gSuppressed(array $arr, int $v): void {
+                        foreach ($arr as $_) {
+                            /** @psalm-suppress InvalidScope */
+                            $this = $v;
+                            $this->foo();
+                        }
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // $this is reassigned only if the issue is suppressed, in a loop as outside it
+        self::assertSame(
+            [
+                'InvalidScope:8',
+                'UnanalyzedCode:9',
+                'InvalidScope:14',
+                'UnanalyzedCode:15',
+                'InvalidScope:20',
+                'InvalidScope:26',
+                'UndefinedMethod:32',
+                'InvalidScope:33',
+                'UndefinedMethod:38',
+                'InvalidScope:39',
+                'InvalidMethodCall:46',
+                'InvalidMethodCall:53',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testMethodCallsInALoopOnAClassWithAnUndefinedInterfaceReportMissingDependency(): void
     {
         $this->testConfig->throw_exception = false;

@@ -1324,6 +1324,7 @@ final class SwitchCaseAnalyzer
                         'Continue called when not in loop',
                         new CodeLocation($statements_analyzer, $case),
                     ),
+                    $statements_analyzer->getSuppressedIssues(),
                 )) {
                     return false;
                 }

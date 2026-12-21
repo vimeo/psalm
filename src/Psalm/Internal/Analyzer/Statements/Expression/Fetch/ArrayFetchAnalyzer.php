@@ -286,6 +286,13 @@ final class ArrayFetchAnalyzer
                 $stmt_type = $stmt_type->addParentNodes($context->vars_in_scope[$keyed_array_var_id]->parent_nodes);
             }
 
+            // PHP calls the offset methods of an ArrayAccess object whatever is known of the item
+            if ($stmt->dim && $stmt_var_type->hasObjectType()) {
+                $stmt_type = $stmt_type->addParentNodes(
+                    self::callOffsetMethodsOfRememberedItem($statements_analyzer, $stmt, $stmt_var_type, $context),
+                );
+            }
+
             if ($stmt->dim && $statements_analyzer->node_data->getType($stmt->dim)) {
                 $statements_analyzer->node_data->setType($stmt->dim, $used_key_type);
             }
@@ -3155,6 +3162,62 @@ final class ArrayFetchAnalyzer
             ),
             $statements_analyzer->getSuppressedIssues(),
         );
+    }
+
+    /**
+     * Calls the offset methods of each ArrayAccess object the array may be, a template being indexed as its bound is
+     *
+     * @return array<string, DataFlowNode> the nodes of what the calls returned
+     */
+    private static function callOffsetMethodsOfRememberedItem(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Union $stmt_var_type,
+        Context $context,
+    ): array {
+        $codebase = $statements_analyzer->getCodebase();
+        $is_read = !$context->inside_unset;
+        $offset_call_nodes = [];
+        $array_access_type = null;
+        $has_array_access = false;
+        $receiver_types = [$stmt_var_type];
+
+        while ($receiver_types) {
+            $receiver_type = array_pop($receiver_types);
+            $offset_call_receiver_type = false;
+
+            foreach ($receiver_type->getAtomicTypes() as $type) {
+                if ($type instanceof TTemplateParam) {
+                    $receiver_types[] = $type->as;
+                } elseif ($type instanceof TNamedObject && self::isIndexableObject($codebase, $type, $is_read)) {
+                    if ($offset_call_receiver_type === false) {
+                        $offset_call_receiver_type = self::getOffsetCallReceiverType(
+                            $codebase,
+                            $receiver_type,
+                            $is_read,
+                        );
+                    }
+
+                    self::handleArrayAccessOnNamedObject(
+                        $statements_analyzer,
+                        $stmt,
+                        $type,
+                        $context,
+                        false,
+                        null,
+                        $array_access_type,
+                        $has_array_access,
+                        false,
+                        $offset_call_receiver_type,
+                        null,
+                        false,
+                        $offset_call_nodes,
+                    );
+                }
+            }
+        }
+
+        return $offset_call_nodes;
     }
 
     /**

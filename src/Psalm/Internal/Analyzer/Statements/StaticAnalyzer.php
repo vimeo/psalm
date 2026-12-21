@@ -87,6 +87,7 @@ final class StaticAnalyzer
                                 . $var_default_type->getId(),
                             new CodeLocation($statements_analyzer, $var),
                         ),
+                        $statements_analyzer->getSuppressedIssues(),
                     );
                 }
             }
