@@ -2049,6 +2049,31 @@ final class ArrayFunctionCallTest extends TestCase
                     '$g' => 'array<string, int|null>',
                 ],
             ],
+            'arrayFilterOfAConstantWithTheNameOfAGlobalOne' => [
+                'code' => '<?php
+                    namespace {
+                        const ARR = [1, 2];
+                    }
+
+                    namespace Foo {
+                        const ARR = ["a" => "x"];
+
+                        array_filter(ARR, fn(string $k): bool => $k === getenv("K"), ARRAY_FILTER_USE_KEY);
+                    }',
+            ],
+            'arrayFilterModeFromAConstantWithTheNameOfAGlobalOne' => [
+                'code' => '<?php
+                    namespace {
+                        const MODE = 0;
+                    }
+
+                    namespace Foo {
+                        const MODE = 1;
+
+                        array_filter(["a" => 5, "b" => 12], fn(string $k): bool => $k !== "a", MODE + 1);
+                        array_filter(["a" => 5, "b" => 12], fn(string $k): bool => $k !== "a", 1 + MODE);
+                    }',
+            ],
             'arrayFilterIgnoreNullable' => [
                 'code' => '<?php
                     class A {
@@ -10016,6 +10041,33 @@ final class ArrayFunctionCallTest extends TestCase
             'arrayFilterKeyCallbackLiteral' => [
                 'code' => '<?php
                     array_filter(["a" => 5, "b" => 12, "c" => null], "abs", ARRAY_FILTER_USE_KEY);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayFilterKeyCallbackOfAConstant' => [
+                'code' => '<?php
+                    const ARR = ["a" => 5, "b" => 12];
+                    array_filter(ARR, "abs", ARRAY_FILTER_USE_KEY);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayFilterKeyCallbackOfAConstantOfANamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    const ARR = ["a" => 5, "b" => 12];
+                    array_filter(ARR, "abs", ARRAY_FILTER_USE_KEY);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayFilterKeyCallbackOfAnImportedConstant' => [
+                'code' => '<?php
+                    namespace Foo {
+                        const ARR = ["a" => 5, "b" => 12];
+                    }
+
+                    namespace Bar {
+                        use const Foo\ARR;
+
+                        array_filter(ARR, "abs", ARRAY_FILTER_USE_KEY);
+                    }',
                 'error_message' => 'InvalidArgument',
             ],
             'arrayFilterBothCallback' => [
