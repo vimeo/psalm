@@ -118,11 +118,12 @@ final class Session
     private array $analyzed_in = [];
 
     /**
-     * What the last analysis of the whole project found, until a project file changes
+     * What the last analysis of the whole project found without (0) and with (1) the taint analysis, until a project
+     * file changes
      *
-     * @var array{taint: bool, issues: list<IssueData>, unused_handlers: list<IssueData>}|null
+     * @var array<int<0, 1>, array{issues: list<IssueData>, unused_handlers: list<IssueData>}>
      */
-    private ?array $last_project_run = null;
+    private array $last_project_runs = [];
 
     /**
      * @param array<string,array<string,array{o:int, s: list<string>}>> $issue_baseline
@@ -416,14 +417,15 @@ final class Session
      *
      * @param bool $is_filtered whether the call shows a part of the issues, which the last run found already unless a
      *                          project file changed
-     * @return array{taint: bool, issues: list<IssueData>, unused_handlers: list<IssueData>} the issues, also those in
-     *                                                                                       the baseline, and the
-     *                                                                                       unused `issueHandlers`
+     * @return array{issues: list<IssueData>, unused_handlers: list<IssueData>} the issues, also those in the baseline,
+     *                                                                          and the unused `issueHandlers`
      */
     private function analyzeEverything(bool $taint, bool $is_filtered): array
     {
-        if ($is_filtered && $this->last_project_run !== null && $this->last_project_run['taint'] === $taint) {
-            return $this->last_project_run;
+        $key = $taint ? 1 : 0;
+
+        if ($is_filtered && isset($this->last_project_runs[$key])) {
+            return $this->last_project_runs[$key];
         }
 
         $files = [];
@@ -456,8 +458,7 @@ final class Session
             IssueBuffer::maybeAdd($issue);
         }
 
-        return $this->last_project_run = [
-            'taint' => $taint,
+        return $this->last_project_runs[$key] = [
             'issues' => array_merge(...array_values(IssueBuffer::clear())),
             'unused_handlers' => $this->config->find_unused_issue_handler_suppression
                 ? IssueBuffer::getUnusedIssueHandlerSuppressions($this->config)
@@ -750,19 +751,8 @@ final class Session
             }
         }
 
-        if ($type === null) {
-            throw new ToolError('Psalm has no type at ' . $this->config->shortenFileName($file_path) . ':' . $line
-                . '.');
-        }
-
-        // the maps have type ids, where a template is `T:App\Repository as App\Model` and an enum case is
-        // `enum(App\Suit::Hearts)`, which are not types that can be parsed: their members are those of the bound and
-        // of the enum
-        return (string) preg_replace(
-            ['/\w+:[^\s,<>(){}|&]+ as /', '/\benum\(([^()]+)::\w+\)/'],
-            ['', '$1'],
-            $type,
-        );
+        return $type ?? throw new ToolError('Psalm has no type at ' . $this->config->shortenFileName($file_path) . ':'
+            . $line . '.');
     }
 
     private function getSymbolAt(string $file, int $line, ?int $column, ?string $text): string
@@ -1070,7 +1060,7 @@ final class Session
         }
 
         $this->generation++;
-        $this->last_project_run = null;
+        $this->last_project_runs = [];
 
         $file_provider = $this->codebase->file_provider;
 
@@ -1156,7 +1146,7 @@ final class Session
     }
 
     /**
-     * @return list<string>
+     * @return non-empty-list<string>
      */
     private function resolveProjectFiles(string $path): array
     {

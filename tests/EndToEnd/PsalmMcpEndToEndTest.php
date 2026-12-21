@@ -626,8 +626,15 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             {
                 return $suit === Suit::Hearts ? $suit->value : '';
             }
+
+            enum Saison
+            {
+                case Été;
+                case Hiver;
+            }
             PHP);
         $this->writeShapes();
+        $namespace = 'Acme\SampleProject\\';
 
         $this->assertStringContainsString(
             'public function getName(): string',
@@ -636,6 +643,16 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString(
             "Constants:\ncase Hearts",
             $this->callTool('psalm_members', ['file' => 'src/Printer.php', 'line' => 16, 'text' => '$suit->']),
+        );
+
+        // the types that psalm_inspect shows
+        $this->assertStringContainsString(
+            'public function getName(): string',
+            $this->callTool('psalm_members', ['type' => "Té:{$namespace}Printer as {$namespace}User|null"]),
+        );
+        $this->assertStringContainsString(
+            "Constants:\ncase Été",
+            $this->callTool('psalm_members', ['type' => "enum({$namespace}Saison::Été)"]),
         );
     }
 
@@ -1692,6 +1709,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         // the taint analysis is another one
         $this->callTool('psalm_trace', []);
         $this->callTool('psalm_trace', ['types' => ['TaintedHtml']]);
+        $this->callTool('psalm_check', $filtered);
         $this->assertCount(2, self::readLines($dir . '/analyses.txt'));
 
         // without a filter, the project is analysed again

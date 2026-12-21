@@ -211,8 +211,10 @@ its own, one level each time the project passes, only when the request is about 
 user agrees. Raising the level, a suppression and a baseline remain the user's call.
 
 Without `paths`, it analyses every file of the project again in the codebase it keeps in memory, like a `psalm` run on
-the whole project, which also reports unused code, unused suppressions and taint issues. Calls that need the codebase wait for that analysis; if the agent cancels the call, the server drops the codebase and loads the project
-again at the next call (except on Windows, where it handles one call at a time).
+the whole project, which also reports unused code, unused suppressions and taint issues. With `types`, it shows those
+issues of the last run, unless a project file changed since. Calls that need the codebase wait for that analysis; if
+the agent cancels the call, the server drops the codebase and loads the project again at the next call (except on
+Windows, where it handles one call at a time).
 
 `psalm_inspect` with `file: "src/Greeter.php", line: 8, text: "getName"` shows the type Psalm infers there, and what
 the name refers to:
@@ -265,7 +267,8 @@ Acme\SampleProject\User::getName (class, src/User.php:14)
 ```
 
 `psalm_trace` with `file: "src/index.php", types: ["TaintedHtml"]` runs the taint analysis of the whole project in that
-codebase and returns each issue with its steps:
+codebase, unless no project file changed since the last trace, and returns each issue with its steps, also those in the
+baseline:
 
 ```text
 TaintedHtml - src/index.php:3:1 - Detected tainted HTML
