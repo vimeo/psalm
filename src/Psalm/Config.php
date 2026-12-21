@@ -3084,7 +3084,11 @@ final class Config
 
         $parent_issue_type = self::getParentIssueType($issue_type);
 
-        if ($parent_issue_type && $reporting_level === self::REPORT_ERROR) {
+        // the default level of the parent says nothing about this issue, which has its own
+        if ($parent_issue_type !== null
+            && $reporting_level === self::REPORT_ERROR
+            && isset($this->issue_handlers[$parent_issue_type])
+        ) {
             $reporting_level = $this->getReportingLevelForFile($parent_issue_type, $e->getFilePath());
         }
 

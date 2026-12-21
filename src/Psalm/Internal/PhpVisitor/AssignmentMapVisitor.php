@@ -36,8 +36,8 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     private array $assignment_map = [];
 
     /**
-     * The variables defined otherwise than by an assignment (foreach, static, global, reference): the passes the
-     * loop analysis needs are counted from the assignments only
+     * The variables defined otherwise than by an assignment (foreach, catch, static, global, reference): the
+     * passes the loop analysis needs are counted from the assignments only
      *
      * @var array<string, true>
      */
@@ -355,6 +355,10 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
                         $this->addDefinedVarId($var_id);
                     }
                 }
+            }
+        } elseif ($node instanceof PhpParser\Node\Stmt\Catch_) {
+            if ($node->var !== null && is_string($node->var->name)) {
+                $this->addDefinedVarId('$' . $node->var->name);
             }
         } elseif ($node instanceof PhpParser\Node\Stmt\Static_) {
             foreach ($node->vars as $static_var) {
