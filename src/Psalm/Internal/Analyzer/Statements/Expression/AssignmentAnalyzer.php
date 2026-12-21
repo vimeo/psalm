@@ -1004,7 +1004,7 @@ final class AssignmentAnalyzer
             }
         }
 
-        if ($var_id === '$this' && IssueBuffer::accepts(
+        if ($var_id === '$this' && IssueBuffer::acceptsOrRecords(
             new InvalidScope(
                 'Cannot re-assign ' . $var_id,
                 new CodeLocation($statements_analyzer, $assign_var),
