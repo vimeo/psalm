@@ -3319,7 +3319,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
             // an argument passed by name has its name as key
             if ($function_param->int_keyed_docblock_type !== null
-                && !$inherits_docblock_type
                 && $storage->allowsNamedArguments()
                 && $codebase->analysis_php_version_id >= 8_00_00
             ) {

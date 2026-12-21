@@ -257,6 +257,30 @@ final class AnnotationTest extends TestCase
         );
     }
 
+    public function testVariadicListAnnotationWithWrongValuesIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param list<int> $s */
+                function strings(string ...$s): void {
+                    echo implode(",", $s);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['Parameter $s has wrong type \'int\', should be \'string\''],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
+    }
+
     #[DataProvider('providerClassTemplateWithInvalidBound')]
     public function testClassTemplateWithInvalidBoundStaysDeclared(string $template_tag): void
     {
@@ -5576,16 +5600,6 @@ final class AnnotationTest extends TestCase
                     }',
                 'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
                     . ' - Parameter $s has wrong type \'list<string>\', should be \'array<array-key, string',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
-            'variadicListAnnotationWithWrongValues' => [
-                'code' => '<?php
-                    /** @param list<int> $s */
-                    function strings(string ...$s): void {
-                        echo implode(",", $s);
-                    }',
-                'error_message' => 'has wrong type \'int\', should be \'string',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
