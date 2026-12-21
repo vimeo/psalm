@@ -144,8 +144,14 @@ final class FileStatementsDiffer extends AstDiffer
                 ) {
                     $deletion_ranges[] = self::getRange($diff_elem->old);
 
-                    foreach (self::getClassLikeMemberIds($diff_elem->old, $namespace) as $member_id) {
-                        $add_or_delete[] = $member_id;
+                    $uses_changed_import = self::signatureMatches($diff_elem->old, $a_code, $changed_imports_regex);
+                    $changed_ids = $uses_changed_import
+                        ? self::getDeclaredIds($diff_elem->old, $namespace)
+                        : self::getClassLikeMemberIds($diff_elem->old, $namespace);
+                    $add_or_delete = [...$add_or_delete, ...$changed_ids];
+
+                    if ($diff_elem->old instanceof PhpParser\Node\Stmt\Function_ && !$uses_changed_import) {
+                        $keep[] = self::getFunctionId($diff_elem->old, $namespace);
                     }
                 }
 
@@ -192,12 +198,6 @@ final class FileStatementsDiffer extends AstDiffer
                     $add_or_delete = [...$add_or_delete, ...$class_keep[2]];
                     $diff_map = [...$diff_map, ...$class_keep[3]];
                     $deletion_ranges = [...$deletion_ranges, ...$class_keep[4]];
-                } elseif ($diff_elem->old instanceof PhpParser\Node\Stmt\Function_) {
-                    if (self::signatureMatches($diff_elem->old, $a_code, $changed_imports_regex)) {
-                        $add_or_delete[] = self::getFunctionId($diff_elem->old, $namespace);
-                    } else {
-                        $keep[] = self::getFunctionId($diff_elem->old, $namespace);
-                    }
                 }
             } elseif ($diff_elem->type === DiffElem::TYPE_KEEP_SIGNATURE) {
                 if ($diff_elem->old instanceof PhpParser\Node\Stmt\Function_
@@ -210,12 +210,11 @@ final class FileStatementsDiffer extends AstDiffer
                     }
 
                     // the body may declare constants, functions and classes
-                    foreach ([
+                    $add_or_delete = [
+                        ...$add_or_delete,
                         ...self::getDeclaredIds($diff_elem->old->stmts, $namespace),
                         ...self::getDeclaredIds($diff_elem->new->stmts, $namespace),
-                    ] as $declared_id) {
-                        $add_or_delete[] = $declared_id;
-                    }
+                    ];
 
                     // the body is analysed again, and what the old one reported is not in the range of the new one
                     // if the body got shorter
@@ -225,20 +224,12 @@ final class FileStatementsDiffer extends AstDiffer
                 /** @var PhpParser\Node\Stmt */
                 $stmt = $diff_elem->old ?? $diff_elem->new;
 
-                if ($stmt instanceof PhpParser\Node\Stmt\Use_ || $stmt instanceof PhpParser\Node\Stmt\GroupUse) {
-                    foreach ($stmt->uses as $use) {
-                        $add_or_delete[] = 'use:' . $use->getAlias()->name;
-                    }
-
-                    continue;
-                }
-
-                foreach (self::getDeclaredIds($stmt, $namespace) as $declared_id) {
-                    $add_or_delete[] = $declared_id;
-                }
+                $add_or_delete = [...$add_or_delete, ...self::getAddedOrDeletedIds($stmt, $namespace)];
 
                 if ($diff_elem->type === DiffElem::TYPE_REMOVE
                     && !$stmt instanceof PhpParser\Node\Stmt\Namespace_
+                    && !$stmt instanceof PhpParser\Node\Stmt\Use_
+                    && !$stmt instanceof PhpParser\Node\Stmt\GroupUse
                 ) {
                     $deletion_ranges[] = self::getRange($stmt);
                 }
@@ -253,10 +244,29 @@ final class FileStatementsDiffer extends AstDiffer
     }
 
     /**
+     * @return list<string>
+     */
+    private static function getAddedOrDeletedIds(PhpParser\Node\Stmt $stmt, string $namespace): array
+    {
+        if (!$stmt instanceof PhpParser\Node\Stmt\Use_ && !$stmt instanceof PhpParser\Node\Stmt\GroupUse) {
+            return self::getDeclaredIds($stmt, $namespace);
+        }
+
+        $ids = [];
+
+        foreach ($stmt->uses as $use) {
+            $ids[] = 'use:' . $use->getAlias()->name;
+        }
+
+        return $ids;
+    }
+
+    /**
      * A regex matching the code that uses a name whose import was added, removed or changed
      *
      * @param array<int, PhpParser\Node\Stmt> $a
      * @param array<int, PhpParser\Node\Stmt> $b
+     * @return non-empty-string|null
      */
     private static function getChangedImportsRegex(array $a, array $b): ?string
     {
@@ -265,7 +275,7 @@ final class FileStatementsDiffer extends AstDiffer
         $aliases = [];
 
         foreach (array_diff_assoc($a_imports, $b_imports) + array_diff_assoc($b_imports, $a_imports) as $key => $_) {
-            $aliases[] = preg_quote(explode(' ', $key)[1], '/');
+            $aliases[] = preg_quote(explode(' ', $key, 2)[1] ?? '', '/');
         }
 
         // not a variable, a member or a part of a qualified name
@@ -286,14 +296,15 @@ final class FileStatementsDiffer extends AstDiffer
             if ($statement instanceof PhpParser\Node\Stmt\Use_) {
                 $prefix = '';
             } elseif ($statement instanceof PhpParser\Node\Stmt\GroupUse) {
-                $prefix = $statement->prefix . '\\';
+                $prefix = $statement->prefix->toString() . '\\';
             } else {
                 continue;
             }
 
             foreach ($statement->uses as $use) {
                 // the type is on the statement or on the item, the other one is TYPE_UNKNOWN (0)
-                $imports[($statement->type | $use->type) . ' ' . $use->getAlias()->name] = $prefix . $use->name;
+                $key = ($statement->type | $use->type) . ' ' . $use->getAlias()->name;
+                $imports[$key] = $prefix . $use->name->toString();
             }
         }
 
@@ -305,6 +316,7 @@ final class FileStatementsDiffer extends AstDiffer
      *
      * @param array<int, PhpParser\Node\Stmt> $a
      * @param array<int, PhpParser\Node\Stmt> $b
+     * @param non-empty-string|null $changed_imports_regex
      * @return array<lowercase-string, true>
      */
     private static function getClassLikesWithChangedHeader(
@@ -349,7 +361,8 @@ final class FileStatementsDiffer extends AstDiffer
 
             foreach ($class_likes as $class_like) {
                 if ($class_like->name !== null) {
-                    $class_name_lc = strtolower(($namespace !== '' ? $namespace . '\\' : '') . $class_like->name);
+                    $class_name = ($namespace !== '' ? $namespace . '\\' : '') . $class_like->name->toString();
+                    $class_name_lc = strtolower($class_name);
                     // a class can be declared in each branch of a condition
                     $headers[$class_name_lc] = ($headers[$class_name_lc] ?? '')
                         . self::getClassHeader($class_like, $code);
@@ -545,7 +558,7 @@ final class FileStatementsDiffer extends AstDiffer
     }
 
     /**
-     * The docblock, attributes, modifiers, name and parents of a class-like
+     * The docblocks, attributes, modifiers, name and parents of a class-like
      */
     private static function getClassHeader(PhpParser\Node\Stmt\ClassLike $node, string $code): string
     {
@@ -568,6 +581,14 @@ final class FileStatementsDiffer extends AstDiffer
             }
         }
 
-        return $node->getDocComment()?->getText() . "\n" . substr($code, $start, $end - $start + 1);
+        $docblocks = '';
+
+        foreach ($node->getComments() as $comment) {
+            if ($comment instanceof PhpParser\Comment\Doc) {
+                $docblocks .= $comment->getText() . "\n";
+            }
+        }
+
+        return $docblocks . substr($code, $start, $end - $start + 1);
     }
 }

@@ -24,6 +24,7 @@ final class ClassStatementsDiffer extends AstDiffer
      *
      * @param array<int, PhpParser\Node\Stmt> $a
      * @param array<int, PhpParser\Node\Stmt> $b
+     * @param non-empty-string|null $changed_imports_regex
      * @return array{
      *      0: list<string>,
      *      1: list<string>,

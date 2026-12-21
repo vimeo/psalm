@@ -227,6 +227,7 @@ final class CachedStorageTest extends TestCase
         $codebase->scanFiles();
         $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
 
+        $this->file_provider->openFile($child);
         $this->file_provider->deleteFile($child);
         $codebase->invalidateInformationForFile($child);
         $codebase->reloadFiles($this->project_analyzer, [$base, $child]);
