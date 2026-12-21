@@ -935,6 +935,7 @@ final class PreloaderList {
         \Psalm\Internal\LanguageServer\Message::class,
         \Psalm\Internal\LanguageServer\PHPMarkdownContent::class,
         \Psalm\Internal\LanguageServer\PathMapper::class,
+        \Psalm\Internal\LanguageServer\PositionConverter::class,
         \Psalm\Internal\LanguageServer\Progress::class,
         \Psalm\Internal\LanguageServer\ProtocolReader::class,
         \Psalm\Internal\LanguageServer\ProtocolStreamReader::class,
