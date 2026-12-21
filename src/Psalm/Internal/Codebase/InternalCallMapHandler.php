@@ -26,12 +26,10 @@ use ReflectionFunction;
 use UnexpectedValueException;
 
 use function array_filter;
-use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_search;
 use function array_slice;
-use function arsort;
 use function assert;
 use function count;
 use function dirname;
@@ -112,11 +110,12 @@ final class InternalCallMapHandler
     private static ?array $taint_sink_map = null;
 
     /**
-     * The extension of each function and method, and of each class, of the callmaps loaded, by version
+     * The extension of each function (`strlen`) and class (`pdo::`) by the callmap version (e.g. 80) it applies from,
+     * null from one that lacks the symbol
      *
-     * @var array<int, array{array<string, string>, array<string, string>}>
+     * @var array<string, array<int, string|null>>|null
      */
-    private static array $extensions = [];
+    private static ?array $extensions = null;
 
     /** @var array<lowercase-string, list<string>>|null */
     private static ?array $newest_param_names = null;
@@ -687,11 +686,9 @@ final class InternalCallMapHandler
      * composer.json allows ($lowest_composer_php_version_id, see Config::getLowestComposerPhpVersionIdOf()) to the
      * analysed one, as reflection names them (`mbstring`, `zend opcache`), each with the
      * lowest of these versions (as an id) it is part of. A symbol can move: `random_int()` is part of `standard` until
-     * PHP 8.1, of `random` from 8.2. A class belongs to the extension of most of its methods: some come from others
-     * (`PDO::sqliteCreateFunction()` from `pdo_sqlite`). The stub image of the analysed version may not build an
-     * extension yet (zmq for PHP 8.6): its symbols then take their extension from the nearest version whose image
-     * builds it. A symbol no callmap has (`zstd_compress()`) takes the extension of the stub of stubs/extensions
-     * declaring it.
+     * PHP 8.1, of `random` from 8.2. The stub image of the analysed version may not build an extension yet (zmq for
+     * PHP 8.6): its symbols then take their extension from the nearest version whose image builds it. A symbol no
+     * callmap has (`zstd_compress()`) takes the extension of the stub of stubs/extensions declaring it.
      *
      * @return array<string, int>
      */
@@ -715,7 +712,7 @@ final class InternalCallMapHandler
         );
 
         $key = strtolower(ltrim($function_or_class, '\\'));
-        $map = $is_class ? 1 : 0;
+        $symbol = $is_class ? $key . '::' : $key;
 
         $extensions = [];
         foreach (self::CALLMAP_VERSIONS as $version) {
@@ -723,14 +720,14 @@ final class InternalCallMapHandler
                 continue;
             }
 
-            $extension = self::getVersionExtensions($version)[$map][$key] ?? null;
+            $extension = self::getExtensionInVersion($symbol, $version);
             if ($extension === null && $version === $analysis_version) {
                 $index = (int) array_search($version, self::CALLMAP_VERSIONS, true);
                 for ($distance = 1; $extension === null && $distance < count(self::CALLMAP_VERSIONS); $distance++) {
                     foreach ([$index - $distance, $index + $distance] as $other_index) {
                         $other_version = self::CALLMAP_VERSIONS[$other_index] ?? null;
                         if ($other_version !== null) {
-                            $extension ??= self::getVersionExtensions($other_version)[$map][$key] ?? null;
+                            $extension ??= self::getExtensionInVersion($symbol, $other_version);
                         }
                     }
                 }
@@ -756,37 +753,24 @@ final class InternalCallMapHandler
         return $extensions;
     }
 
-    /**
-     * The extension of each function and method, and of each class, of the callmap of a version
-     *
-     * @return array{array<string, string>, array<string, string>}
-     * @psalm-suppress UnresolvableInclude
-     */
-    private static function getVersionExtensions(int $version): array
+    /** @param string $symbol a function (`strlen`) or a class (`pdo::`) */
+    private static function getExtensionInVersion(string $symbol, int $version): ?string
     {
-        if (isset(self::$extensions[$version])) {
-            return self::$extensions[$version];
+        if (self::$extensions === null) {
+            /** @var array<string, array<int, string|null>> */
+            self::$extensions = require(dirname(__DIR__, 4) . '/dictionaries/CallMapExtensions.php');
         }
 
-        /** @var array<string, string> $function_extensions */
-        $function_extensions = require(dirname(__DIR__, 4) . "/dictionaries/autogen/CallMapExtensions_$version.php");
-
-        $method_counts = [];
-        foreach ($function_extensions as $method_id => $extension) {
-            $separator = strpos($method_id, '::');
-            if ($separator !== false) {
-                $class = substr($method_id, 0, $separator);
-                $method_counts[$class][$extension] = ($method_counts[$class][$extension] ?? 0) + 1;
+        $extension = null;
+        foreach (self::$extensions[$symbol] ?? [] as $since => $extension_since) {
+            if ($since > $version) {
+                break;
             }
+
+            $extension = $extension_since;
         }
 
-        $class_extensions = [];
-        foreach ($method_counts as $class => $counts) {
-            arsort($counts);
-            $class_extensions[$class] = array_key_first($counts);
-        }
-
-        return self::$extensions[$version] = [$function_extensions, $class_extensions];
+        return $extension;
     }
 
     /** The reflected native or tentative return type, independent of analysis overrides. */
@@ -928,13 +912,7 @@ final class InternalCallMapHandler
     ): ?int {
         $name = self::getAnalysedParamName($function_id, $newest_name, $storage->params);
 
-        foreach ($storage->params as $offset => $param) {
-            if ($param->name === $name) {
-                return $offset;
-            }
-        }
-
-        return null;
+        return $name !== null ? $storage->getParamOffset($name) : null;
     }
 
     /**
@@ -1130,7 +1108,9 @@ final class InternalCallMapHandler
             return null;
         }
 
-        $extension = self::getVersionExtensions($version)[0][$key] ?? '';
+        $separator = strpos($key, '::');
+        $symbol = $separator === false ? $key : substr($key, 0, $separator + 2);
+        $extension = self::getExtensionInVersion($symbol, $version) ?? '';
         if (!isset(self::PHP_SRC_EXTENSIONS[$extension])
             || $version <= (self::LATE_CALLMAP_EXTENSIONS[$extension] ?? 0)
         ) {

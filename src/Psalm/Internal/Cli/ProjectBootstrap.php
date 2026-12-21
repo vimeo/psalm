@@ -36,7 +36,10 @@ use function is_string;
  */
 final class ProjectBootstrap
 {
-    /** @param list<ClassLoader> $autoloaders */
+    /**
+     * @param list<ClassLoader> $autoloaders
+     * @throws ProjectBootstrapException if --error-level isn't a level
+     */
     public static function loadConfig(
         ?string $path_to_config,
         string $current_dir,
@@ -45,6 +48,16 @@ final class ProjectBootstrap
         bool $run_taint_analysis,
         array $options,
     ): Config {
+        $error_level = null;
+
+        if (isset($options['error-level'])) {
+            $error_level = is_numeric($options['error-level']) ? (int) $options['error-level'] : null;
+
+            if (!in_array($error_level, [1, 2, 3, 4, 5, 6, 7, 8], true)) {
+                throw new ProjectBootstrapException('--error-level expects a number from 1 to 8');
+            }
+        }
+
         $config = CliUtils::initializeConfig(
             $path_to_config,
             $current_dir,
@@ -53,18 +66,8 @@ final class ProjectBootstrap
             $run_taint_analysis,
         );
 
-        if (isset($options['error-level'])
-            && is_numeric($options['error-level'])
-        ) {
-            $config_level = (int) $options['error-level'];
-
-            if (!in_array($config_level, [1, 2, 3, 4, 5, 6, 7, 8], true)) {
-                throw new ConfigException(
-                    'Invalid error level ' . $config_level,
-                );
-            }
-
-            $config->level = $config_level;
+        if ($error_level !== null) {
+            $config->level = $error_level;
         }
 
         CliUtils::initCachePhpVersion($options, $config);
@@ -182,7 +185,7 @@ final class ProjectBootstrap
      * @return array<string,array<string,array{o:int, s: list<string>}>>
      * @throws ProjectBootstrapException if the file is missing or not a baseline, with what to do about it
      */
-    public static function readBaselineFile(string $baseline_file_path): array
+    public static function readBaselineFile(string $baseline_file_path, string $purpose = 'read'): array
     {
         try {
             return ErrorBaseline::read(
@@ -191,7 +194,7 @@ final class ProjectBootstrap
             );
         } catch (ConfigException $exception) {
             throw new ProjectBootstrapException(
-                'Could not read the baseline: ' . $exception->getMessage()
+                'Could not ' . $purpose . ' the baseline: ' . $exception->getMessage()
                     . '. ' . self::getBaselineHint($baseline_file_path),
                 0,
                 $exception,
@@ -274,12 +277,6 @@ final class ProjectBootstrap
         if ($config->find_unused_variables || $find_unused_variables) {
             $project_analyzer->getCodebase()->reportUnusedVariables();
         }
-
-        if ($config->literal_array_key_check) {
-            $project_analyzer->getCodebase()->literal_array_key_check = true;
-        }
-        $project_analyzer->getCodebase()->all_constants_global = $config->all_constants_global;
-        $project_analyzer->getCodebase()->all_functions_global = $config->all_functions_global;
 
         if ($config->run_taint_analysis || $run_taint_analysis) {
             $project_analyzer->trackTaintedInputs();

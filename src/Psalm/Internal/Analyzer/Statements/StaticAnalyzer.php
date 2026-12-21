@@ -11,6 +11,7 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\ReferenceConstraint;
@@ -25,7 +26,6 @@ use Psalm\Type;
 use Psalm\Type\Union;
 
 use function is_string;
-use function strtolower;
 
 /**
  * @internal
@@ -37,7 +37,7 @@ final class StaticAnalyzer
         PhpParser\Node\Stmt\Static_ $stmt,
         Context $context,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $statements_analyzer->signalMutation(
             Capabilities::READ_GLOBALS | Capabilities::WRITE_GLOBALS,
@@ -87,6 +87,7 @@ final class StaticAnalyzer
                                 . $var_default_type->getId(),
                             new CodeLocation($statements_analyzer, $var),
                         ),
+                        $statements_analyzer->getSuppressedIssues(),
                     );
                 }
             }
@@ -157,10 +158,7 @@ final class StaticAnalyzer
 
         $template_collector = new TemplateTypeCollector(true);
         $template_collector->traverse($default_type);
-        $static_visitor = new ContainsStaticVisitor();
-        $static_visitor->traverse($default_type);
-
-        if ($template_collector->getTemplateTypes() !== [] || $static_visitor->matches()) {
+        if ($template_collector->getTemplateTypes() !== [] || (new ContainsStaticVisitor())->isIn($default_type)) {
             return null;
         }
 
@@ -193,13 +191,7 @@ final class StaticAnalyzer
                 $node instanceof PhpParser\Node\Stmt\Unset_,
                 $node instanceof PhpParser\Node\Stmt\Global_ => $names_variable($node),
                 $node instanceof PhpParser\Node\StaticVar => $node !== $var && $node->var->name === $name,
-                // a variable variable, an included file, eval() or extract() may write any variable
-                $node instanceof PhpParser\Node\Expr\Variable => !is_string($node->name),
-                $node instanceof PhpParser\Node\Expr\Include_,
-                $node instanceof PhpParser\Node\Expr\Eval_ => true,
-                $node instanceof PhpParser\Node\Expr\FuncCall => $node->name instanceof PhpParser\Node\Name
-                    && strtolower($node->name->getLast()) === 'extract',
-                default => false,
+                default => ExpressionIdentifier::mayWriteAnyVariable($node),
             },
         );
 

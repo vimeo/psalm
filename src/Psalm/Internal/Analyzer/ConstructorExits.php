@@ -21,6 +21,9 @@ final class ConstructorExits
     /** @var list<array<string, Union>> */
     public array $states = [];
 
+    /** Whether the analysis of the constructor, or of a method it calls, didn't see all that it assigns */
+    public bool $analysis_stopped = false;
+
     public function __construct(public readonly FunctionLikeStorage $constructor)
     {
     }

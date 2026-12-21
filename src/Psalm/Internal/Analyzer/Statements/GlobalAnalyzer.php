@@ -80,7 +80,7 @@ final class GlobalAnalyzer
             );
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $source = $statements_analyzer->getSource();
         $function_storage = $source instanceof FunctionLikeAnalyzer
             ? $source->getFunctionLikeStorage($statements_analyzer)
@@ -266,9 +266,17 @@ final class GlobalAnalyzer
                 continue;
             }
 
-            $global_node = self::getGlobalNode($taint_flow_graph, substr($var_id, 1));
+            $name = substr($var_id, 1);
+            $parent_nodes = $context->vars_in_scope[$var_id]->parent_nodes;
 
-            foreach ($context->vars_in_scope[$var_id]->parent_nodes as $parent_node) {
+            // most variables hold what they did after the previous statement
+            if ($taint_flow_graph->hasPlainPaths($parent_nodes, DataFlowNode::getForGlobalVariable($name))) {
+                continue;
+            }
+
+            $global_node = self::getGlobalNode($taint_flow_graph, $name);
+
+            foreach ($parent_nodes as $parent_node) {
                 $taint_flow_graph->addPath($parent_node, $global_node, '=');
             }
         }
@@ -309,7 +317,7 @@ final class GlobalAnalyzer
             return;
         }
 
-        $analysis_php_version_id = $statements_analyzer->getCodebase()->analysis_php_version_id;
+        $analysis_php_version_id = $statements_analyzer->codebase->analysis_php_version_id;
 
         foreach (self::getGlobalsWrittenBy($statements_analyzer, $storage) as $var_id => $_) {
             if ((!$context->is_global && !isset($context->bound_globals[$var_id]))
@@ -419,7 +427,7 @@ final class GlobalAnalyzer
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeStorage $storage,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $callee_storages = [];
         $seen = new WeakMap();
         $seen[$storage] = true;

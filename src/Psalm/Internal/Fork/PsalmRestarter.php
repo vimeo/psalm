@@ -177,7 +177,7 @@ final class PsalmRestarter extends XdebugHandler
      */
     private static function toBytes(string $value): int
     {
-        if (strlen($value) === 0) {
+        if ($value === '') {
             return 0;
         }
 
@@ -415,7 +415,7 @@ final class PsalmRestarter extends XdebugHandler
 
             $settings[$ini_name] = $keeps_current_value
                 ? self::getOpcacheSetting($ini_name)
-                : $to_change[$ini_name] ?? $required_value;
+                : $required_value;
         }
 
         return $settings;
