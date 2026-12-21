@@ -2989,6 +2989,18 @@ final class StubTest extends DeferredAnalyzerTestCase
                     interface B extends A, \Vendor\StubbedInterface {}',
                 'expected_issues' => ['2 CircularReference', '3 CircularReference'],
             ],
+            'classesAndTwoInterfacesOfAStub' => [
+                'code' => '<?php
+                    class A extends B implements \Vendor\StubbedInterface {}
+                    class B extends A implements \Vendor\OtherStubbedInterface {}',
+                'expected_issues' => ['2 CircularReference', '3 CircularReference'],
+            ],
+            'interfacesAndTwoInterfacesOfAStub' => [
+                'code' => '<?php
+                    interface A extends B, \Vendor\StubbedInterface {}
+                    interface B extends A, \Vendor\OtherStubbedInterface {}',
+                'expected_issues' => ['2 CircularReference', '3 CircularReference'],
+            ],
             'classThatImplementsItselfAndExtendsAClassOfAStub' => [
                 'code' => '<?php
                     class A extends \Vendor\StubbedClass implements A {}',
