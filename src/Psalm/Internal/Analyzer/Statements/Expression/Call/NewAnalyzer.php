@@ -622,7 +622,8 @@ final class NewAnalyzer extends CallAnalyzer
         ClassLikeStorage $storage,
         array $args,
     ): bool {
-        if ($storage->preserve_constructor_signature) {
+        // a final class has no children
+        if ($storage->preserve_constructor_signature || $storage->final) {
             return true;
         }
 
@@ -1754,7 +1755,7 @@ final class NewAnalyzer extends CallAnalyzer
         $storage = $codebase->classlike_storage_provider->get($class_string->as_type->value);
 
         // the template arguments of the constructor call would replace the ones of the class-string
-        return $storage->preserve_constructor_signature && $storage->template_types === null
+        return ($storage->preserve_constructor_signature || $storage->final) && $storage->template_types === null
             ? $class_string->as_type->value
             : null;
     }
