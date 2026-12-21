@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationReso
 use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
+use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -2711,56 +2712,12 @@ abstract class CallAnalyzer
             } elseif ($arg_value
                 && count($var_possibilities->rule) === 1
             ) {
-                $assert_clauses = [];
-
-                $single_rule = $var_possibilities->rule[0];
-
-                if ($single_rule instanceof Truthy) {
-                    $assert_clauses = FormulaGenerator::getFormula(
-                        spl_object_id($arg_value),
-                        spl_object_id($arg_value),
-                        $arg_value,
-                        $context->self,
-                        $statements_analyzer,
-                        $statements_analyzer->getCodebase(),
-                    );
-                } elseif ($single_rule instanceof Falsy) {
-                    try {
-                        $assert_clauses = FormulaGenerator::getNegatedFormula(
-                            FormulaGenerator::getFormula(
-                                spl_object_id($arg_value),
-                                spl_object_id($arg_value),
-                                $arg_value,
-                                $context->self,
-                                $statements_analyzer,
-                                $codebase,
-                            ),
-                            $arg_value,
-                            spl_object_id($arg_value),
-                            $context->self,
-                            $statements_analyzer,
-                            $codebase,
-                        );
-                    } catch (ComplicatedExpressionException) {
-                        $assert_clauses = [];
-                    }
-                } elseif ($single_rule instanceof IsType
-                    && $single_rule->type instanceof TTrue
-                ) {
-                    $conditional = new VirtualIdentical(
-                        $arg_value,
-                        new VirtualConstFetch(new VirtualName('true')),
-                    );
-
-                    $assert_clauses = FormulaGenerator::getFormula(
-                        spl_object_id($arg_value),
-                        spl_object_id($arg_value),
-                        $conditional,
-                        $context->self,
-                        $statements_analyzer,
-                        $codebase,
-                    );
-                }
+                $assert_clauses = self::getClausesOfRule(
+                    $var_possibilities->rule[0],
+                    $arg_value,
+                    $context->self,
+                    $statements_analyzer,
+                );
 
                 $simplified_clauses = Algebra::simplifyCNF(
                     [...$context->clauses, ...$assert_clauses],
@@ -2834,6 +2791,71 @@ abstract class CallAnalyzer
             $context->vars_in_scope = $op_vars_in_scope;
             $context->references_in_scope = $op_references_in_scope;
         }
+    }
+
+    /**
+     * What an assertion says of an argument that isn't a variable, as `assert($a && $b)`
+     *
+     * @return list<Clause>
+     */
+    private static function getClausesOfRule(
+        Assertion $rule,
+        PhpParser\Node\Expr $arg_value,
+        ?string $self_class,
+        StatementsAnalyzer $statements_analyzer,
+    ): array {
+        if ($rule instanceof Truthy) {
+            return FormulaGenerator::getFormula(
+                spl_object_id($arg_value),
+                spl_object_id($arg_value),
+                $arg_value,
+                $self_class,
+                $statements_analyzer,
+                $statements_analyzer->codebase,
+            );
+        }
+
+        if ($rule instanceof Falsy) {
+            try {
+                return FormulaGenerator::getNegatedFormula(
+                    FormulaGenerator::getFormula(
+                        spl_object_id($arg_value),
+                        spl_object_id($arg_value),
+                        $arg_value,
+                        $self_class,
+                        $statements_analyzer,
+                        $statements_analyzer->codebase,
+                    ),
+                    $arg_value,
+                    spl_object_id($arg_value),
+                    $self_class,
+                    $statements_analyzer,
+                    $statements_analyzer->codebase,
+                );
+            } catch (ComplicatedExpressionException) {
+                return [];
+            }
+        }
+
+        if ($rule instanceof IsType
+            && $rule->type instanceof TTrue
+        ) {
+            $conditional = new VirtualIdentical(
+                $arg_value,
+                new VirtualConstFetch(new VirtualName('true')),
+            );
+
+            return FormulaGenerator::getFormula(
+                spl_object_id($arg_value),
+                spl_object_id($arg_value),
+                $conditional,
+                $self_class,
+                $statements_analyzer,
+                $statements_analyzer->codebase,
+            );
+        }
+
+        return [];
     }
 
     /**
