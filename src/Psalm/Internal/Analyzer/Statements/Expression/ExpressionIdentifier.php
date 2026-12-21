@@ -533,8 +533,6 @@ final class ExpressionIdentifier
     /**
      * What stands for the value of an expression without an id, or for a call known by its name: a key starting with
      * `*` is no variable
-     *
-     * @psalm-capabilities read-props
      */
     public static function getPositionId(PhpParser\Node $node): string
     {
