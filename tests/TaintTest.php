@@ -8149,6 +8149,39 @@ final class TaintTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'dynamicPropertyOfASpecializedClassIsTrackedPerInstance' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    #[AllowDynamicProperties]
+                    final class Bag {}
+
+                    function show(Bag $bag): void {
+                        /** @psalm-suppress UndefinedPropertyFetch */
+                        echo $bag->value;
+                    }
+
+                    $tainted = new Bag();
+                    /** @psalm-suppress UndefinedPropertyAssignment */
+                    $tainted->value = $_GET["input"];
+
+                    $safe = new Bag();
+                    /** @psalm-suppress UndefinedPropertyAssignment */
+                    $safe->value = "constant";
+
+                    show($safe);',
+            ],
+            'dynamicPropertyIsNotTaintedByAnotherOne' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    final class X {}
+
+                    $x = new X();
+                    /** @psalm-suppress UndefinedPropertyAssignment */
+                    $x->dynamic = $_GET["input"];
+                    $y = clone $x;
+                    /** @psalm-suppress UndefinedPropertyFetch */
+                    echo $y->other;',
+            ],
             'itemOfAnArrayNarrowedByIssetDoesNotTakeWhatAnArrayAccessClassReturns' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<string, string> */
@@ -18865,6 +18898,58 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'taintedDynamicPropertyOfAClonedObject' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    final class X {}
+
+                    $x = new X();
+                    /** @psalm-suppress UndefinedPropertyAssignment */
+                    $x->dynamic = $_GET["input"];
+                    $y = clone $x;
+                    /** @psalm-suppress UndefinedPropertyFetch */
+                    echo $y->dynamic;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedDynamicPropertyOfOneInstanceOfASpecializedClass' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    #[AllowDynamicProperties]
+                    final class Bag {}
+
+                    function show(Bag $bag): void {
+                        /** @psalm-suppress UndefinedPropertyFetch */
+                        echo $bag->value;
+                    }
+
+                    $tainted = new Bag();
+                    /** @psalm-suppress UndefinedPropertyAssignment */
+                    $tainted->value = $_GET["input"];
+
+                    $safe = new Bag();
+                    /** @psalm-suppress UndefinedPropertyAssignment */
+                    $safe->value = "constant";
+
+                    show($safe);
+                    show($tainted);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedDynamicPropertyReadInAFunction' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    final class X {}
+
+                    function show(X $x): void {
+                        /** @psalm-suppress UndefinedPropertyFetch */
+                        echo $x->dynamic;
+                    }
+
+                    $x = new X();
+                    /** @psalm-suppress UndefinedPropertyAssignment */
+                    $x->dynamic = $_GET["input"];
+                    show($x);',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintSourceOnMagicGetterReadThroughCoalesce' => [
                 'code' => '<?php
                     /**
