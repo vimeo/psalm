@@ -178,6 +178,29 @@ final class ListTest extends TestCase
                     '$named===' => 'array{u: \'a\'}',
                 ],
             ],
+            'keyedDestructuringIntoAReferenceToAnOffsetUpdatesTheArray' => [
+                'code' => '<?php
+                    /** @var array{k: string} $row */
+                    $row = ["k" => "a"];
+                    $arr = ["n" => 1];
+                    $item = &$arr["n"];
+                    ["k" => $item] = $row;',
+                'assertions' => [
+                    '$arr===' => 'array{n: string}',
+                ],
+            ],
+            'destructuringIntoAnOffsetInALoopTakesTheValueOfEachPass' => [
+                'code' => '<?php
+                    $arr = ["x" => 0];
+                    $i = 0;
+                    while (rand(0, 1)) {
+                        [$arr["x"]] = [$i];
+                        $i = "a";
+                    }',
+                'assertions' => [
+                    '$arr===' => "array{x: 'a'|0}",
+                ],
+            ],
             'keyedDestructuringIntoAnOffsetWithAnIncrementedKeyEvaluatesTheKeyOnce' => [
                 'code' => '<?php
                     $i = 0;
@@ -433,6 +456,27 @@ final class ListTest extends TestCase
                     '$b' => 'int',
                 ],
             ],
+            'varWithoutANameIsTheTypeOfTheWholeDestructuredValue' => [
+                'code' => '<?php
+                    /** @return array<mixed> */
+                    function g(): array { return []; }
+
+                    /** @var array{int, array{string, bool}} */
+                    [$a, [$b, $c]] = g();
+
+                    /** @var list<array{int, string}> $rows */
+                    $rows = [];
+                    /** @var array{float, string} */
+                    foreach ($rows as [$d, $e]) {}',
+                'assertions' => [
+                    '$a===' => 'int',
+                    '$b===' => 'string',
+                    '$c===' => 'bool',
+                    '$d===' => 'float',
+                    '$e===' => 'string',
+                ],
+                'ignored_issues' => ['PossiblyUndefinedGlobalVariable'],
+            ],
             'thisVar' => [
                 'code' => '<?php
                     class A {
@@ -563,6 +607,15 @@ final class ListTest extends TestCase
                 'assertions' => [
                     '$a===' => 'null|string',
                     '$b===' => 'int|null|string',
+                ],
+            ],
+            'destructuringTakesTheItemOfTheShapeAndOfTheArrayAccess' => [
+                'code' => '<?php
+                    /** @var array{int}|ArrayAccess<int, string> $source */
+                    $source = [1];
+                    [$a] = $source;',
+                'assertions' => [
+                    '$a===' => 'int|null|string',
                 ],
             ],
             'nestedDestructuringUnderAKeyTakesTheItemOfTheShapeAtTheKey' => [
@@ -909,6 +962,35 @@ final class ListTest extends TestCase
                         ["k" => $o->p] = ["k" => "str"];
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'keyedDestructuringIntoThis' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param array{a: A} $row */
+                        public function f(array $row): void {
+                            ["a" => $this] = $row;
+                        }
+                    }',
+                'error_message' => 'InvalidScope',
+            ],
+            'keyedDestructuringIntoTheVariableOfTheLoop' => [
+                'code' => '<?php
+                    for ($i = 0; $i < 10; $i++) {
+                        ["a" => $i] = ["a" => 1];
+                    }',
+                'error_message' => 'LoopInvalidation',
+            ],
+            'keyedDestructuringIntoAByReferenceParameterIsImpure' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int} $row
+                     * @psalm-pure
+                     */
+                    function f(int &$x, array $row): int {
+                        ["a" => $x] = $row;
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment',
             ],
             'destructuringWithKeyedAndUnkeyedEntries' => [
                 'code' => '<?php

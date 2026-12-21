@@ -277,6 +277,16 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'keyedDestructuringIntoAReferenceUsesIt' => [
+                'code' => '<?php
+                    /** @param array{b: string} $row */
+                    function f(array $row): void {
+                        $x = 1;
+                        $y = &$x;
+                        ["b" => $y] = $row;
+                        echo $x;
+                    }',
+            ],
             'varAnnotationOnDestructuringForeachNarrowsPreviousDefinition' => [
                 'code' => '<?php
                     /** @param list<iterable<int, array<array-key, string|null>>> $sets */

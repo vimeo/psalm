@@ -36387,6 +36387,14 @@ final class TaintTest extends TestCase
                     echo $a["x"];',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintTheItemADestructuringByKeyAssignsToAVariableWithAVar' => [
+                'code' => '<?php // --taint-analysis
+                    $row = ["a" => (string) $_GET["a"]];
+                    /** @var non-empty-string $a */
+                    ["a" => $a] = $row;
+                    echo $a;',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintTheItemAppendedByADestructuringByKey' => [
                 'code' => '<?php // --taint-analysis
                     $b = [];
