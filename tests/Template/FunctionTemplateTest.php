@@ -6972,6 +6972,175 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateOrGenericObjectOfItBindsEachPartOfAUnionArgument' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Task {}
+
+                    /** @implements Task<string> */
+                    final class StringTask implements Task {}
+
+                    /**
+                     * @template T
+                     * @param list<Task<T>|T> $items
+                     * @return list<T>
+                     */
+                    function run(array $items): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|Task<T> $item
+                     * @return T
+                     */
+                    function runOne(mixed $item): mixed {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param Task<Task<T>|T> $item
+                     * @return T
+                     */
+                    function runNested(Task $item): mixed {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @param Task<string> $name
+                     * @param Task<string>|int $either
+                     * @param Task<Task<string>|int> $nested
+                     * @param Task<never> $never
+                     */
+                    function test(Task $name, Task|int $either, Task $nested, Task $never): void {
+                        $before = run([$name, 12]);
+                        /** @psalm-check-type-exact $before = list<12|string> */;
+
+                        $after = run([12, $name]);
+                        /** @psalm-check-type-exact $after = list<12|string> */;
+
+                        $subclass = run([12, new StringTask()]);
+                        /** @psalm-check-type-exact $subclass = list<12|string> */;
+
+                        $only_tasks = run([$name, new StringTask()]);
+                        /** @psalm-check-type-exact $only_tasks = list<string> */;
+
+                        $with_never = run([12, $never]);
+                        /** @psalm-check-type-exact $with_never = list<12> */;
+
+                        $one = runOne($either);
+                        /** @psalm-check-type-exact $one = int|string */;
+
+                        $deep = runNested($nested);
+                        /** @psalm-check-type-exact $deep = int|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateOrIterableOfItBindsEachPartOfAUnionArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|iterable<T> $item
+                     * @return T
+                     */
+                    function first(mixed $item): mixed {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @param list<string>|int $list
+                     * @param array{a: string}|int $shape
+                     * @param ArrayIterator<int, string>|int $iterator
+                     * @param iterable<string>|int $iterable
+                     * @param list<string> $only_list
+                     */
+                    function test(array|int $list, array|int $shape, ArrayIterator|int $iterator, iterable|int $iterable, array $only_list): void {
+                        $from_list = first($list);
+                        /** @psalm-check-type-exact $from_list = int|string */;
+
+                        $from_shape = first($shape);
+                        /** @psalm-check-type-exact $from_shape = int|string */;
+
+                        $from_iterator = first($iterator);
+                        /** @psalm-check-type-exact $from_iterator = int|string */;
+
+                        $from_iterable = first($iterable);
+                        /** @psalm-check-type-exact $from_iterable = int|string */;
+
+                        $from_only_list = first($only_list);
+                        /** @psalm-check-type-exact $from_only_list = string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureReturningTemplateInAListBindsItBesideTheOtherItems' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<(Closure(): T)|T> $items
+                     * @return T
+                     */
+                    function run(array $items): mixed {
+                        throw new Exception();
+                    }
+
+                    /** @param Closure(): string $name */
+                    function test(Closure $name): void {
+                        $value = run([12, $name]);
+                        if (is_string($value)) {
+                            echo $value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'invariantGenericObjectPinsTheTemplateBesideASubtypeOfItsArgument' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /**
+                     * @template T
+                     * @param list<Box<T>|T> $items
+                     * @return T
+                     */
+                    function run(array $items): mixed {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param list<Box<T>>|T $items
+                     * @return T
+                     */
+                    function runList(mixed $items): mixed {
+                        throw new Exception();
+                    }
+
+                    /** @return Box<Countable> */
+                    function box(): Box {
+                        throw new Exception();
+                    }
+
+                    /** @return list<Box<Countable>>|ArrayObject<int, int> */
+                    function boxesOrObject(): array|ArrayObject {
+                        throw new Exception();
+                    }
+
+                    $value = run([box(), new ArrayObject([1])]);
+                    $from_list = runList(boxesOrObject());',
+                'assertions' => [
+                    '$value===' => 'Countable',
+                    '$from_list===' => 'Countable',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'templateOrContainerOfItBindsEachPartOfAUnionArgumentAfterAnotherArgumentBoundIt' => [
                 'code' => '<?php
                     /**
@@ -11647,6 +11816,24 @@ final class FunctionTemplateTest extends TestCase
                         pick($a, $b);
                     }',
                 'error_message' => 'Incompatible types found for T',
+                'php_version' => '8.0',
+            ],
+            'invariantGenericOrBareTemplateInAListKeepsEqualityBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /**
+                     * @template T
+                     * @param list<Box<T>|T> $items
+                     */
+                    function run(array $items): void {}
+
+                    /** @param Box<string> $box */
+                    function test(Box $box): void {
+                        run([$box, 12]);
+                    }',
+                'error_message' => 'Incompatible types found for T (12 is not in string',
                 'php_version' => '8.0',
             ],
             'invariantNonIterableGenericOrIterableKeepsEqualityBound' => [
