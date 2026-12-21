@@ -10,12 +10,16 @@ use PhpParser;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\NodeTraverser;
 use Psalm\CodeLocation;
+use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\DocComment;
+use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\UnpopulatedClasslikeException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -27,6 +31,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\TraitFinder;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ClassMustBeFinal;
 use Psalm\Issue\CodeIssue;
@@ -82,6 +87,7 @@ use function min;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
+use function reset;
 use function rtrim;
 use function str_contains;
 use function str_ends_with;
@@ -2144,6 +2150,66 @@ final class ClassLikes
                 $bounds[0],
                 $bounds[1],
             );
+        }
+    }
+
+    /**
+     * Migrates the bounds of the templates a docblock declares, as `Foo` in `@template T of Foo`
+     *
+     * @param array<string, non-empty-array<string, Union>> $template_types
+     * @param lowercase-string|null $calling_method_id
+     */
+    public function handleTemplateBoundsInMigration(
+        Codebase $codebase,
+        StatementsSource $source,
+        ?PhpParser\Comment\Doc $docblock,
+        array $template_types,
+        ?string $calling_method_id,
+    ): void {
+        if ($docblock === null || $template_types === []) {
+            return;
+        }
+
+        $tags = DocComment::parsePreservingLength($docblock)->combined_tags;
+
+        foreach (['template', 'template-covariant', 'template-contravariant'] as $tag) {
+            foreach ($tags[$tag] ?? [] as $offset => $_) {
+                $declaration = substr($docblock->getText(), $offset - $docblock->getStartFilePos());
+
+                if (!preg_match('/^(\S+)\s+(?:of|as|super)\s+/i', $declaration, $matches)
+                    || !isset($template_types[$matches[1]])
+                ) {
+                    continue;
+                }
+
+                try {
+                    $bound = CommentAnalyzer::splitDocLine(substr($declaration, strlen($matches[0])))[0];
+                } catch (DocblockParseException) {
+                    continue;
+                }
+
+                $start = $offset + strlen($matches[0]);
+
+                $this->handleDocblockTypeInMigration(
+                    $codebase,
+                    $source,
+                    TypeExpander::expandUnion(
+                        $codebase,
+                        reset($template_types[$matches[1]]),
+                        $source->getFQCLN(),
+                        'static',
+                        $source->getParentFQCLN(),
+                        false,
+                    ),
+                    new DocblockTypeLocation(
+                        $source,
+                        $start,
+                        $start + strlen($bound),
+                        DocblockParser::getTagLineNumber($docblock, $offset),
+                    ),
+                    $calling_method_id,
+                );
+            }
         }
     }
 

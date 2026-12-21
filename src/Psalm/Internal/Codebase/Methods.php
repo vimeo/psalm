@@ -486,6 +486,7 @@ final class Methods
         (new TypeLocalizer(
             $extends,
             $base_fq_class_name,
+            $codebase,
         ))->traverse($type);
 
         return $type;

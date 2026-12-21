@@ -1445,6 +1445,15 @@ final class AtomicTypeComparator
             );
         }
 
+        if ($type1_part instanceof TTemplateParamClass && $type2_part instanceof TTemplateParamClass) {
+            return self::canTemplatesBeIdentical(
+                $codebase,
+                $type1_part->getTemplateParam(),
+                $type2_part->getTemplateParam(),
+                $allow_interface_equality,
+            );
+        }
+
         if (self::canTemplateBeIdentical($codebase, $type1_part, $type2_part, $allow_interface_equality)
             || self::canTemplateBeIdentical($codebase, $type2_part, $type1_part, $allow_interface_equality)
         ) {

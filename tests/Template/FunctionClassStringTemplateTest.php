@@ -1534,6 +1534,35 @@ final class FunctionClassStringTemplateTest extends TestCase
                     bar(Bar::class);
                 ',
             ],
+            'classStringsOfTwoTemplatesCanBeIdentical' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /**
+                     * @template T of Foo
+                     * @template U of Foo
+                     * @param class-string<T> $t
+                     * @param class-string<U> $u
+                     */
+                    function f(string $t, string $u): bool {
+                        return $t === $u || $t == $u;
+                    }',
+            ],
+            'classStringOfATemplateBoundedByAnotherIsItsClassString' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /**
+                     * @template T of Foo
+                     * @template U of T
+                     * @param class-string<T> $t
+                     * @param class-string<U> $u
+                     * @return class-string<T>
+                     */
+                    function f(string $t, string $u): string {
+                        return $u;
+                    }',
+            ],
             'classStringNestedTemplate' => [
                 'code' => '<?php
 
@@ -2150,6 +2179,44 @@ final class FunctionClassStringTemplateTest extends TestCase
                         $i = createInitializer($className, $realInstance);
                     }',
                 'error_message' => 'Closure[impure](object):void',
+            ],
+            'classStringOfATemplateInPlaceOfTheClassStringOfAnother' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /**
+                     * @template T of Foo
+                     * @template U of Foo
+                     * @param class-string<T> $t
+                     * @param class-string<U> $u
+                     * @return class-string<T>
+                     */
+                    function f(string $t, string $u): string {
+                        return $u;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'classStringOfATemplateOfTheMethodInPlaceOfTheOneOfTheClass' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Box {
+                        /** @var class-string<T> */
+                        public string $class;
+
+                        /** @param class-string<T> $class */
+                        public function __construct(string $class) {
+                            $this->class = $class;
+                        }
+
+                        /**
+                         * @template U of object
+                         * @param class-string<U> $class
+                         */
+                        public function set(string $class): void {
+                            $this->class = $class;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
             ],
             'preventClassStringInPlaceOfTemplatedClassString' => [
                 'code' => '<?php

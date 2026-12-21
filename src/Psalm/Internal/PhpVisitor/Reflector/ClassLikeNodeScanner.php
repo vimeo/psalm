@@ -904,12 +904,12 @@ final class ClassLikeNodeScanner
                             $docblock_info->inheritors,
                             $storage->aliases,
                             $storage->template_types ?? [],
-                            $storage->type_aliases,
+                            $this->type_aliases,
                             $fq_classlike_name,
                         ),
                         null,
                         $storage->template_types ?? [],
-                        $storage->type_aliases,
+                        $this->type_aliases,
                         true,
                     );
                 } catch (TypeParseTreeException $e) {
