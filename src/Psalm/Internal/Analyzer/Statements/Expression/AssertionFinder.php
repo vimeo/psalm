@@ -5225,7 +5225,8 @@ final class AssertionFinder
 
     /**
      * The keys that the value looked up can be, or all of them when it can be none. The negations of the assertions
-     * are checked one by one: each has to be possible
+     * are checked one by one: each has to be possible. A class-string can be a name that no known class has, or has in
+     * another case, so it can be any string key
      *
      * @param non-empty-list<Assertion> $key_assertions
      * @return non-empty-list<Assertion>
@@ -5236,9 +5237,11 @@ final class AssertionFinder
         Codebase $codebase,
     ): array {
         $possible_assertions = [];
+        $can_be_class_string = self::canBeClassString($looked_up_type);
 
         foreach ($key_assertions as $key_assertion) {
             if (!$key_assertion instanceof IsIdentical
+                || ($can_be_class_string && $key_assertion->type instanceof TLiteralString)
                 || UnionTypeComparator::canExpressionTypesBeIdentical(
                     $codebase,
                     $looked_up_type,
@@ -5250,6 +5253,18 @@ final class AssertionFinder
         }
 
         return $possible_assertions ?: $key_assertions;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function canBeClassString(Union $type): bool
+    {
+        return array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic_type): bool => $atomic_type instanceof TClassString
+                || ($atomic_type instanceof TTemplateParam && self::canBeClassString($atomic_type->as)),
+        );
     }
 
     /**
