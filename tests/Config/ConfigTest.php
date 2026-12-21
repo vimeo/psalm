@@ -1027,6 +1027,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
 
         $this->assertFalse($config->show_mixed_issues);
         $this->assertFalse($config->reportIssueInFile('MixedArgument', (string) realpath(__FILE__)));
+        $this->assertFalse($config->reportIssueInFile('MixedClone', (string) realpath(__FILE__)));
 
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             Config::loadFromXML(
@@ -1062,6 +1063,27 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->assertTrue($config->show_mixed_issues);
         $this->assertTrue($config->reportIssueInFile('MixedArgument', (string) realpath(__FILE__)));
     }
+
+    public function testInternalNamedArgumentCallsAreDisallowedByTheDocumentedAttribute(): void
+    {
+        // the second is a misspelling Psalm used to read instead of the first
+        foreach (['allowInternalNamedArgumentCalls', 'allowInternalNamedArgumentsCalls'] as $attribute) {
+            foreach (['false' => false, 'true' => true] as $value => $expected) {
+                $config = Config::loadFromXML(
+                    dirname(__DIR__, 2),
+                    '<?xml version="1.0"?>
+                    <psalm ' . $attribute . '="' . $value . '">
+                        <projectFiles>
+                            <directory name="src" />
+                        </projectFiles>
+                    </psalm>',
+                );
+
+                $this->assertSame($expected, $config->allow_internal_named_arg_calls, $attribute . '=' . $value);
+            }
+        }
+    }
+
 
     public function testGlobalUndefinedFunctionSuppression(): void
     {
