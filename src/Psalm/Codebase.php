@@ -1606,7 +1606,7 @@ final class Codebase
 
     /**
      * @return array<string, CodeLocation>
-     * @psalm-mutation-free
+     * @psalm-external-mutation-free
      */
     public function findReferencesToSymbol(string $symbol): array
     {
@@ -1655,7 +1655,7 @@ final class Codebase
         $property_name = ltrim($property_name, '$');
 
         // the uses of an inherited property are recorded on the class declaring it
-        $declaring_class = $this->classlikes->getStorageFor($fq_class_name)?->declaring_property_ids[$property_name]
+        $declaring_class = $this->classlikes->getStorageFor($fq_class_name)->declaring_property_ids[$property_name]
             ?? $fq_class_name;
 
         return $this->code_use_graph->getReferenceLocations(
@@ -1680,45 +1680,33 @@ final class Codebase
 
     /**
      * @return array<string, CodeLocation>
-     * @psalm-mutation-free
+     * @psalm-external-mutation-free
      */
     public function findReferencesToClassConstant(string $const_id): array
     {
         /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
         [$fq_class_name, $const_name] = explode('::', $const_id);
 
-        $declaration = $this->getClassConstantLocation($fq_class_name, $const_name);
+        $declaration = ($this->classlikes->getStorageFor($fq_class_name)->constants[$const_name] ?? null)?->location;
+
+        if ($declaration === null) {
+            return $this->code_use_graph->getReferenceLocations(
+                CodeUseGraph::classConstantNode(strtolower($fq_class_name), $const_name),
+            );
+        }
+
         $locations = [];
-        $seen = [];
-        $class_names = [strtolower($fq_class_name)];
 
         // a use is recorded on the class it names, which may only inherit the constant
-        while ($class_names !== []) {
-            $class_name_lc = array_pop($class_names);
-
-            if (isset($seen[$class_name_lc])
-                || $this->getClassConstantLocation($class_name_lc, $const_name) !== $declaration
-            ) {
-                continue;
+        foreach ($this->classlike_storage_provider->getAll() as $storage) {
+            if (($storage->constants[$const_name] ?? null)?->location === $declaration) {
+                $locations += $this->code_use_graph->getReferenceLocations(
+                    CodeUseGraph::classConstantNode(strtolower($storage->name), $const_name),
+                );
             }
-
-            $seen[$class_name_lc] = true;
-            $locations += $this->code_use_graph->getReferenceLocations(
-                CodeUseGraph::classConstantNode($class_name_lc, $const_name),
-            );
-            $storage = $this->classlikes->getStorageFor($class_name_lc);
-            $class_names = [...$class_names, ...array_keys($storage?->dependent_classlikes ?? [])];
         }
 
         return self::sortLocations($locations);
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    private function getClassConstantLocation(string $fq_class_name, string $const_name): ?CodeLocation
-    {
-        return ($this->classlikes->getStorageFor($fq_class_name)?->constants[$const_name] ?? null)?->location;
     }
 
     /**
@@ -2948,7 +2936,7 @@ final class Codebase
 
         $function_storage = $this->getFunctionStorageForSymbol($file_path, $function . '()');
 
-        return ($function_storage?->params[$argument_number] ?? null)?->type;
+        return ($function_storage->params[$argument_number] ?? null)?->type;
     }
 
     /**
