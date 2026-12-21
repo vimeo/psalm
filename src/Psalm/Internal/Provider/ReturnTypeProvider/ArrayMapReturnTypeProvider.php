@@ -235,20 +235,15 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $closure_atomic_type = reset($closure_types);
                 assert($closure_atomic_type !== false);
 
-                $template_expression_visitor = new ContainsTemplateExpressionVisitor();
-
-                if ($closure_atomic_type->return_type) {
-                    $template_expression_visitor->traverse($closure_atomic_type->return_type);
-                }
-
                 // a type computed from the templates of a function (`list<key-of<T>>`) is not known without the
                 // elements, so its closure `f(...)` maps like its name `'f'`: by a call with them
                 $computed_from_templates_id = null;
 
                 if ($closure_atomic_type instanceof TClosure
-                    && $template_expression_visitor->matches()
                     && $closure_atomic_type->callable_id !== null
                     && !str_contains($closure_atomic_type->callable_id, '::')
+                    && $closure_atomic_type->return_type
+                    && (new ContainsTemplateExpressionVisitor())->isIn($closure_atomic_type->return_type)
                     && $statements_source->getCodebase()->functions->functionExists(
                         $statements_source,
                         $closure_atomic_type->callable_id,
@@ -470,9 +465,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                     }
 
                     $value_type = Type::combineUnionTypes($array->value, $value_type, $codebase);
-                    $array_non_empty = $array_non_empty
-                        && ($part instanceof TNonEmptyArray
-                            || ($part instanceof TKeyedArray && $part->isNonEmpty()));
+                    $array_non_empty = $array_non_empty && ArrayType::isNonEmpty($part);
                 }
             }
 

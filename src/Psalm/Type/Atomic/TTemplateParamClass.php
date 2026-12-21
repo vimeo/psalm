@@ -156,10 +156,6 @@ final class TTemplateParamClass extends TClassString
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
-        if ($this->is_interface || $this->is_enum) {
-            return $this->getKind() . '<' . $this->param_name . '>';
-        }
-
-        return $this->param_name . '::class';
+        return $this->getKind() . '<' . $this->param_name . '>';
     }
 }

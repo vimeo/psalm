@@ -1462,7 +1462,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 continue;
             }
             $hasParsed = true;
-            $statements_analyzer->parseStatementDocblock($docblock, $stmt, $context);
+            $statements_analyzer->parseStatementDocblock($docblock, $stmt);
 
             if (isset($statements_analyzer->parsed_docblock->tags['psalm-trace'])) {
                 foreach ($statements_analyzer->parsed_docblock->tags['psalm-trace'] as $traced_variable_line) {
@@ -1501,6 +1501,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         + ExpressionAnalyzer::addSuppressions($statements_analyzer, $suppressed, $stmt);
                 }
             }
+
+            $statements_analyzer->analyzeScopeThis($stmt, $context);
 
             if (isset($statements_analyzer->parsed_docblock->combined_tags['var'])
                 && !($stmt instanceof PhpParser\Node\Stmt\Expression
@@ -1785,15 +1787,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
             [],
         );
 
-        if ($codebase->config->eventDispatcher->dispatchAfterStatementAnalysis($event) === false) {
-            return false;
-        }
+        $result = $codebase->config->eventDispatcher->dispatchAfterStatementAnalysis($event);
+        FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
 
-        $file_manipulations = $event->getFileReplacements();
-        if ($file_manipulations) {
-            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
-        }
-        return null;
+        return $result;
     }
 
     private static function dispatchBeforeStatementAnalysis(
@@ -1810,21 +1807,15 @@ final class StatementsAnalyzer extends SourceAnalyzer
             [],
         );
 
-        if ($codebase->config->eventDispatcher->dispatchBeforeStatementAnalysis($event) === false) {
-            return false;
-        }
+        $result = $codebase->config->eventDispatcher->dispatchBeforeStatementAnalysis($event);
+        FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
 
-        $file_manipulations = $event->getFileReplacements();
-        if ($file_manipulations) {
-            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
-        }
-        return null;
+        return $result;
     }
 
     private function parseStatementDocblock(
         PhpParser\Comment\Doc $docblock,
         PhpParser\Node\Stmt $stmt,
-        Context $context,
     ): void {
         try {
             $this->parsed_docblock = DocComment::parsePreservingLength($docblock);
@@ -1847,7 +1838,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 // already reported above
             }
         }
+    }
 
+    private function analyzeScopeThis(PhpParser\Node\Stmt $stmt, Context $context): void
+    {
         $comments = $this->parsed_docblock;
 
         if (isset($comments->tags['psalm-scope-this'])) {
@@ -1862,6 +1856,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         new CodeLocation($this->getSource(), $stmt, null, true),
                         $scope_fqcn,
                     ),
+                    $this->getSuppressedIssues(),
                 );
             } else {
                 $this_type = Type::parseString($scope_fqcn);

@@ -90,7 +90,6 @@ use function str_contains;
 use function str_starts_with;
 use function strcspn;
 use function strrpos;
-use function strtolower;
 use function substr;
 
 use const ARRAY_FILTER_USE_KEY;
@@ -143,6 +142,9 @@ final class LoopAnalyzer
 
         $loop_scope->assigned_root_var_ids = ($loop_parent_context->loop_scope->assigned_root_var_ids ?? [])
             + $assignment_mapper->getAssignedVarIds();
+
+        $loop_scope->written_root_var_ids = ($loop_parent_context->loop_scope->written_root_var_ids ?? [])
+            + $assignment_mapper->getValueWrittenVarIds();
 
         $assignment_depth = 0;
 
@@ -2195,6 +2197,7 @@ final class LoopAnalyzer
             if ($types) {
                 $context->vars_in_scope[$var_id] = Type::combineUnionTypeArray($types, null)
                     ->setPossiblyUndefined(true);
+                $context->possibly_assigned_var_ids[$var_id] = true;
             }
         }
     }
@@ -2268,7 +2271,8 @@ final class LoopAnalyzer
             return;
         }
 
-        $has_break = in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true);
+        // the code after this loop is not reached from a `break 2` that passes through it
+        $has_break = $loop_scope->vars_at_breaks !== null;
         $has_continue = in_array(ScopeAnalyzer::ACTION_CONTINUE, $loop_scope->final_actions, true);
 
         foreach ($inner_context->vars_in_scope as $var_id => $type) {
@@ -2712,24 +2716,12 @@ final class LoopAnalyzer
         if (!in_array(ScopeAnalyzer::ACTION_CONTINUE, $loop_scope->final_actions, true)) {
             $loop_context->vars_in_scope = $pre_outer_context->vars_in_scope;
         } else {
-            $updated_loop_vars = [];
-
-            foreach ($loop_scope->redefined_loop_vars as $var => $type) {
-                $continue_context->vars_in_scope[$var] = $type;
-                $updated_loop_vars[$var] = true;
-            }
-
             foreach ($loop_scope->possibly_redefined_loop_vars as $var => $type) {
                 if ($continue_context->hasVariable($var)) {
-                    if (!isset($updated_loop_vars[$var])) {
-                        $continue_context->vars_in_scope[$var] = Type::combineUnionTypes(
-                            $continue_context->vars_in_scope[$var],
-                            $type,
-                        );
-                    } else {
-                        $continue_context->vars_in_scope[$var] =
-                            $continue_context->vars_in_scope[$var]->addParentNodes($type->parent_nodes);
-                    }
+                    $continue_context->vars_in_scope[$var] = Type::combineUnionTypes(
+                        $continue_context->vars_in_scope[$var],
+                        $type,
+                    );
                 }
             }
 
@@ -3894,10 +3886,7 @@ final class LoopAnalyzer
             $object_type = $vars_at_end[$var_id] ?? $vars_at_start[$var_id] ?? null;
 
             if ($object_type !== null) {
-                $visitor = new ContainsTypeVariableVisitor();
-                $visitor->traverse($object_type);
-
-                if ($visitor->matches()) {
+                if ((new ContainsTypeVariableVisitor())->isIn($object_type)) {
                     return false;
                 }
             }
@@ -4116,7 +4105,7 @@ final class LoopAnalyzer
 
         $node_finder = new PhpParser\NodeFinder();
 
-        if ($node_finder->findFirst($nodes, self::mayWriteAnyVariable(...)) !== null) {
+        if ($node_finder->findFirst($nodes, ExpressionIdentifier::mayWriteAnyVariable(...)) !== null) {
             $written_var_ids += array_filter(
                 $context->vars_in_scope,
                 static fn(string $var_id): bool => $var_id !== '$this',
@@ -4147,7 +4136,12 @@ final class LoopAnalyzer
         foreach ($written_var_ids as $var_id => $_) {
             if (isset($context->vars_in_scope[$var_id])) {
                 $context->removeDescendents($var_id, $context->vars_in_scope[$var_id]);
-                $context->vars_in_scope[$var_id] = Type::getMixed();
+
+                // $this can't be reassigned: what is written is what it holds (`$this[$k] = $v`,
+                // `foreach ($this as &$v)`)
+                if ($var_id !== '$this') {
+                    $context->vars_in_scope[$var_id] = Type::getMixed();
+                }
             } elseif ($var_id !== '$this' && self::isLoopVar($var_id)) {
                 $context->vars_in_scope[$var_id] = Type::getMixed()->setPossiblyUndefined(true);
                 $context->vars_possibly_in_scope[$var_id] = true;
@@ -4192,18 +4186,5 @@ final class LoopAnalyzer
         preg_match_all('/\$\w+/', $issue->code_location->getSelectedText(), $matches);
 
         return array_intersect_key($var_ids, array_flip($matches[0] ?? [])) !== [];
-    }
-
-    /**
-     * @psalm-capabilities read-props
-     */
-    private static function mayWriteAnyVariable(PhpParser\Node $node): bool
-    {
-        return $node instanceof PhpParser\Node\Expr\Include_
-            || $node instanceof PhpParser\Node\Expr\Eval_
-            || ($node instanceof PhpParser\Node\Expr\FuncCall
-                && $node->name instanceof PhpParser\Node\Name
-                && strtolower($node->name->name) === 'extract')
-            || ($node instanceof PhpParser\Node\Expr\Variable && !is_string($node->name));
     }
 }

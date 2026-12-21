@@ -127,10 +127,10 @@ final class ArrayFunctionArgumentsAnalyzer
                     null,
                     null,
                 );
-                $unresolved_static = new ContainsStaticVisitor(true);
-                $unresolved_static->traverse($value_out_type);
-
-                if ($value_param->is_variadic || $value_out_type->getTemplateTypes() || $unresolved_static->matches()) {
+                if ($value_param->is_variadic
+                    || $value_out_type->getTemplateTypes()
+                    || (new ContainsStaticVisitor(true))->isIn($value_out_type)
+                ) {
                     return null;
                 }
 
@@ -776,13 +776,12 @@ final class ArrayFunctionArgumentsAnalyzer
             return false;
         }
 
-        $array_type = null;
         $array_size = null;
 
-        if (($array_arg_type = $statements_analyzer->node_data->getType($array_arg))
-            && $array_arg_type->hasArray()
-        ) {
-            $array_type = $array_arg_type->getArray();
+        $array_arg_type = $statements_analyzer->node_data->getType($array_arg);
+        $array_type = $array_arg_type ? ArrayType::getOnlyArray($array_arg_type) : null;
+
+        if ($array_type) {
             if ($generic_array_type = ArrayType::infer($array_type)) {
                 $array_size = $generic_array_type->count;
             }

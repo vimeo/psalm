@@ -1018,6 +1018,7 @@ final class AssertionFinder
                         $if_types[$var_name_left] = [self::getIdenticalAssertions(
                             $intersection_type,
                             $var_name_right ?? self::getOperandId($conditional->right, $this_class_name, $source),
+                            $var_name_right === null && !self::hasSingleValue($other_type),
                         )];
                     }
 
@@ -1025,6 +1026,7 @@ final class AssertionFinder
                         $if_types[$var_name_right] = [self::getIdenticalAssertions(
                             $intersection_type,
                             $var_name_left ?? self::getOperandId($conditional->left, $this_class_name, $source),
+                            $var_name_left === null && !self::hasSingleValue($var_type),
                         )];
                     }
 
@@ -4865,15 +4867,26 @@ final class AssertionFinder
     }
 
     /**
+     * @psalm-pure
+     */
+    private static function hasSingleValue(Union $type): bool
+    {
+        return $type->isSingleAtomic() && AtomicKind::isSingleValue($type->getSingleAtomic());
+    }
+
+    /**
+     * @param Union $type the intersection of the types of both operands
+     * @param bool $may_be_outside whether the operand may have a value out of the intersection, with no assertion on
+     *  the operand itself to say it does not
      * @return non-empty-list<IsIdentical>
      * @psalm-pure
      */
-    private static function getIdenticalAssertions(Union $type, string $operand_id): array
+    private static function getIdenticalAssertions(Union $type, string $operand_id, bool $may_be_outside): array
     {
         $assertions = [];
 
         // of several values, the operand is only one: not being identical to it, the value may be any other one
-        $has_several_values = count($type->getAtomicTypes()) > 1;
+        $has_several_values = $may_be_outside || count($type->getAtomicTypes()) > 1;
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             $assertions[] = new IsIdentical(

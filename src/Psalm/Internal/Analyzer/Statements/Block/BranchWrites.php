@@ -7,11 +7,13 @@ namespace Psalm\Internal\Analyzer\Statements\Block;
 use PhpParser\Node;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Stmt;
+use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 
+use function array_filter;
 use function array_key_exists;
-use function is_array;
+use function is_string;
 use function spl_object_id;
 use function str_starts_with;
 
@@ -22,7 +24,7 @@ use function str_starts_with;
  */
 final class BranchWrites
 {
-    /** @var list<Expr>|null null until the first search */
+    /** @var list<Expr|string>|null null until the first search */
     private ?array $targets = null;
 
     /** @var list<Expr> what a foreach iterates over by reference */
@@ -42,9 +44,8 @@ final class BranchWrites
     }
 
     /**
-     * Whether the statements may assign the variable as a whole, in nested blocks too: an assignment to it
-     * (`$a = `, `$a .= `, `[$a] = `, `$a = &$b`, `$b = &$a`, `$a++`), a foreach, static or global declaration of
-     * it, `unset($a)`, or passing it by reference to a call or a closure
+     * Whether the statements may assign the variable as a whole, in nested blocks too (see
+     * FormulaGenerator::getWrittenExprs())
      *
      * @param bool $or_an_offset whether any of these to an offset of the variable (`$a['k'] = `) counts too
      * @param bool $or_holder whether assigning what holds the variable (`$a` for `$a['k']`) counts too
@@ -52,13 +53,12 @@ final class BranchWrites
     public function mayAssignAsAWhole(string $var_id, bool $or_an_offset = false, bool $or_holder = false): bool
     {
         if ($this->targets === null) {
-            $this->targets = [];
-
-            foreach ($this->nodes as $node) {
-                if ($node instanceof Stmt) {
-                    $this->collect($node);
-                }
-            }
+            $this->targets = FormulaGenerator::getExprsWrittenAsAWhole(
+                array_filter($this->nodes, static fn(Node $node): bool => $node instanceof Stmt),
+                false,
+                $this->statements_analyzer->node_data,
+                $this->iterated_by_reference,
+            );
         }
 
         foreach ($this->targets as $target) {
@@ -79,91 +79,25 @@ final class BranchWrites
         return false;
     }
 
-    private function collect(Node $node): void
-    {
-        if ($node instanceof Expr\CallLike) {
-            foreach ($node->getRawArgs() as $arg) {
-                if ($arg instanceof Node\Arg
-                    && $this->statements_analyzer->node_data->isWrittenByReference($arg->value)
-                ) {
-                    $this->targets[] = $arg->value;
-                }
-            }
-        } elseif (ExpressionIdentifier::isVarWrite($node)) {
-            $this->targets[] = $node->var;
-
-            // an alias of it may be written whole too
-            if ($node instanceof Expr\AssignRef) {
-                $this->targets[] = $node->expr;
-            }
-        } elseif ($node instanceof Stmt\Foreach_) {
-            if ($node->keyVar !== null) {
-                $this->targets[] = $node->keyVar;
-            }
-
-            $this->targets[] = $node->valueVar;
-
-            if ($node->byRef) {
-                $this->iterated_by_reference[] = $node->expr;
-            }
-        } elseif ($node instanceof Stmt\Unset_ || $node instanceof Stmt\Global_) {
-            foreach ($node->vars as $var) {
-                $this->targets[] = $var;
-            }
-        } elseif ($node instanceof Stmt\Static_) {
-            foreach ($node->vars as $static_var) {
-                $this->targets[] = $static_var->var;
-            }
-        } elseif ($node instanceof Expr\Closure) {
-            foreach ($node->uses as $use) {
-                if ($use->byRef) {
-                    $this->targets[] = $use->var;
-                }
-            }
-        }
-
-        foreach ($node->getSubNodeNames() as $name) {
-            /** @var mixed $sub_node */
-            $sub_node = $node->$name;
-
-            if ($sub_node instanceof Node) {
-                $this->collect($sub_node);
-            } elseif (is_array($sub_node)) {
-                /** @var mixed $item */
-                foreach ($sub_node as $item) {
-                    if ($item instanceof Node) {
-                        $this->collect($item);
-                    }
-                }
-            }
-        }
-    }
-
     /**
-     * Whether the expression is the variable, or a list() destructuring into it
+     * @param Expr|string $expr what is written, or the id of the variable that is
      */
-    private function isTarget(Expr $expr, string $var_id, bool $or_an_offset, bool $or_holder): bool
+    private function isTarget(Expr|string $expr, string $var_id, bool $or_an_offset, bool $or_holder): bool
     {
-        if ($expr instanceof Expr\List_ || $expr instanceof Expr\Array_) {
-            foreach ($expr->items as $item) {
-                if ($item && $this->isTarget($item->value, $var_id, $or_an_offset, $or_holder)) {
-                    return true;
-                }
+        if (is_string($expr)) {
+            $target_id = $expr;
+        } else {
+            $expr_object_id = spl_object_id($expr);
+
+            if (!array_key_exists($expr_object_id, $this->target_ids)) {
+                $this->target_ids[$expr_object_id] = ExpressionIdentifier::getExtendedVarId(
+                    $expr,
+                    $this->statements_analyzer->getFQCLN(),
+                    $this->statements_analyzer,
+                );
             }
 
-            return false;
-        }
-
-        $expr_object_id = spl_object_id($expr);
-
-        if (array_key_exists($expr_object_id, $this->target_ids)) {
             $target_id = $this->target_ids[$expr_object_id];
-        } else {
-            $target_id = $this->target_ids[$expr_object_id] = ExpressionIdentifier::getExtendedVarId(
-                $expr,
-                $this->statements_analyzer->getFQCLN(),
-                $this->statements_analyzer,
-            );
         }
 
         if ($target_id === $var_id) {
