@@ -991,7 +991,7 @@ final class HardcodedSecretSearch
         }
 
         // the body of a method analyzed for a class inheriting it
-        $id = preg_replace('/ for [^ ]+$/D', '', $id) ?? $id;
+        $id = preg_replace('/ for [^ ]+(?= out$|$)/D', '', $id) ?? $id;
 
         if (preg_match('/^(.+) sent$/D', $id, $matches) === 1) {
             return $matches[1];

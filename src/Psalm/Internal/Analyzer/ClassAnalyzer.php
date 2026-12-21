@@ -3223,8 +3223,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
         }
 
+        // a diff run never skips the own methods of an anonymous class: it is only reached when the code around it is
+        // analysed again, which deletes its issues
+        $is_method_of_anonymous_class = $this->class->name === null && $actual_method_id_str === $trait_safe_method_id;
+
         // recorded issues may be discarded, as for the constructor
         if (!$method_already_analyzed
+            && !$is_method_of_anonymous_class
             && !$class_context->collect_initializations
             && !IssueBuffer::isRecording()
         ) {
