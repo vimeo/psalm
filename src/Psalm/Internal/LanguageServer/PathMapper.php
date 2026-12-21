@@ -10,6 +10,7 @@ use function str_replace;
 use function str_starts_with;
 use function strlen;
 use function substr;
+use function ucfirst;
 
 /**
  * Maps absolute paths with `/` separators between the file system of the client and that of the server
@@ -67,8 +68,10 @@ final class PathMapper
      */
     private static function replaceRoot(string $path, string $root, string $new_root): string
     {
-        // /app2 is not in /app
-        return str_starts_with($path . '/', $root . '/') ? $new_root . substr($path, strlen($root)) : $path;
+        // /app2 is not in /app, and c:/app is C:/app
+        return str_starts_with(ucfirst($path) . '/', ucfirst($root) . '/')
+            ? $new_root . substr($path, strlen($root))
+            : $path;
     }
 
     /**

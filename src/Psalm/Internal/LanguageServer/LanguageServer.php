@@ -357,18 +357,20 @@ final class LanguageServer extends Dispatcher
             fwrite(STDOUT, "Server listening on $address\n");
 
             // we only accept one connection: the server exits when it closes
-            $input = $output = stream_socket_accept($tcpServer, -1);
-            if ($input === false) {
+            $socket = stream_socket_accept($tcpServer, -1);
+            if ($socket === false) {
                 return;
             }
+            $input = $output = $socket;
             fwrite(STDOUT, "Connection accepted\n");
         } else {
             // Connect to a TCP server
-            $input = $output = @stream_socket_client('tcp://' . $address, $errno, $errstr);
-            if ($input === false) {
+            $socket = @stream_socket_client('tcp://' . $address, $errno, $errstr);
+            if ($socket === false) {
                 fwrite(STDERR, "Could not connect to language client. Error $errno\n$errstr" . PHP_EOL);
                 exit(1);
             }
+            $input = $output = $socket;
         }
 
         stream_set_blocking($input, false);

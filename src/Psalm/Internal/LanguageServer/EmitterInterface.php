@@ -10,6 +10,7 @@ namespace Psalm\Internal\LanguageServer;
  * Anything that accepts listeners and emits events should implement this
  * interface.
  *
+ * @internal
  * @copyright Copyright (C) fruux GmbH (https://fruux.com/)
  * @author Evert Pot (http://evertpot.com/)
  * @license http://sabre.io/license/ Modified BSD License

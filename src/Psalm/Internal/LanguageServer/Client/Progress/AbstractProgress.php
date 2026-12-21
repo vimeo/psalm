@@ -54,6 +54,9 @@ abstract class AbstractProgress
 
     abstract protected function notifyEnd(string $message): void;
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private function assertActive(): void
     {
         if ($this->status === self::STATUS_FINISHED) {

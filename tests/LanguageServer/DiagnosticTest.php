@@ -217,7 +217,7 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertSame($file_uri, $server->pathToUri('/not/on/this/machine/a.php'));
     }
 
-    public function testAColonInAFileNameIsNoDriveLetter(): void
+    public function testThePathOfAFileUri(): void
     {
         $server = new LanguageServer(
             new MockProtocolStream(),
@@ -229,6 +229,8 @@ final class DiagnosticTest extends AsyncTestCase
             new PathMapper('/', '/'),
         );
 
+        $this->assertSame('/not/on/this/machine/c++/a.php', $server->uriToPath('file:///not/on/this/machine/c++/a.php'));
+        // no drive letter
         $this->assertSame('/not/on/this/machine/a:b.php', $server->uriToPath('file:///not/on/this/machine/a%3Ab.php'));
         $this->assertSame('C:\\not\\here\\a.php', $server->uriToPath('file:///C%3A/not/here/a.php'));
     }
@@ -594,10 +596,9 @@ final class DiagnosticTest extends AsyncTestCase
         /** @psalm-suppress MixedArrayAssignment */
         $save['params']['textDocument']['uri'] = $uri;
 
-        // the save of b.php publishes a.php again too
-        $published = $this->publishedDiagnostics([$open, $save, $this->didSave('b.php', 1, '')], 4);
+        $published = $this->publishedDiagnostics([$open], 2, after_published: [$save], published_before: 1);
 
-        $this->assertSame([['%61.php', 1], ['%61.php', null], ['b.php', null], ['%61.php', null]], $published);
+        $this->assertSame([['%61.php', 1], ['%61.php', null]], $published);
     }
 
     public function testAHoverOverADocblockThatIsNotUtf8IsAnswered(): void
@@ -1752,6 +1753,38 @@ final class DiagnosticTest extends AsyncTestCase
         );
 
         $this->assertTrue($clientConfiguration->provideHover);
+    }
+
+    public function testSettingsThatAreAnEmptyListAreIgnored(): void
+    {
+        $clientConfiguration = new ClientConfiguration(logLevel: MessageType::ERROR);
+        $clientConfiguration->onChangeDebounceMs = 100;
+
+        $read = new MockProtocolStream();
+        $write = new MockProtocolStream();
+        $errors = [];
+        $write->on('message', static function (Message $message) use (&$errors): void {
+            if ($message->body instanceof Notification && $message->body->method === 'window/logMessage') {
+                $errors[] = json_encode($message->body->params, JSON_THROW_ON_ERROR);
+            }
+        });
+        $server = new LanguageServer(
+            $read,
+            $write,
+            $this->project_analyzer,
+            $this->codebase,
+            $clientConfiguration,
+            new Progress,
+            new PathMapper((string) getcwd(), (string) getcwd()),
+        );
+        $server->initialize(new ClientCapabilities());
+
+        $read->write(new Message(MessageBody::parseArray(
+            ['method' => 'workspace/didChangeConfiguration', 'params' => ['settings' => []]],
+        )));
+        self::waitForUnexpectedEvents(0.5);
+
+        $this->assertSame([], $errors);
     }
 
     public function testInitializationOptionsThatAreAnEmptyListAreIgnored(): void

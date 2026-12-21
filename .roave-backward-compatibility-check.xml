@@ -24,5 +24,7 @@
         <ignored-regex>#^\[BC\] REMOVED: Method Psalm\\Context\#__destruct\(\) was removed$#</ignored-regex>
         <!-- A property no release has: it was added after 7.24.1. -->
         <ignored-regex>#^\[BC\] REMOVED: Property Psalm\\Storage\\FileStorage\#\$builtin_param_classlikes was removed$#</ignored-regex>
+        <!-- Internal interfaces, used by the language server only; nothing called this method. -->
+        <ignored-regex>#^\[BC\] REMOVED: Method Psalm\\Internal\\LanguageServer\\(EmitterInterface|ProtocolReader)\#listeners\(\) was removed$#</ignored-regex>
     </baseline>
 </roave-bc-check>
