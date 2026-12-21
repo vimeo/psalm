@@ -1778,6 +1778,18 @@ final class IssetTest extends TestCase
                         }
 
                         return $v["ca"]["self"] ?? null;
+                    }
+
+                    function afterIssetInABranch(array $v, bool $b): mixed {
+                        if (isset($v["ca"]["tls"])) {
+                            return 1;
+                        }
+
+                        if ($b) {
+                            return $v["ca"]["self"] ?? null;
+                        }
+
+                        return null;
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedReturnStatement'],
@@ -7008,6 +7020,34 @@ final class IssetTest extends TestCase
                         return $v["ca"]["self"] ?? null;
                     }',
                 'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'coalescedOffsetOfAnItemAssignedAMixedValueInAnOuterBlockIsAMixedAccess' => [
+                'code' => '<?php
+                    function f(array $v, mixed $m, bool $b): mixed {
+                        $v["ca"] = $m;
+                        if ($b) {
+                            return $v["ca"]["self"] ?? null;
+                        }
+
+                        return null;
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'coalescedOffsetOfAnItemAssignedAMixedValueBeforeALoopIsAMixedAccess' => [
+                'code' => '<?php
+                    function f(array $v, mixed $m, array $xs): mixed {
+                        $v["ca"] = $m;
+                        foreach ($xs as $_) {
+                            return $v["ca"]["self"] ?? null;
+                        }
+
+                        return null;
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
                 'error_levels' => ['MixedAssignment'],
                 'php_version' => '8.1',
             ],
