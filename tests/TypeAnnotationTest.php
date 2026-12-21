@@ -2100,6 +2100,43 @@ final class TypeAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['InvalidDocblock'],
             ],
+            'typeAliasRefusedForItselfWithoutATypeAroundIsMixed' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type Loop = Loop|int
+                     * @psalm-type Keys = array<key-of<Keys>, int>
+                     * @psalm-import-type There from Second
+                     * @psalm-type Here = There|int
+                     */
+                    final class First {
+                        /** @return Loop */
+                        public static function loop() { return 1; }
+                        /** @return Keys */
+                        public static function keys() { return []; }
+                        /** @return There */
+                        public static function there() { return 1; }
+                        /** @return list<Loop> */
+                        public static function loops(): array { return []; }
+                    }
+                    /**
+                     * @psalm-import-type Here from First
+                     * @psalm-type There = Here|string
+                     */
+                    final class Second {}
+                    $loop = First::loop();
+                    $keys = First::keys();
+                    $there = First::there();
+                    $loops = First::loops();
+                    PHP,
+                'assertions' => [
+                    '$loop===' => 'mixed',
+                    '$keys===' => 'mixed',
+                    '$there===' => 'mixed',
+                    '$loops===' => 'list<mixed>',
+                ],
+                'ignored_issues' => ['InvalidDocblock', 'InvalidTypeImport', 'MixedAssignment'],
+            ],
             'recursiveTypeAliasInAnEarlierDocblock' => [
                 'code' => <<<'PHP'
                     <?php
