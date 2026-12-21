@@ -38,7 +38,6 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
-use Psalm\Internal\TypeVisitor\TraitSelfResolver;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ArgumentTypeCoercion;
 use Psalm\Issue\InvalidArgument;
@@ -1923,8 +1922,7 @@ abstract class CallAnalyzer
                 continue;
             }
 
-            $union = new Union([$atomic_type]);
-            (new TraitSelfResolver($self_class))->traverse($union);
+            $union = (new Union([$atomic_type]))->replaceClassLike('self', $self_class);
 
             foreach ($union->getAtomicTypes() as $resolved_atomic_type) {
                 $rules[] = $rule->setAtomicType($resolved_atomic_type);

@@ -206,9 +206,7 @@ final class TypeVariableTracker
     private function hasTypeVariable(TemplateBound $bound): bool
     {
         if ($bound->has_type_variable === null) {
-            $visitor = new ContainsTypeVariableVisitor();
-            $visitor->traverseArray([$bound->type]);
-            $bound->has_type_variable = $visitor->matches();
+            $bound->has_type_variable = (new ContainsTypeVariableVisitor())->isIn($bound->type);
         }
 
         return $bound->has_type_variable;
@@ -427,10 +425,7 @@ final class TypeVariableTracker
             // a bound that names the variable itself (`T of Comparable<T>`) is checked for what the variable holds
             if ($bounds->lower_bounds) {
                 foreach ($upper_bounds as $i => $upper_bound) {
-                    $visitor = new ContainsTypeVariableVisitor($name);
-                    $visitor->traverseArray([$upper_bound->type]);
-
-                    if ($visitor->matches()) {
+                    if ((new ContainsTypeVariableVisitor($name))->isIn($upper_bound->type)) {
                         $resolved_bound = clone $upper_bound;
                         (new TypeVariableResolver($codebase, false, false, false))->traverse($resolved_bound->type);
                         $upper_bounds[$i] = $resolved_bound;

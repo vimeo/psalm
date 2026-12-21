@@ -57,6 +57,7 @@ use function array_intersect_key;
 use function array_keys;
 use function array_merge;
 use function array_pop;
+use function array_replace_recursive;
 use function array_search;
 use function array_splice;
 use function assert;
@@ -337,10 +338,7 @@ final class Populator
 
         // TypeChecker remembers on the type that it checked it without an issue, while a class name is checked again
         // at each place: its casing next to the file's `use` imports, its deprecation, the uses it records
-        $classlike_visitor = new ContainsClassLikeVisitor();
-        $classlike_visitor->traverseArray($type->getAtomicTypes());
-
-        if ($classlike_visitor->matches()) {
+        if ((new ContainsClassLikeVisitor())->isInAny($type->getAtomicTypes())) {
             return $type;
         }
 
@@ -1727,9 +1725,18 @@ final class Populator
                 }
 
                 if ($referenced_type) {
+                    // what the template is intersected with may name templates of another parent too
+                    $extends = $atomic_type->extra_types === []
+                        ? []
+                        : array_replace_recursive($parent_extended_params, $storage->template_extended_params ?? []);
+
                     foreach ($referenced_type->getAtomicTypes() as $atomic_referenced_type) {
                         if (!$atomic_referenced_type instanceof TTemplateParam) {
-                            $extended_types[] = $atomic_referenced_type;
+                            $extended_types[] = Methods::intersectWithMembersOf(
+                                $atomic_type,
+                                $atomic_referenced_type,
+                                $extends,
+                            );
                         } else {
                             $extended_types[] = $atomic_type;
                         }
@@ -2968,24 +2975,11 @@ final class Populator
 
             if ($storage->template_extended_params !== null) {
                 // localizing a type computed from templates takes a Codebase, which population has not
-                $template_expression_finder = new ContainsTemplateExpressionVisitor();
-                $template_expression_finder->traverse($type);
-
-                if ($template_expression_finder->matches()) {
+                if ((new ContainsTemplateExpressionVisitor())->isIn($type)) {
                     continue;
                 }
 
-                if ($template_result === null) {
-                    $lower_bounds = [];
-
-                    foreach ($storage->template_extended_params as $template_class => $type_map) {
-                        foreach ($type_map as $template_name => $extended_type) {
-                            $lower_bounds[$template_name][$template_class] = $extended_type;
-                        }
-                    }
-
-                    $template_result = new TemplateResult([], $lower_bounds);
-                }
+                $template_result ??= TemplateResult::fromExtendedParams($storage->template_extended_params);
 
                 $type = TemplateInferredTypeReplacer::replace($type, $template_result, null);
 
