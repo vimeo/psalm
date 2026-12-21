@@ -61,6 +61,7 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Union;
 use ReflectionClass;
 
+use function array_filter;
 use function array_map;
 use function array_values;
 use function class_exists;
@@ -101,7 +102,7 @@ final class ConstantFlags
         'json_encode',
     ];
 
-    /** @var array<string, mixed>|null */
+    /** @var array<string, int>|null */
     private static ?array $builtin_constants = null;
 
     /**
@@ -553,14 +554,12 @@ final class ConstantFlags
 
             foreach (get_defined_constants(true) as $extension => $constants) {
                 if ($extension !== 'user') {
-                    self::$builtin_constants += $constants;
+                    self::$builtin_constants += array_filter($constants, is_int(...));
                 }
             }
         }
 
-        $value = self::$builtin_constants[$name] ?? null;
-
-        return is_int($value) ? $value : null;
+        return self::$builtin_constants[$name] ?? null;
     }
 
     /**
