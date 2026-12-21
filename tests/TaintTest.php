@@ -5405,6 +5405,59 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * The body of a trait is analyzed for each class using it, but each flow of its code is reported once
+     */
+    public function testTaintsOfATraitAreReportedOnce(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            trait Prints {
+                public function own(): void { shell_exec((string) $_GET["own"]); }
+                public function read(): string { return (string) $_GET["read"]; }
+                public function sign(string $v): string { return hash_hmac("sha256", $v, "written key"); }
+                /** @psalm-taint-specialize */
+                public function run(string $v): void { shell_exec($v); }
+            }
+
+            final class A { use Prints; }
+            final class B { use Prints; }
+
+            /** @psalm-taint-specialize */
+            function run(string $v): void { shell_exec($v); }
+            run((new A())->read());
+            run((new B())->read());
+
+            (new A())->run((string) $_GET["a"]);
+            (new B())->run((string) $_GET["b"]);
+            (new B())->run((string) $_GET["c"]);');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $taint_issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $taint_issues[] = $issue->type . ' on line ' . $issue->line_from;
+            }
+        }
+        sort($taint_issues);
+
+        self::assertSame([
+            'TaintedHardcodedSecret on line 5',
+            // the function run()
+            'TaintedShell on line 14',
+            // own()
+            'TaintedShell on line 3',
+            // the method run(), given $_GET["a"], $_GET["b"] and $_GET["c"]
+            'TaintedShell on line 7',
+            'TaintedShell on line 7',
+            'TaintedShell on line 7',
+        ], $taint_issues);
+    }
+
+    /**
      * The taint issues expected are those named by the comments ending the lines of the code
      */
     #[DataProvider('providerTimingComparisons')]
@@ -5472,6 +5525,22 @@ final class TaintTest extends TestCase
                 if (hash_hmac("sha256", "a", "key") === "literal") {}
                 if (strlen(hash_hmac("sha256", "a", "key")) === (int) $body) {}
                 echo hash_hmac("sha256", "a", "key");',
+            'comparisonInATraitOfASecretOnlyOneOfTheClassesUsingItComparesWithUserInput' => '
+                /** @psalm-taint-source system_secret */
+                function secret(): string { return stored(); }
+                trait Compares {
+                    private function same(#[\SensitiveParameter] string $known, string $given): bool {
+                        return $known === $given; // TaintedTimingComparison
+                    }
+                }
+                final class Ids {
+                    use Compares;
+                    public function check(): bool { return $this->same(secret(), stored()); }
+                }
+                final class Tokens {
+                    use Compares;
+                    public function check(): bool { return $this->same(secret(), (string) $_GET["token"]); }
+                }',
             'macsThroughFunctions' => '
                 interface Signer { public function sign(string $d): string; }
                 final class HmacSigner implements Signer {
@@ -18934,6 +19003,102 @@ final class TaintTest extends TestCase
                             echo self::make("safe")();
                         }
                     }',
+            ],
+            'classUsingATraitDoesNotGetTheTaintsOnlyAnotherOneLetsThrough' => [
+                'code' => '<?php // --taint-analysis
+                    trait Prints {
+                        public function show(string $v): void { echo sprintf($this->format, $v); }
+                    }
+
+                    final class Number {
+                        use Prints;
+                        /** @var "%d" */
+                        private string $format = "%d";
+                    }
+
+                    final class Text {
+                        use Prints;
+                        /** @var "%s" */
+                        private string $format = "%s";
+                    }
+
+                    (new Number())->show((string) $_GET["id"]);',
+            ],
+            'classUsingATraitThroughAnotherOneDoesNotGetTheTaintsOnlyAnotherClassLetsThrough' => [
+                'code' => '<?php // --taint-analysis
+                    trait Formats {
+                        private function format(string $v): string { return sprintf($this->format, $v); }
+                    }
+
+                    trait Prints {
+                        use Formats;
+                        public function show(string $v): void { echo $this->format($v); }
+                    }
+
+                    final class Number {
+                        use Prints;
+                        /** @var "%d" */
+                        private string $format = "%d";
+                    }
+
+                    final class Text {
+                        use Prints;
+                        /** @var "%s" */
+                        private string $format = "%s";
+                    }
+
+                    (new Number())->show((string) $_GET["id"]);',
+            ],
+            'classUsingATraitDoesNotGetTheTaintsOnlyAnotherOneLetsThroughInAPropertyHook' => [
+                'code' => '<?php // --taint-analysis
+                    trait Prints {
+                        abstract private function input(): string;
+                        public string $shown {
+                            get {
+                                $input = $this->input();
+                                echo sprintf($this->format, $input);
+                                return "";
+                            }
+                        }
+                    }
+
+                    final class Number {
+                        use Prints;
+                        /** @var "%d" */
+                        private string $format = "%d";
+                        private function input(): string { return (string) $_GET["id"]; }
+                    }
+
+                    final class Text {
+                        use Prints;
+                        /** @var "%s" */
+                        private string $format = "%s";
+                        private function input(): string { return "safe"; }
+                    }',
+                'php_version' => '8.4',
+            ],
+            'classUsingATraitDoesNotGetTheTaintsOnlyAnotherOneLetsThroughInAClosure' => [
+                'code' => '<?php // --taint-analysis
+                    trait Prints {
+                        /** @param list<string> $values */
+                        public function show(array $values): void {
+                            echo implode("", array_map(fn(string $v): string => sprintf($this->format, $v), $values));
+                        }
+                    }
+
+                    final class Number {
+                        use Prints;
+                        /** @var "%d" */
+                        private string $format = "%d";
+                    }
+
+                    final class Text {
+                        use Prints;
+                        /** @var "%s" */
+                        private string $format = "%s";
+                    }
+
+                    (new Number())->show([(string) $_GET["id"]]);',
             ],
             'closuresReturnedByClosuresOfDifferentCallsStayApart' => [
                 'code' => '<?php
@@ -37367,6 +37532,128 @@ final class TaintTest extends TestCase
                     }
 
                     echo (new Passer())->pass((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheClassUsingATraitThatLetsTheInputThrough' => [
+                'code' => '<?php // --taint-analysis
+                    trait Prints {
+                        public function show(string $v): void { echo sprintf($this->format, $v); }
+                    }
+
+                    final class Number {
+                        use Prints;
+                        /** @var "%d" */
+                        private string $format = "%d";
+                    }
+
+                    final class Text {
+                        use Prints;
+                        /** @var "%s" */
+                        private string $format = "%s";
+                    }
+
+                    (new Text())->show((string) $_GET["id"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTraitMethodCallingOneAnotherClassReplacesByAnAlias' => [
+                'code' => '<?php
+                    trait Formats {
+                        public static function format(): string { return "%d"; }
+                    }
+
+                    trait Prints {
+                        public static function show(string $v): void { echo sprintf(self::format(), $v); }
+                        /** @return "%s" */
+                        public static function format(): string { return "%s"; }
+                        /** @return "%d" */
+                        public static function formatNumber(): string { return "%d"; }
+                    }
+
+                    final class Text { use Prints; }
+
+                    final class Number {
+                        use Prints, Formats {
+                            Prints::formatNumber as format;
+                            Formats::format insteadof Prints;
+                            Prints::format insteadof Formats;
+                        }
+                    }
+
+                    Text::show((string) $_GET["id"]);
+                    Number::show("1");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTraitMethodCalledByAnotherTraitOfTheClass' => [
+                'code' => '<?php // --taint-analysis
+                    trait Formats {
+                        private function format(string $v): string { return sprintf($this->format, $v); }
+                    }
+
+                    trait Prints {
+                        use Formats;
+                        public function show(string $v): void { echo $this->format($v); }
+                    }
+
+                    final class Number {
+                        use Prints;
+                        /** @var "%d" */
+                        private string $format = "%d";
+                    }
+
+                    final class Text {
+                        use Prints;
+                        /** @var "%s" */
+                        private string $format = "%s";
+                    }
+
+                    (new Text())->show((string) $_GET["id"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPropertyHookOfATraitThatLetsTheInputThrough' => [
+                'code' => '<?php // --taint-analysis
+                    trait Prints {
+                        abstract private function input(): string;
+                        public string $shown {
+                            get {
+                                $input = $this->input();
+                                echo sprintf($this->format, $input);
+                                return "";
+                            }
+                        }
+                    }
+
+                    final class Number {
+                        use Prints;
+                        /** @var "%d" */
+                        private string $format = "%d";
+                        private function input(): string { return "1"; }
+                    }
+
+                    final class Text {
+                        use Prints;
+                        /** @var "%s" */
+                        private string $format = "%s";
+                        private function input(): string { return (string) $_GET["id"]; }
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.4',
+            ],
+            'taintAnonymousClassUsingATraitInAMethodOfATrait' => [
+                'code' => '<?php // --taint-analysis
+                    trait Prints {
+                        public function show(string $v): void { echo $v; }
+                    }
+
+                    trait Makes {
+                        public function make(string $v): void {
+                            (new class { use Prints; })->show($v);
+                        }
+                    }
+
+                    final class Number { use Makes; }
+                    final class Text { use Makes; }
+
+                    (new Text())->make((string) $_GET["id"]);',
                 'error_message' => 'TaintedHtml',
             ],
             'taintReturnOfATraitMethodCalledOnASubclassOfItsUser' => [
