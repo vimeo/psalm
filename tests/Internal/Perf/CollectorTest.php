@@ -255,6 +255,44 @@ final class CollectorTest extends TestCase
         );
     }
 
+    public function testWorkIsCountedAndMergedFromTheWorkers(): void
+    {
+        Collector::work('expressions');
+        Collector::start(null, []);
+        Collector::work('expressions');
+        Collector::work('expressions');
+        Collector::work('context.clones');
+        Collector::statementEnd($this->createStub(StatementsSource::class), new Nop(), Collector::nowNs(), 0);
+        Collector::functionEnd('/proj/src/A.php', 'src/A.php', 3, 'f', false, Collector::functionStart());
+
+        Collector::addWorkerData(self::workerPerf(101, [], work: ['expressions' => 3, 'loop.body_passes' => 1]));
+
+        $result = Collector::finish(0, 0);
+
+        $this->assertNotNull($result);
+        // by name, and nothing of what was done before the collection started
+        $this->assertSame(
+            [
+                'context.clones' => 1,
+                'expressions' => 5,
+                'function_like.passes' => 1,
+                'loop.body_passes' => 1,
+                'statements' => 1,
+            ],
+            $result['work'],
+        );
+    }
+
+    public function testAWorkerReportsOnlyTheWorkItDid(): void
+    {
+        Collector::start(null, []);
+        Collector::work('context.clones');
+        Collector::workerStart('analysis');
+        Collector::work('expressions');
+
+        $this->assertSame(['expressions' => 1], Collector::workerData()['work'] ?? null);
+    }
+
     public function testDisabledCollectorRecordsNothing(): void
     {
         $this->assertFalse(Collector::$enabled);
@@ -347,6 +385,7 @@ final class CollectorTest extends TestCase
      * @param list<StatementRecord> $statements
      * @param list<FunctionRecord> $functions
      * @param array<string, array<string, int>> $caps
+     * @param array<string, int> $work
      * @return WorkerPerf
      * @psalm-pure
      */
@@ -356,12 +395,14 @@ final class CollectorTest extends TestCase
         array $statements = [],
         array $functions = [],
         array $caps = [],
+        array $work = [],
     ): array {
         return [
             'pid' => $pid, 'role' => 'analysis', 'start_us' => 10, 'end_us' => 10_000, 'cpu_us' => 5_000,
             'cpu_sys_us' => 100, 'php_start_bytes' => 1_000, 'peak_growth_bytes' => 2_000, 'max_rss_bytes' => 3_000,
             'files' => $files, 'statements' => $statements, 'functions' => $functions, 'hooks' => [],
             'parser' => ['parses' => 2, 'cache_hits' => 3], 'caps' => $caps,
+            'work' => $work,
         ];
     }
 }

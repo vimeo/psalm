@@ -10,6 +10,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Algebra\FormulaGenerator;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalysisResult;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalyzer;
@@ -38,6 +39,7 @@ use Psalm\Issue\UndefinedInterfaceMethod;
 use Psalm\Issue\UndefinedMagicMethod;
 use Psalm\Issue\UndefinedMethod;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallableObject;
@@ -50,6 +52,7 @@ use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function array_keys;
 use function array_map;
@@ -137,7 +140,9 @@ final class MethodCallAnalyzer extends CallAnalyzer
             ? [$stmt->name->name]
             : ($literal_method_names !== null
                 ? array_map(
-                    static fn(PhpParser\Node\Identifier $name): string => $name->name,
+                    static fn(PhpParser\Node $name): string => $name instanceof PhpParser\Node\Identifier
+                        ? $name->name
+                        : "''",
                     $literal_method_names,
                 )
                 : null);
@@ -199,13 +204,16 @@ final class MethodCallAnalyzer extends CallAnalyzer
             && $called_method_name !== null
             && ($class_type->isNull() || $class_type->isVoid())
         ) {
-            return !IssueBuffer::accepts(
+            IssueBuffer::maybeAdd(
                 new NullReference(
                     'Cannot call method ' . $called_method_name . ' on null value',
                     new CodeLocation($statements_analyzer->getSource(), $stmt->name),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
+
+            return $stmt->isFirstClassCallable()
+                || ArgumentsAnalyzer::analyze($statements_analyzer, $stmt->getArgs(), null, null, $context) !== false;
         }
 
         if ($receiver_type
@@ -265,6 +273,16 @@ final class MethodCallAnalyzer extends CallAnalyzer
                     $lhs_type_part->else_type->getAtomicTypes(),
                 );
                 unset($lhs_types[$k]);
+            } elseif ($lhs_type_part instanceof TNamedObject) {
+                $lhs_types[$k] = ClassLikeAnalyzer::putExistingClassFirst(
+                    $codebase,
+                    $lhs_type_part,
+                    static fn(ClassLikeStorage $storage): bool => $called_method_names === null
+                        || array_all(
+                            $called_method_names,
+                            static fn(string $name): bool => ClassLikeAnalyzer::declaresMethod($storage, $name),
+                        ),
+                );
             }
         }
 
@@ -294,6 +312,16 @@ final class MethodCallAnalyzer extends CallAnalyzer
         );
 
         MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType($codebase, $context, $result);
+
+        // one missing class is enough for what the call returns to be unknown
+        if ($result->has_missing_class) {
+            // the call of a method that exists analysed them
+            if (!$result->existent_method_ids && !$stmt->isFirstClassCallable()) {
+                AtomicMethodCallAnalyzer::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
+            }
+
+            return false;
+        }
 
         if ($method_var_id !== null) {
             if ($codebase->config->memoize_method_calls || $result->can_memoize) {
@@ -478,8 +506,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
             }
         }
 
-        if ($result->returns_by_ref) {
+        if ($result->returns_by_ref && !$result->returns_by_value) {
             $stmt_type = ($stmt_type ?? Type::getMixed())->setByRef(true);
+        } elseif ($stmt_type?->by_ref) {
+            // a method of another receiver returns a value, whatever the return type of the first one says
+            $stmt_type = $stmt_type->setByRef(false);
         }
 
         if ($stmt_type) {
@@ -590,7 +621,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
      * Analyses the call on each type of the receiver, with each method its name can be
      *
      * @param array<Atomic> $lhs_types
-     * @param non-empty-list<PhpParser\Node\Identifier>|null $literal_method_names
+     * @param non-empty-list<PhpParser\Node\Identifier|PhpParser\Node\Expr>|null $literal_method_names
      * @return list<Union> the types the receiver may have after the call
      */
     private static function analyzeAtomicCalls(
@@ -658,6 +689,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
                 $stmt->name = $method_name;
 
+                $returns_by_ref_before = $result->returns_by_ref;
+                $returns_by_value_before = $result->returns_by_value;
+                $result->returns_by_ref = false;
+                $result->returns_by_value = false;
+
                 try {
                     AtomicMethodCallAnalyzer::analyze(
                         $statements_analyzer,
@@ -678,6 +714,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 } finally {
                     $stmt->name = $name;
                 }
+
+                // the parts of an intersection are one object, which returns a reference if one of them does
+                $result->returns_by_value = $returns_by_value_before
+                    || ($result->returns_by_value && !$result->returns_by_ref);
+                $result->returns_by_ref = $returns_by_ref_before || $result->returns_by_ref;
 
                 // a receiver without the method (null, false, a missing method) never returns
                 $found_method = $result->existent_method_ids || $result->has_mixed_method_call;

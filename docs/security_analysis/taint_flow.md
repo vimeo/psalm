@@ -19,7 +19,7 @@ echo $x;
 of the flow:
 
 ```
-"$_GET specialized in src/a.php:64" -> "$_GET['a'] from src/a.php:64-68"
+"$_GET specialized in src/a.php:64-68" -> "$_GET['a'] from src/a.php:64-68"
 "$_GET['a'] from src/a.php:64-68" -> "string-cast from src/a.php:64-73"
 "string-cast from src/a.php:64-73" -> "call to wrap from src/a.php:64-73"
 "call to wrap from src/a.php:64-73" -> "wrap#1 specialized in src/a.php:59"
@@ -703,7 +703,8 @@ Plugins can add flows that annotations can't express with these `Codebase` metho
   `$value_type` flow into it. To make an expression carry what reaches the node, use
   `$type->addParentNodes([$node])`.
 + `getTaintPropertyNode('Class::$name')`: the node holding a property's value. The property doesn't need to be declared.
-+ `addTaintSink($taint_id, $location, $taints)`: adds a sink and returns it.
++ `addTaintSink($taint_id, $location, $taints)`: adds a sink and returns it. Sinks with one id for the same expression
+  combine their taints.
 + `addTaintPath($source, $from, $to, $path_type = '=', $added_taints = 0, $removed_taints = 0)`: connects two nodes.
 + `addTaintPropertyAssignment($source, $value, 'Class::$name')`: assigns the node `$value` to an instance property
   of an object of the class, as `$object->name = ` does: what the parent classes sharing the property and the

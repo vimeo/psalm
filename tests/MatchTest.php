@@ -512,8 +512,8 @@ final class MatchTest extends TestCase
                     };
                     PHP,
                 'assertions' => [
-                    '$a' => 'Stringable|null|string',
-                    '$b' => 'Stringable|int|string',
+                    '$a' => 'Stringable[impure]|null|string',
+                    '$b' => 'Stringable[impure]|int|string',
                     '$c' => 'int|string',
                 ],
                 'ignored_issues' => [],
@@ -939,6 +939,18 @@ final class MatchTest extends TestCase
                         };
                     };',
                 'error_message' => 'ParadoxicalCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'paradoxWithARepeatedConditionOfAMatchTrueArm' => [
+                'code' => '<?php
+                    function foo(string $s): int {
+                        return match (true) {
+                            $s === "a", $s === "a" => 1,
+                            default => 2,
+                        };
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:41',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

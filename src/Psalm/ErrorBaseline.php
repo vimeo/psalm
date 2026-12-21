@@ -16,10 +16,13 @@ use function array_count_values;
 use function array_filter;
 use function array_map;
 use function array_reduce;
+use function count;
 use function get_loaded_extensions;
 use function implode;
 use function ksort;
-use function min;
+use function libxml_clear_errors;
+use function libxml_get_errors;
+use function libxml_use_internal_errors;
 use function phpversion;
 use function preg_replace_callback;
 use function sort;
@@ -82,14 +85,32 @@ final class ErrorBaseline
             throw new ConfigException("{$baselineFile} does not exist or is not readable");
         }
 
-        $xmlSource = $fileProvider->getContents($baselineFile);
+        try {
+            $xmlSource = $fileProvider->getContents($baselineFile);
+        } catch (RuntimeException $exception) {
+            throw new ConfigException("{$baselineFile} does not exist or is not readable", 0, $exception);
+        }
 
         if ($xmlSource === '') {
             throw new ConfigException('Baseline file is empty');
         }
 
         $baselineDoc = new DOMDocument();
-        $baselineDoc->loadXML($xmlSource, LIBXML_NOBLANKS);
+
+        $previous_internal_errors = libxml_use_internal_errors(true);
+        libxml_clear_errors();
+        $is_loaded = $baselineDoc->loadXML($xmlSource, LIBXML_NOBLANKS);
+        $xml_error = libxml_get_errors()[0] ?? null;
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous_internal_errors);
+
+        if (!$is_loaded) {
+            throw new ConfigException(
+                $baselineFile . ' is not valid XML' . ($xml_error === null
+                    ? ''
+                    : ': ' . trim($xml_error->message) . ' on line ' . $xml_error->line),
+            );
+        }
 
         $filesElement = $baselineDoc->getElementsByTagName('files');
 
@@ -155,20 +176,16 @@ final class ErrorBaseline
             }
 
             foreach ($existingIssuesCount as $issueType => $existingIssueType) {
-                if (!isset($newIssues[$file][$issueType])) {
-                    unset($existingIssuesCount[$issueType]);
-
-                    continue;
-                }
-
-                $existingIssuesCount[$issueType]['o'] = min(
-                    $existingIssueType['o'],
-                    $newIssues[$file][$issueType]['o'],
-                );
-                $existingIssuesCount[$issueType]['s'] = self::intersectCodeSamples(
+                $samples = self::intersectCodeSamples(
                     $existingIssueType['s'],
-                    $newIssues[$file][$issueType]['s'],
+                    $newIssues[$file][$issueType]['s'] ?? [],
                 );
+
+                if ($samples === []) {
+                    unset($existingIssuesCount[$issueType]);
+                } else {
+                    $existingIssuesCount[$issueType] = ['o' => count($samples), 's' => $samples];
+                }
             }
         }
 

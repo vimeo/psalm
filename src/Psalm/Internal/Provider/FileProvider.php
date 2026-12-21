@@ -9,6 +9,7 @@ use RecursiveCallbackFilterIterator;
 use RecursiveDirectoryIterator;
 use RecursiveIterator;
 use RecursiveIteratorIterator;
+use SplFileInfo;
 use UnexpectedValueException;
 
 use function file_exists;
@@ -265,11 +266,15 @@ class FileProvider
             $iterator = new RecursiveCallbackFilterIterator(
                 $iterator,
                 /** @param mixed $_ */
-                static function (string $current, mixed $_, RecursiveIterator $iterator) use ($filter): bool {
+                static function (
+                    SplFileInfo|string $current,
+                    mixed $_,
+                    RecursiveIterator $iterator,
+                ) use ($filter): bool {
+                    $path = (string) $current;
+
                     if ($iterator->hasChildren()) {
-                        $path = $current . DIRECTORY_SEPARATOR;
-                    } else {
-                        $path = $current;
+                        $path .= DIRECTORY_SEPARATOR;
                     }
 
                     return $filter($path);

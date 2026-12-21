@@ -15,7 +15,6 @@ use Amp\Sync\LocalMutex;
 use Amp\Sync\Mutex;
 use Fiber;
 use InvalidArgumentException;
-use JsonMapper;
 use LanguageServerProtocol\ClientCapabilities;
 use LanguageServerProtocol\ClientInfo;
 use LanguageServerProtocol\CodeDescription;
@@ -106,6 +105,7 @@ use function uniqid;
 use function urldecode;
 
 use const JSON_PRETTY_PRINT;
+use const PHP_EOL;
 use const PHP_URL_PATH;
 use const STDERR;
 use const STDIN;
@@ -179,13 +179,6 @@ final class LanguageServer extends Dispatcher
 
     /** What psalm-mcp asks, if this process is the one that shares its codebase */
     private ?SharedSession $shared_session = null;
-
-    /**
-     * This should actually be a private property on `parent`
-     *
-     * @psalm-suppress UnusedProperty
-     */
-    protected JsonMapper $mapper;
 
     public function __construct(
         protected ProtocolReader $protocolReader,
@@ -318,7 +311,7 @@ final class LanguageServer extends Dispatcher
         if ($inMemory) {
             $providers = new Providers(
                 new FileProvider,
-                new ParserCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
+                new ParserCacheProvider($config, CacheMode::Memory),
                 new FileStorageCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
                 new ClassLikeStorageCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
                 new FileReferenceCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
@@ -327,7 +320,7 @@ final class LanguageServer extends Dispatcher
         } else {
             $providers = new Providers(
                 new FileProvider,
-                new ParserCacheProvider($config, Composer::getLockFile($base_dir)),
+                new ParserCacheProvider($config),
                 new FileStorageCacheProvider($config, Composer::getLockFile($base_dir)),
                 new ClassLikeStorageCacheProvider($config, Composer::getLockFile($base_dir)),
                 new FileReferenceCacheProvider($config, Composer::getLockFile($base_dir)),
@@ -370,9 +363,9 @@ final class LanguageServer extends Dispatcher
 
         if (!$clientConfiguration->TCPServerMode && $clientConfiguration->TCPServerAddress) {
             // Connect to a TCP server
-            $socket = stream_socket_client('tcp://' . $clientConfiguration->TCPServerAddress, $errno, $errstr);
+            $socket = @stream_socket_client('tcp://' . $clientConfiguration->TCPServerAddress, $errno, $errstr);
             if ($socket === false) {
-                fwrite(STDERR, "Could not connect to language client. Error $errno\n$errstr");
+                fwrite(STDERR, "Could not connect to language client. Error $errno\n$errstr" . PHP_EOL);
                 exit(1);
             }
             stream_set_blocking($socket, false);
@@ -388,9 +381,12 @@ final class LanguageServer extends Dispatcher
             EventLoop::run();
         } elseif ($clientConfiguration->TCPServerMode && $clientConfiguration->TCPServerAddress) {
             // Run a TCP Server
-            $tcpServer = stream_socket_server('tcp://' . $clientConfiguration->TCPServerAddress, $errno, $errstr);
+            $tcpServer = @stream_socket_server('tcp://' . $clientConfiguration->TCPServerAddress, $errno, $errstr);
             if ($tcpServer === false) {
-                fwrite(STDERR, "Could not listen on {$clientConfiguration->TCPServerAddress}. Error $errno\n$errstr");
+                fwrite(
+                    STDERR,
+                    "Could not listen on {$clientConfiguration->TCPServerAddress}. Error $errno\n$errstr" . PHP_EOL,
+                );
                 exit(1);
             }
             fwrite(STDOUT, "Server listening on {$clientConfiguration->TCPServerAddress}\n");
@@ -1242,7 +1238,7 @@ final class LanguageServer extends Dispatcher
             return;
         }
 
-        if (!empty($context)) {
+        if ($context !== []) {
             $message .= "\n" . (string) json_encode($context, JSON_PRETTY_PRINT);
         }
         try {

@@ -228,10 +228,17 @@ final class LoopScope
     public array $inner_loop_start_vars = [];
 
     /**
+     * Whether a break or continue ran where an `extract()` or an include may have defined variables, which the code
+     * after the loop may read
+     */
+    public bool $jumps_skip_variable_checks = false;
+
+    /**
      * @psalm-external-mutation-free
      */
     public function addJump(Context $context): void
     {
+        $this->jumps_skip_variable_checks = $this->jumps_skip_variable_checks || !$context->check_variables;
         $this->null_array_offsets_read_at_jumps = $this->null_array_offsets_read_at_jumps === null
             ? $context->null_array_offsets_read
             : array_intersect_key($this->null_array_offsets_read_at_jumps, $context->null_array_offsets_read);

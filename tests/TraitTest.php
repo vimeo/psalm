@@ -384,6 +384,139 @@ final class TraitTest extends TestCase
     }
 
     /**
+     * @param list<string> $expected_issues line and type of each issue
+     */
+    #[DataProvider('providerTraitsThatUseEachOther')]
+    public function testTraitsThatUseEachOtherAreReported(string $code, array $expected_issues): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame($expected_issues, array_map(
+            static fn(IssueData $issue): string => $issue->line_from . ' ' . $issue->type,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{code: string, expected_issues: list<string>}>
+     * @psalm-pure
+     */
+    public static function providerTraitsThatUseEachOther(): iterable
+    {
+        return [
+            'twoTraits' => [
+                'code' => '<?php
+                    trait CycA { use CycB; }
+                    trait CycB { use CycA; }
+                    final class UsesCycle { use CycA; }',
+                'expected_issues' => ['2 CircularReference'],
+            ],
+            'traitListedAfterTheOneThatClosesTheCycle' => [
+                'code' => '<?php
+                    trait CycA { use CycB; }
+                    trait CycB { use CycA, After; }
+                    trait After {
+                        public function after(): int { return "a"; }
+                    }
+                    final class UsesCycle { use CycA; }',
+                'expected_issues' => ['2 CircularReference', '5 InvalidReturnType'],
+            ],
+            'traitThatUsesItself' => [
+                'code' => '<?php
+                    trait Cyc { use Cyc; }
+                    final class UsesCycle { use Cyc; }',
+                'expected_issues' => ['2 CircularReference'],
+            ],
+            'methodsOfThreeTraitsAreAnalyzed' => [
+                'code' => '<?php
+                    trait CycA { use CycB; }
+                    trait CycB { use Other, CycC; }
+                    trait CycC {
+                        use CycA;
+                        public function inCycle(): int { return "a"; }
+                    }
+                    trait Other {
+                        public function outOfCycle(): int { return "a"; }
+                    }
+                    final class UsesCycle { use CycA; }',
+                'expected_issues' => [
+                    '2 CircularReference',
+                    '9 InvalidReturnType',
+                    '6 InvalidReturnType',
+                ],
+            ],
+            'traitUsedTwiceWithoutCycle' => [
+                'code' => '<?php
+                    /** @deprecated */
+                    trait Base {
+                        public function base(): int { return "a"; }
+                    }
+                    trait Left { use Base; }
+                    trait Right { use Base; }
+                    final class UsesBoth { use Left, Right; }',
+                'expected_issues' => ['6 DeprecatedTrait', '4 InvalidReturnType', '7 DeprecatedTrait'],
+            ],
+            'constructorCallsMethodThatSetsTheProperty' => [
+                'code' => '<?php
+                    trait CycA {
+                        use CycB;
+                        private function init(): void {
+                            $this->x = 1;
+                        }
+                    }
+                    trait CycB { use CycA; }
+                    final class UsesCycle {
+                        use CycA;
+                        private int $x;
+                        public function __construct() {
+                            $this->init();
+                        }
+                    }',
+                'expected_issues' => ['2 CircularReference'],
+            ],
+            'constructorCallsMethodOfATraitListedAfterTheOneThatClosesTheCycle' => [
+                'code' => '<?php
+                    trait CycA { use CycB; }
+                    trait CycB { use CycA, After; }
+                    trait After {
+                        private function init(): void {
+                            $this->x = 1;
+                        }
+                    }
+                    final class UsesCycle {
+                        use CycA;
+                        private int $x;
+                        public function __construct() {
+                            $this->init();
+                        }
+                    }',
+                'expected_issues' => ['2 CircularReference'],
+            ],
+            'constructorCallsMethodOfTheClass' => [
+                'code' => '<?php
+                    trait CycA { use CycB; }
+                    trait CycB { use CycA; }
+                    final class UsesCycle {
+                        use CycA;
+                        private int $x;
+                        public function __construct() {
+                            $this->init();
+                        }
+                        private function init(): void {
+                            $this->x = 1;
+                        }
+                    }',
+                'expected_issues' => ['2 CircularReference'],
+            ],
+        ];
+    }
+
+    /**
      * @psalm-pure
      */
     #[Override]
@@ -802,6 +935,114 @@ final class TraitTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.3',
+            ],
+            'parentInTheSignatureOfAStaticTraitMethodIsTheParentOfTheClassUsingTheTrait' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class P {}
+
+                    trait T {
+                        public static function make(): parent {
+                            return new parent();
+                        }
+
+                        public static function eat(parent $p): void {
+                            echo $p::class;
+                        }
+                    }
+
+                    class Q extends P {
+                        use T;
+                    }
+
+                    class R extends Q {}
+
+                    /** @param callable(P): void $c */
+                    function feed(callable $c): void {
+                        $c(new P());
+                    }
+
+                    $made = R::make();
+                    $makeClosure = R::make(...);
+                    $madeByClosure = $makeClosure();
+                    feed(R::eat(...));
+                    PHP,
+                'assertions' => [
+                    '$made===' => 'P',
+                    '$madeByClosure===' => 'P',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'parentReturnOfAnInheritedMethodSatisfyingAnAbstractTraitMethodIsTheParentOfTheClassDeclaringIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class P {}
+
+                    class Q extends P {
+                        public function get(): parent {
+                            return new parent();
+                        }
+
+                        public static function make(): parent {
+                            return new parent();
+                        }
+                    }
+
+                    trait T {
+                        abstract public function get(): P;
+
+                        abstract public static function make(): P;
+                    }
+
+                    class R extends Q {
+                        use T;
+                    }
+
+                    class S extends R {}
+
+                    $got = (new R())->get();
+                    $gotFromChild = (new S())->get();
+                    $made = R::make();
+                    $madeByChild = S::make();
+                    PHP,
+                'assertions' => [
+                    '$got===' => 'P',
+                    '$gotFromChild===' => 'P',
+                    '$made===' => 'P',
+                    '$madeByChild===' => 'P',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'parentReturnOfTheCallStaticOfATraitIsTheParentOfTheClassUsingTheTrait' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class P {}
+
+                    trait T {
+                        public static function __callStatic(string $name, array $args): parent {
+                            return new parent();
+                        }
+                    }
+
+                    class Q extends P {
+                        use T;
+
+                        protected static function hidden(): int {
+                            return 1;
+                        }
+                    }
+
+                    class R extends Q {}
+
+                    $made = R::hidden();
+                    PHP,
+                'assertions' => [
+                    '$made===' => 'P',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'nullableStaticReturnOfTraitMethodOverriddenByChild' => [
                 'code' => <<<'PHP'
@@ -3196,6 +3437,28 @@ final class TraitTest extends TestCase
                     }',
                 'error_message' => 'ParentNotFound - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36 - Cannot fetch a class'
                     . ' constant on parent as this class does not extend another',
+            ],
+            'methodOfTheUsingClassOnTheParentAStaticTraitMethodReturns' => [
+                'code' => '<?php
+                    class P {}
+
+                    trait T {
+                        public static function make(): parent {
+                            return new parent();
+                        }
+                    }
+
+                    class Q extends P {
+                        use T;
+
+                        public function onQ(): void {}
+                    }
+
+                    class R extends Q {}
+
+                    R::make()->onQ();',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:32 - Method P::onQ'
+                    . ' does not exist',
             ],
             'parentStaticPropertyOfATraitUsedByAClassWithoutParent' => [
                 'code' => '<?php

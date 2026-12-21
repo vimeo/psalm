@@ -6,12 +6,15 @@ namespace Psalm\Tests\Template;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function array_map;
+use function implode;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -104,6 +107,487 @@ final class ClassTemplateExtendsTest extends TestCase
         );
     }
 
+    public function testInheritedConstructorPassesAParamOfAClassConstantTemplateArgumentToATemplatedMethodOfThis(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Http {
+                    public const int STATUS_OK = 200;
+                    public const int STATUS_NOT_FOUND = 404;
+                }
+
+                /** @template S of int */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(int $status) {
+                        $this->setStatus($status);
+                    }
+
+                    /**
+                     * @template NewS of int
+                     * @param NewS $status
+                     * @psalm-this-out static<NewS>
+                     */
+                    public function setStatus(int $status): void {}
+                }
+
+                /**
+                 * @template T
+                 * @extends Response<Http::STATUS_*>
+                 */
+                final class DataResponse extends Response {
+                    private string $data;
+
+                    /** @param Http::STATUS_* $status */
+                    public function __construct(string $data, int $status) {
+                        parent::__construct($status);
+                        $this->data = $data;
+                    }
+
+                    public function getData(): string {
+                        return $this->data;
+                    }
+                }',
+        );
+
+        // the analysis used to hit an "Undefined array key 0" warning, which PHPUnit does not report as a failure
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, new Context()));
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+    }
+
+    public function testTemplateOfAFunctionInfersTheClassConstantTemplateArgumentOfAMappedSubclass(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Http {
+                    public const int STATUS_OK = 200;
+                    public const int STATUS_NOT_FOUND = 404;
+                }
+
+                /** @template S of int */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(protected int $status) {}
+
+                    /** @return S */
+                    public function getStatus(): int {
+                        return $this->status;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @extends Response<Http::STATUS_*>
+                 */
+                final class DataResponse extends Response {}
+
+                /**
+                 * @template U of int
+                 * @param Response<U> $r
+                 * @return U
+                 */
+                function statusOf(Response $r): int {
+                    return $r->getStatus();
+                }
+
+                /** @var DataResponse<string> $dr */
+                $dr = new DataResponse(200);
+                $s = statusOf($dr);',
+        );
+
+        $context = new Context();
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+        self::assertSame('200|404', $context->vars_in_scope['$s']->getId());
+    }
+
+    public function testTemplateOfAFunctionInfersTheImportedTypeAliasTemplateArgumentOfAMappedSubclass(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Http {
+                    public const int STATUS_OK = 200;
+                    public const int STATUS_NOT_FOUND = 404;
+                }
+
+                /** @psalm-type Status = Http::STATUS_* */
+                final class Holder {}
+
+                /** @template S of int */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(protected int $status) {}
+
+                    /** @return S */
+                    public function getStatus(): int {
+                        return $this->status;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @psalm-import-type Status from Holder
+                 * @extends Response<Status>
+                 */
+                final class DataResponse extends Response {}
+
+                /**
+                 * @template U of int
+                 * @param Response<U> $r
+                 * @return U
+                 */
+                function statusOf(Response $r): int {
+                    return $r->getStatus();
+                }
+
+                /** @var DataResponse<string> $dr */
+                $dr = new DataResponse(200);
+                $s = statusOf($dr);',
+        );
+
+        $context = new Context();
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+        self::assertSame('200|404', $context->vars_in_scope['$s']->getId());
+    }
+
+    public function testTemplateOfAFunctionKeepsAStringOfAnImportedAliasOfANonEmptyStringInTheTemplateArgumentOfAMappedSubclass(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @psalm-type NotBlank = non-empty-string */
+                final class Holder {}
+
+                /** @template S of string */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(protected string $status) {}
+
+                    /** @return S */
+                    public function getStatus(): string {
+                        return $this->status;
+                    }
+                }
+
+                /**
+                 * @template T of string
+                 * @psalm-import-type NotBlank from Holder
+                 * @extends Response<T|NotBlank>
+                 */
+                final class DataResponse extends Response {}
+
+                /**
+                 * @template U of string
+                 * @param Response<U> $r
+                 * @return U
+                 */
+                function statusOf(Response $r): string {
+                    return $r->getStatus();
+                }
+
+                /** @var DataResponse<string> $dr */
+                $dr = new DataResponse("a");
+                $s = statusOf($dr);
+
+                /** @var DataResponse<"a"> $literal_dr */
+                $literal_dr = new DataResponse("a");
+                $t = statusOf($literal_dr);',
+        );
+
+        $context = new Context();
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+        self::assertSame('string', $context->vars_in_scope['$s']->getId());
+        self::assertSame('non-empty-string', $context->vars_in_scope['$t']->getId());
+    }
+
+    public function testTemplateOfAFunctionInfersAConstantOfAStubWhoseDocblockNamesAnotherConstantsWildcard(): void
+    {
+        $this->assertStubConstantChainInfersTheStatuses(
+            '/** @var Http::STATUS_* */
+                    public const DEFAULT_STATUS = 200;',
+            'DEFAULT_STATUS',
+            // no false InvalidArgument, https://github.com/vimeo/psalm/issues/17447
+            [],
+        );
+    }
+
+    public function testTemplateOfAFunctionInfersAConstantOfAStubWhoseDocblocksNameEachOtherForManyHops(): void
+    {
+        $constants = [];
+
+        for ($hop = 0; $hop < 9; $hop++) {
+            $constants[] = '/** @var Http::' . ($hop === 8 ? 'STATUS_*' : 'K' . ($hop + 1)) . ' */
+                    public const K' . $hop . ' = 200;';
+        }
+
+        // no false InvalidArgument, https://github.com/vimeo/psalm/issues/17447
+        $this->assertStubConstantChainInfersTheStatuses(implode("\n\n                    ", $constants), 'K0', []);
+    }
+
+    public function testTemplateOfAFunctionResolvesImportedConstantsOfStubsThatShareALocalName(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $this->testConfig->throw_exception = false;
+        $this->addStubFile(
+            'start.phpstub',
+            '<?php
+                namespace Lib;
+
+                use const Lib\CHAIN as NEXT;
+
+                /** @var NEXT */
+                const START = 1;',
+        );
+        $this->addStubFile(
+            'chain.phpstub',
+            '<?php
+                namespace Lib;
+
+                use const Lib\VALUE as NEXT;
+
+                /** @var NEXT */
+                const CHAIN = 1;
+
+                /** @var 200|404 */
+                const VALUE = 200;',
+        );
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template S of int */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(protected int $status) {}
+
+                    /** @return S */
+                    public function getStatus(): int {
+                        return $this->status;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @extends Response<\Lib\START>
+                 */
+                final class DataResponse extends Response {}
+
+                /**
+                 * @template U of int
+                 * @param Response<U> $r
+                 * @return U
+                 */
+                function statusOf(Response $r): int {
+                    return $r->getStatus();
+                }
+
+                /** @var DataResponse<string> $dr */
+                $dr = new DataResponse(200);
+                $s = statusOf($dr);',
+        );
+
+        $context = new Context();
+        // the analysis used to hit an "Undefined array key 0" error: the two imports are both `NEXT`
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertArrayHasKey('$s', $context->vars_in_scope);
+    }
+
+    public function testTemplateOfAFunctionKeepsTheRangesOfTheTemplateArgumentOfAMappedSubclassApart(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Http {
+                    public const int ZERO = 0;
+                }
+
+                /** @template S of int */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(protected int $status) {}
+
+                    /** @return S */
+                    public function getStatus(): int {
+                        return $this->status;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @extends Response<int<1, 10>|Http::ZERO>
+                 */
+                final class DataResponse extends Response {}
+
+                /**
+                 * @template U of positive-int
+                 * @param Response<U|0> $r
+                 * @return U
+                 */
+                function statusOf(Response $r): int {
+                    throw new LogicException();
+                }
+
+                /** @var DataResponse<string> $dr */
+                $dr = new DataResponse(1);
+                $s = statusOf($dr);',
+        );
+
+        $context = new Context();
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+        self::assertSame('int<1, 10>', $context->vars_in_scope['$s']->getId());
+    }
+
+    public function testTemplateOfAFunctionInfersTheClassConstantTemplateArgumentOfAContravariantInterface(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Http {
+                    public const int STATUS_OK = 200;
+                    public const int STATUS_NOT_FOUND = 404;
+                }
+
+                /** @template-contravariant T */
+                interface Sink {
+                    /** @param T $value */
+                    public function put(mixed $value): void;
+                }
+
+                /** @implements Sink<Http::STATUS_*> */
+                final class StatusSink implements Sink {
+                    public function put(mixed $value): void {
+                        echo $value;
+                    }
+                }
+
+                /**
+                 * @template U of int
+                 * @param Sink<U> $sink
+                 * @return U
+                 */
+                function statusOf(Sink $sink): int {
+                    throw new LogicException();
+                }
+
+                $s = statusOf(new StatusSink());',
+        );
+
+        $context = new Context();
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+        self::assertSame('200|404', $context->vars_in_scope['$s']->getId());
+    }
+
+    /**
+     * @param list<string>|null $expected_issues null where the stub chain is also reported by other, unrelated gaps
+     */
+    private function assertStubConstantChainInfersTheStatuses(
+        string $constants,
+        string $constant,
+        ?array $expected_issues = null,
+    ): void {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $this->testConfig->throw_exception = false;
+        $this->addStubFile(
+            'http.phpstub',
+            '<?php
+                final class Http {
+                    public const int STATUS_OK = 200;
+                    public const int STATUS_NOT_FOUND = 404;
+
+                    ' . $constants . '
+                }',
+        );
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template S of int */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(protected int $status) {}
+
+                    /** @return S */
+                    public function getStatus(): int {
+                        return $this->status;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @extends Response<Http::' . $constant . '>
+                 */
+                final class DataResponse extends Response {}
+
+                /**
+                 * @template U of int
+                 * @param Response<U> $r
+                 * @return U
+                 */
+                function statusOf(Response $r): int {
+                    return $r->getStatus();
+                }
+
+                /** @var DataResponse<string> $dr */
+                $dr = new DataResponse(200);
+                $s = statusOf($dr);',
+        );
+
+        $context = new Context();
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        if ($expected_issues !== null) {
+            self::assertSame($expected_issues, $this->getIssueLines($file_path));
+        }
+
+        self::assertSame('200|404', $context->vars_in_scope['$s']->getId());
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @return list<string>
+     */
+    private function getIssueLines(string $file_path): array
+    {
+        return array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -111,6 +595,100 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'newThroughAnInheritedConstructorTakesTheDeepestBoundsLikeThroughItsOwn' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @param array<T>|T $x */
+                        public function __construct(public mixed $x) {}
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Box<U>
+                     */
+                    final class Sub extends Box {}
+
+                    $own = new Box([1]);
+                    $inherited = new Sub([1]);',
+                'assertions' => [
+                    '$own===' => 'Box<`_0:1>',
+                    '$inherited===' => 'Sub<`_1:1>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'newThroughAnInheritedConstructorKeepsAnIntRangeKeyOpen' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template T
+                     */
+                    class ArrayCollection {
+                        /** @param array<TKey, T> $elements */
+                        public function __construct(private array $elements) {}
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template T
+                     * @extends ArrayCollection<TKey, T>
+                     */
+                    final class MyArrayCollection extends ArrayCollection {}
+
+                    final class Bar {}
+
+                    final class Baz {
+                        /** @var MyArrayCollection<int, Bar> */
+                        private MyArrayCollection $bars;
+
+                        /** @param list<Bar> $bars */
+                        public function __construct(array $bars) {
+                            $this->bars = new MyArrayCollection($bars);
+                        }
+                    }
+
+                    /** @return list<Bar> */
+                    function bars(): array {
+                        return [];
+                    }
+
+                    $c = new MyArrayCollection(bars());',
+                'assertions' => [
+                    '$c===' => 'MyArrayCollection<int<0, max>, Bar>',
+                ],
+                'ignored_issues' => ['UnusedProperty'],
+                'php_version' => '8.0',
+            ],
+            'newThroughAnInheritedConstructorTakesAWiderArgumentLikeThroughItsOwn' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    class Ref {
+                        /** @param T $value */
+                        public function __construct(public object $value) {}
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Ref<U>
+                     */
+                    final class ChildRef extends Ref {}
+
+                    class Foo {}
+                    final class Sub extends Foo {}
+
+                    /** @param Ref<Foo> $ref */
+                    function takesFoo(Ref $ref): void {}
+
+                    $own = new Ref(new Sub());
+                    takesFoo($own);
+
+                    $inherited = new ChildRef(new Sub());
+                    takesFoo($inherited);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classImplementingADiamondOfInterfacesFitsTheirCommonParent' => [
                 'code' => '<?php
                     /** @template A */
@@ -7825,6 +8403,60 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'newThroughAnInheritedConstructorKeepsTheClassStringBoundOfARenamedTemplate' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    class Ref {
+                        /** @param class-string<T> $class */
+                        public function __construct(public string $class) {}
+                        /** @param class-string<T> $class */
+                        public function set(string $class): void {}
+                        /** @param T $o */
+                        public function put(object $o): void {}
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Ref<U>
+                     */
+                    final class ChildRef extends Ref {}
+
+                    class Foo {}
+                    final class Sub extends Foo {}
+
+                    $r = new ChildRef(Sub::class);
+                    $r->put(new Foo());',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:29 - Type Foo should be a subtype of Sub',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'newThroughAnInheritedConstructorKeepsTheClassStringBoundOfARenamedTemplateForAClassString' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    class Ref {
+                        /** @param class-string<T> $class */
+                        public function __construct(public string $class) {}
+                        /** @param class-string<T> $class */
+                        public function set(string $class): void {}
+                        /** @param T $o */
+                        public function put(object $o): void {}
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Ref<U>
+                     */
+                    final class ChildRef extends Ref {}
+
+                    class Foo {}
+                    final class Sub extends Foo {}
+
+                    $r = new ChildRef(Sub::class);
+                    $r->set(Foo::class);',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:29 - Argument 1 of ChildRef::set expects class-string<Sub>, but parent type Foo::class provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'classImplementingADiamondOfInterfacesDoesNotFitTheirParentOfAnotherArgument' => [
                 'code' => '<?php
                     /** @template A */
@@ -9819,7 +10451,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     abstract class Box {}
 
                     final class NoArgs extends Box {}',
-                'error_message' => 'NoArgs has missing template params when extending Box, expecting at least 1',
+                'error_message' => 'NoArgs has missing template params when extending Box, expecting 1',
             ],
             'extendsLeavingOutTemplateWithoutDefaultAfterOneWithDefault' => [
                 'code' => '<?php

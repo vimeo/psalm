@@ -40,6 +40,9 @@ use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
@@ -49,6 +52,7 @@ use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_map;
 use function array_pop;
 use function assert;
 use function count;
@@ -122,7 +126,7 @@ final class Methods
 
         $old_method_id = null;
 
-        $fq_class_name = strtolower($this->classlikes->getUnAliasedName($fq_class_name));
+        $fq_class_name = $this->classlikes->getUnAliasedNameLc($fq_class_name);
 
         try {
             $class_storage = $this->classlike_storage_provider->get($fq_class_name);
@@ -147,10 +151,6 @@ final class Methods
             $declaring_method_id = $class_storage->declaring_pseudo_method_ids[$method_name] ?? null;
         }
 
-        if ($declaring_method_id !== null && $calling_method_id === strtolower((string) $declaring_method_id)) {
-            return true;
-        }
-
         // the references below are edges of the code use graph
         $record_edges = $codebase->code_use_graph->recordsEdges();
 
@@ -170,6 +170,12 @@ final class Methods
 
         if ($declaring_method_id !== null) {
             if (!$record_edges) {
+                return true;
+            }
+
+            $declaring_method_id_lc = strtolower((string) $declaring_method_id);
+
+            if ($calling_method_id === $declaring_method_id_lc) {
                 return true;
             }
 
@@ -212,12 +218,12 @@ final class Methods
                         $inheriting_storage = $this->classlike_storage_provider->get($source_fq_class_name);
                     } catch (InvalidArgumentException) {
                         // a deleted file broke the chain: the called method is still the declaring one
-                        $referenced_method_ids[strtolower((string) $declaring_method_id)] = true;
+                        $referenced_method_ids[$declaring_method_id_lc] = true;
                         break;
                     }
                 }
             } else {
-                $referenced_method_ids[strtolower((string) $declaring_method_id)] = true;
+                $referenced_method_ids[$declaring_method_id_lc] = true;
             }
 
             foreach ($referenced_method_ids as $referenced_method_id => $_) {
@@ -688,15 +694,47 @@ final class Methods
                     null,
                 );
                 $types = [];
-                foreach ($original_class_storage->enum_cases as $case_name => $case_storage) {
-                    $case_value = $case_storage->getValue($this->classlikes);
 
-                    if (UnionTypeComparator::isContainedBy(
-                        $codebase,
-                        // XXX: why TString? Perhaps it should be string|int?
-                        new Union([$case_value ?? new TString()]),
-                        $first_arg_type,
-                    )) {
+                // two cases never have the same value: a case whose value isn't known is not the one of a literal
+                // that another case has
+                $literal_case_values = [];
+                foreach ($original_class_storage->enum_cases as $case_storage) {
+                    $case_value = $case_storage->getValueType($this->classlikes);
+
+                    if ($case_value instanceof TLiteralInt || $case_value instanceof TLiteralString) {
+                        $literal_case_values[$case_value->value] = true;
+                    }
+                }
+
+                $is_arg_a_literal_case_value = true;
+                foreach ($first_arg_type->getAtomicTypes() as $arg_atomic_type) {
+                    if (!($arg_atomic_type instanceof TLiteralInt || $arg_atomic_type instanceof TLiteralString)
+                        || !isset($literal_case_values[$arg_atomic_type->value])
+                    ) {
+                        $is_arg_a_literal_case_value = false;
+                        break;
+                    }
+                }
+
+                foreach ($original_class_storage->enum_cases as $case_name => $case_storage) {
+                    $case_value = $case_storage->getValueType($this->classlikes);
+
+                    $case_value_type = new Union([$case_value instanceof TMixed ? new TString() : $case_value]);
+
+                    $is_case_value_literal = $case_value instanceof TLiteralInt
+                        || $case_value instanceof TLiteralString
+                        || $case_value instanceof TMixed;
+
+                    // a value whose content isn't known is kept when the argument can be it
+                    if ($is_case_value_literal
+                        ? UnionTypeComparator::isContainedBy($codebase, $case_value_type, $first_arg_type)
+                        : !$is_arg_a_literal_case_value
+                            && UnionTypeComparator::canExpressionTypesBeIdentical(
+                                $codebase,
+                                $first_arg_type,
+                                $case_value_type,
+                            )
+                    ) {
                         $types[] = new TEnumCase($original_fq_class_name, $case_name);
                     }
                 }
@@ -904,7 +942,13 @@ final class Methods
                     if ($attempted_intersection) {
                         $self_class = $overridden_method_id->fq_class_name;
 
-                        return $attempted_intersection;
+                        // `static` in it is left for the call to bind, to its receiver
+                        return $attempted_intersection->setTypes(array_map(
+                            static fn(Atomic $atomic): Atomic => $atomic instanceof TNamedObject && $atomic->is_static
+                                ? $atomic->setIsStatic(true, false)
+                                : $atomic,
+                            $attempted_intersection->getAtomicTypes(),
+                        ));
                     }
 
                     $self_class = $appearing_fq_class_storage->name;
@@ -920,7 +964,16 @@ final class Methods
 
                 $self_class = $overridden_method_id->fq_class_name;
 
-                return $overridden_storage_return_type;
+                // `static` in it is left for the call to bind, to its receiver
+                return TypeExpander::expandUnion(
+                    $codebase,
+                    $overridden_return_type,
+                    $overridden_method_id->fq_class_name,
+                    null,
+                    $overridden_class_storage->parent_class,
+                    true,
+                    false,
+                );
             }
         }
 
@@ -1203,6 +1256,29 @@ final class Methods
     }
 
     /**
+     * The class `parent` names in the signature of a method: in a trait, the parent of the class using it
+     *
+     * @psalm-mutation-free
+     */
+    public function getParentClassInSignature(MethodIdentifier $method_id): ?string
+    {
+        $declaring_method_id = $this->getDeclaringMethodId($method_id) ?? $method_id;
+        $class_storage = $this->classlike_storage_provider->get(
+            $this->classlikes->getUnAliasedName($declaring_method_id->fq_class_name),
+        );
+
+        if ($class_storage->is_trait) {
+            $appearing_method_id = $this->getAppearingMethodId($method_id);
+
+            if ($appearing_method_id !== null) {
+                $class_storage = $this->classlike_storage_provider->get($appearing_method_id->fq_class_name);
+            }
+        }
+
+        return $class_storage->parent_class;
+    }
+
+    /**
      * @return array<string, MethodIdentifier>
      * @psalm-mutation-free
      */
@@ -1335,7 +1411,7 @@ final class Methods
         try {
             $class_storage = $this->classlike_storage_provider->get($method_id->fq_class_name);
         } catch (InvalidArgumentException $e) {
-            throw new UnexpectedValueException($e->getMessage());
+            throw new UnexpectedValueException($e->getMessage(), 0, $e);
         }
 
         $method_name = $method_id->method_name;

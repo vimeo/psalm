@@ -83,6 +83,30 @@ final class Functions
         ?string $root_file_path = null,
         ?string $checked_file_path = null,
     ): FunctionStorage {
+        $storage = $this->findStorage($statements_analyzer, $function_id, $root_file_path, $checked_file_path);
+
+        if ($storage === null) {
+            throw new UnexpectedValueException(
+                'Expecting ' . $function_id . ' to have storage in '
+                    . ($statements_analyzer?->getFilePath() ?? $checked_file_path ?? 'an unknown file'),
+            );
+        }
+
+        return $storage;
+    }
+
+    /**
+     * Like getStorage(), but null for a function without storage
+     *
+     * @param non-empty-lowercase-string $function_id
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function findStorage(
+        ?StatementsAnalyzer $statements_analyzer,
+        string $function_id,
+        ?string $root_file_path = null,
+        ?string $checked_file_path = null,
+    ): ?FunctionStorage {
         if ($function_id[0] === '\\') {
             $function_id = substr($function_id, 1);
         }
@@ -122,9 +146,7 @@ final class Functions
                 return $this->reflection->getFunctionStorage($function_id);
             }
 
-            throw new UnexpectedValueException(
-                'Expecting non-empty $root_file_path and $checked_file_path',
-            );
+            return null;
         }
 
         if ($this->reflection->hasFunction($function_id)) {
@@ -140,22 +162,14 @@ final class Functions
                 }
             }
 
-            throw new UnexpectedValueException(
-                'Expecting ' . $function_id . ' to have storage in ' . $checked_file_path,
-            );
+            return null;
         }
 
         $declaring_file_path = $file_storage->declaring_function_ids[$function_id];
 
         $declaring_file_storage = $this->file_storage_provider->get($declaring_file_path);
 
-        if (!isset($declaring_file_storage->functions[$function_id])) {
-            throw new UnexpectedValueException(
-                'Not expecting ' . $function_id . ' to not have storage in ' . $declaring_file_path,
-            );
-        }
-
-        return $declaring_file_storage->functions[$function_id];
+        return $declaring_file_storage->functions[$function_id] ?? null;
     }
 
     /**
@@ -219,6 +233,23 @@ final class Functions
     public function addGlobalFunction(string $function_id, FunctionStorage $storage): void
     {
         self::$stubbed_functions[strtolower($function_id)] = $storage;
+    }
+
+    /**
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    public function removeGlobalFunctionsOfFile(FileStorage $file_storage): void
+    {
+        foreach ($file_storage->functions as $function_id => $_) {
+            $function_id_lc = strtolower($function_id);
+
+            // a stub may have replaced the function
+            if ((self::$stubbed_functions[$function_id_lc] ?? null)?->location?->file_path
+                === $file_storage->file_path
+            ) {
+                unset(self::$stubbed_functions[$function_id_lc]);
+            }
+        }
     }
 
     /**
@@ -347,7 +378,7 @@ final class Functions
             return true;
         }
 
-        $predefined_functions = $statements_analyzer->getCodebase()->config->getPredefinedFunctions();
+        $predefined_functions = $statements_analyzer->codebase->config->getPredefinedFunctions();
 
         if (isset($predefined_functions[$function_id])) {
             /** @psalm-suppress ArgumentTypeCoercion */
@@ -415,13 +446,13 @@ final class Functions
         string $file_path,
         Codebase $codebase,
     ): array {
-        if ($stub[0] === '*') {
+        if (str_starts_with($stub, '*')) {
             $stub = substr($stub, 1);
         }
 
         $fully_qualified = false;
 
-        if ($stub[0] === '\\') {
+        if (str_starts_with($stub, '\\')) {
             $fully_qualified = true;
             $stub = substr($stub, 1);
             $stub_namespace = '';
@@ -500,7 +531,7 @@ final class Functions
                     $cased_name_parts = explode('\\', $function->cased_name);
                     $pattern_parts = explode('\\', $pattern);
 
-                    if (end($cased_name_parts)[0] !== end($pattern_parts)[0]) {
+                    if (substr(end($cased_name_parts), 0, 1) !== substr(end($pattern_parts), 0, 1)) {
                         continue;
                     }
                 }

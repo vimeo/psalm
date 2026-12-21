@@ -6,11 +6,15 @@ namespace Psalm\Internal\Type;
 
 use Psalm\Codebase;
 use Psalm\Type;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
 use function array_replace_recursive;
+use function count;
 use function str_starts_with;
 
 /**
@@ -95,6 +99,16 @@ final class TemplateResult
     public array $star_input_bounds = [];
 
     /**
+     * The templates bound by a class-string that doesn't name one class (`class-string<Node>` of a class that isn't
+     * final, `class-string<T>`, `A::class|B::class`, a `string`): the class is some unknown one within the bound
+     * (template name => defining class => true). The class of a variable (`get_class($node)`) is known for that
+     * variable: its id is kept instead of `true`.
+     *
+     * @var array<string, array<string, true|string>>
+     */
+    public array $unknown_class_bindings = [];
+
+    /**
      * Whether the types are replaced as inputs: a template bound to a `*` is `never` there, as no value is known to
      * be of the unknown type. It is flipped inside the parameters of a callable.
      */
@@ -118,6 +132,13 @@ final class TemplateResult
     public string|TNamedObject|null $static_class_type = null;
 
     public bool $static_class_is_final = false;
+
+    /**
+     * `static` of a call in a trait on the class using it (see CallAnalyzer::isStaticOfTraitUser()), which is not a
+     * $static_class_type: the arguments are still checked with its type arguments, and the conditional return types
+     * are decided with it, as the closures written in the trait take it for `static`
+     */
+    public ?TNamedObject $trait_user_static_type = null;
 
     /**
      * The class the called method appears in (the class using it, for a method of a trait): `self` in its template
@@ -194,6 +215,24 @@ final class TemplateResult
     {
         $this->star_bindings = array_replace_recursive($this->star_bindings, $star_templates);
         $this->star_input_bounds = array_replace_recursive($this->star_input_bounds, $input_bounds);
+    }
+
+    /**
+     * Marks the template of a class-string parameter as bound to an unknown class
+     *
+     * @param list<Atomic> $class_strings the types of the argument
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function markUnknownClassBinding(TTemplateParamClass $template, array $class_strings): void
+    {
+        $class = count($class_strings) === 1 && $class_strings[0] instanceof TDependentGetClass
+            ? $class_strings[0]->typeof
+            : true;
+
+        $bound_class = $this->unknown_class_bindings[$template->param_name][$template->defining_class] ?? $class;
+
+        $this->unknown_class_bindings[$template->param_name][$template->defining_class]
+            = $bound_class === $class ? $class : true;
     }
 
     /**
@@ -344,6 +383,7 @@ final class TemplateResult
 
         $instance->static_class_type = $result->static_class_type;
         $instance->static_class_is_final = $result->static_class_is_final;
+        $instance->trait_user_static_type = $result->trait_user_static_type;
         $instance->self_class = $result->self_class;
 
         return $instance;

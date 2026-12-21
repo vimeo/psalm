@@ -22,6 +22,7 @@ final class FileReferenceCacheProvider
 {
     private const REFERENCE_CACHE_NAME = 'references';
     private const CLASSLIKE_FILE_CACHE_NAME = 'classlike_files';
+    private const CLASSLIKE_ALIAS_CACHE_NAME = 'classlike_aliases';
     private const ANALYZED_METHODS_CACHE_NAME = 'analyzed_methods';
     private const METHOD_DEPENDENCIES_CACHE_NAME = 'class_method_dependencies';
     private const ISSUES_CACHE_NAME = 'issues';
@@ -51,6 +52,11 @@ final class FileReferenceCacheProvider
     public function getCachedClassLikeFiles(): ?array
     {
         return $this->load(self::CLASSLIKE_FILE_CACHE_NAME);
+    }
+
+    public function getCachedClassLikeAliases(): ?array
+    {
+        return $this->load(self::CLASSLIKE_ALIAS_CACHE_NAME);
     }
 
     public function getCachedMethodDependencies(): ?array
@@ -116,6 +122,11 @@ final class FileReferenceCacheProvider
     public function setCachedClassLikeFiles(array $file_references): void
     {
         $this->cache->saveItem(self::CLASSLIKE_FILE_CACHE_NAME, $file_references);
+    }
+
+    public function setCachedClassLikeAliases(array $aliases): void
+    {
+        $this->cache->saveItem(self::CLASSLIKE_ALIAS_CACHE_NAME, $aliases);
     }
 
     public function setCachedMethodDependencies(array $member_references): void

@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Crash\CrashContext;
+use Psalm\Internal\Diff\FileStatementsDiffer;
 use Psalm\Internal\FileChangedDuringRunException;
 use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -94,9 +95,11 @@ use const PHP_INT_MAX;
  *      mixed_counts: array<string, array{0: int, 1: int}>,
  *      mixed_member_names: array<string, array<string, bool>>,
  *      file_manipulations: array<string, FileManipulation[]>,
+ *      file_manipulation_vetoes: array<string, array<string, true>>,
  *      method_dependencies: array<string, array<string,bool>>,
  *      method_param_uses: array<string, array<int, array<string, string>>>,
  *      analyzed_methods: array<string, array<string, int>>,
+ *      removed_analyzed_methods: array<string, array<string, true>>,
  *      file_maps: array<string, FileMapType>,
  *      possible_method_param_types: array<string, array<int, Union>>,
  *      code_use_data: CodeUseGraph,
@@ -135,6 +138,13 @@ final class Analyzer
     private array $mixed_member_names = [];
 
     /**
+     * Those this process removed: the one it was forked from still has them
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $removed_analyzed_methods = [];
+
+    /**
      * We analyze more files than we necessarily report errors in
      *
      * @var array<string, string>
@@ -162,6 +172,14 @@ final class Analyzer
     private array $changed_files = [];
 
     /**
+     * The files of a diff run that changed since the previous run, which still exist, and whether the parser cache
+     * holds the statements of the contents the previous run scanned
+     *
+     * @var array<string, bool>
+     */
+    private array $files_changed_since_previous_run = [];
+
+    /**
      * The contents that the files changed by a dry run have on disk
      *
      * @var array<string, string>
@@ -177,6 +195,13 @@ final class Analyzer
      * @var array<string, array<int, IssueData>>
      */
     private array $existing_issues = [];
+
+    /**
+     * The code use graph nodes whose cached analysis is out of date, besides those the changed members give
+     *
+     * @var array<string, true>
+     */
+    private array $invalidated_nodes = [];
 
     /**
      * @var array<string, array<int, array{0: int, 1: non-empty-string}>>
@@ -213,6 +238,11 @@ final class Analyzer
     public bool $analyzed_data_consolidated = false;
 
     /**
+     * Whether the analysis leaves out project files, which may hold the other classes using a trait
+     */
+    public bool $analyzes_part_of_the_project = false;
+
+    /**
      * @psalm-mutation-free
      */
     public function __construct(
@@ -240,6 +270,15 @@ final class Analyzer
     public function addFilesToShowResults(array $files_to_analyze): void
     {
         $this->files_with_analysis_results += $files_to_analyze;
+    }
+
+    /**
+     * @param array<string, bool> $file_paths see $files_changed_since_previous_run
+     * @psalm-external-mutation-free
+     */
+    public function setFilesChangedSincePreviousRun(array $file_paths): void
+    {
+        $this->files_changed_since_previous_run = $file_paths;
     }
 
     /**
@@ -564,7 +603,7 @@ final class Analyzer
     /**
      * @param WorkerData $pool_data
      */
-    private function mergeWorkerData(Codebase $codebase, array $pool_data): void
+    public function mergeWorkerData(Codebase $codebase, array $pool_data): void
     {
         Perf\Collector::addWorkerData($pool_data['perf'] ?? null);
 
@@ -609,6 +648,12 @@ final class Analyzer
 
         $this->analyzed_methods = array_merge($pool_data['analyzed_methods'], $this->analyzed_methods);
 
+        foreach ($pool_data['removed_analyzed_methods'] as $file_path => $method_ids) {
+            foreach ($method_ids as $method_id => $_) {
+                unset($this->analyzed_methods[$file_path][$method_id]);
+            }
+        }
+
         foreach ($pool_data['mixed_counts'] as $file_path => [$mixed_count, $nonmixed_count]) {
             if (!isset($this->mixed_counts[$file_path])) {
                 $this->mixed_counts[$file_path] = [$mixed_count, $nonmixed_count];
@@ -632,6 +677,8 @@ final class Analyzer
                 }
             }
         }
+
+        FileManipulationBuffer::addVetoes($pool_data['file_manipulation_vetoes']);
 
         foreach ($pool_data['file_manipulations'] as $file_path => $manipulations) {
             FileManipulationBuffer::add($file_path, $manipulations);
@@ -663,6 +710,15 @@ final class Analyzer
             0,
             $crash,
         );
+    }
+
+    /**
+     * @param array<string, true> $node_ids
+     * @psalm-external-mutation-free
+     */
+    public function invalidateNodes(array $node_ids): void
+    {
+        $this->invalidated_nodes += $node_ids;
     }
 
     public function loadCachedResults(ProjectAnalyzer $project_analyzer): void
@@ -775,9 +831,13 @@ final class Analyzer
             foreach ($file_changed_members as $member_id => $_) {
                 $newly_invalidated_methods[$member_id] = true;
 
-                if (isset($all_referencing_methods[$member_id])) {
+                $reference_member_id = str_starts_with($member_id, FileStatementsDiffer::CHANGED_CONSTANT_PREFIX)
+                    ? substr($member_id, strlen(FileStatementsDiffer::CHANGED_CONSTANT_PREFIX))
+                    : $member_id;
+
+                if (isset($all_referencing_methods[$reference_member_id])) {
                     $newly_invalidated_methods = array_merge(
-                        $all_referencing_methods[$member_id],
+                        $all_referencing_methods[$reference_member_id],
                         $newly_invalidated_methods,
                     );
                 }
@@ -821,6 +881,32 @@ final class Analyzer
             }
 
             $code_use_graph->removeReferencesFromFile($deleted_file);
+        }
+
+        // the members a changed file changed are known only from comparing its statements with those the previous run
+        // saw, which the parser cache keeps of no file in a vendor directory (an extra file can be one), of none
+        // without the cache of the previous run, and of other contents after another run: any of its members may have
+        // changed
+        $diff_map = $statements_provider->getDiffMap();
+
+        foreach ($this->files_changed_since_previous_run as $changed_file => $has_previous_statements) {
+            if ($has_previous_statements && isset($diff_map[$changed_file])) {
+                continue;
+            }
+
+            foreach ($project_analyzer->getReferencedFilesFromDiff([$changed_file]) as $dependent_file) {
+                foreach ($this->analyzed_methods[$dependent_file] ?? [] as $trait_safe_method_id => $_) {
+                    $newly_invalidated_methods[explode('&', $trait_safe_method_id)[0]] = true;
+                }
+            }
+        }
+
+        foreach ($this->invalidated_nodes as $node_id => $_) {
+            $function_like_id = CodeUseGraph::getFunctionLikeId($node_id);
+
+            if ($function_like_id !== null) {
+                $newly_invalidated_methods[$function_like_id] = true;
+            }
         }
 
         foreach ($newly_invalidated_methods as $method_id => $_) {
@@ -1008,7 +1094,9 @@ final class Analyzer
                 + $storage->used_traits;
 
             foreach ($ancestors as $ancestor => $_) {
-                $direct_inheritors[$ancestor][] = $fq_class_name_lc;
+                // a class extending or using a class_alias() inherits from the aliased class
+                $direct_inheritors[$codebase->classlikes->getUnAliasedNameLc($ancestor)][]
+                    = $fq_class_name_lc;
             }
         }
 
@@ -1052,34 +1140,23 @@ final class Analyzer
             $file_diff_map = $diff_map[$file_path] ?? [];
             $file_deletion_ranges = $deletion_ranges[$file_path] ?? [];
 
-            if ($file_deletion_ranges) {
-                foreach ($file_issues as $i => $issue_data) {
-                    foreach ($file_deletion_ranges as [$from, $to]) {
-                        if ($issue_data->from >= $from
-                            && $issue_data->from <= $to
-                        ) {
-                            unset($this->existing_issues[$file_path][$i]);
-                            break;
-                        }
-                    }
-                }
+            if (!$file_diff_map && !$file_deletion_ranges) {
+                continue;
             }
 
-            if ($file_diff_map) {
-                foreach ($file_issues as $issue_data) {
-                    foreach ($file_diff_map as [$from, $to, $file_offset, $line_offset]) {
-                        if ($issue_data->from >= $from
-                            && $issue_data->from <= $to
-                        ) {
-                            $issue_data->from += $file_offset;
-                            $issue_data->to += $file_offset;
-                            $issue_data->snippet_from += $file_offset;
-                            $issue_data->snippet_to += $file_offset;
-                            $issue_data->line_from += $line_offset;
-                            $issue_data->line_to += $line_offset;
-                            break;
-                        }
-                    }
+            foreach ($file_issues as $i => $issue_data) {
+                $shift = self::getOffsetShift($issue_data->from, $file_deletion_ranges, $file_diff_map);
+
+                if ($shift === null) {
+                    unset($this->existing_issues[$file_path][$i]);
+                } elseif ($shift !== [0, 0]) {
+                    [$file_offset, $line_offset] = $shift;
+                    $issue_data->from += $file_offset;
+                    $issue_data->to += $file_offset;
+                    $issue_data->snippet_from += $file_offset;
+                    $issue_data->snippet_to += $file_offset;
+                    $issue_data->line_from += $line_offset;
+                    $issue_data->line_to += $line_offset;
                 }
             }
         }
@@ -1094,31 +1171,20 @@ final class Analyzer
             $file_diff_map = $diff_map[$file_path] ?? [];
             $file_deletion_ranges = $deletion_ranges[$file_path] ?? [];
 
-            if ($file_deletion_ranges) {
-                foreach ($reference_map as $reference_from => $_) {
-                    foreach ($file_deletion_ranges as [$from, $to]) {
-                        if ($reference_from >= $from && $reference_from <= $to) {
-                            unset($this->reference_map[$file_path][$reference_from]);
-                            break;
-                        }
-                    }
+            if (!$file_diff_map && !$file_deletion_ranges) {
+                continue;
+            }
+
+            $shifted_map = [];
+            foreach ($reference_map as $reference_from => [$reference_to, $tag]) {
+                $shift = self::getOffsetShift($reference_from, $file_deletion_ranges, $file_diff_map);
+
+                if ($shift !== null) {
+                    $shifted_map[$reference_from + $shift[0]] = [$reference_to + $shift[0], $tag];
                 }
             }
 
-            if ($file_diff_map) {
-                foreach ($reference_map as $reference_from => [$reference_to, $tag]) {
-                    foreach ($file_diff_map as [$from, $to, $file_offset]) {
-                        if ($reference_from >= $from && $reference_from <= $to) {
-                            unset($this->reference_map[$file_path][$reference_from]);
-                            $this->reference_map[$file_path][$reference_from + $file_offset] = [
-                                $reference_to + $file_offset,
-                                $tag,
-                            ];
-                            break;
-                        }
-                    }
-                }
-            }
+            $this->reference_map[$file_path] = $shifted_map;
         }
 
         foreach ($this->type_map as $file_path => $type_map) {
@@ -1130,31 +1196,20 @@ final class Analyzer
             $file_diff_map = $diff_map[$file_path] ?? [];
             $file_deletion_ranges = $deletion_ranges[$file_path] ?? [];
 
-            if ($file_deletion_ranges) {
-                foreach ($type_map as $type_from => $_) {
-                    foreach ($file_deletion_ranges as [$from, $to]) {
-                        if ($type_from >= $from && $type_from <= $to) {
-                            unset($this->type_map[$file_path][$type_from]);
-                            break;
-                        }
-                    }
+            if (!$file_diff_map && !$file_deletion_ranges) {
+                continue;
+            }
+
+            $shifted_map = [];
+            foreach ($type_map as $type_from => [$type_to, $tag]) {
+                $shift = self::getOffsetShift($type_from, $file_deletion_ranges, $file_diff_map);
+
+                if ($shift !== null) {
+                    $shifted_map[$type_from + $shift[0]] = [$type_to + $shift[0], $tag];
                 }
             }
 
-            if ($file_diff_map) {
-                foreach ($type_map as $type_from => [$type_to, $tag]) {
-                    foreach ($file_diff_map as [$from, $to, $file_offset]) {
-                        if ($type_from >= $from && $type_from <= $to) {
-                            unset($this->type_map[$file_path][$type_from]);
-                            $this->type_map[$file_path][$type_from + $file_offset] = [
-                                $type_to + $file_offset,
-                                $tag,
-                            ];
-                            break;
-                        }
-                    }
-                }
-            }
+            $this->type_map[$file_path] = $shifted_map;
         }
 
         foreach ($this->argument_map as $file_path => $argument_map) {
@@ -1166,33 +1221,50 @@ final class Analyzer
             $file_diff_map = $diff_map[$file_path] ?? [];
             $file_deletion_ranges = $deletion_ranges[$file_path] ?? [];
 
-            if ($file_deletion_ranges) {
-                foreach ($argument_map as $argument_from => $_) {
-                    foreach ($file_deletion_ranges as [$from, $to]) {
-                        if ($argument_from >= $from && $argument_from <= $to) {
-                            unset($argument_map[$argument_from]);
-                            break;
-                        }
-                    }
+            if (!$file_diff_map && !$file_deletion_ranges) {
+                continue;
+            }
+
+            $shifted_map = [];
+            foreach ($argument_map as $argument_from => [$argument_to, $method_id, $argument_number]) {
+                $shift = self::getOffsetShift($argument_from, $file_deletion_ranges, $file_diff_map);
+
+                if ($shift !== null) {
+                    $shifted_map[$argument_from + $shift[0]] = [
+                        $argument_to + $shift[0],
+                        $method_id,
+                        $argument_number,
+                    ];
                 }
             }
 
-            if ($file_diff_map) {
-                foreach ($argument_map as $argument_from => [$argument_to, $method_id, $argument_number]) {
-                    foreach ($file_diff_map as [$from, $to, $file_offset]) {
-                        if ($argument_from >= $from && $argument_from <= $to) {
-                            unset($this->argument_map[$file_path][$argument_from]);
-                            $this->argument_map[$file_path][$argument_from + $file_offset] = [
-                                $argument_to + $file_offset,
-                                $method_id,
-                                $argument_number,
-                            ];
-                            break;
-                        }
-                    }
-                }
+            $this->argument_map[$file_path] = $shifted_map;
+        }
+    }
+
+    /**
+     * The file and line offsets by which an entry starting at $from moves, or null if its code was deleted
+     *
+     * @param array<int, array{int, int}> $deletion_ranges
+     * @param array<int, array{int, int, int, int}> $diff_map
+     * @return array{int, int}|null
+     * @psalm-pure
+     */
+    private static function getOffsetShift(int $from, array $deletion_ranges, array $diff_map): ?array
+    {
+        foreach ($deletion_ranges as [$deleted_from, $deleted_to]) {
+            if ($from >= $deleted_from && $from <= $deleted_to) {
+                return null;
             }
         }
+
+        foreach ($diff_map as [$changed_from, $changed_to, $file_offset, $line_offset]) {
+            if ($from >= $changed_from && $from <= $changed_to) {
+                return [$file_offset, $line_offset];
+            }
+        }
+
+        return [0, 0];
     }
 
     /**
@@ -1769,6 +1841,28 @@ final class Analyzer
     }
 
     /**
+     * A callable of a method may be called with anything: no type is inferred for its params.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function addMethodCallable(Codebase $codebase, MethodIdentifier $method_id): void
+    {
+        if (!$codebase->infer_types_from_usage) {
+            return;
+        }
+
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id === null || !$codebase->methods->hasStorage($declaring_method_id)) {
+            return;
+        }
+
+        foreach ($codebase->methods->getStorage($declaring_method_id)->params as $offset => $_) {
+            $this->addPossibleMethodParamType($codebase, $declaring_method_id, $offset, Type::getMixed());
+        }
+    }
+
+    /**
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function combinePossibleParamTypes(?Union $possible_type, Union $type, Codebase $codebase): Union
@@ -1844,6 +1938,25 @@ final class Analyzer
     public function setAnalyzedMethod(string $file_path, string $method_id, bool $is_constructor = false): void
     {
         $this->analyzed_methods[$file_path][$method_id] = $is_constructor ? 2 : 1;
+        unset($this->removed_analyzed_methods[$file_path][$method_id]);
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function removeAnalyzedMethod(string $file_path, string $method_id): void
+    {
+        unset($this->analyzed_methods[$file_path][$method_id]);
+        $this->removed_analyzed_methods[$file_path][$method_id] = true;
+    }
+
+    /**
+     * @return array<string, array<string, true>>
+     * @psalm-mutation-free
+     */
+    public function getRemovedAnalyzedMethods(): array
+    {
+        return $this->removed_analyzed_methods;
     }
 
     /**

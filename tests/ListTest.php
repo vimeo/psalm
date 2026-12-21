@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Config;
+use Psalm\Context;
+use Psalm\Exception\CodeException;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
@@ -14,6 +18,71 @@ final class ListTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testNestedDestructuringUnderStringKeysNeedsNoIntOffsetToExist(): void
+    {
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param array{known: array{id: int}, ...<string, array{id: int}>} $data
+                 * @param "one"|"two" $key
+                 */
+                function f(array $data, string $key): int {
+                    [$key => ["id" => $id]] = $data;
+
+                    return $id;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testNestedDestructuringUnderANumericStringKeyNeedsTheIntOffsetToExist(): void
+    {
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyUndefinedIntArrayOffset');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param array{label: array{k: string}, ...<int, array{k: int}>} $data
+                 * @param "1"|"label" $key
+                 */
+                function f(array $data, string $key): void {
+                    [$key => ["k" => $k]] = $data;
+                    echo $k;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testDestructuringUnderAStringKeyNeedsTheStringOffsetToExist(): void
+    {
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyUndefinedStringArrayOffset');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array{known: int, ...<string, int>} $arr */
+                function f(array $arr, string $key): int {
+                    [$key => $value] = $arr;
+
+                    return $value;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
 
     /**
      * @psalm-pure
@@ -404,6 +473,16 @@ final class ListTest extends TestCase
                 ],
                 'ignored_issues' => ['PossiblyUndefinedArrayOffset'],
             ],
+            'destructuringARequiredKeyOfAShapeStaysWithoutNull' => [
+                'code' => '<?php
+                    /** @var array{a: 1, 0: 2} $shape */
+                    $shape = ["a" => 1, 0 => 2];
+                    ["a" => $fromKey, 0 => $fromIndex] = $shape;',
+                'assertions' => [
+                    '$fromKey===' => '1',
+                    '$fromIndex===' => '2',
+                ],
+            ],
             'nestedDestructuringOfANullableListGivesNullToTheInnerItems' => [
                 'code' => '<?php
                     /** @var list<list<int>>|null $s */
@@ -458,7 +537,7 @@ final class ListTest extends TestCase
                     'PossiblyInvalidArrayAccess',
                 ],
             ],
-            'nestedDestructuringOfATraversableArrayAccessTakesItsValues' => [
+            'nestedDestructuringOfAnArrayAccessTakesWhatOffsetGetGives' => [
                 'code' => '<?php
                     /** @var ArrayIterator<int, list{string}> $s */
                     $s = new ArrayIterator([["x"]]);
@@ -468,8 +547,62 @@ final class ListTest extends TestCase
                     $t = rand(0, 1) ? [[1]] : new ArrayIterator([["x"]]);
                     [[$b]] = $t;',
                 'assertions' => [
-                    '$a===' => 'string',
-                    '$b===' => 'int|string',
+                    '$a===' => 'null|string',
+                    '$b===' => 'int|null|string',
+                ],
+            ],
+            'nestedDestructuringUnderAKeyTakesTheItemOfTheShapeAtTheKey' => [
+                'code' => '<?php
+                    /** @var array{user: array{id: int, name: string}, ok: bool} $data */
+                    $data = ["user" => ["id" => 1, "name" => "x"], "ok" => true];
+                    ["user" => ["id" => $id]] = $data;
+
+                    /** @var array{a: array{k: int}, b: array{k: string}} $v */
+                    $v = ["a" => ["k" => 1], "b" => ["k" => "x"]];
+                    ["a" => ["k" => $k]] = $v;
+
+                    /** @var array{a: array{k: int}, b: array{k: string}, c: bool} $w */
+                    $w = ["a" => ["k" => 1], "b" => ["k" => "x"], "c" => true];
+                    /** @var "a"|"b" $key */
+                    $key = rand(0, 1) ? "a" : "b";
+                    [$key => ["k" => $l]] = $w;
+
+                    /** @var list{array{k: int}, bool} $s */
+                    $s = [["k" => 1], true];
+                    [0 => ["k" => $m]] = $s;
+
+                    /** @var array{a: array{k: int}, b: bool}|array{a: array{k: string}} $u */
+                    $u = rand(0, 1) ? ["a" => ["k" => 1], "b" => true] : ["a" => ["k" => "x"]];
+                    ["a" => ["k" => $n]] = $u;',
+                'assertions' => [
+                    '$id===' => 'int',
+                    '$k===' => 'int',
+                    '$l===' => 'int|string',
+                    '$m===' => 'int',
+                    '$n===' => 'int|string',
+                ],
+            ],
+            'destructuringUnderANumericStringKeyTakesTheItemsOfTheShapeAndOfItsIntFallback' => [
+                'code' => '<?php
+                    /**
+                     * @param array{label: string, ...<int, int>} $data
+                     * @param "1"|"label" $key
+                     */
+                    function f(array $data, string $key): void {
+                        [$key => $value] = $data;
+
+                        /** @psalm-check-type-exact $value = int|string */
+                    }',
+            ],
+            'nestedDestructuringUnderANumericStringKeyAlsoTakesTheItemOfAnIntFallback' => [
+                'code' => '<?php
+                    /** @var array{label: array{k: string}, ...<int, array{k: int}>} $data */
+                    $data = ["label" => ["k" => "x"]];
+                    /** @var "1"|"label" $key */
+                    $key = rand(0, 1) ? "1" : "label";
+                    [$key => ["k" => $k]] = $data;',
+                'assertions' => [
+                    '$k===' => 'int|string',
                 ],
             ],
             'explicitLiteralKey' => [
@@ -890,6 +1023,24 @@ final class ListTest extends TestCase
                     ["a" => $p] = $e;',
                 'error_message' => "InvalidArrayOffset - src" . DIRECTORY_SEPARATOR . "somefile.php:3:29 - Cannot access value with offset",
             ],
+            'nestedDestructuringUnderAnOptionalKey' => [
+                'code' => '<?php
+                    /** @param array{user?: array{id: int}} $data */
+                    function f(array $data): int {
+                        ["user" => ["id" => $id]] = $data;
+                        return $id;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36',
+            ],
+            'nestedDestructuringUnderAKeyOnlyTheFallbackOfTheShapeHas' => [
+                'code' => '<?php
+                    /** @param array{user: array{id: int}, ...<string, string>} $data */
+                    function f(array $data): void {
+                        ["other" => [$x]] = $data;
+                        echo $x;
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37 - Cannot destructure non-array of type string',
+            ],
             'destructuringAPositionMissingFromSomeOfTheTypes' => [
                 'code' => '<?php
                     /** @param list{int, int}|ArrayObject<int, int> $source */
@@ -977,5 +1128,113 @@ final class ListTest extends TestCase
                 'error_message' => 'ArgumentTypeCoercion',
             ],
         ];
+    }
+
+    public function testDestructuringAnOptionalKeyGivesNullLikeADirectRead(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array{a?: 1} $shape */
+                function byKey(array $shape): void {
+                    ["a" => $fromKey] = $shape;
+                    /** @psalm-trace $fromKey */;
+                    $read = $shape["a"];
+                    /** @psalm-trace $read */;
+                    if ($fromKey === null) {
+                        echo "missing";
+                    }
+                }
+                /** @param array{0?: 1} $list */
+                function index(array $list): void {
+                    [$fromIndex] = $list;
+                    /** @psalm-trace $fromIndex */;
+                }
+                /** @param list<array{a?: 1}> $rows */
+                function rows(array $rows): void {
+                    foreach ($rows as ["a" => $z]) {
+                        /** @psalm-trace $z */;
+                    }
+                }
+                /** @param array{a?: 1} $shape */
+                function suppressed(array $shape): void {
+                    /** @psalm-suppress PossiblyUndefinedArrayOffset */
+                    ["a" => $fromKey] = $shape;
+                    /** @psalm-trace $fromKey */;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->line_from . ' ' . $issue->type . ' ' . $issue->message;
+        }
+
+        self::assertSame(
+            [
+                '4 PossiblyUndefinedArrayOffset Possibly undefined array key',
+                '5 Trace $fromKey: 1|null',
+                '6 PossiblyUndefinedArrayOffset Possibly undefined array key $shape[\'a\'] on array{a?: 1}',
+                '7 Trace $read: 1|null',
+                '14 PossiblyUndefinedArrayOffset Possibly undefined array key',
+                '15 Trace $fromIndex: 1|null',
+                '19 PossiblyUndefinedArrayOffset Possibly undefined array key',
+                '20 Trace $z: 1|null',
+                '27 Trace $fromKey: 1',
+            ],
+            $issues,
+        );
+    }
+
+    public function testDestructuringTheFirstItemOfAGenericListGivesItsValueType(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param list<int> $list */
+                function unkeyed(array $list): void {
+                    [$fromIndex] = $list;
+                    /** @psalm-trace $fromIndex */;
+                    $read = $list[0];
+                    /** @psalm-trace $read */;
+                }
+                /** @param list<int> $list */
+                function keyed(array $list): void {
+                    [0 => $fromKey] = $list;
+                    /** @psalm-trace $fromKey */;
+                }
+                /** @param array<string, int> $data */
+                function keys(array $data): void {
+                    [$first] = array_keys($data);
+                    /** @psalm-trace $first */;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->line_from . ' ' . $issue->type . ' ' . $issue->message;
+        }
+
+        self::assertSame(
+            [
+                '4 PossiblyUndefinedArrayOffset Possibly undefined array key',
+                '5 Trace $fromIndex: int',
+                '7 Trace $read: int',
+                '11 PossiblyUndefinedArrayOffset Possibly undefined array key',
+                '12 Trace $fromKey: int',
+                '16 PossiblyUndefinedArrayOffset Possibly undefined array key',
+                '17 Trace $first: string',
+            ],
+            $issues,
+        );
     }
 }

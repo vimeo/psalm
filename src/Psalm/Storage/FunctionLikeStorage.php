@@ -143,6 +143,13 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public array $template_defaults = [];
 
     /**
+     * Whether `$template_types` was inferred for a closure from a generic callable expectation.
+     *
+     * @internal
+     */
+    public bool $template_types_inferred = false;
+
+    /**
      * Where each template default is, for the issues about it.
      *
      * @var array<string, CodeLocation>
@@ -187,6 +194,22 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      * @var array<string, list<list<string>>>
      */
     public array $throw_intersections = [];
+
+    /**
+     * The templates declared as thrown (`@throws E`), by the class of their bound each stands for in $throws (only
+     * those not also declared on their own): a call throws what it binds them to
+     *
+     * @var array<string, non-empty-list<array{string, string}>> the template's name and defining entity
+     */
+    public array $throw_templates = [];
+
+    /**
+     * Like $throw_templates, of the method this one implements or overrides without a docblock of its own: a call
+     * binds them, and the body is checked against what they are bound to by the class
+     *
+     * @var array<string, non-empty-list<array{string, string}>>
+     */
+    public array $inherited_throw_templates = [];
 
     /**
      * The thrown classes that are also declared on their own (`@throws A` beside `@throws A&B`)
@@ -252,7 +275,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     /**
      * The properties of the objects its parameters (and, of a closure, its captured variables) hold that the body
      * writes, by variable name: true when it assigns the property itself, false when it only writes items or
-     * properties of what it holds
+     * properties of what it holds. Of a method, `this` has those that the closures it passes to a call write.
      *
      * @var array<string, array<string, bool>>
      */
@@ -260,8 +283,9 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
 
     /**
      * The calls the body passes its parameters to, which may write their properties: the parameter name (`this` for
-     * `$this` passed by a method), the id of the function-like called (as in $called_function_like_ids, or
-     * `$param::method` for a method of a parameter) and the offset or name of the argument the parameter is, null when
+     * `$this` passed by a method or a closure), the id of the function-like called (as in $called_function_like_ids,
+     * `$param::method` for a method of a parameter, or `$this->property::method` for a method of a property of `$this`)
+     * and the offset or name of the argument the parameter is, null when
      * the method is called on the parameter itself. When the argument is a property of the parameter, which the call
      * writes if it takes it by reference: the path of the property (`a`, or `a->b` for one of the object `a` holds),
      * and false if only an item of it is passed. The name of the parameter is `::` for a static property passed by a

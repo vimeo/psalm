@@ -54,9 +54,9 @@ final class ObjectComparator
 
         if ($container_type_part instanceof TTemplateParam
             && $input_type_part instanceof TTemplateParam
-            && $container_type_part->defining_class != $input_type_part->defining_class
-            && 1 == count($container_type_part->as->getAtomicTypes())
-            && 1 == count($input_type_part->as->getAtomicTypes())
+            && $container_type_part->defining_class !== $input_type_part->defining_class
+            && 1 === count($container_type_part->as->getAtomicTypes())
+            && 1 === count($input_type_part->as->getAtomicTypes())
             // a template of a callable type or of a closure literal is no template of a function this reads
             && !self::isTemplateOfACallable($container_type_part->defining_class)
             && !self::isTemplateOfACallable($input_type_part->defining_class)) {
@@ -81,7 +81,7 @@ final class ObjectComparator
                  && !$containerDefinedInFunction)
                 || ($inputDefinedInFunction
                     && !$containerDefinedInFunction
-                    && strtolower($inputDefiningClass) != strtolower($container_type_part->defining_class))) {
+                    && strtolower($inputDefiningClass) !== strtolower($container_type_part->defining_class))) {
                 $containerAs = current($container_type_part->as->getAtomicTypes());
                 $inputAs = current($input_type_part->as->getAtomicTypes());
                 if ($containerAs instanceof TNamedObject && $inputAs instanceof TNamedObject) {
@@ -115,10 +115,8 @@ final class ObjectComparator
             } else {
                 $container_was_static = $intersection_container_type->is_static;
 
-                $intersection_container_type_lower = strtolower(
-                    $codebase->classlikes->getUnAliasedName(
-                        $intersection_container_type->value,
-                    ),
+                $intersection_container_type_lower = $codebase->classlikes->getUnAliasedNameLc(
+                    $intersection_container_type->value,
                 );
             }
 
@@ -309,11 +307,7 @@ final class ObjectComparator
         } else {
             $input_was_static = $intersection_input_type->is_static;
 
-            $intersection_input_type_lower = strtolower(
-                $codebase->classlikes->getUnAliasedName(
-                    $intersection_input_type->value,
-                ),
-            );
+            $intersection_input_type_lower = $codebase->classlikes->getUnAliasedNameLc($intersection_input_type->value);
         }
 
         // an object with __invoke() is a callable-object, of the signature of its __invoke()
@@ -363,12 +357,6 @@ final class ObjectComparator
             ) {
                 return true;
             }
-        }
-
-        if ($intersection_input_type_lower === 'traversable'
-            && $intersection_container_type_lower === 'iterable'
-        ) {
-            return true;
         }
 
         if ($allow_interface_equality

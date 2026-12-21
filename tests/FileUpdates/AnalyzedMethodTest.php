@@ -36,7 +36,7 @@ final class AnalyzedMethodTest extends TestCase
 
         $providers = new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             null,
             null,
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -1498,5 +1498,79 @@ final class AnalyzedMethodTest extends TestCase
         $this->assertSame([], $updated_maps[0]);
         $this->assertSame([], $updated_maps[1]);
         $this->assertSame([], $updated_maps[2]);
+    }
+
+    public function testFileMapsForgetTheCodeOfADeletedMethod(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $codebase->store_node_types = true;
+
+        $config = $codebase->config;
+        $config->throw_exception = false;
+
+        $this->file_provider->registerFile('somefile.php', '<?php
+            final class A {
+                public function removed(): void { echo strlen("removed"); }
+                public function kept(): void { echo strlen("a"); echo strlen("b"); }
+            }
+        ');
+
+        $codebase->addFilesToAnalyze(['somefile.php' => 'somefile.php']);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->file_provider->setOpenContents('somefile.php', '<?php
+            final class A {
+                public function kept(): void { echo strlen("a"); echo strlen("b"); }
+            }
+        ');
+
+        $codebase->reloadFiles($this->project_analyzer, ['somefile.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame(
+            [93 => [96, 'strlen', 0], 111 => [114, 'strlen', 0]],
+            $codebase->analyzer->getMapsForFile('somefile.php')[2],
+        );
+    }
+
+    public function testFileMapsKeepAnEntryShiftedToTheOffsetOfAnother(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $codebase->store_node_types = true;
+
+        $config = $codebase->config;
+        $config->throw_exception = false;
+
+        $this->file_provider->registerFile('somefile.php', '<?php
+            final class A {
+                public function kept(): void { echo strlen("a"); echo strlen("b"); }
+            }
+        ');
+
+        $codebase->addFilesToAnalyze(['somefile.php' => 'somefile.php']);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        // the 18 inserted characters move each call of kept() to where the next one was
+        $this->file_provider->setOpenContents('somefile.php', '<?php
+            final class A {
+                function n() {}   public function kept(): void { echo strlen("a"); echo strlen("b"); }
+            }
+        ');
+
+        $codebase->reloadFiles($this->project_analyzer, ['somefile.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame(
+            [
+                [92 => [96, 'void'], 104 => [110, 'strlen()'], 122 => [128, 'strlen()']],
+                [104 => [115, '1'], 122 => [133, '1']],
+                [111 => [114, 'strlen', 0], 129 => [132, 'strlen', 0]],
+            ],
+            $codebase->analyzer->getMapsForFile('somefile.php'),
+        );
     }
 }

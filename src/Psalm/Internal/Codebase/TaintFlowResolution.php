@@ -298,14 +298,6 @@ final class TaintFlowResolution
     private const LATER_REACH_SIZE = 6;
 
     /**
-     * Node id => the nodes linked to it by a specialization, either way. Most nodes are linked to a single
-     * node, which needs no array.
-     *
-     * @var array<string, string|non-empty-list<string>>
-     */
-    private array $specialization_links = [];
-
-    /**
      * Node id => observable depths, packed (see computeObservableDepths()); 0 if absent
      *
      * @var array<string, int>
@@ -340,6 +332,12 @@ final class TaintFlowResolution
      * @var array<string, int>
      */
     private array $sink_taints = [];
+
+    /** The taints of user input (Codebase::getInputTaints()) */
+    private readonly int $input_taints;
+
+    /** The taints of user input with their shadows (see TaintShadows) */
+    private readonly int $input_taints_and_shadows;
 
     /** @var array<string, int> */
     private array $path_type_ids = [];
@@ -1146,6 +1144,9 @@ final class TaintFlowResolution
      *                                              read
      * @param array<string, true> $shared_state see TaintFlowGraph::addSharedState()
      * @param array<string, list<string>> $closures see TaintFlowGraph::addClosure()
+     * @param array<string, string|non-empty-list<string>> $specialization_links node id => the nodes linked to it by
+     *                                                                         a specialization, either way (see
+     *                                                                         linkSpecializations())
      * @psalm-capabilities read-props
      */
     public function __construct(
@@ -1160,6 +1161,7 @@ final class TaintFlowResolution
         private readonly array $impure_functions,
         private readonly array $shared_state,
         private readonly array $closures,
+        private readonly array $specialization_links,
         private readonly NodeTable $table,
         private readonly Config $config,
         private readonly ProjectAnalyzer $project_analyzer,
@@ -1173,6 +1175,9 @@ final class TaintFlowResolution
         foreach ($sinks as $id => $row) {
             $this->sink_taints[$id] = $table->getTaints($row) & ~TaintShadows::INTERNAL;
         }
+
+        $this->input_taints = $codebase->getInputTaints();
+        $this->input_taints_and_shadows = $this->input_taints | TaintShadows::of($this->input_taints);
     }
 
     public function resolve(Progress $progress): void
@@ -1278,70 +1283,66 @@ final class TaintFlowResolution
     }
 
     /**
-     * Restricts the resolution to the nodes from which a sink is reachable, and computes what it needs to
+     * Restricts the resolution to the nodes between a source and a sink, and computes what it needs to
      * know of the graph beforehand.
      *
-     * @return array<string, true> the nodes from which a sink is reachable
+     * @return array<string, true> the nodes a source reaches and from which a sink is reachable
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function prepareGraph(): array
     {
-        /** @var array<string, string|list<string>> $reverse */
-        $reverse = [];
-        $links = [];
-
-        foreach ($this->forward_edges as $from_id => $destinations) {
-            self::linkSpecialization($links, $from_id);
-
-            foreach ($destinations as $to_id => $_) {
-                // A single predecessor needs no array. Promote it only when a second edge arrives.
-                if (!isset($reverse[$to_id])) {
-                    $reverse[$to_id] = $from_id;
-                } elseif (is_array($reverse[$to_id])) {
-                    $reverse[$to_id][] = $from_id;
-                } else {
-                    $reverse[$to_id] = [$reverse[$to_id], $from_id];
-                }
-                self::linkSpecialization($links, $to_id);
-            }
-        }
-
-        // Specialization links taken from the unspecialized_id of the nodes, rather than from their ids, as
-        // well (see linkSpecialization()). Sinks are registered in $this->nodes too, but sources are not.
-        foreach ($this->nodes as $id => $row) {
-            $this->linkSpecializationByField($links, $id, $row);
-        }
-
-        foreach ($this->sources as $id => $row) {
-            $this->linkSpecializationByField($links, $id, $row);
-        }
-
-        // A specialized node holds its own copy of the id of its unspecialized form: link it to the string the
-        // keys of $links hold instead.
-        $ids = array_keys($links);
-        $ids = array_combine($ids, $ids);
-
-        foreach ($links as $id => $linked_ids) {
-            if (count($linked_ids) === 1) {
-                $linked_id = array_key_first($linked_ids);
-                $this->specialization_links[$id] = $ids[$linked_id] ??= $linked_id;
-            } else {
-                $this->specialization_links[$id] = array_keys($linked_ids);
-            }
-        }
-
-        unset($links, $ids);
-
-        // The search runs backwards from the sinks over the forward edges, treating specialization links
-        // as bidirectional so that a node whose specialized or de-specialized form can reach a sink is
-        // itself kept (the resolution walk maps freely between the two).
-        $sink_reachable = [];
+        // Both searches treat specialization links as bidirectional so that a node whose specialized or
+        // de-specialized form is reached is itself kept (the resolution walk maps freely between the two).
+        // The first one runs forwards from the sources.
+        $source_reachable = [];
         $queue = [];
 
-        foreach ($this->sinks as $id => $_) {
-            $sink_reachable[$id] = true;
+        foreach ($this->sources as $id => $_) {
+            $source_reachable[$id] = true;
             $queue[] = $id;
         }
+
+        /** @var array<string, string|list<string>> $reverse the edges between the nodes a source reaches */
+        $reverse = [];
+
+        while ($queue) {
+            $id = array_pop($queue);
+
+            foreach ($this->forward_edges[$id] ?? [] as $to_id => $_) {
+                // A single predecessor needs no array. Promote it only when a second edge arrives.
+                if (!isset($reverse[$to_id])) {
+                    $reverse[$to_id] = $id;
+                } elseif (is_array($reverse[$to_id])) {
+                    $reverse[$to_id][] = $id;
+                } else {
+                    $reverse[$to_id] = [$reverse[$to_id], $id];
+                }
+
+                if (!isset($source_reachable[$to_id])) {
+                    $source_reachable[$to_id] = true;
+                    $queue[] = $to_id;
+                }
+            }
+
+            foreach ((array) ($this->specialization_links[$id] ?? []) as $linked_id) {
+                if (!isset($source_reachable[$linked_id])) {
+                    $source_reachable[$linked_id] = true;
+                    $queue[] = $linked_id;
+                }
+            }
+        }
+
+        // The second one runs backwards from the sinks found, over the edges the first one took.
+        $sink_reachable = [];
+
+        foreach ($this->sinks as $id => $_) {
+            if (isset($source_reachable[$id])) {
+                $sink_reachable[$id] = true;
+                $queue[] = $id;
+            }
+        }
+
+        unset($source_reachable);
 
         while ($queue) {
             $id = array_pop($queue);
@@ -1361,10 +1362,12 @@ final class TaintFlowResolution
             }
         }
 
-        foreach ($this->forward_edges as $from_id => $destinations) {
-            if (!isset($sink_reachable[$from_id])) {
-                unset($this->forward_edges[$from_id]);
+        // The edges are shared with the graph: the few kept go in a new array rather than the graph's
+        // being copied to unset the rest.
+        $forward_edges = [];
 
+        foreach ($sink_reachable === [] ? [] : $this->forward_edges as $from_id => $destinations) {
+            if (!isset($sink_reachable[$from_id])) {
                 continue;
             }
 
@@ -1379,8 +1382,11 @@ final class TaintFlowResolution
             if (count($destinations) > 1) {
                 ksort($destinations, SORT_STRING);
             }
-            $this->forward_edges[$from_id] = $destinations;
+            $forward_edges[$from_id] = $destinations;
         }
+
+        $this->forward_edges = $forward_edges;
+        unset($forward_edges);
 
         // The states, and so where flows converge (see enterConvergence()) and the traces of the flows
         // reported, depend on the order the call sites of a node are left through (see walk()).
@@ -1395,6 +1401,71 @@ final class TaintFlowResolution
         $this->computeTaintAddingReachable($reverse);
 
         return $sink_reachable;
+    }
+
+    /**
+     * Node id => the nodes linked to it by a specialization, either way. Most nodes are linked to a single node, which
+     * needs no array. They take a walk of the whole graph: the resolutions of a graph share them.
+     *
+     * @param array<string, array<string, Path>> $forward_edges
+     * @param array<string, string|DataFlowNode> $nodes rows of $table
+     * @param array<string, string|DataFlowNode> $sources rows of $table
+     * @return array<string, string|non-empty-list<string>>
+     * @psalm-mutation-free
+     */
+    public static function linkSpecializations(
+        array $forward_edges,
+        array $nodes,
+        array $sources,
+        NodeTable $table,
+    ): array {
+        $links = [];
+
+        // most ids are of no specialization: they are told apart here rather than by a call for each
+        foreach ($forward_edges as $from_id => $destinations) {
+            if (str_contains($from_id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)) {
+                self::linkSpecialization($links, $from_id);
+            }
+
+            foreach ($destinations as $to_id => $_) {
+                if (str_contains($to_id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)) {
+                    self::linkSpecialization($links, $to_id);
+                }
+            }
+        }
+
+        // Specialization links taken from the unspecialized_id of the nodes, rather than from their ids, as
+        // well (see linkSpecialization()). Sinks are registered in $nodes too, but sources are not. A row the
+        // table encodes is specialized only with the id of its specialization (see NodeTable::encode()).
+        foreach ($nodes as $id => $row) {
+            if (!is_string($row) || str_contains($id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)) {
+                self::linkSpecializationByField($links, $id, $row, $table);
+            }
+        }
+
+        foreach ($sources as $id => $row) {
+            if (!is_string($row) || str_contains($id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)) {
+                self::linkSpecializationByField($links, $id, $row, $table);
+            }
+        }
+
+        // A specialized node holds its own copy of the id of its unspecialized form: link it to the string the
+        // keys of $links hold instead.
+        $ids = array_keys($links);
+        $ids = array_combine($ids, $ids);
+
+        $specialization_links = [];
+
+        foreach ($links as $id => $linked_ids) {
+            if (count($linked_ids) === 1) {
+                $linked_id = array_key_first($linked_ids);
+                $specialization_links[$id] = $ids[$linked_id] ??= $linked_id;
+            } else {
+                $specialization_links[$id] = array_keys($linked_ids);
+            }
+        }
+
+        return $specialization_links;
     }
 
     /**
@@ -1427,11 +1498,15 @@ final class TaintFlowResolution
      *
      * @param array<string, non-empty-array<string, true>> $links
      * @param-out array<string, non-empty-array<string, true>> $links
-     * @psalm-capabilities read-props|write-refs
+     * @psalm-capabilities write-refs
      */
-    private function linkSpecializationByField(array &$links, string $id, string|DataFlowNode $row): void
-    {
-        $unspecialized_id = $this->table->getUnspecializedId($id, $row);
+    private static function linkSpecializationByField(
+        array &$links,
+        string $id,
+        string|DataFlowNode $row,
+        NodeTable $table,
+    ): void {
+        $unspecialized_id = $table->getUnspecializedId($id, $row);
 
         if ($unspecialized_id === null) {
             return;
@@ -2945,7 +3020,8 @@ final class TaintFlowResolution
         $kept = $this->state_kept[$state];
         $added = $this->state_added[$state];
 
-        $input_taints = $this->codebase->getInputTaints();
+        $input_taints = $this->input_taints;
+        $not_input_added = ~($this->input_taints_and_shadows | TaintKind::ENCODED_INPUT);
 
         $destinations = $this->walk_edges[$from_id];
 
@@ -2959,7 +3035,7 @@ final class TaintFlowResolution
             // A path adds the input taints (a decoder giving back what escapes removed) to a flow of input only: a
             // flow of secrets doesn't become user input. A source of input a plugin adds is a source of its own.
             if ((($kept | $added) & $input_taints) === 0) {
-                $path_added &= ~($input_taints | TaintShadows::of($input_taints) | TaintKind::ENCODED_INPUT);
+                $path_added &= $not_input_added;
             }
 
             $next_kept = $kept;
@@ -3874,7 +3950,6 @@ final class TaintFlowResolution
      */
     private function getCallerStates(int $entry): array
     {
-        /** @var array<int, int> $states */
         $states = unpack('V*', $this->entry_caller_states[$entry]);
 
         return $states;
@@ -4743,8 +4818,7 @@ final class TaintFlowResolution
      */
     private function getTaintsAddedTo(int $taints, int $added): int
     {
-        $input_taints = $this->codebase->getInputTaints();
-        $input_taints |= TaintShadows::of($input_taints);
+        $input_taints = $this->input_taints_and_shadows;
 
         // a walk decoding hexadecimal digits adds ENCODED_INPUT with what they decode to
         if (($taints & $added & TaintKind::ENCODED_INPUT) !== 0) {
@@ -5078,7 +5152,6 @@ final class TaintFlowResolution
 
         // so do the flows of its walk entering other convergences
         if ($this->entry_taint_dependents[$convergence] !== '') {
-            /** @var array<int, int> $dependents */
             $dependents = unpack('V*', $this->entry_taint_dependents[$convergence]);
 
             for ($i = 1, $count = count($dependents); $i < $count; $i += 2) {
@@ -5978,7 +6051,6 @@ final class TaintFlowResolution
     private function findTaintCaller(int $entry, int $taint, int $time): ?int
     {
         // each taint of an entry is given by one of them
-        /** @var array<int, int> $taint_callers */
         $taint_callers = unpack('q*', $this->entry_taint_callers[$entry]);
 
         for ($i = 1, $count = count($taint_callers); $i < $count; $i += 3) {

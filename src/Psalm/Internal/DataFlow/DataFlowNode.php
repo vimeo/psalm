@@ -293,8 +293,9 @@ final class DataFlowNode implements Stringable
         // A taint source/sink is identified by *where* it occurs, so its location doubles as the
         // specialization key and is thereby folded into the id: id -> location is a pure function
         // (see the class invariant). There is deliberately no independent location parameter -- a
-        // caller cannot give the same id two different locations.
-        $specialization_key = self::getSpecializationKey($code_location);
+        // caller cannot give the same id two different locations. The key includes the end, as an expression and
+        // one nested in it (`$a->b()` in `$a->b()->c()`) can start at the same offset.
+        $specialization_key = self::getSpecializationKey($code_location) . '-' . $code_location->raw_file_end;
 
         return self::make($taint_id, $taint_id, $code_location, $specialization_key, $taints);
     }
@@ -392,8 +393,8 @@ final class DataFlowNode implements Stringable
         FunctionLikeStorage $storage,
         ?CodeLocation $specialization_location = null,
     ): self {
-        $arg_id = strtolower($cased_method_id) . '#' . ($argument_offset + 1)
-            . (self::$method_suffixes[strtolower($cased_method_id)] ?? '');
+        $method_id = strtolower($cased_method_id);
+        $arg_id = $method_id . '#' . ($argument_offset + 1) . (self::$method_suffixes[$method_id] ?? '');
 
         $label = $cased_method_id . '#' . ($argument_offset + 1);
 
@@ -450,9 +451,10 @@ final class DataFlowNode implements Stringable
 
         $param = self::getParameter($storage, $argument_offset);
 
+        $method_id = strtolower($cased_method_id);
+
         return self::make(
-            strtolower($cased_method_id) . '#' . ($argument_offset + 1) . ' out'
-                . (self::$method_suffixes[strtolower($cased_method_id)] ?? ''),
+            $method_id . '#' . ($argument_offset + 1) . ' out' . (self::$method_suffixes[$method_id] ?? ''),
             $cased_method_id . '#' . ($argument_offset + 1) . ' out',
             $param?->location,
             $specialization_key,
@@ -929,8 +931,10 @@ final class DataFlowNode implements Stringable
             $specialization_key = self::getSpecializationKey($specialization_location);
         }
 
+        $method_id = strtolower($cased_method_id);
+
         return self::make(
-            strtolower($cased_method_id) . (self::$method_suffixes[strtolower($cased_method_id)] ?? ''),
+            $method_id . (self::$method_suffixes[$method_id] ?? ''),
             $cased_method_id,
             self::getReturnLocation($storage),
             $specialization_key,

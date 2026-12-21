@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -77,8 +78,8 @@ final class InArrayReturnTypeProvider implements FunctionReturnTypeProviderInter
 
         if (UnionTypeComparator::canExpressionTypesBeIdentical(
             $event->getStatementsSource()->getCodebase(),
-            $needle_type,
-            $haystack_item_type,
+            ArrayAnalyzer::addHiddenIntKey($needle_type),
+            ArrayAnalyzer::addHiddenIntKey($haystack_item_type),
         )) {
             return $bool;
         }

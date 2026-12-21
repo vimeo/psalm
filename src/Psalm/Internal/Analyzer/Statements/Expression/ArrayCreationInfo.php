@@ -21,6 +21,13 @@ final class ArrayCreationInfo
     public array $item_key_atomic_types = [];
 
     /**
+     * The key type of each item whose key is an expression, to report what is invalid in each of them
+     *
+     * @var list<Union>
+     */
+    public array $written_item_key_types = [];
+
+    /**
      * @var list<Atomic>
      */
     public array $item_value_atomic_types = [];
@@ -29,6 +36,13 @@ final class ArrayCreationInfo
      * @var array<int|string, Union>
      */
     public array $property_types = [];
+
+    /**
+     * The key and value types of the items added at keys that aren't known, see addItemsAtUnknownKeys()
+     *
+     * @var list<array{Union, Union}>
+     */
+    public array $items_at_unknown_keys = [];
 
     /**
      * @var array<string, true>
@@ -113,12 +127,15 @@ final class ArrayCreationInfo
 
     /**
      * The nodes of the unpacked items, whose paths are added once the keys they end up at are
-     * known, with the parent nodes of the arrays unpacked and whether some of their items end up at an
-     * unknown key
+     * known, with the parent nodes of the arrays unpacked, whether some of their items end up at an
+     * unknown key, and the lowest key of their items in a command (see ShellCommandTaints), if bounded
      *
-     * @var list<array{DataFlowNode, array<string, DataFlowNode>, bool}>
+     * @var list<array{DataFlowNode, array<string, DataFlowNode>, bool, ?int}>
      */
     public array $unpacked_nodes = [];
+
+    /** Whether the array is the command of a call (see ShellCommandTaints) */
+    public bool $is_command = false;
 
     public bool $can_be_empty = true;
 
@@ -148,5 +165,17 @@ final class ArrayCreationInfo
         foreach ($value_type->getAtomicTypes() as $atomic_type) {
             $this->item_value_atomic_types[] = $atomic_type;
         }
+    }
+
+    /**
+     * Adds items written under keys that aren't known: a key of unknown value, or the items of an unpacked array
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function addItemsAtUnknownKeys(Union $key_type, Union $value_type): void
+    {
+        $this->addItemKeyTypes($key_type);
+        $this->addItemValueTypes($value_type);
+        $this->items_at_unknown_keys[] = [$key_type, $value_type];
     }
 }

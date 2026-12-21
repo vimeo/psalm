@@ -21,7 +21,6 @@ use function array_diff_key;
 use function array_intersect_key;
 use function array_keys;
 use function array_merge;
-use function count;
 use function in_array;
 
 /**
@@ -38,7 +37,7 @@ final class ElseAnalyzer
         IfScope $if_scope,
         Context $else_context,
         Context $outer_context,
-        ?PhpParser\Node\Expr $if_cond = null,
+        PhpParser\Node\Expr $if_cond,
     ): ?bool {
         if (!$else && !$if_scope->negated_clauses && !$else_context->clauses) {
             $if_scope->final_actions = array_merge([ScopeAnalyzer::ACTION_NONE], $if_scope->final_actions);
@@ -61,7 +60,6 @@ final class ElseAnalyzer
             $reconciliation = $if_scope->negated_types_reconciliation;
 
             if (!$else
-                && $if_cond !== null
                 && $reconciliation !== null
                 && $reconciliation[0] === $else_types
                 && $reconciliation[1] === $else_context->vars_in_scope
@@ -86,14 +84,14 @@ final class ElseAnalyzer
                     $else_context->inside_loop,
                     match (true) {
                         $else !== null => new CodeLocation(
-                            $statements_analyzer->getSource(),
+                            $statements_analyzer,
                             $else,
                             $outer_context->include_location,
                         ),
                         // no else: the code after the if where its condition is false, like the else
                         // IfElseAnalyzer reconciles first
-                        $if_cond !== null && $outer_context->check_variables => new CodeLocation(
-                            $statements_analyzer->getSource(),
+                        $outer_context->check_variables => new CodeLocation(
+                            $statements_analyzer,
                             $if_cond instanceof PhpParser\Node\Expr\BooleanNot ? $if_cond->expr : $if_cond,
                             $outer_context->include_location,
                         ),
@@ -128,6 +126,7 @@ final class ElseAnalyzer
                 $changed_var_ids,
                 $original_context->vars_in_scope,
                 [],
+                $else_types,
             );
         }
 
@@ -178,8 +177,7 @@ final class ElseAnalyzer
         };
         // has a return/throw at end
         $has_ending_statements = $final_actions === [ScopeAnalyzer::ACTION_END];
-        $has_leaving_statements = $has_ending_statements
-            || (count($final_actions) && !in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true));
+        $has_leaving_statements = ScopeAnalyzer::leavesScope($final_actions);
 
         $has_break_statement = $final_actions === [ScopeAnalyzer::ACTION_BREAK];
         $has_continue_statement = $final_actions === [ScopeAnalyzer::ACTION_CONTINUE];
@@ -200,9 +198,7 @@ final class ElseAnalyzer
         }
 
         // if it doesn't end in a return (an implicit else that no value reaches assigns nothing either)
-        if (!$has_leaving_statements && $if_scope->implicit_else_is_impossible) {
-            $if_scope->reasonable_clauses = [];
-        } elseif (!$has_leaving_statements) {
+        if (!$has_leaving_statements && !$if_scope->implicit_else_is_impossible) {
             // updateIfScope() gets the context from before the else, not the one the code after the if continues in
             $outer_context->detachReferencesReboundIn($else_context, $statements_analyzer, $else->stmts ?? []);
 
@@ -223,12 +219,13 @@ final class ElseAnalyzer
                 $new_assigned_var_ids + $if_scope->elseif_cond_assigned_var_ids,
                 $new_possibly_assigned_var_ids,
                 $if_scope->if_cond_changed_var_ids,
-                true,
                 $if_scope->elseif_cond_assigned_var_ids,
                 branch_nodes: $else->stmts ?? [],
                 detach_references: false,
             );
+        }
 
+        if (!$has_leaving_statements) {
             $if_scope->reasonable_clauses = [];
         }
 
@@ -240,7 +237,7 @@ final class ElseAnalyzer
                 $has_leaving_statements,
                 array_keys($if_scope->negatable_if_types),
                 $if_scope->updated_vars,
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
             );
         }
 
@@ -265,16 +262,16 @@ final class ElseAnalyzer
                     ];
                 }
             } else {
+                // updateIfScope() recorded what the else possibly assigned
                 $if_scope->new_vars_possibly_in_scope = [
                     ...$vars_possibly_in_scope,
                     ...$if_scope->new_vars_possibly_in_scope,
                 ];
-
-                $if_scope->possibly_assigned_var_ids = array_merge(
-                    $new_possibly_assigned_var_ids,
-                    $if_scope->possibly_assigned_var_ids,
-                );
             }
+        }
+
+        if (!$has_leaving_statements) {
+            $outer_context->mergeVariableChecks($else_context);
         }
 
         if ($outer_context->collect_exceptions) {

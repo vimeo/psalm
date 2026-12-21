@@ -12,6 +12,7 @@ use PhpParser\ErrorHandler;
 use PhpParser\NameContext;
 use PhpParser\Node;
 use PhpParser\Node\Expr;
+use PhpParser\Node\Identifier;
 use PhpParser\Node\IntersectionType;
 use PhpParser\Node\Name;
 use PhpParser\Node\NullableType;
@@ -19,11 +20,20 @@ use PhpParser\Node\Stmt;
 use PhpParser\Node\UnionType;
 use PhpParser\NodeVisitorAbstract;
 
+use function str_starts_with;
+
 /**
  * @internal
  */
 final class SimpleNameResolver extends NodeVisitorAbstract
 {
+    /** The magic methods Psalm finds by the names of their nodes */
+    private const MAGIC_METHODS = [
+        '__construct' => '__construct',
+        '__destruct' => '__destruct',
+        '__tostring' => '__toString',
+    ];
+
     private readonly NameContext $nameContext;
 
     private ?int $start_change = null;
@@ -85,6 +95,10 @@ final class SimpleNameResolver extends NodeVisitorAbstract
             }
         }
 
+        if ($node instanceof Stmt\ClassMethod) {
+            self::resolveMagicMethodName($node->name);
+        }
+
         if ($node instanceof Stmt\ClassMethod
             && $this->start_change
             && $this->end_change
@@ -117,6 +131,10 @@ final class SimpleNameResolver extends NodeVisitorAbstract
         ) {
             if ($node->class instanceof Name) {
                 $node->class = $this->resolveClassName($node->class);
+            }
+
+            if ($node instanceof Expr\StaticCall && $node->name instanceof Identifier) {
+                self::resolveMagicMethodName($node->name);
             }
         } elseif ($node instanceof Stmt\Catch_) {
             foreach ($node->types as &$type) {
@@ -171,7 +189,6 @@ final class SimpleNameResolver extends NodeVisitorAbstract
     private function addAlias(Node\UseItem $use, int $type, ?Name $prefix = null): void
     {
         // Add prefix for group uses
-        /** @var Name $name */
         $name = $prefix ? Name::concat($prefix, $use->name) : $use->name;
         // Type is determined either by individual element or whole use declaration
         $type |= $use->type;
@@ -243,9 +260,7 @@ final class SimpleNameResolver extends NodeVisitorAbstract
                 $name,
                 $name->getAttributes(),
             );
-            if ($namespaceName instanceof Name) {
-                $name->setAttribute('namespacedName', $namespaceName->toString());
-            }
+            $name->setAttribute('namespacedName', $namespaceName->toString());
         }
         return $name;
     }
@@ -258,6 +273,31 @@ final class SimpleNameResolver extends NodeVisitorAbstract
         }
 
         return $this->resolveName($name, Stmt\Use_::TYPE_NORMAL);
+    }
+
+    /**
+     * The name the code gives the method, which `__FUNCTION__` and `__METHOD__` hold: the one of its node is
+     * `__construct` for `__Construct`
+     */
+    public static function getWrittenMethodName(Stmt\ClassMethod $method): string
+    {
+        /** @var string */
+        return $method->name->getAttribute('writtenName', $method->name->name);
+    }
+
+    /**
+     * `__Construct` is the constructor too: method names are case-insensitive
+     */
+    private static function resolveMagicMethodName(Identifier $name): void
+    {
+        $magic_name = str_starts_with($name->name, '__')
+            ? self::MAGIC_METHODS[$name->toLowerString()] ?? $name->name
+            : $name->name;
+
+        if ($magic_name !== $name->name) {
+            $name->setAttribute('writtenName', $name->name);
+            $name->name = $magic_name;
+        }
     }
 
     private function addNamespacedName(Stmt\Class_ $node): void
@@ -281,8 +321,6 @@ final class SimpleNameResolver extends NodeVisitorAbstract
     {
         $resolvedName = Name::concat($this->nameContext->getNamespace(), (string) $node->name);
 
-        if (null !== $resolvedName) {
-            $node->setAttribute('resolvedName', $resolvedName->toString());
-        }
+        $node->setAttribute('resolvedName', $resolvedName->toString());
     }
 }

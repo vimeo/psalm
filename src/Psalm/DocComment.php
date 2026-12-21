@@ -79,7 +79,6 @@ final class DocComment
         }
 
         foreach ($parsed_docblock->tags as $special_key => $_) {
-            /** @psalm-suppress RedundantCast */
             if (str_starts_with((string) $special_key, 'psalm-')) {
                 $special_key = substr($special_key, 6);
 
@@ -125,8 +124,7 @@ final class DocComment
         $ret = [];
 
         foreach (explode(',', $matches['issues']) as $suppressed_issue) {
-            $issue_offset += strspn($suppressed_issue, "\t\n\f\r ");
-            $ret[$issue_offset] = trim($suppressed_issue);
+            $ret[$issue_offset + strspn($suppressed_issue, "\t\n\f\r ")] = trim($suppressed_issue);
             $issue_offset += strlen($suppressed_issue) + 1;
         }
 

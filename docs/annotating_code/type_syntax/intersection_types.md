@@ -78,11 +78,12 @@ Scalar types can be intersected too: `lowercase-string&non-empty-string` is a `n
 `lowercase-string&non-falsy-string` a non-falsy lowercase string, `literal-string&non-falsy-string` a non-falsy
 literal string, `numeric-string&non-falsy-string` a numeric string other than `'0'`, `lowercase-string&numeric-string`
 a numeric string such as `'1e3'` but not `'1E3'`, `int<0, max>&int<min, 10>` an `int<0, 10>`,
-`int&int-mask<1, 2>` is `0|1|2|3`, `array-key&string` is `string` and `string&callable` is a `callable-string`.
+`int&int-mask<1, 2>` is `0|1|2|3`, `array-key&string` is `string`, `string&callable` is a `callable-string` and
+`interface-string&class-string<Foo>` is `interface-string<Foo>`.
 Types referring to class constants, such as `value-of<Foo::BAR>&int` or `(Foo::A|Foo::B)&int<2, 5>`, are intersected
 once the constants are known.
 An intersection Psalm has no exact type for (e.g. `literal-string&lowercase-string`) is reported as an invalid
-docblock, and so is one no value can have (e.g. `int<0, 5>&int<6, 10>`).
+docblock, and so is one no value can have (e.g. `int<0, 5>&int<6, 10>` or `interface-string&enum-string`).
 
 A conditional type can be intersected with other types: `(T is int ? A : B)&C` is `(T is int ? A&C : B&C)`, a
 branch no value can have becoming `never`.

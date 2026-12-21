@@ -14,12 +14,14 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 
 /**
  * @psalm-immutable
  * @psalm-type TProperties=array{
  *      from_docblock?: bool,
  *      from_calculation?: bool,
+ *      from_array_key?: bool,
  *      int_mask_bits?: ?int,
  *      from_property?: bool,
  *      from_static_property?: bool,
@@ -70,6 +72,12 @@ final class Union implements TypeNode
      * Whether the type originated from integer calculation
      */
     public bool $from_calculation = false;
+
+    /**
+     * Whether the type holds a string key read from an array. PHP casts keys like `'5'` to ints, so the value may be
+     * an int.
+     */
+    public bool $from_array_key = false;
 
     /**
      * Set when the value is a bit set: declared as `int-mask` or `int-mask-of`, or derived from one
@@ -331,7 +339,7 @@ final class Union implements TypeNode
     {
         $from_try ??= $this->possibly_undefined_from_try;
         if ($this->possibly_undefined === $possibly_undefined
-            && $this->possibly_undefined_from_try == $from_try
+            && $this->possibly_undefined_from_try === $from_try
         ) {
             return $this;
         }
@@ -361,11 +369,34 @@ final class Union implements TypeNode
         if ($types === $this->types) {
             return $this;
         }
-        return $this->getBuilder()->setTypes($types)->freeze();
+
+        // the constructor computes it from the new types
+        $properties = $this->getNonDefaultProperties();
+        unset($properties['from_docblock']);
+
+        return new self($types, $properties);
+    }
+
+    /**
+     * The type with a plain `mixed` instead of the one of a value known to be a number
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function forgetMixedNumber(): self
+    {
+        $mixed = $this->types['mixed'] ?? null;
+
+        if (!$mixed instanceof TMixed || !$mixed->is_number) {
+            return $this;
+        }
+
+        return $this->setTypes(['mixed' => new TMixed($mixed->from_loop_isset, $mixed->from_docblock)] + $this->types);
     }
 
     /**
      * @psalm-mutation-free
+     * @psalm-return-fresh
      */
     public function getBuilder(): MutableUnion
     {

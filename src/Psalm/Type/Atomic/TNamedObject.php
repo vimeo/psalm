@@ -14,6 +14,7 @@ use Psalm\Type\Atomic;
 
 use function array_key_last;
 use function implode;
+use function str_starts_with;
 use function strtolower;
 use function substr;
 
@@ -76,7 +77,7 @@ class TNamedObject extends Atomic
         array $extra_types = [],
         bool $from_docblock = false,
     ) {
-        if ($value[0] === '\\') {
+        if (str_starts_with($value, '\\')) {
             $value = substr($value, 1);
         }
 
@@ -106,7 +107,7 @@ class TNamedObject extends Atomic
      */
     public function setValue(string $value): self
     {
-        if ($value[0] === '\\') {
+        if (str_starts_with($value, '\\')) {
             $value = substr($value, 1);
         }
         if ($value === $this->value) {
@@ -122,7 +123,7 @@ class TNamedObject extends Atomic
     public function setValueIsStatic(string $value, bool $is_static, ?bool $is_static_resolved = null): self
     {
         $is_static_resolved ??= $this->is_static_resolved;
-        if ($value[0] === '\\') {
+        if (str_starts_with($value, '\\')) {
             $value = substr($value, 1);
         }
         if ($value === $this->value

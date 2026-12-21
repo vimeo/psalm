@@ -83,7 +83,7 @@ final class ScanTimeIssuesCacheTest extends TestCase
         // in-memory caches: the warm run gets the storages of the cold one instead of scanning the files again
         $providers = new Providers(
             $file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             new FileStorageCacheProvider($config, '', CacheMode::Memory),
             new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -354,8 +354,10 @@ final class ScanTimeIssuesCacheTest extends TestCase
             [
                 'UndefinedClass A.php:2:23',
                 'PrivateFinalMethod A.php:3:5',
+                'UnanalyzedCode A.php:3:5',
                 'UndefinedClass A.php:5:26',
                 'PrivateFinalMethod A.php:6:5',
+                'UnanalyzedCode A.php:6:5',
                 'UndefinedClass A.php:8:21',
                 'MissingClassConstType A.php:9:18',
                 'DuplicateConstant A.php:10:18',

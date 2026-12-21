@@ -80062,7 +80062,7 @@ return array (
     0 => 'float',
     'number' => 'float|int',
     'precision=' => 'int',
-    'mode=' => 'int<0, max>',
+    'mode=' => 'int<1, 4>',
     -2 => 'none',
   ),
   'rpm_close' => 
@@ -80728,6 +80728,18 @@ return array (
   array (
     0 => 'bool',
     'codepage' => 'int',
+  ),
+  'sapi_windows_generate_ctrl_event' => 
+  array (
+    0 => 'bool',
+    'event' => 'int',
+    'pid=' => 'int',
+  ),
+  'sapi_windows_set_ctrl_handler' => 
+  array (
+    0 => 'bool',
+    'handler' => 'callable[impure]|null',
+    'add=' => 'bool',
   ),
   'sapi_windows_vt100_support' => 
   array (

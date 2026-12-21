@@ -22,7 +22,6 @@ use function count;
 use function implode;
 use function in_array;
 use function sort;
-use function substr;
 
 /**
  * Denotes an object type that has generic parameters e.g. `ArrayObject<string, Foo\Bar>`
@@ -68,10 +67,6 @@ final class TGenericObject extends TNamedObject
         array $extra_types = [],
         bool $from_docblock = false,
     ) {
-        if ($value[0] === '\\') {
-            $value = substr($value, 1);
-        }
-
         $this->type_params = $type_params;
         parent::__construct(
             $value,
@@ -288,8 +283,8 @@ final class TGenericObject extends TNamedObject
 
             // a left out argument is the type it holds; the type of a `*` is a function of the class and the other
             // arguments (a bound mixin's `*` may hold a refinement of it, see StarProjection, which this ignores)
-            if (($projection !== $other_projection
-                    && ($projection?->isUnknown() || $other_projection?->isUnknown()))
+            if (($projection ?? TypeArgumentProjection::Omitted)
+                    !== ($other_projection ?? TypeArgumentProjection::Omitted)
                 || ($projection !== TypeArgumentProjection::Star
                     && !$type_param->equals($other_type->type_params[$i], $ensure_source_equality, false))
             ) {

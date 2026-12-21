@@ -111,6 +111,18 @@ abstract class DataFlowGraph
      */
     public const INTEGER_KEY = '#';
 
+    private const INT_KEY_FROM_PREFIX = '#>=';
+
+    /**
+     * The key of an array value assigned under any integer key >= $min (see keysMayBeEqual())
+     *
+     * @psalm-pure
+     */
+    public static function getIntKeyFrom(int $min): string
+    {
+        return self::INT_KEY_FROM_PREFIX . $min;
+    }
+
     /** @var array<string, array<string, Path>> */
     protected array $forward_edges = [];
 
@@ -121,6 +133,16 @@ abstract class DataFlowGraph
      * @var array<string, Path>
      */
     private array $paths = [];
+
+    /** The taints the paths made (see getPath()) add, with those of the graphs merged into this one (see addPathsOf()) */
+    private int $added_taints = 0;
+
+    /**
+     * The sets of taints the paths made that add none remove, as $added_taints
+     *
+     * @var array<int, true>
+     */
+    private array $removals = [];
 
     abstract public function addNode(DataFlowNode $node): void;
 
@@ -178,9 +200,53 @@ abstract class DataFlowGraph
         int $removed_taints = 0,
         int $restored_taints = 0,
     ): Path {
-        $key = $type . "\0" . $length . "\0" . $added_taints . "\0" . $removed_taints . "\0" . $restored_taints;
+        $key = "$type\0$length\0$added_taints\0$removed_taints\0$restored_taints";
 
-        return $this->paths[$key] ??= new Path($type, $length, $added_taints, $removed_taints, $restored_taints);
+        $path = $this->paths[$key] ?? null;
+
+        if ($path === null) {
+            $path = $this->paths[$key] = new Path($type, $length, $added_taints, $removed_taints, $restored_taints);
+            $this->added_taints |= $added_taints;
+
+            if ($added_taints === 0) {
+                $this->removals[$removed_taints] = true;
+            }
+        }
+
+        return $path;
+    }
+
+    /**
+     * The taints a path of this graph may add: none adds others, since an edge has a path made by getPath()
+     *
+     * @psalm-mutation-free
+     */
+    protected function getAddedTaints(): int
+    {
+        return $this->added_taints;
+    }
+
+    /**
+     * The sets of taints a path of this graph adding none may remove, as getAddedTaints()
+     *
+     * @return array<int, true>
+     * @psalm-mutation-free
+     */
+    protected function getRemovals(): array
+    {
+        return $this->removals;
+    }
+
+    /**
+     * Adds the taints the paths of the graph $other add and remove (see getAddedTaints()), as its edges are merged
+     * into this one
+     *
+     * @psalm-external-mutation-free
+     */
+    protected function addPathsOf(self $other): void
+    {
+        $this->added_taints |= $other->added_taints;
+        $this->removals += $other->removals;
     }
 
     /**
@@ -264,6 +330,14 @@ abstract class DataFlowGraph
             );
         }
 
+        // only assigned in a command literal, whose sinks fetch a literal integer key or any value
+        if (str_starts_with($assigned_key, self::INT_KEY_FROM_PREFIX)) {
+            $min = (int) substr($assigned_key, strlen(self::INT_KEY_FROM_PREFIX));
+
+            return $fetched_key !== ''
+                && (!str_starts_with($fetched_key, "'") || (int) self::getKeyValue($fetched_key) >= $min);
+        }
+
         if ($assigned_key === self::INTEGER_KEY || $fetched_key === self::INTEGER_KEY) {
             $other = $assigned_key === self::INTEGER_KEY ? $fetched_key : $assigned_key;
             $prefix = self::getKeyPrefix($other);
@@ -297,7 +371,10 @@ abstract class DataFlowGraph
      */
     public static function isKnownExactly(string $key): bool
     {
-        return $key !== self::INTEGER_KEY && self::getKeyPrefix($key) === null && self::getCaselessKey($key) === null;
+        return $key !== self::INTEGER_KEY
+            && !str_starts_with($key, self::INT_KEY_FROM_PREFIX)
+            && self::getKeyPrefix($key) === null
+            && self::getCaselessKey($key) === null;
     }
 
     /**

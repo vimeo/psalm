@@ -19,8 +19,11 @@ use function array_pop;
 use function array_unique;
 use function array_values;
 use function hash;
+use function ltrim;
 use function str_contains;
+use function strlen;
 use function strpos;
+use function strrpos;
 use function strtolower;
 use function substr;
 
@@ -105,9 +108,11 @@ final class CodeUseGraph
     private const KIND_RETURN = 'return';
     private const KIND_PROPERTY = 'property';
     private const KIND_CONSTANT = 'const';
+    private const KIND_GLOBAL_CONSTANT = 'global-const';
     private const KIND_MISSING_METHOD = 'missing-method';
     private const KIND_MISSING_PROPERTY = 'missing-property';
     private const KIND_MISSING_CONSTANT = 'missing-constant';
+    private const KIND_MISSING_CLASS = 'missing-class';
     private const KIND_USE_ALIAS = 'use-alias';
     private const KIND_FILE = 'file';
 
@@ -121,6 +126,7 @@ final class CodeUseGraph
         self::KIND_RETURN => true,
         self::KIND_PROPERTY => true,
         self::KIND_CONSTANT => true,
+        self::KIND_GLOBAL_CONSTANT => true,
         self::KIND_MISSING_METHOD => true,
         self::KIND_MISSING_PROPERTY => true,
         self::KIND_MISSING_CONSTANT => true,
@@ -294,6 +300,33 @@ final class CodeUseGraph
     }
 
     /**
+     * A global or namespaced constant, whether declared or not.
+     *
+     * @psalm-pure
+     */
+    public static function constantNode(string $const_name): string
+    {
+        return self::KIND_GLOBAL_CONSTANT . ' ' . self::constantMemberId($const_name);
+    }
+
+    /**
+     * The member id of a global or namespaced constant.
+     *
+     * The namespace of a constant is case-insensitive, its short name is not.
+     *
+     * @psalm-pure
+     */
+    public static function constantMemberId(string $const_name): string
+    {
+        $const_name = ltrim($const_name, '\\');
+        $separator = strrpos($const_name, '\\');
+
+        return $separator === false
+            ? $const_name
+            : strtolower(substr($const_name, 0, $separator)) . substr($const_name, $separator);
+    }
+
+    /**
      * @param lowercase-string $method_id_lc
      * @psalm-pure
      */
@@ -319,6 +352,17 @@ final class CodeUseGraph
     public static function missingClassConstantNode(string $fq_class_name_lc, string $const_name): string
     {
         return self::KIND_MISSING_CONSTANT . ' ' . $fq_class_name_lc . '::' . $const_name;
+    }
+
+    /**
+     * A class-like name that no class-like, class_alias() included, has
+     *
+     * @param lowercase-string $fq_class_name_lc
+     * @psalm-pure
+     */
+    public static function missingClassNode(string $fq_class_name_lc): string
+    {
+        return self::KIND_MISSING_CLASS . ' ' . $fq_class_name_lc;
     }
 
     /**
@@ -431,6 +475,37 @@ final class CodeUseGraph
 
         /** @var lowercase-string */
         return substr($member, 0, $separator);
+    }
+
+    /**
+     * The lowercase id of the method or function of a function-like node, or null for other nodes
+     *
+     * @psalm-pure
+     */
+    public static function getFunctionLikeId(string $node_id): ?string
+    {
+        if (self::getKind($node_id) !== self::KIND_FUNCTION_LIKE) {
+            return null;
+        }
+
+        return substr($node_id, strlen(self::KIND_FUNCTION_LIKE) + 1);
+    }
+
+    /**
+     * The lowercase name of the class-like of a node of its class-level code, like an `extends` or the default of a
+     * property, or null for other nodes
+     *
+     * @return lowercase-string|null
+     * @psalm-pure
+     */
+    public static function getClassLevelNodeClass(string $node_id): ?string
+    {
+        if (self::getKind($node_id) !== self::KIND_CLASS) {
+            return null;
+        }
+
+        /** @var lowercase-string */
+        return substr($node_id, strlen(self::KIND_CLASS) + 1);
     }
 
     /**

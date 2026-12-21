@@ -447,7 +447,7 @@ new A();
 
 ### PossiblyUnusedMethod
 
-This removes protected/public unused methods.
+This removes protected/public unused methods, except constructors.
 
 Running `vendor/bin/psalter --issues=PossiblyUnusedMethod` on
 
@@ -474,7 +474,7 @@ new A();
 
 ### UnusedProperty
 
-This removes private unused properties.
+This removes private unused properties, except properties that are still written.
 
 Running `vendor/bin/psalter --issues=UnusedProperty` on
 
@@ -501,7 +501,7 @@ new A();
 
 ### PossiblyUnusedProperty
 
-This removes protected/public unused properties.
+This removes protected/public unused properties, except properties that are still written.
 
 Running `vendor/bin/psalter --issues=PossiblyUnusedProperty` on
 
@@ -646,5 +646,30 @@ gives
  */
 function none(array $ids): array {
     return ['a' => $ids];
+}
+```
+
+### LooseEqualityComparison
+
+This replaces `==` with `===`, and `!=` and `<>` with `!==`, when they give the same result for every value of the
+compared types.
+
+Running `vendor/bin/psalter --issues=LooseEqualityComparison --php-version=8.0` on
+
+```php
+<?php
+
+function f(int $i, string $s, string $t, float $f): bool {
+    return $i == 0 || $s <> 'abc' || $t == '10' || $f == 1.0;
+}
+```
+
+gives
+
+```php
+<?php
+
+function f(int $i, string $s, string $t, float $f): bool {
+    return $i === 0 || $s !== 'abc' || $t == '10' || $f == 1.0;
 }
 ```

@@ -2047,6 +2047,168 @@ final class MagicMethodAnnotationTest extends TestCase
                     test2(em()->getOtherMetadata());
                     test2(concreteEm()->getOtherMetadata());',
             ],
+            'firstClassCallableOfAnInterfacePseudoMethod' => [
+                'code' => '<?php
+                    /** @method int run(int $first, int $second) */
+                    interface Runner {}
+
+                    final class MagicRunner implements Runner
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    function read(MagicRunner $runner): int
+                    {
+                        $run = $runner->run(...);
+
+                        return $run(1, 2);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAPseudoMethodOfSeveralClasses' => [
+                'code' => '<?php
+                    /** @method int run() */
+                    interface IntRunner {}
+
+                    /** @method string run() */
+                    interface StringRunner {}
+
+                    final class MagicIntRunner implements IntRunner
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return 1;
+                        }
+                    }
+
+                    final class MagicStringRunner implements StringRunner
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return "";
+                        }
+                    }
+
+                    final class RealRunner
+                    {
+                        public function run(): float
+                        {
+                            return 1.0;
+                        }
+                    }
+
+                    $int_or_string = (rand(0, 1) ? new MagicIntRunner() : new MagicStringRunner())->run(...);
+                    $string_or_int = (rand(0, 1) ? new MagicStringRunner() : new MagicIntRunner())->run(...);
+                    $real_or_string = (rand(0, 1) ? new RealRunner() : new MagicStringRunner())->run(...);
+                    $string_or_real = (rand(0, 1) ? new MagicStringRunner() : new RealRunner())->run(...);',
+                'assertions' => [
+                    '$int_or_string===' => 'Closure[impure]():int|Closure[impure]():string',
+                    '$string_or_int===' => 'Closure[impure]():int|Closure[impure]():string',
+                    '$real_or_string===' => 'Closure[impure]():float|Closure[impure]():string',
+                    '$string_or_real===' => 'Closure[impure]():float|Closure[impure]():string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAPseudoMethodOfSeveralInterfaces' => [
+                'code' => '<?php
+                    /** @method int run() */
+                    interface IntRunner {}
+
+                    /** @method string run() */
+                    interface StringRunner {}
+
+                    /** @return IntRunner|StringRunner */
+                    function intOrString(): object
+                    {
+                        throw new Exception();
+                    }
+
+                    /** @return StringRunner|IntRunner */
+                    function stringOrInt(): object
+                    {
+                        throw new Exception();
+                    }
+
+                    $int_or_string = intOrString()->run(...);
+                    $string_or_int = stringOrInt()->run(...);',
+                'assertions' => [
+                    '$int_or_string===' => 'Closure[impure]():int|Closure[impure]():string',
+                    '$string_or_int===' => 'Closure[impure]():int|Closure[impure]():string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableForwardedToTheMagicCallOfSeveralClasses' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-methods */
+                    final class IntForwarder
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /** @psalm-no-seal-methods */
+                    final class StringForwarder
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): string
+                        {
+                            return "";
+                        }
+                    }
+
+                    $int_or_string = (rand(0, 1) ? new IntForwarder() : new StringForwarder())->run(...);
+                    $string_or_int = (rand(0, 1) ? new StringForwarder() : new IntForwarder())->run(...);',
+                'assertions' => [
+                    '$int_or_string===' => 'Closure[impure]:int|Closure[impure]:string',
+                    '$string_or_int===' => 'Closure[impure]:int|Closure[impure]:string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAPseudoMethodOnlyOneOfSeveralClassesHas' => [
+                'code' => '<?php
+                    /** @method int run() */
+                    final class Runner
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /** @psalm-seal-methods */
+                    final class Other
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    $runner_or_other = (rand(0, 1) ? new Runner() : new Other())->run(...);
+                    $other_or_runner = (rand(0, 1) ? new Other() : new Runner())->run(...);',
+                'assertions' => [
+                    '$runner_or_other===' => 'Closure[impure]|Closure[impure]():int',
+                    '$other_or_runner===' => 'Closure[impure]|Closure[impure]():int',
+                ],
+                'ignored_issues' => ['UndefinedMagicMethod'],
+                'php_version' => '8.1',
+            ],
             'fullyQualifiedParam' => [
                 'code' => '<?php
                     namespace Foo {
@@ -2312,6 +2474,61 @@ final class MagicMethodAnnotationTest extends TestCase
 
                     consumeString(B::foo());
                     consumeInt(B::bar());',
+            ],
+            'parentInAnInheritedStaticMethodTagIsTheParentOfTheClassWithTheTag' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    /**
+                     * @method static parent::KIND kind()
+                     * @method static parent make()
+                     * @method static void take(parent $base)
+                     */
+                    class Mid extends Base {
+                        public const KIND = "mid";
+
+                        public static function __callStatic(string $name, array $arguments): mixed {
+                            return $name === "kind" ? parent::KIND : new parent();
+                        }
+                    }
+
+                    class Child extends Mid {}
+
+                    $mid = Mid::kind();
+                    $child = Child::kind();
+                    $closure = Child::kind(...);
+                    $called = $closure();
+                    $made = Child::make();
+                    Child::take(new Base());',
+                'assertions' => [
+                    '$mid===' => "'base'",
+                    '$child===' => "'base'",
+                    '$called===' => "'base'",
+                    '$made===' => 'App\Base',
+                ],
+                'ignored_issues' => ['InvalidClassConstantType'],
+                'php_version' => '8.1',
+            ],
+            'parentParamOfAnInheritedStaticMethodTagOfATemplatedClass' => [
+                'code' => '<?php
+                    class Base {}
+
+                    /**
+                     * @template V
+                     * @method static void take(parent $base)
+                     */
+                    class Mid extends Base {
+                        public static function __callStatic(string $name, array $arguments): void {}
+                    }
+
+                    /** @extends Mid<int> */
+                    class Child extends Mid {}
+
+                    Child::take(new Base());',
             ],
             'magicStaticMethodInheritanceWithoutCallStatic' => [
                 'code' => '<?php
@@ -3485,6 +3702,20 @@ final class MagicMethodAnnotationTest extends TestCase
                         $c->byRef(new class implements I1 {});
                     }',
                 'error_message' => 'InvalidPassByReference',
+            ],
+            'methodParamAfterANestedArrayDefaultIsEnforced' => [
+                'code' => '<?php
+                    /**
+                     * @method void m(array $x = ["a" => ["b", "c"]], int $y = 5)
+                     */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    (new C())->m([], "s");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:38 - Argument 2 of m expects int, but \'s\' provided',
             ],
             'staticInTheParamsOfAMethodTagRejectsAnotherClass' => [
                 'code' => '<?php

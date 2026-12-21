@@ -72,7 +72,7 @@ final class Json
 
         $result = json_encode($data, $options);
 
-        if ($result == false) {
+        if ($result === false) {
             $result = json_encode(self::scrub($data), $options);
         }
 

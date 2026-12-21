@@ -134,6 +134,37 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A' => 'Ns\B',
                 ],
             ],
+            'renameClassOfAShapeConstantKeyNextToAClassStringKeyInDocblock' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public const ID = "id";
+                    }
+
+                    class User {}
+
+                    /** @param array{User::class: int, A::ID: int} $row */
+                    function read(array $row): void {
+                        echo $row["id"];
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {
+                        public const ID = "id";
+                    }
+
+                    class User {}
+
+                    /** @param array{\'Ns\\\\User\'::class: int, B::ID: int} $row */
+                    function read(array $row): void {
+                        echo $row["id"];
+                    }',
+                'migrations' => [
+                    'Ns\\A' => 'Ns\\B',
+                ],
+            ],
             'renameClassInTheConditionalReturnTypeOnAParameter' => [
                 'input' => '<?php
                     namespace Ns;
@@ -244,6 +275,39 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                          */
                         public function g(array $list, $a) {
                             return $a === null ? "" : $list;
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassInTheTypeOfAParameterWithTheUnderscorePurity' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /**
+                     * @param \Closure[_](A): int $f
+                     * @param iterable[_]<array-key, A> $list
+                     */
+                    function f(\Closure $f, iterable $list): void {
+                        foreach ($list as $a) {
+                            $f($a);
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    /**
+                     * @param \Closure[_](B):int $f
+                     * @param iterable[_]<array-key, B> $list
+                     */
+                    function f(\Closure $f, iterable $list): void {
+                        foreach ($list as $a) {
+                            $f($a);
                         }
                     }',
                 'migrations' => [

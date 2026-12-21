@@ -8,6 +8,7 @@ use PhpParser\Comment\Doc;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Storage\TemplateVariance;
 
@@ -24,7 +25,6 @@ use function str_starts_with;
 use function strlen;
 use function strtolower;
 use function substr;
-use function substr_count;
 use function trim;
 
 /**
@@ -78,8 +78,7 @@ final class TemplateTagParser
                 if ($default !== null) {
                     $defaults[$name][$source_prefix] = [
                         'type' => $default,
-                        'line_number' => $comment->getStartLine()
-                            + substr_count($comment->getText(), "\n", 0, $docblock_offset),
+                        'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
                     ];
                 }
             }
@@ -125,7 +124,8 @@ final class TemplateTagParser
      */
     private static function parse(string $line, string $tag): array
     {
-        $parts = preg_split('/[\s]+/', CommentAnalyzer::sanitizeDocblockType($line)) ?: [];
+        // the bound and the default are kept as written: `'a  b'`
+        $parts = preg_split('/\s+/', CommentAnalyzer::sanitizeDocblockType($line), 3) ?: [];
         $name = array_shift($parts);
 
         if ($name === null || $name === '') {
