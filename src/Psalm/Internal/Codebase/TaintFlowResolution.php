@@ -677,7 +677,7 @@ final class TaintFlowResolution
     private array $flows = [];
 
     /**
-     * The sinks of entries to apply to the calls entering them (see replaySink()), in order: list of [entry, sink id,
+     * The sinks of entries to apply to the calls entering them (see addEntrySink()), in order: list of [entry, sink id,
      * state, caller link, kept taints to replay for the calls standing for others, for every call, added taints]
      *
      * @var list<array{int, string, int, int, int, int, int}>
@@ -4954,40 +4954,26 @@ final class TaintFlowResolution
         }
 
         for ($i = 0; isset($this->sink_replays[$i]); $i++) {
-            $this->replaySink(...$this->sink_replays[$i]);
+            [$entry, $sink_id, $state, $link, $shared_kept, $unshared_kept, $new_added] = $this->sink_replays[$i];
+
+            // in the order of the calls, as the first to report a finding decides its trace
+            foreach ($this->getCallerStates($entry) as $caller) {
+                $taints = $shared_kept === 0
+                    ? 0
+                    : ($this->state_keys[$caller] >> 32 === 0
+                        && ($this->state_added[$caller]
+                            & ~($this->entry_sink_caller_taints[$entry][$caller] ?? 0)) !== 0
+                        ? $this->getSinkCallerTaints($entry, $caller)
+                        : $this->entry_sink_callers[$entry][$caller] ?? 0);
+                $caller_kept = ($shared_kept & $taints) | $unshared_kept;
+
+                if ($caller_kept !== 0 || $new_added !== 0) {
+                    $this->addSinkThroughCaller($entry, $sink_id, $state, $link, $caller_kept, $new_added, $caller);
+                }
+            }
         }
 
         $this->sink_replays = [];
-    }
-
-    /**
-     * Applies a sink the walk of entry $entry reached (see addEntrySink()) to each call entering it
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    private function replaySink(
-        int $entry,
-        string $sink_id,
-        int $state,
-        int $link,
-        int $shared_kept,
-        int $unshared_kept,
-        int $new_added,
-    ): void {
-        // in the order of the calls, as the first to report a finding decides its trace
-        foreach ($this->getCallerStates($entry) as $caller) {
-            $taints = $shared_kept === 0
-                ? 0
-                : ($this->state_keys[$caller] >> 32 === 0
-                    && ($this->state_added[$caller] & ~($this->entry_sink_caller_taints[$entry][$caller] ?? 0)) !== 0
-                    ? $this->getSinkCallerTaints($entry, $caller)
-                    : $this->entry_sink_callers[$entry][$caller] ?? 0);
-            $caller_kept = ($shared_kept & $taints) | $unshared_kept;
-
-            if ($caller_kept !== 0 || $new_added !== 0) {
-                $this->addSinkThroughCaller($entry, $sink_id, $state, $link, $caller_kept, $new_added, $caller);
-            }
-        }
     }
 
     /**
