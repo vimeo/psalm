@@ -2196,6 +2196,23 @@ final class ReferenceConstraintTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
+            'staticVariableThatParseStrMayWriteIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(string $query): int {
+                        static $value = 1;
+
+                        if (rand(0, 1)) {
+                            return $value;
+                        }
+
+                        parse_str($query);
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
             'staticVariableThatIsBoundToAReferenceIsNotOfTheTypeOfItsInitializer' => [
                 'code' => '<?php
                     function f(): int {

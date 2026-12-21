@@ -1976,9 +1976,18 @@ final class FormulaGenerator
         ?string $this_class_name,
         ?NodeDataProvider $node_data,
     ): array {
+        return self::getRootVarIds(self::getWrittenExprs([$expr], false, $node_data), $this_class_name);
+    }
+
+    /**
+     * @param list<PhpParser\Node\Expr|string> $targets see getWrittenExprs()
+     * @return array<string, true>
+     */
+    public static function getRootVarIds(array $targets, ?string $this_class_name): array
+    {
         $var_ids = [];
 
-        foreach (self::getWrittenExprs([$expr], false, $node_data) as $target) {
+        foreach ($targets as $target) {
             $var_id = is_string($target) ? $target : ExpressionIdentifier::getRootVarId($target, $this_class_name);
 
             if ($var_id !== null) {
@@ -2335,8 +2344,9 @@ final class FormulaGenerator
      * The expressions the nodes assign in the current scope, and with $with_arguments what they pass to calls, which
      * may take them by reference (with $node_data, only what they pass to by-reference parameters). The body of a
      * closure assigns its own variables: only what it uses by reference is the outer scope's. What a reference is taken
-     * to counts as assigned, as it may be written through the reference. With $node_data, the ids of the variables a
-     * closure that is called, or passed to a call, captures by reference are included too.
+     * to counts as assigned, as it may be written through the reference, and so does what `global` and `static` bind.
+     * With $node_data, the ids of the variables a closure that is called, or passed to a call, captures by reference
+     * are included too.
      *
      * @param array<PhpParser\Node> $nodes
      * @return list<PhpParser\Node\Expr|string>
@@ -2346,10 +2356,30 @@ final class FormulaGenerator
         bool $with_arguments,
         ?NodeDataProvider $node_data = null,
     ): array {
+        $iterated = [];
+        $targets = self::getExprsWrittenAsAWhole($nodes, $with_arguments, $node_data, $iterated);
+
+        return [...$targets, ...$iterated];
+    }
+
+    /**
+     * As getWrittenExprs(), with what a foreach iterates by reference apart: the loop only writes its items
+     *
+     * @param array<PhpParser\Node> $nodes
+     * @param list<PhpParser\Node\Expr> $iterated
+     * @param-out list<PhpParser\Node\Expr> $iterated
+     * @return list<PhpParser\Node\Expr|string>
+     */
+    public static function getExprsWrittenAsAWhole(
+        array $nodes,
+        bool $with_arguments,
+        ?NodeDataProvider $node_data,
+        array &$iterated,
+    ): array {
         $targets = [];
 
         foreach ($nodes as $node) {
-            self::addWrittenExprs($node, $with_arguments, $node_data, $targets);
+            self::addWrittenExprs($node, $with_arguments, $node_data, $targets, $iterated);
         }
 
         return $targets;
@@ -2358,12 +2388,15 @@ final class FormulaGenerator
     /**
      * @param list<PhpParser\Node\Expr|string> $targets
      * @param-out list<PhpParser\Node\Expr|string> $targets
+     * @param list<PhpParser\Node\Expr> $iterated
+     * @param-out list<PhpParser\Node\Expr> $iterated
      */
     private static function addWrittenExprs(
         PhpParser\Node $node,
         bool $with_arguments,
         ?NodeDataProvider $node_data,
         array &$targets,
+        array &$iterated,
     ): void {
         // most nodes: they write nothing and hold no other node
         if (($node instanceof PhpParser\Node\Expr\Variable && is_string($node->name))
@@ -2426,13 +2459,15 @@ final class FormulaGenerator
             }
 
             if ($node->byRef || self::bindsItemByReference($node->valueVar)) {
-                $targets[] = $node->expr;
+                $iterated[] = $node->expr;
             }
-        } elseif ($node instanceof PhpParser\Node\Stmt\Unset_) {
+        } elseif ($node instanceof PhpParser\Node\Stmt\Unset_ || $node instanceof PhpParser\Node\Stmt\Global_) {
             foreach ($node->vars as $var) {
                 $targets[] = $var;
             }
-        } elseif ($node instanceof PhpParser\Node\Stmt\Catch_ && $node->var !== null) {
+        } elseif (($node instanceof PhpParser\Node\Stmt\Catch_ && $node->var !== null)
+            || $node instanceof PhpParser\Node\StaticVar
+        ) {
             $targets[] = $node->var;
         }
 
@@ -2441,12 +2476,12 @@ final class FormulaGenerator
             $sub_node = $node->$name;
 
             if ($sub_node instanceof PhpParser\Node) {
-                self::addWrittenExprs($sub_node, $with_arguments, $node_data, $targets);
+                self::addWrittenExprs($sub_node, $with_arguments, $node_data, $targets, $iterated);
             } elseif (is_array($sub_node)) {
                 /** @var mixed $item */
                 foreach ($sub_node as $item) {
                     if ($item instanceof PhpParser\Node) {
-                        self::addWrittenExprs($item, $with_arguments, $node_data, $targets);
+                        self::addWrittenExprs($item, $with_arguments, $node_data, $targets, $iterated);
                     }
                 }
             }

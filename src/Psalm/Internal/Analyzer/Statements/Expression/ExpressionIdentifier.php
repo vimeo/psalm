@@ -521,6 +521,33 @@ final class ExpressionIdentifier
     }
 
     /**
+     * Whether $node may write variables of its scope without naming them: `$$name`, `include`, `eval()`, `extract()`,
+     * and before PHP 8 `parse_str()` and `mb_parse_str()` without a result
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function mayWriteAnyVariable(PhpParser\Node $node): bool
+    {
+        if ($node instanceof PhpParser\Node\Expr\Variable) {
+            return !is_string($node->name);
+        }
+
+        if (!$node instanceof PhpParser\Node\Expr\FuncCall) {
+            return $node instanceof PhpParser\Node\Expr\Include_ || $node instanceof PhpParser\Node\Expr\Eval_;
+        }
+
+        // these functions can't be called dynamically
+        if (!$node->name instanceof PhpParser\Node\Name || $node->isFirstClassCallable()) {
+            return false;
+        }
+
+        $function_id = strtolower($node->name->getLast());
+
+        return $function_id === 'extract'
+            || (($function_id === 'parse_str' || $function_id === 'mb_parse_str') && count($node->getArgs()) < 2);
+    }
+
+    /**
      * Whether a key of the types of a context is an id made by {@see self::getFunctionCallId()}
      *
      * @psalm-pure

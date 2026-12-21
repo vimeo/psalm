@@ -2242,6 +2242,21 @@ final class ConditionalTest extends TestCase
                         return $c["tag"] === "b" ? $c["i"] : "";
                     }',
             ],
+            'mixedItemOfShapeCheckedInIfWithAClosureWritingItsOwnVariableStaysMixed' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
+                            echo (function (): int {
+                                $c = ["i" => 5];
+                                return $c["i"];
+                            })();
+                        }
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
             'mixedArgumentTakesTheExpandedNativeParamType' => [
                 'code' => '<?php
                     class A {
@@ -11738,6 +11753,19 @@ final class ConditionalTest extends TestCase
                 'error_message' => 'LessSpecificReturnStatement',
                 'error_levels' => ['MoreSpecificReturnType'],
                 'php_version' => '8.0',
+            ],
+            'shapeWithMixedItemBoundToAStaticVariableInIfKeepsTheTypeOfTheStaticVariable' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
+                            /** @var array{i: int} */
+                            static $c = ["i" => 5];
+                        }
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement'],
             ],
             'mixedOffsetAssignedAsAWholeInIfStaysUnioned' => [
                 'code' => '<?php
