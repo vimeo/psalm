@@ -12,13 +12,9 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Provider\NodeDataProvider;
-use Psalm\Internal\Type\Comparator\UnionTypeComparator;
-use Psalm\Issue\InheritorViolation;
 use Psalm\Issue\ParseError;
 use Psalm\Issue\UndefinedInterface;
 use Psalm\IssueBuffer;
-use Psalm\Type\Atomic\TNamedObject;
-use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_slice;
@@ -127,7 +123,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                         $code_location,
                         $extended_interface_name,
                     ),
-                    $this->getSuppressedIssues(),
+                    $suppressed_issues,
                 );
             }
 
@@ -151,22 +147,11 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
             );
         }
 
-        $class_union = new Union([new TNamedObject($fq_interface_name)]);
-        foreach ($class_storage->direct_interface_parents as $parent_interface) {
-            $parent_storage = $codebase->classlikes->getStorageFor($parent_interface);
-            if ($parent_storage && $parent_storage->inheritors) {
-                if (!UnionTypeComparator::isContainedBy($codebase, $class_union, $parent_storage->inheritors)) {
-                    IssueBuffer::maybeAdd(
-                        new InheritorViolation(
-                            'Interface ' . $fq_interface_name . '
-                             is not an allowed inheritor of parent interface ' . $parent_interface,
-                            new CodeLocation($this, $this->class),
-                        ),
-                        $this->getSuppressedIssues(),
-                    );
-                }
-            }
-        }
+        $this->checkInheritors(
+            'Interface ' . $fq_interface_name . ' is not an allowed inheritor of parent interface ',
+            $class_storage->direct_interface_parents,
+            $suppressed_issues,
+        );
 
         $interface_context = new Context($this->getFQCLN());
 
@@ -251,7 +236,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 return;
             } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassConst) {
                 $member_stmts[] = $stmt;
-                AttributesAnalyzer::reportPlaceholders($this, $stmt->attrGroups, $this->getSuppressedIssues());
+                AttributesAnalyzer::reportPlaceholders($this, $stmt->attrGroups, $suppressed_issues);
                 self::checkDeprecatedConstantNames(
                     $this,
                     $stmt,

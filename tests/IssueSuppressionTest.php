@@ -1011,6 +1011,46 @@ final class IssueSuppressionTest extends TestCase
                     /** @psalm-suppress InvalidInterfaceImplementation, UnimplementedInterfaceMethod */
                     final class B implements Throwable {}',
             ],
+            'undefinedInterfaceAtClassLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedClass */
+                    class A implements Missing {}',
+            ],
+            'forbiddenInheritorAtClassLevel' => [
+                'code' => '<?php
+                    /** @psalm-inheritors Allowed */
+                    class Base {}
+
+                    class Allowed extends Base {}
+
+                    /** @psalm-suppress InheritorViolation */
+                    class Other extends Base {}',
+            ],
+            'forbiddenInheritorAtInterfaceLevel' => [
+                'code' => '<?php
+                    /** @psalm-inheritors Allowed */
+                    interface Base {}
+
+                    interface Allowed extends Base {}
+
+                    /** @psalm-suppress InheritorViolation */
+                    interface Other extends Base {}',
+            ],
+            'extendingAClassAtInterfaceLevel' => [
+                'code' => '<?php
+                    class A {}
+
+                    /** @psalm-suppress UndefinedInterface */
+                    interface B extends A {}',
+            ],
+            'undefinedMixinAtClassLevel' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-suppress UndefinedDocblockClass
+                     * @mixin Missing
+                     */
+                    class A {}',
+            ],
             'enumInterfaceImplementedByAClassAtClassLevel' => [
                 'code' => '<?php
                     /** @psalm-suppress InvalidInterfaceImplementation, UnimplementedInterfaceMethod */
@@ -1128,6 +1168,53 @@ final class IssueSuppressionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'propertyTypesNotInvariantAtClassLevel' => [
+                'code' => '<?php
+                    class A {
+                        public int $native = 1;
+                        /** @var int */
+                        public $docblock = 1;
+                    }
+
+                    /** @psalm-suppress NonInvariantPropertyType, NonInvariantDocblockPropertyType */
+                    final class B extends A {
+                        public int|string $native = 1;
+                        /** @var int|string */
+                        public $docblock = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'readonlyPropertyRedeclaredAtClassLevel' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public readonly int $x) {}
+                    }
+
+                    /** @psalm-suppress OverriddenPropertyAccess */
+                    final class B extends A {
+                        public int $x = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyWithoutNativeTypeAtClassLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingPropertyType */
+                    final class A {
+                        /** @var int */
+                        public readonly $x;
+
+                        public function __construct() {
+                            $this->x = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'implicitSetVisibilityOfAReadonlyPropertyAtPropertyLevel' => [
                 'code' => '<?php
                     class A {
@@ -1165,6 +1252,25 @@ final class IssueSuppressionTest extends TestCase
                         public $bar = "baz";
                     }
                 ',
+            ],
+            'missingPropertyTypeAtClassLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingPropertyType */
+                    final class A {
+                        public $first = 1;
+                        public $second = 2, $third = 3;
+                    }',
+            ],
+            'missingPropertyTypeAtClassLevelOfATrait' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingPropertyType */
+                    trait T {
+                        public $first = 1;
+                    }
+
+                    final class A {
+                        use T;
+                    }',
             ],
             'undefinedDocblockClassAtPropertyLevelOfAClassWithAClosure' => [
                 'code' => '<?php

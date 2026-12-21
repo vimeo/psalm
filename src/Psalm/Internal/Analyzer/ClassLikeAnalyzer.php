@@ -31,6 +31,7 @@ use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\DeprecatedInterface;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\InaccessibleProperty;
+use Psalm\Issue\InheritorViolation;
 use Psalm\Issue\InternalClass;
 use Psalm\Issue\InvalidClass;
 use Psalm\Issue\InvalidDocblock;
@@ -1351,6 +1352,30 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
 
         return (new ContainsClassLikeVisitor(strtolower($trait_storage->name)))->isIn($mixin);
+    }
+
+    /**
+     * Reports the class-likes it extends or implements whose `@psalm-inheritors` leaves this one out
+     *
+     * @param string $message what the name of such a class-like is added to
+     * @param array<string, string> $parents
+     * @param array<string> $suppressed_issues
+     */
+    protected function checkInheritors(string $message, array $parents, array $suppressed_issues): void
+    {
+        $codebase = $this->getCodebase();
+        $type = new Union([new TNamedObject($this->fq_class_name)]);
+
+        foreach ($parents as $parent) {
+            $inheritors = $codebase->classlikes->getStorageFor($parent)?->inheritors;
+
+            if ($inheritors && !UnionTypeComparator::isContainedBy($codebase, $type, $inheritors)) {
+                IssueBuffer::maybeAdd(
+                    new InheritorViolation($message . $parent, new CodeLocation($this, $this->class)),
+                    $suppressed_issues,
+                );
+            }
+        }
     }
 
     protected function renameClassConstant(Codebase $codebase, PhpParser\Node\Const_ $const): void
