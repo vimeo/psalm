@@ -5981,7 +5981,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
      * @return iterable<string, array{int, string, Config::REPORT_*}>
      * @psalm-pure
      */
-    public static function providerParentIssueHandlers(): iterable
+    public static function providerHandlersOfTheIssueOrItsParent(): iterable
     {
         yield 'suppress' => [7, '<InvalidArrayAccess errorLevel="suppress" />', Config::REPORT_SUPPRESS];
         yield 'info' => [1, '<InvalidArrayAccess errorLevel="info" />', Config::REPORT_INFO];
@@ -5991,6 +5991,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             '<InvalidArrayAccess><errorLevel type="suppress"><file name="src/Psalm/Type.php" /></errorLevel></InvalidArrayAccess>',
             Config::REPORT_SUPPRESS,
         ];
+        yield 'error on the issue itself' => [7, '<NullArrayAccess errorLevel="error" />', Config::REPORT_ERROR];
         yield 'suppress in another file' => [
             7,
             '<InvalidArrayAccess><errorLevel type="suppress"><file name="src/Psalm/Config.php" /></errorLevel></InvalidArrayAccess>',
@@ -6001,8 +6002,8 @@ final class ConfigTest extends DeferredAnalyzerTestCase
     /**
      * @param Config::REPORT_* $expected
      */
-    #[DataProvider('providerParentIssueHandlers')]
-    public function testHandlerOfTheParentAppliesToTheIssue(int $level, string $handler, string $expected): void
+    #[DataProvider('providerHandlersOfTheIssueOrItsParent')]
+    public function testHandlerOfTheIssueOrItsParentApplies(int $level, string $handler, string $expected): void
     {
         $config = Config::loadFromXML(
             dirname(__DIR__, 2),
