@@ -67,6 +67,9 @@ class CodeLocation
 
     private int $preview_end = -1;
 
+    /**
+     * -1 until calculateRealLocation() is called
+     */
     private int $selection_start = -1;
 
     private int $selection_end = -1;
@@ -84,8 +87,6 @@ class CodeLocation
     protected ?int $docblock_line_number = null;
 
     private ?int $regex_type = null;
-
-    private bool $have_recalculated = false;
 
     public ?CodeLocation $previous_location = null;
 
@@ -213,9 +214,6 @@ class CodeLocation
         if ($this->regex_type !== null) {
             $state['regex_type'] = $this->regex_type;
         }
-        if ($this->have_recalculated) {
-            $state['have_recalculated'] = true;
-        }
 
         return $state;
     }
@@ -256,7 +254,6 @@ class CodeLocation
          *     docblock_start?: int,
          *     docblock_line_number?: int,
          *     regex_type?: int,
-         *     have_recalculated?: bool,
          * } $state
          */
         $class = $state['class'] ?? self::class;
@@ -299,11 +296,9 @@ class CodeLocation
      */
     private function calculateRealLocation(): void
     {
-        if ($this->have_recalculated) {
+        if ($this->selection_start !== -1) {
             return;
         }
-
-        $this->have_recalculated = true;
 
         $this->selection_start = $this->file_start;
         $this->selection_end = $this->file_end + 1;
