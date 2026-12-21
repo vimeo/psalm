@@ -188,6 +188,53 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertStringNotContainsString('null', $result);
     }
 
+    /**
+     * @psalm-pure
+     */
+    public static function providerClientRoots(): iterable
+    {
+        yield 'encoded space' => ['file:///home/me/my%20project', 'file:///home/me/my%20project/a.php'];
+        yield 'plus sign' => ['file:///home/me/c++', 'file:///home/me/c%2B%2B/a.php'];
+        yield 'Windows' => ['file:///c%3A/my%20project', 'file:///c:/my%20project/a.php'];
+        yield 'Windows with a trailing slash' => ['file:///C:/project/', 'file:///C:/project/a.php'];
+    }
+
+    #[DataProvider('providerClientRoots')]
+    public function testTheRootOfTheClientIsMappedToTheServer(string $root_uri, string $file_uri): void
+    {
+        $server = new LanguageServer(
+            new MockProtocolStream(),
+            new MockProtocolStream(),
+            $this->project_analyzer,
+            $this->codebase,
+            new ClientConfiguration(),
+            new Progress,
+            new PathMapper('/not/on/this/machine'),
+        );
+        $server->initialize(new ClientCapabilities(), rootUri: $root_uri);
+
+        $this->assertSame('/not/on/this/machine/a.php', $server->uriToPath($file_uri));
+        $this->assertSame($file_uri, $server->pathToUri('/not/on/this/machine/a.php'));
+    }
+
+    public function testThePathOfAFileUri(): void
+    {
+        $server = new LanguageServer(
+            new MockProtocolStream(),
+            new MockProtocolStream(),
+            $this->project_analyzer,
+            $this->codebase,
+            new ClientConfiguration(),
+            new Progress,
+            new PathMapper('/', '/'),
+        );
+
+        $this->assertSame('/not/on/this/machine/c++/a.php', $server->uriToPath('file:///not/on/this/machine/c++/a.php'));
+        // no drive letter
+        $this->assertSame('/not/on/this/machine/a:b.php', $server->uriToPath('file:///not/on/this/machine/a%3Ab.php'));
+        $this->assertSame('C:\\not\\here\\a.php', $server->uriToPath('file:///C%3A/not/here/a.php'));
+    }
+
     public function testADiagnosticHasNoNullField(): void
     {
         if (defined('PHP_WINDOWS_VERSION_MAJOR')) {
@@ -536,6 +583,41 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertSame([['a.php', 1], ['a.php', 2]], $published);
         $this->assertNull($this->file_reference_cache->getCachedFileReferences());
         $this->assertFalse($this->file_reference_cache->getFileMapCache());
+    }
+
+    public function testASavePublishesTheDiagnosticsUnderTheUriTheClientOpened(): void
+    {
+        $open = $this->didOpen('a.php', 1);
+        $save = $this->didSave('a.php', 2, '');
+        // another spelling of a.php
+        $uri = str_replace('a.php', '%61.php', self::fileUri('a.php'));
+        /** @psalm-suppress MixedArrayAssignment */
+        $open['params']['textDocument']['uri'] = $uri;
+        /** @psalm-suppress MixedArrayAssignment */
+        $save['params']['textDocument']['uri'] = $uri;
+
+        $published = $this->publishedDiagnostics([$open], 2, after_published: [$save], published_before: 1);
+
+        $this->assertSame([['%61.php', 1], ['%61.php', null]], $published);
+    }
+
+    public function testAHoverOverADocblockThatIsNotUtf8IsAnswered(): void
+    {
+        $this->publishedDiagnostics(
+            [
+                $this->didChangeWatchedFile('a.php', FileChangeType::CHANGED),
+                $this->didOpen('b.php', 1, "\n(new A)->foo();"),
+                $this->request(1, 'textDocument/hover', 'b.php', ['line' => 2, 'character' => 10]),
+            ],
+            2,
+            responses: $responses,
+            disk: ['a.php' => "\nclass A\n{\n    /** Pr\xE9pare */\n    public function foo(): void {}\n}"],
+        );
+
+        $this->assertStringContainsString(
+            'Pr\ufffdpare',
+            json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR),
+        );
     }
 
     public function testASaveReanalyzesTheOpenSubclassesOfTheSavedClass(): void
@@ -1671,6 +1753,46 @@ final class DiagnosticTest extends AsyncTestCase
         );
 
         $this->assertTrue($clientConfiguration->provideHover);
+    }
+
+    public function testSettingsThatAreAnEmptyListAreIgnored(): void
+    {
+        $clientConfiguration = new ClientConfiguration(logLevel: MessageType::ERROR);
+        $clientConfiguration->onChangeDebounceMs = 100;
+
+        $read = new MockProtocolStream();
+        $write = new MockProtocolStream();
+        $errors = [];
+        $write->on('message', static function (Message $message) use (&$errors): void {
+            if ($message->body instanceof Notification && $message->body->method === 'window/logMessage') {
+                $errors[] = json_encode($message->body->params, JSON_THROW_ON_ERROR);
+            }
+        });
+        $server = new LanguageServer(
+            $read,
+            $write,
+            $this->project_analyzer,
+            $this->codebase,
+            $clientConfiguration,
+            new Progress,
+            new PathMapper((string) getcwd(), (string) getcwd()),
+        );
+        $server->initialize(new ClientCapabilities());
+
+        $read->write(new Message(MessageBody::parseArray(
+            ['method' => 'workspace/didChangeConfiguration', 'params' => ['settings' => []]],
+        )));
+        self::waitForUnexpectedEvents(0.5);
+
+        $this->assertSame([], $errors);
+    }
+
+    public function testInitializationOptionsThatAreAnEmptyListAreIgnored(): void
+    {
+        $this->assertStringContainsString(
+            '"hoverProvider":true',
+            $this->initializeServer($this->generateInitializeRequest([]), new ClientConfiguration()),
+        );
     }
 
     public function testALineLimitOfZeroSetAtRuntimeSkipsEveryChange(): void
