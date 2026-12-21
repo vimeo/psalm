@@ -430,17 +430,7 @@ abstract class CallAnalyzer
                 continue;
             }
 
-            $param = $arg->name === null ? $function_storage->params[$offset] ?? null : null;
-
-            if ($arg->name !== null) {
-                foreach ($function_storage->params as $named_param) {
-                    if ($named_param->name === $arg->name->name) {
-                        $param = $named_param;
-                        break;
-                    }
-                }
-            }
-
+            $param = ArgumentsAnalyzer::getParamOfArg($function_storage->params, $arg, $offset);
             $mutations = $param === null ? null : $param_property_mutations[$param->name] ?? null;
 
             if ($mutations === null) {
@@ -1069,17 +1059,10 @@ abstract class CallAnalyzer
                 continue;
             }
 
-            $param_offsets[$argument_offset] = $argument_offset;
+            $param_offset = ArgumentsAnalyzer::getParamOffsetOfArg($method_params, $arg, $argument_offset);
 
-            if ($arg->name !== null) {
-                unset($param_offsets[$argument_offset]);
-
-                foreach ($method_params as $offset => $method_param) {
-                    if ($method_param->name === $arg->name->name) {
-                        $param_offsets[$argument_offset] = $offset;
-                        break;
-                    }
-                }
+            if ($param_offset !== null) {
+                $param_offsets[$argument_offset] = $param_offset;
             }
         }
 
@@ -1088,11 +1071,10 @@ abstract class CallAnalyzer
 
         foreach ($param_offsets as $argument_offset => $i) {
             $arg = $args[$argument_offset];
-            $param = $method_params[$i] ?? null;
+            $param = $method_params[$i];
             $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
             if ($argument_counts[$i] > 1
-                || $param === null
                 || $param->type === null
                 || $param->by_ref
                 || $param->is_variadic
@@ -1108,19 +1090,8 @@ abstract class CallAnalyzer
             $declared_types = [$param->type];
 
             foreach ($declared_params as [$other_class_storage, $other_params]) {
-                $other_param = $other_params[$i] ?? null;
-
                 // the other declaration may name its parameters in another order
-                if ($arg->name !== null) {
-                    $other_param = null;
-
-                    foreach ($other_params as $candidate_param) {
-                        if ($candidate_param->name === $arg->name->name) {
-                            $other_param = $candidate_param;
-                            break;
-                        }
-                    }
-                }
+                $other_param = ArgumentsAnalyzer::getParamOfArg($other_params, $arg, $argument_offset);
 
                 if ($other_param === null
                     || $other_param->by_ref
@@ -1162,8 +1133,7 @@ abstract class CallAnalyzer
             $method_params[$i] = $param;
         }
 
-        // only existing offsets were replaced
-        return array_values($method_params);
+        return $method_params;
     }
 
     /**

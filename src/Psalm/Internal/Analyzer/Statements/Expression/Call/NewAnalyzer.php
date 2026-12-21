@@ -258,19 +258,7 @@ final class NewAnalyzer extends CallAnalyzer
         $read_result = new TemplateResult($storage->template_types, []);
 
         foreach ($stmt->getArgs() as $argument_offset => $arg) {
-            $param = null;
-
-            if ($arg->name) {
-                foreach ($method_storage->params as $candidate_param) {
-                    if ($candidate_param->name === $arg->name->name) {
-                        $param = $candidate_param;
-                        break;
-                    }
-                }
-            } else {
-                $param = $method_storage->params[$argument_offset] ?? null;
-            }
-
+            $param = ArgumentsAnalyzer::getParamOfArg($method_storage->params, $arg, $argument_offset);
             $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
             if (!$param || !$param->type || !$arg_type || $arg->unpack) {
@@ -640,7 +628,6 @@ final class NewAnalyzer extends CallAnalyzer
 
         foreach (self::getInterfaceConstructors($codebase, $storage) as $constructor) {
             $params = $constructor->params;
-            $last_param = $params === [] ? null : $params[count($params) - 1];
 
             // a child constructor may require every parameter of the interface one
             if (count($args) < ($constructor->required_param_count ?? count($params))) {
@@ -648,7 +635,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
 
             foreach ($args as $offset => $arg) {
-                $param = $params[$offset] ?? ($last_param?->is_variadic ? $last_param : null);
+                $param = ArgumentsAnalyzer::getParamOfArg($params, $arg, $offset);
                 // the arguments of `new $class_name()` are not all analysed yet: read their type without analysing
                 $arg_type = $statements_analyzer->node_data->getType($arg->value)
                     ?? ($arg->value instanceof PhpParser\Node\Expr\Variable && is_string($arg->value->name)
@@ -1321,22 +1308,7 @@ final class NewAnalyzer extends CallAnalyzer
         }
 
         foreach ($stmt->getArgs() as $argument_offset => $arg) {
-            $param_offset = $argument_offset;
-
-            if ($arg->name !== null) {
-                $param_offset = $method_storage->getParamOffset($arg->name->name);
-            }
-
-            // the arguments a variadic parameter takes flow as it does
-            $last_offset = count($method_storage->params) - 1;
-            if ($param_offset !== null
-                && $param_offset > $last_offset
-                && $last_offset >= 0
-                && $method_storage->params[$last_offset]->is_variadic
-            ) {
-                $param_offset = $last_offset;
-            }
-
+            $param_offset = ArgumentsAnalyzer::getParamOffsetOfArg($method_storage->params, $arg, $argument_offset);
             $path_type = $param_offset !== null ? $method_storage->return_source_params[$param_offset] ?? null : null;
             $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
@@ -2122,7 +2094,7 @@ final class NewAnalyzer extends CallAnalyzer
                 continue;
             }
 
-            $param_type = ByRefArgumentAnalyzer::getParam($params, $arg, $offset)?->type;
+            $param_type = ArgumentsAnalyzer::getParamOfArg($params, $arg, $offset)?->type;
 
             foreach ($param_type?->getAtomicTypes() ?? [] as $param_atomic_type) {
                 if ($param_atomic_type instanceof TGenericObject

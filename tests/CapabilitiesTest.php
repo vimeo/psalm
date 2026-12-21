@@ -8403,6 +8403,24 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - The context is pure but function call on parse_str requires write-refs',
             ],
+            'namedArgumentOfAByReferenceVariadicWritesIt' => [
+                'code' => '<?php
+                    /** @psalm-capabilities write-refs */
+                    function reset_all(int &...$refs): void {}
+
+                    final class Counter {
+                        private int $n = 0;
+
+                        /** @psalm-mutation-free */
+                        public function get(): int {
+                            reset_all(n: $this->n);
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:29 - The context is read-props but function call on reset_all requires write-this-props',
+                'error_levels' => ['ImpurePropertyAssignment'],
+                'php_version' => '8.0',
+            ],
             'parseStrIntoAPropertyWritesIt' => [
                 'code' => '<?php
                     final class Request {
