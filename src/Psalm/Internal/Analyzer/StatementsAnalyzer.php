@@ -89,10 +89,8 @@ use UnexpectedValueException;
 use function array_change_key_case;
 use function array_column;
 use function array_combine;
-use function array_keys;
 use function array_map;
 use function array_replace;
-use function array_search;
 use function array_slice;
 use function array_values;
 use function assert;
@@ -1932,11 +1930,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
             }
 
             if ($function_storage) {
-                $param_name = substr($var_id, 1);
-                $param_index = isset($function_storage->param_lookup[$param_name])
-                    ? array_search($param_name, array_keys($function_storage->param_lookup), true)
-                    : false;
-                if ($param_index !== false) {
+                $param_index = $function_storage->getParamOffset(substr($var_id, 1));
+                if ($param_index !== null) {
                     $param = $function_storage->params[$param_index];
 
                     if ($param->location

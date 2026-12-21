@@ -6988,6 +6988,124 @@ final class AssertAnnotationTest extends TestCase
                     '$iterable===' => 'non-empty-list<string>',
                 ],
             ],
+            'privateParentMethodDoesNotGiveItsAssertionToAMethodOfTheSameName' => [
+                'code' => '<?php
+                    class P {
+                        /** @psalm-assert string $x */
+                        private function check(mixed $x): void {
+                            if (!is_string($x)) {
+                                throw new Exception();
+                            }
+                        }
+
+                        public function go(mixed $x): string {
+                            $this->check($x);
+                            return $x;
+                        }
+                    }
+
+                    class C extends P {
+                        public function check(mixed $x): void {}
+                    }
+
+                    function get(): mixed {
+                        return 1;
+                    }
+
+                    $x = get();
+                    (new C())->check($x);',
+                'assertions' => [
+                    '$x===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'assertionOfAParentInterfaceMethodIsInheritedByTheInterface' => [
+                'code' => '<?php
+                    interface I {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void;
+                        /** @psalm-assert-if-true int $x */
+                        public function is(mixed $x): bool;
+                    }
+
+                    interface J extends I {
+                        #[Override]
+                        public function check(mixed $x): void;
+                        #[Override]
+                        public function is(mixed $x): bool;
+                    }
+
+                    function f(J $j, mixed $x, mixed $y): string {
+                        if ($j->is($y)) {
+                            echo $y + 1;
+                        }
+
+                        $j->check($x);
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assertionIsInheritedFromAGrandparentAndAnInterfaceOfTheParent' => [
+                'code' => '<?php
+                    interface I {
+                        /** @psalm-assert-if-true int $x */
+                        public function is(mixed $x): bool;
+                    }
+
+                    abstract class A {
+                        /** @psalm-assert string $x */
+                        abstract public function check(mixed $x): void;
+                    }
+
+                    abstract class B extends A implements I {}
+
+                    class C extends B {
+                        #[Override]
+                        public function check(mixed $x): void {}
+                        #[Override]
+                        public function is(mixed $x): bool {
+                            return is_int($x);
+                        }
+                    }
+
+                    class D extends C {}
+
+                    function f(D $d, mixed $x, mixed $y): string {
+                        if ($d->is($y)) {
+                            echo $y + 1;
+                        }
+
+                        $d->check($x);
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assertionOfAnAbstractTraitMethodIsInheritedByTheMethodImplementingIt' => [
+                'code' => '<?php
+                    trait T {
+                        /** @psalm-assert string $x */
+                        abstract public function check(mixed $x): void;
+                    }
+
+                    class C {
+                        use T;
+
+                        public function check(mixed $x): void {}
+                    }
+
+                    function f(C $c, mixed $x): string {
+                        $c->check($x);
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+                'php_version' => '8.1',
+            ],
             'assertFromInheritedDocBlock' => [
                 'code' => '<?php
                     namespace Namespace1 {

@@ -109,7 +109,7 @@ final class AssertionsFromInheritanceResolver
     }
 
     /**
-     * The method of each parent class and interface that declares it, in that order
+     * The methods the method of the class overrides, those of parent classes first
      *
      * @return list<MethodStorage>
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
@@ -124,17 +124,12 @@ final class AssertionsFromInheritanceResolver
 
         $ancestor_methods = [];
 
-        foreach ([...$called_class->parent_classes, ...$called_class->class_implements] as $ancestor) {
-            if (!$this->codebase->classOrInterfaceOrEnumExists($ancestor)) {
-                continue;
-            }
+        foreach ($called_class->overridden_method_ids[$method_name_lc] ?? [] as $ancestor_method_id) {
+            $ancestor_storage = $this->codebase->classlike_storage_provider->get($ancestor_method_id->fq_class_name);
 
-            $ancestor_storage = $this->codebase->classlike_storage_provider->get(
-                $this->codebase->classlikes->getUnAliasedName($ancestor),
-            );
-
-            if (isset($ancestor_storage->methods[$method_name_lc])) {
-                $ancestor_methods[] = $ancestor_storage->methods[$method_name_lc];
+            // it may be a `@method`
+            if (isset($ancestor_storage->methods[$ancestor_method_id->method_name])) {
+                $ancestor_methods[] = $ancestor_storage->methods[$ancestor_method_id->method_name];
             }
         }
 

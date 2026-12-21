@@ -28,7 +28,6 @@ use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
 use Psalm\Internal\Codebase\ConditionalTaintSources;
-use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
@@ -1850,16 +1849,7 @@ final class FunctionCallReturnTypeFetcher
         FunctionLikeParameter $param,
         array $attributes,
     ): VirtualArg {
-        $type = $param->default_type;
-        if ($type !== null && !$type instanceof Union) {
-            $type = new Union([
-                ConstantTypeResolver::resolve(
-                    $statements_analyzer->codebase->classlikes,
-                    $type,
-                    $statements_analyzer,
-                ),
-            ]);
-        }
+        $type = $param->resolveDefaultType($statements_analyzer->codebase->classlikes, $statements_analyzer);
 
         return new VirtualArg(
             new VirtualPipeValue($type ?? $param->type ?? Type::getMixed(), $attributes),

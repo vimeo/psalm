@@ -910,15 +910,7 @@ final class InternalCallMapHandler
         string $newest_name,
         FunctionLikeStorage $storage,
     ): ?int {
-        $name = self::getAnalysedParamName($function_id, $newest_name, $storage->params);
-
-        foreach ($storage->params as $offset => $param) {
-            if ($param->name === $name) {
-                return $offset;
-            }
-        }
-
-        return null;
+        return $storage->getParamOffset(self::getAnalysedParamName($function_id, $newest_name, $storage->params));
     }
 
     /**
