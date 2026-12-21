@@ -21,6 +21,7 @@ use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 
+use function array_combine;
 use function array_keys;
 use function array_values;
 use function count;
@@ -201,6 +202,43 @@ final class FileReferenceTest extends TestCase
                 22 => '1:22:A:<?php class A {} new A();',
             ],
             $actual,
+        );
+    }
+
+    public function testFunctionNamedByACallableStringIsUsedWhenLocationsAreNotCollected(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->collect_locations = false;
+        $codebase->code_use_graph->collect_locations = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function helper(int $i): int {
+                    return $i;
+                }
+
+                function apply(callable $f): void {
+                    $f(1);
+                }
+
+                final class U {
+                    public function a(): void {
+                        apply("helper");
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $graph = $codebase->code_use_graph;
+
+        $this->assertArrayHasKey(
+            CodeUseGraph::functionLikeNode('u::a'),
+            $graph->getReferencingNodes(CodeUseGraph::functionLikeNode('helper'))
+                + $graph->getReferencingNodes(CodeUseGraph::functionLikeReturnNode('helper')),
         );
     }
 
@@ -480,6 +518,25 @@ final class FileReferenceTest extends TestCase
         self::assertSame([], $provider->getFilesReferencingFile($file_path));
     }
 
+    public function testCacheMissingAnItemIsNotPartlyLoaded(): void
+    {
+        $cache = $this->getMockBuilder(FileReferenceCacheProvider::class)
+            ->setConstructorArgs([new TestConfig(), '', CacheMode::Memory])
+            ->onlyMethods(['getCachedIssues'])
+            ->getMock();
+        $cache->expects(self::atLeastOnce())->method('getCachedIssues')->willReturn(null);
+
+        $file_path = $this->scanFileWithReferenceCache($cache);
+        $this->project_analyzer->getCodebase()->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        self::assertArrayHasKey('b::foo', $cache->getAnalyzedMethodCache()[$file_path] ?? []);
+
+        FileReferenceProvider::clearCache();
+        $provider = new FileReferenceProvider($this->file_provider, $cache);
+
+        self::assertFalse($provider->loadReferenceCache());
+        self::assertSame([], $provider->getAnalyzedMethods());
+    }
+
     public function testAnalysisWritesTheReferenceCacheOnce(): void
     {
         $cache = $this->getMockBuilder(FileReferenceCacheProvider::class)
@@ -537,6 +594,153 @@ final class FileReferenceTest extends TestCase
         // a change to the mixin of the mixin of a trait of the parent class reaches the file of the class
         self::assertEqualsCanonicalizing([$mid_path, $host_path], $provider->getFilesInheritingFromFile($deep_path));
         self::assertSame([$host_path], $provider->getFilesInheritingFromFile($mid_path));
+    }
+
+    public function testFileOfTheClassUsingATraitReferencesWhatTheTraitMethodsUse(): void
+    {
+        $files = $this->analyzeProject([
+            'a.php' => '<?php class A { public function foo(): void {} }',
+            't.php' => '<?php trait T { public function viaTrait(A $a): void { $a->foo(); } }',
+            'c.php' => '<?php final class C { use T; }',
+        ]);
+
+        // the body of a trait method is analysed with the class using the trait
+        $this->assertDependents(
+            $files['a.php'],
+            [],
+            [$files['a.php'], $files['t.php'], $files['c.php']],
+        );
+    }
+
+    public function testFileOfAClassDependsOnTheClassesItsConstantExpressionsName(): void
+    {
+        $files = $this->analyzeProject([
+            'a.php' => '<?php final class A { public const Y = 10; }',
+            'b.php' => '<?php final class B { public const X = A::Y * 2; }',
+            'd.php' => '<?php final class D { public function f(): bool { return B::X === 22; } }',
+            'unrelated.php' => '<?php final class U { public const X = 2; }',
+        ]);
+
+        // D reads B::X only, which is A::Y * 2 wherever it is read
+        $this->assertDependents($files['a.php'], [$files['b.php']], [$files['a.php'], $files['b.php'], $files['d.php']]);
+    }
+
+    public function testFileOfAClassDependsOnTheClassesItsParameterDefaultsName(): void
+    {
+        $this->project_analyzer->getCodebase()->all_functions_global = true;
+
+        $template_docblock = '/**
+             * @template T
+             * @param T $i
+             * @return T
+             */';
+
+        $files = $this->analyzeProject([
+            'a.php' => '<?php final class A { public const Y = 10; }',
+            'e.php' => '<?php final class E { ' . $template_docblock . ' public function f($i = A::Y) { return $i; } }',
+            'functions.php' => '<?php ' . $template_docblock . ' function helper($i = A::Y) { return $i; }',
+            'g.php' => '<?php final class G { public function f(E $e): int { return $e->f() + helper(); } }',
+        ]);
+
+        // the type of $e->f() and helper() is that of A::Y
+        $this->assertDependents(
+            $files['a.php'],
+            [$files['e.php'], $files['functions.php']],
+            [$files['a.php'], $files['e.php'], $files['functions.php'], $files['g.php']],
+        );
+    }
+
+    public function testFileOfAnEnumDependsOnTheClassesItsCaseValuesName(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $files = $this->analyzeProject([
+            'a.php' => '<?php final class A { public const Y = 10; }',
+            'b.php' => '<?php enum B: int { case X = A::Y * 2; }',
+            'd.php' => '<?php final class D { public function f(): bool { return B::X->value === 22; } }',
+        ]);
+
+        // the scan may infer the value of the case from A already
+        $this->assertDependents($files['a.php'], [$files['b.php']], [$files['a.php'], $files['b.php'], $files['d.php']]);
+    }
+
+    public function testFileOfAClassDependsOnTheEnumsWhoseCasePropertiesItsConstantExpressionsRead(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+
+        $files = $this->analyzeProject([
+            'a.php' => '<?php enum A: int { case Y = 10; }',
+            'b.php' => '<?php final class B { public const X = A::Y->value * 2; }',
+            'd.php' => '<?php final class D { public function f(): bool { return B::X === 22; } }',
+        ]);
+
+        $this->assertDependents($files['a.php'], [$files['b.php']], [$files['a.php'], $files['b.php'], $files['d.php']]);
+    }
+
+    public function testFileOfAClassDependsOnTheClassesWhoseAliasesItsConstantExpressionsName(): void
+    {
+        $files = $this->analyzeProject([
+            'a.php' => '<?php final class A { public const Y = 10; } class_alias("A", "AliasOfA");',
+            'b.php' => '<?php final class B { public const X = AliasOfA::Y * 2; }',
+            'd.php' => '<?php final class D { public function f(): bool { return B::X === 22; } }',
+        ]);
+
+        $this->assertDependents($files['a.php'], [$files['b.php']], [$files['a.php'], $files['b.php'], $files['d.php']]);
+    }
+
+    public function testFileOfAClassDependsOnTheClassesItImportsTypesFrom(): void
+    {
+        $files = $this->analyzeProject([
+            'a.php' => '<?php /** @psalm-type TA = array{a: int} */ final class A {}',
+            'imp.php' => '<?php
+                /** @psalm-import-type TA from A */
+                final class Imp {
+                    /** @param TA $x */
+                    public function f(array $x): int { return $x["a"]; }
+                }',
+        ]);
+
+        $this->assertDependents($files['a.php'], [$files['imp.php']], [$files['a.php'], $files['imp.php']]);
+    }
+
+    /**
+     * @param list<string> $inheriting the files depending on the file like on a parent
+     * @param list<string> $dependents the files to analyse again when the file changes
+     */
+    private function assertDependents(string $file, array $inheriting, array $dependents): void
+    {
+        self::assertEqualsCanonicalizing(
+            $inheriting,
+            $this->project_analyzer->getCodebase()->file_reference_provider->getFilesInheritingFromFile($file),
+        );
+        self::assertEqualsCanonicalizing(
+            $dependents,
+            array_values($this->project_analyzer->getReferencedFilesFromDiff([$file])),
+        );
+    }
+
+    /**
+     * @param array<string, string> $contents file name => contents
+     * @return array<string, string> file name => path
+     */
+    private function analyzeProject(array $contents): array
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+        // a diff run reads the files referencing each file
+        $codebase->diff_methods = true;
+
+        $files = [];
+        foreach ($contents as $name => $file_contents) {
+            $files[$name] = self::$src_dir_path . $name;
+            $this->file_provider->registerFile($files[$name], $file_contents);
+        }
+
+        $codebase->addFilesToAnalyze(array_combine($files, $files));
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        return $files;
     }
 
     /**
@@ -649,6 +853,161 @@ final class FileReferenceTest extends TestCase
                     helper();',
                 '\\App\\helper',
                 ['8:21:helper'],
+            ],
+            'getFunctionLocationPassedToCallableWithSignature' => [
+                '<?php
+                    function helper(int $i): int {
+                        return $i;
+                    }
+
+                    /** @param callable(int):int $f */
+                    function apply(callable $f): int {
+                        return $f(1);
+                    }
+
+                    final class U {
+                        public function a(): int {
+                            return apply("helper");
+                        }
+                    }',
+                'helper',
+                ['13:42:"helper"'],
+            ],
+            'getFunctionLocationPassedToCallable' => [
+                '<?php
+                    function helper(int $i): int {
+                        return $i;
+                    }
+
+                    function apply(callable $f): void {
+                        $f(1);
+                    }
+
+                    final class U {
+                        public function a(): void {
+                            apply("helper");
+                        }
+                    }',
+                'helper',
+                ['12:35:"helper"'],
+            ],
+            'getFunctionLocationPassedToNullableCallable' => [
+                '<?php
+                    function helper(int $i): int {
+                        return $i;
+                    }
+
+                    function apply(?callable $f): void {
+                        if ($f) {
+                            $f(1);
+                        }
+                    }
+
+                    final class U {
+                        public function a(): void {
+                            apply("helper");
+                        }
+                    }',
+                'helper',
+                ['14:35:"helper"'],
+            ],
+            'getFunctionLocationPassedToCallableInVariable' => [
+                '<?php
+                    function helper(int $i): int {
+                        return $i;
+                    }
+
+                    function apply(callable $f): void {
+                        $f(1);
+                    }
+
+                    final class U {
+                        public function a(): void {
+                            $f = "helper";
+                            apply($f);
+                        }
+                    }',
+                'helper',
+                ['13:35:$f'],
+            ],
+            'getFunctionLocationPassedToCallableAfterIsCallable' => [
+                '<?php
+                    function helper(int $i): int {
+                        return $i;
+                    }
+
+                    /** @param callable(int):int $f */
+                    function apply(callable $f): int {
+                        return $f(1);
+                    }
+
+                    final class U {
+                        /** @param mixed $x */
+                        public function a($x): int {
+                            if (is_callable($x)) {
+                                echo "callable";
+                            }
+
+                            return apply("helper");
+                        }
+                    }',
+                'helper',
+                ['18:42:"helper"'],
+            ],
+            'getFunctionLocationCalledThroughUnionOfNames' => [
+                '<?php
+                    function helper(int $i): int {
+                        return $i;
+                    }
+
+                    final class U {
+                        public function a(): int {
+                            $f = rand(0, 1) ? "helper" : "intval";
+
+                            return $f(6);
+                        }
+                    }',
+                'helper',
+                ['10:36:$f'],
+            ],
+            'getMethodLocationPassedToCallableWithSignature' => [
+                '<?php
+                    final class M {
+                        public static function m(int $i): int {
+                            return $i;
+                        }
+                    }
+
+                    /** @param callable(int):int $f */
+                    function apply(callable $f): int {
+                        return $f(1);
+                    }
+
+                    final class U {
+                        public function a(): int {
+                            return apply("M::m");
+                        }
+                    }',
+                'M::m',
+                ['15:42:"M::m"'],
+            ],
+            'getMethodLocationCalledThroughUnionOfNames' => [
+                '<?php
+                    final class M {
+                        public static function m(int $i): int {
+                            return $i;
+                        }
+                    }
+
+                    final class U {
+                        public function a(): int {
+                            $f = rand(0, 1) ? "M::m" : "intval";
+
+                            return $f(6);
+                        }
+                    }',
+                'M::m',
+                ['10:47:"M::m"', '12:36:$f'],
             ],
             'getMethodLocationWithUsedReturnValue' => [
                 '<?php

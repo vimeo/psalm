@@ -56,6 +56,7 @@ final class ShutdownAnalyzerTask implements Task
             'file_manipulation_vetoes'                   => FileManipulationBuffer::getVetoes(),
             'mixed_counts'                               => $analyzer->getMixedCounts(),
             'analyzed_methods'                           => $analyzer->getAnalyzedMethods(),
+            'removed_analyzed_methods'                   => $analyzer->getRemovedAnalyzedMethods(),
             'file_maps'                                  => $analyzer->getFileMaps(),
             'possible_method_param_types'                => $analyzer->getPossibleMethodParamTypes(),
             'code_use_data'                              => $codebase->code_use_graph,

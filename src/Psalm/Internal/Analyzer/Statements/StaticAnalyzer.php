@@ -37,7 +37,7 @@ final class StaticAnalyzer
         PhpParser\Node\Stmt\Static_ $stmt,
         Context $context,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $statements_analyzer->signalMutation(
             Capabilities::READ_GLOBALS | Capabilities::WRITE_GLOBALS,

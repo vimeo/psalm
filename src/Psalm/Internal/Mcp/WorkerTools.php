@@ -327,7 +327,11 @@ final class WorkerTools implements Tools
         try {
             $worker = ProcessGroup::start($this->worker_command);
         } catch (ProcessException $e) {
-            throw new ToolError('Could not run ' . implode(' ', $this->worker_command) . ': ' . $e->getMessage());
+            throw new ToolError(
+                'Could not run ' . implode(' ', $this->worker_command) . ': ' . $e->getMessage(),
+                0,
+                $e,
+            );
         }
 
         $this->worker = $worker;
@@ -420,7 +424,7 @@ final class WorkerTools implements Tools
         try {
             $process = ProcessGroup::start($command, $this->base_dir);
         } catch (ProcessException $e) {
-            throw new ToolError('Could not run ' . implode(' ', $command) . ': ' . $e->getMessage());
+            throw new ToolError('Could not run ' . implode(' ', $command) . ': ' . $e->getMessage(), 0, $e);
         }
 
         $process->getStdin()->close();

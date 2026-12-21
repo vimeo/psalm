@@ -1,0 +1,83 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Internal\PhpVisitor\Reflector;
+
+use PhpParser;
+use Psalm\Aliases;
+use Psalm\CodeLocation;
+use Psalm\Codebase;
+use Psalm\Internal\Scanner\FileScanner;
+use Psalm\Issue\ParseError;
+use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FileStorage;
+use Psalm\Storage\PropertyHookStorage;
+use Psalm\Storage\PropertyStorage;
+
+use function strtolower;
+
+/**
+ * Stores the hooks of a declared or promoted property.
+ *
+ * @internal
+ */
+final class PropertyHookResolver
+{
+    /**
+     * @param list<PhpParser\Node\PropertyHook> $hooks
+     */
+    public static function resolve(
+        array $hooks,
+        PropertyStorage $property_storage,
+        ClassLikeStorage $class_storage,
+        Codebase $codebase,
+        FileScanner $file_scanner,
+        FileStorage $file_storage,
+        Aliases $aliases,
+        CodeLocation $property_location,
+    ): void {
+        foreach ($hooks as $hook) {
+            $hook_name = strtolower($hook->name->toString());
+
+            if ($hook_name !== 'get' && $hook_name !== 'set') {
+                $class_storage->docblock_issues[] = new ParseError(
+                    'Property hooks must be either "get" or "set"',
+                    $property_location,
+                );
+
+                continue;
+            }
+
+            // Hook docblocks are not part of the external write contract yet.
+            $param_type = null;
+            $hook_param_type = $hook->params[0]->type ?? null;
+            if ($hook_name === 'set' && $hook_param_type !== null) {
+                $param_type = TypeHintResolver::resolve(
+                    $hook_param_type,
+                    new CodeLocation($file_scanner, $hook_param_type),
+                    $codebase,
+                    $file_storage,
+                    $class_storage,
+                    $aliases,
+                    TypeHintResolver::getPhpVersionIdOfHints($codebase, $file_storage->file_path),
+                );
+            }
+
+            $hook_storage = new PropertyHookStorage(
+                $hook_name === 'get',
+                $hook->isFinal(),
+                $hook->byRef,
+                new CodeLocation($file_scanner, $hook, null, true),
+                $param_type,
+                $hook->body === null,
+            );
+
+            if ($hook_storage->is_get) {
+                $property_storage->hook_get = $hook_storage;
+            } else {
+                $property_storage->hook_set = $hook_storage;
+            }
+        }
+    }
+}

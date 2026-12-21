@@ -7,6 +7,7 @@ namespace Psalm\Tests\TypeReconciliation;
 use Override;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Perf\Collector;
 use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
@@ -14,6 +15,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
 use function array_map;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -145,6 +147,100 @@ final class TypeAlgebraTest extends TestCase
                     . $issue->column_from . ' ' . $issue->message,
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
+        );
+    }
+
+    public function testTernariesNestedInTheConditionOfATernaryArePastTheLimitOnlyWhereTheExpansionReachesThem(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $nested = static fn(int $count): string => str_repeat('(', $count - 1) . '$a ? $b : $c'
+            . str_repeat(') ? $b : $c', $count - 1);
+        $this->addFile(
+            $file_path,
+            '<?php
+                function id(bool $b): bool {
+                    return $b;
+                }
+
+                function atTheLimit(bool $a, bool $b, bool $c, ?string $x): string {
+                    if ((' . $nested(8) . ') ? $x !== null : $x !== null) {
+                        return $x;
+                    }
+
+                    return "";
+                }
+
+                function pastTheLimit(bool $a, bool $b, bool $c, ?string $x): string {
+                    if ((' . $nested(9) . ') ? $x !== null : $x !== null) {
+                        return $x;
+                    }
+
+                    return "";
+                }
+
+                function negatedPastTheLimit(bool $a, bool $b, bool $c, ?string $x): string {
+                    if (!(' . $nested(9) . ') ? $x !== null : $x !== null) {
+                        return $x;
+                    }
+
+                    return "";
+                }
+
+                function withAConstantArm(bool $a, bool $b, bool $c, ?string $x): string {
+                    if ((' . $nested(9) . ') ? $x !== null : false) {
+                        return $x;
+                    }
+
+                    return "";
+                }
+
+                function inACallArgument(bool $a, bool $b, bool $c, ?string $x): string {
+                    if (id(' . $nested(9) . ') ? $x !== null : $x !== null) {
+                        return $x;
+                    }
+
+                    return "";
+                }
+
+                function twoAtTheLimitSideBySide(bool $a, bool $b, bool $c, ?string $x): string {
+                    if ((' . $nested(8) . ') && (' . $nested(8) . ') ? $x !== null : $x !== null) {
+                        return $x;
+                    }
+
+                    return "";
+                }',
+        );
+
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile($file_path, new Context(), false);
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        self::assertSame(
+            [
+                'NullableReturnStatement 16:32',
+                'InvalidNullableReturnType 14:79',
+                'NullableReturnStatement 24:32',
+                'InvalidNullableReturnType 22:86',
+                'NullableReturnStatement 48:32',
+                'InvalidNullableReturnType 46:90',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':'
+                    . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+        self::assertNotNull($result);
+        self::assertSame(
+            ['formula.expanded_ternary.condition_too_costly' => 3],
+            array_column($result['caps'], 'count', 'name'),
         );
     }
 
@@ -5623,6 +5719,31 @@ final class TypeAlgebraTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'ternaryWithAThrowingArmNarrowsByItsOtherArmWhateverItsConditionNests' => [
+                'code' => '<?php
+                    function f(bool $a, bool $b, bool $c, ?string $x): string {
+                        if ((((((((((($a ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $x !== null : throw new Exception()) {
+                            return $x;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'ternariesSideBySideInATernaryConditionAreExpanded' => [
+                'code' => '<?php
+                    function siblings(bool $a, bool $b, bool $c, ?string $x): string {
+                        if ((($a ? $b : $c) && ($b ? $a : $c) && ($c ? $a : $b) && ($a ? $c : $b) && ($b ? $c : $a) && ($c ? $b : $a) && ($a ? $b : $a) && ($b ? $a : $b) && ($c ? $a : $c)) ? $x !== null : $x !== null) {
+                            return $x;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
+            ],
             'assignmentInATernaryOperandOfAnAndReachesTheBody' => [
                 'code' => '<?php
                     /** @return non-empty-string|null */
@@ -10275,6 +10396,17 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
                 'error_levels' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'noValueIsLeftWhereTheNegationOfAnAlwaysTrueConditionHolds' => [
+                'code' => '<?php
+                    function f(int|string|null $x, bool $y): void {
+                        if (!((!is_int($x) && !$y) || (!is_int($x) && $y) || is_int($x))) {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'NoValue',
+                'error_levels' => ['RedundantCondition', 'TypeDoesNotContainType'],
+                'php_version' => '8.0',
             ],
             'truthyNullableIntContradictsItsNegationInASwitchCase' => [
                 'code' => '<?php

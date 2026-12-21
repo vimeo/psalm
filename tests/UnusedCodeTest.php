@@ -590,7 +590,15 @@ final class UnusedCodeTest extends TestCase
         }
 
         $this->assertSame(
-            ['UndefinedClass 5', 'UnusedParam 11', 'UndefinedClass 18', 'UndefinedClass 29'],
+            [
+                'UndefinedClass 5',
+                'UnanalyzedCode 7',
+                'UnusedParam 11',
+                'UndefinedClass 18',
+                'UnanalyzedCode 21',
+                'UndefinedClass 29',
+                'UnanalyzedCode 32',
+            ],
             $issues,
         );
     }
@@ -1326,6 +1334,8 @@ final class UnusedCodeTest extends TestCase
                 'MissingDependency',
                 'PossiblyUnusedMethod',
                 'PossiblyUnusedMethod',
+                'UnanalyzedCode',
+                'UnanalyzedCode',
                 'UndefinedClass',
                 'UndefinedClass',
                 'UndefinedClass',
@@ -2411,6 +2421,21 @@ final class UnusedCodeTest extends TestCase
                     }
 
                     takesCallable([C::class, "foo"]);',
+            ],
+            'methodNamedByStringUsedAsCallableWithSignature' => [
+                'code' => '<?php
+                    final class C {
+                        public static function foo(int $i) : int {
+                            return $i;
+                        }
+                    }
+
+                    /** @param callable(int):int $c */
+                    function takesCallable(callable $c) : int {
+                        return $c(1);
+                    }
+
+                    echo takesCallable("C::foo");',
             ],
             'methodUsedAsCallableArrayForArrayOrCallableParam' => [
                 'code' => '<?php
@@ -4450,6 +4475,18 @@ final class UnusedCodeTest extends TestCase
 
                     echo count(secrets([new Row(1, "a")]));',
                 'error_message' => 'UnusedProperty',
+                'php_version' => '8.0',
+            ],
+            'privatePropertyReadByVariableNameHasPotentialReferences' => [
+                'code' => '<?php
+                    final class A {
+                        private int $foo = 1;
+
+                        public function get(string $name): mixed { return $this->$name; }
+                    }
+
+                    echo (string) (new A)->get("foo");',
+                'error_message' => 'Cannot find explicit references to private property A::$foo (but did find some potential references',
                 'php_version' => '8.0',
             ],
             'protectedPropertyOfAChildReadAsAColumnFromASiblingScopeIsUnused' => [

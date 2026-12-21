@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Cache;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Codebase\Analyzer;
+use Psalm\Internal\Fork\ShutdownAnalyzerTask;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FakeFileProvider;
@@ -251,6 +252,7 @@ final class CacheTest extends TestCase
      */
     #[DataProvider('provideCacheInteractions')]
     #[DataProvider('provideCacheInteractionsAfterARunWithAnotherLockFile')]
+    #[DataProvider('provideCacheInteractionsOfSkippedClasses')]
     public function testCacheInteractions(
         array $interactions,
         bool $is_diff = true,
@@ -367,6 +369,24 @@ final class CacheTest extends TestCase
                 self::assertSame($interaction['analyzed_files'], $analyzed_files);
             }
         }
+    }
+
+    public function testMethodsThatAWorkerRemovedAreNotAnalyzedAnymore(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->analyzer->setAnalyzedMethod('src/B.php', 'b::g');
+        $codebase->analyzer->setAnalyzedMethod('src/B.php', 'b::h');
+        $data_of_another_worker = ShutdownAnalyzerTask::collect($codebase);
+
+        $codebase->analyzer->removeAnalyzedMethod('src/B.php', 'b::g');
+        $data = ShutdownAnalyzerTask::collect($codebase);
+
+        // the parent process still has it
+        $codebase->analyzer->setAnalyzedMethod('src/B.php', 'b::g');
+        $codebase->analyzer->mergeWorkerData($codebase, $data);
+        $codebase->analyzer->mergeWorkerData($codebase, $data_of_another_worker);
+
+        self::assertSame(['src/B.php' => ['b::h' => 1]], $codebase->analyzer->getAnalyzedMethods());
     }
 
     #[DataProvider('provideSaveItemRetention')]
@@ -1510,6 +1530,7 @@ final class CacheTest extends TestCase
                     'issues' => [
                         'src/A.php' => [
                             'UndefinedClass: Class, interface or enum named B does not exist',
+                            'UnanalyzedCode: The code from here to the end of the function is not analyzed, as a type of its signature is not valid',
                         ],
                     ],
                 ],
@@ -1916,7 +1937,12 @@ final class CacheTest extends TestCase
                         'src/A.php' => "<?php\nfunction f(): void { new B(); new C(); }\n",
                         'src/C.php' => "<?php\nfinal class C {}\n",
                     ],
-                    'issues' => ['src/A.php' => ['UndefinedClass: Class, interface or enum named B does not exist']],
+                    'issues' => [
+                        'src/A.php' => [
+                            'UndefinedClass: Class, interface or enum named B does not exist',
+                            'UnanalyzedCode: The code from here to the end of the scope is not analyzed, as it may depend on a value that the issue reported before it leaves unknown',
+                        ],
+                    ],
                 ],
                 [
                     'files' => ['src/B.php' => "<?php\nfinal class B {}\n"],
@@ -2058,7 +2084,10 @@ final class CacheTest extends TestCase
                     ],
                     'issues' => [
                         'src/A.php' => ['UndefinedClass: Class, interface or enum named B does not exist'],
-                        'src/Z.php' => ['MissingDependency: A depends on class or interface b that does not exist'],
+                        'src/Z.php' => [
+                            'MissingDependency: A depends on class or interface b that does not exist',
+                            'UnanalyzedCode: The code from here to the end of the function is not analyzed, as a type of its signature is not valid',
+                        ],
                     ],
                 ],
                 [
@@ -2116,7 +2145,6 @@ final class CacheTest extends TestCase
                     'issues' => [
                         'src/T.php' => [
                             'UndefinedClass: Class, interface or enum named B does not exist',
-                            'MixedMethodCall: Cannot determine the type of the object on the left hand side of this expression',
                         ],
                     ],
                 ],
@@ -2161,7 +2189,10 @@ final class CacheTest extends TestCase
                     'files' => ['src/C.php' => "<?php\nfinal class C {}\n"],
                     'issues' => [
                         'src/A.php' => ['UndefinedClass: Class, interface or enum named B does not exist'],
-                        'src/Z.php' => ['MissingDependency: A depends on class or interface b that does not exist'],
+                        'src/Z.php' => [
+                            'MissingDependency: A depends on class or interface b that does not exist',
+                            'UnanalyzedCode: The code from here to the end of the function is not analyzed, as a type of its signature is not valid',
+                        ],
                     ],
                     'analyzed_files' => ['src/A.php', 'src/C.php', 'src/Z.php'],
                     'new_storage_caches' => true,
@@ -2466,6 +2497,151 @@ final class CacheTest extends TestCase
         ];
 
         yield 'renamedFileIsCountedOnceInTheTypeCoverage' => [$renamed_file_interactions, false];
+    }
+
+    /**
+     * @return iterable<string, array{
+     *     0: list<array{
+     *         files: array<string, string|null>,
+     *         issues?: array<string, list<string>>,
+     *         type_coverage?: array{int, int},
+     *         cached_issue_files?: list<string>,
+     *         analyzed_files?: list<string>,
+     *         is_diff?: bool,
+     *         new_parser_cache?: bool,
+     *         new_storage_caches?: bool,
+     *     }>,
+     *     1?: bool,
+     * }>
+     * @psalm-pure
+     */
+    public static function provideCacheInteractionsOfSkippedClasses(): iterable
+    {
+        $invalid_argument = ['InvalidArgument: Argument 1 of strlen expects string, but array<never, never> provided'];
+
+        yield 'methodOfAClassThatWasSkippedIsAnalysedAgain' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            final class A implements B {
+                                public function g(): void {
+                                    echo strlen([]);
+                                }
+                            }
+                            PHP,
+                        'src/B.php' => "<?php\ninterface B {}\n",
+                    ],
+                    'issues' => ['src/A.php' => $invalid_argument],
+                ],
+                [
+                    'files' => ['src/B.php' => "<?php\nfinal class C {}\n"],
+                    'issues' => [
+                        'src/A.php' => [
+                            'UndefinedClass: Class, interface or enum named B does not exist',
+                            'UnanalyzedCode: The code from here to the end of the class is not analyzed, as a class or'
+                                . ' an interface it inherits from does not exist',
+                        ],
+                    ],
+                ],
+                [
+                    'files' => ['src/B.php' => "<?php\ninterface B {}\n"],
+                    'issues' => ['src/A.php' => $invalid_argument],
+                ],
+            ],
+        ];
+
+        $class_using_a_trait = <<<'PHP'
+            <?php
+            final class A {
+                use T;
+                public function g(): void {
+                    echo strlen([]);
+                    $this->t();
+                }
+            }
+            PHP;
+        $trait = "<?php\ntrait T { public function t(): void {} }\n";
+
+        yield 'classUsingATraitThatIsRemovedThenAddedIsAnalysedEachTime' => [
+            [
+                [
+                    'files' => ['src/A.php' => $class_using_a_trait, 'src/T.php' => $trait],
+                    'issues' => ['src/A.php' => $invalid_argument],
+                ],
+                [
+                    'files' => ['src/T.php' => "<?php\nfinal class C {}\n"],
+                    'new_storage_caches' => true,
+                    'issues' => [
+                        'src/A.php' => [
+                            'UndefinedTrait: Trait T does not exist',
+                            ...$invalid_argument,
+                            'UndefinedMethod: Method A::t does not exist',
+                        ],
+                    ],
+                ],
+                [
+                    'files' => ['src/T.php' => $trait],
+                    'new_storage_caches' => true,
+                    'issues' => ['src/A.php' => $invalid_argument],
+                ],
+            ],
+        ];
+
+        yield 'methodOfAClassThatWasSkippedByAChangeOfItsParentIsAnalysedAgain' => [
+            [
+                [
+                    'files' => [
+                        'src/B.php' => <<<'PHP'
+                            <?php
+                            final class B extends A {
+                                public function g(): void {
+                                    echo strlen([]);
+                                }
+                            }
+                            abstract class A {}
+                            PHP,
+                    ],
+                    'issues' => ['src/B.php' => $invalid_argument],
+                ],
+                [
+                    'files' => [
+                        'src/B.php' => <<<'PHP'
+                            <?php
+                            final class B extends A {
+                                public function g(): void {
+                                    echo strlen([]);
+                                }
+                            }
+                            abstract class A extends Missing {}
+                            PHP,
+                    ],
+                    'issues' => [
+                        'src/B.php' => [
+                            'MissingDependency: A depends on class or interface missing that does not exist',
+                            'UnanalyzedCode: The code from here to the end of the class is not analyzed, as a class or'
+                                . ' an interface it inherits from does not exist',
+                            'UndefinedClass: Class, interface or enum named Missing does not exist',
+                        ],
+                    ],
+                ],
+                [
+                    'files' => [
+                        'src/B.php' => <<<'PHP'
+                            <?php
+                            final class B extends A {
+                                public function g(): void {
+                                    echo strlen([]);
+                                }
+                            }
+                            abstract class A {}
+                            PHP,
+                    ],
+                    'issues' => ['src/B.php' => $invalid_argument],
+                ],
+            ],
+        ];
     }
 
     /**
