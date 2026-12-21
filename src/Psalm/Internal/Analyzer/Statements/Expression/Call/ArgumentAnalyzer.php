@@ -22,7 +22,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ArgumentTypeMismatchReporter;
-use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
@@ -1521,7 +1520,7 @@ final class ArgumentAnalyzer
                         . $param_type->getId(),
                     $arg_location,
                     $cased_method_id,
-                    TypeMismatchReporter::getOriginLocation($statements_analyzer, $input_type, $arg_location),
+                    $statements_analyzer->variable_use_graph?->getOriginLocation($input_type, $arg_location),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );

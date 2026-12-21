@@ -1293,13 +1293,16 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 return false;
             }
 
-            $property_id = $atomic_type->value . '::$' . $property_name;
+            if (!$codebase->classlike_storage_provider->has($atomic_type->value)) {
+                return false;
+            }
 
-            if (!$codebase->classlike_storage_provider->has($atomic_type->value)
-                || !$codebase->properties->hasStorage($property_id)
-                || !$codebase->properties->getStorage($property_id)->readonly
-                // a private method of the class may still write it
-                || $codebase->properties->getStorage($property_id)->allow_private_mutation
+            $property_storage = $codebase->properties->findStorage($atomic_type->value . '::$' . $property_name);
+
+            // a private method of the class may still write it
+            if ($property_storage === null
+                || !$property_storage->readonly
+                || $property_storage->allow_private_mutation
             ) {
                 return false;
             }
