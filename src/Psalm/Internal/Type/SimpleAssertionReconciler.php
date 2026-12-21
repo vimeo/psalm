@@ -2388,10 +2388,9 @@ final class SimpleAssertionReconciler extends Reconciler
 
         // arrays that can both be empty are identical as the empty array, whatever their values are
         $any_scalar_type_match_found = false;
-        $filtered_existing_type = $existing_var_type;
         $identical_type = AssertionReconciler::filterTypeWithAnother(
             $codebase,
-            $filtered_existing_type,
+            $existing_var_type,
             $new_var_type,
             $any_scalar_type_match_found,
             true,
