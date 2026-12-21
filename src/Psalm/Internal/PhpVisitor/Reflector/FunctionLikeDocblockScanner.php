@@ -2498,7 +2498,11 @@ final class FunctionLikeDocblockScanner
                     try {
                         $type_string = CommentAnalyzer::splitDocLine($type_string)[0];
                     } catch (DocblockParseException $e) {
-                        throw new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage());
+                        throw new DocblockParseException(
+                            $type_string . ' is not a valid type: '.$e->getMessage(),
+                            0,
+                            $e,
+                        );
                     }
                     $type_string = CommentAnalyzer::sanitizeDocblockType($type_string);
 

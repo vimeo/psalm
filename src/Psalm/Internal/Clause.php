@@ -339,7 +339,7 @@ final class Clause implements Stringable
             return '(' . implode(') || (', $clause_strings) . ')';
         }
 
-        assert(!empty($clause_strings));
+        assert($clause_strings !== []);
 
         return reset($clause_strings);
     }

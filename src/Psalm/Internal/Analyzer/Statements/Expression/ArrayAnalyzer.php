@@ -210,6 +210,11 @@ final class ArrayAnalyzer
         PhpParser\Node\Expr\Array_ $stmt,
         Codebase $codebase,
     ): TArray|TKeyedArray {
+        // the items of a shape are all at keys of known value, and its implicit keys are valid
+        if ($array_creation_info->can_create_objectlike && count($array_creation_info->property_types) !== 0) {
+            return self::getKeyedArrayType($array_creation_info, $array_creation_info->property_types, null);
+        }
+
         if (count($array_creation_info->item_key_atomic_types) !== 0) {
             $item_key_type = TypeCombiner::combine(
                 $array_creation_info->item_key_atomic_types,
@@ -324,20 +329,11 @@ final class ArrayAnalyzer
 
         // if this array looks like an object-like array, let's return that instead
         if (count($array_creation_info->property_types) !== 0) {
-            $atomic_type = TKeyedArray::make(
+            return self::getKeyedArrayType(
+                $array_creation_info,
                 $array_creation_info->property_types,
-                $array_creation_info->class_strings,
-                $array_creation_info->can_create_objectlike
-                    ? null :
-                    [$item_key_type ?? Type::getArrayKey(), $item_value_type ?? Type::getMixed()],
-                $array_creation_info->all_list,
+                [$item_key_type ?? Type::getArrayKey(), $item_value_type ?? Type::getMixed()],
             );
-
-            if (!$array_creation_info->can_be_empty && $atomic_type instanceof TKeyedArray) {
-                $atomic_type = $atomic_type->setNonEmpty();
-            }
-
-            return $atomic_type;
         }
 
         if ($item_key_type === null && $item_value_type === null) {
@@ -359,6 +355,30 @@ final class ArrayAnalyzer
             $item_value_type ?? Type::getMixed(),
         ];
         return $array_creation_info->can_be_empty ? new TArray($array_args) : new TNonEmptyArray($array_args);
+    }
+
+    /**
+     * @param non-empty-array<int|string, Union> $property_types
+     * @param array{Union, Union}|null $fallback_params
+     * @psalm-capabilities read-props
+     */
+    private static function getKeyedArrayType(
+        ArrayCreationInfo $array_creation_info,
+        array $property_types,
+        ?array $fallback_params,
+    ): TArray|TKeyedArray {
+        $atomic_type = TKeyedArray::make(
+            $property_types,
+            $array_creation_info->class_strings,
+            $fallback_params,
+            $array_creation_info->all_list,
+        );
+
+        if (!$array_creation_info->can_be_empty && $atomic_type instanceof TKeyedArray) {
+            $atomic_type = $atomic_type->setNonEmpty();
+        }
+
+        return $atomic_type;
     }
 
     /**

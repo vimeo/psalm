@@ -37,7 +37,6 @@ final class MethodVisibilityAnalyzer
     ): ?bool {
         $codebase = $source->getCodebase();
         $codebase_methods = $codebase->methods;
-        $codebase_classlikes = $codebase->classlikes;
 
         $fq_classlike_name = $method_id->fq_class_name;
         $method_name = $method_id->method_name;
@@ -87,6 +86,37 @@ final class MethodVisibilityAnalyzer
             throw new UnexpectedValueException('$declaring_method_id not expected to be null here');
         }
 
+        $message = self::getInaccessibleMethodMessage(
+            $method_id,
+            $declaring_method_id,
+            $context,
+            $source,
+            $with_pseudo,
+        );
+
+        if ($message !== null
+            && IssueBuffer::acceptsOrRecords(new InaccessibleMethod($message, $code_location), $suppressed_issues)
+        ) {
+            return false;
+        }
+
+        return null;
+    }
+
+    /**
+     * The message of the InaccessibleMethod issue for a call from `$context`, null if the method is visible there
+     */
+    public static function getInaccessibleMethodMessage(
+        MethodIdentifier $method_id,
+        MethodIdentifier $declaring_method_id,
+        Context $context,
+        StatementsSource $source,
+        bool $with_pseudo,
+    ): ?string {
+        $codebase = $source->getCodebase();
+        $codebase_methods = $codebase->methods;
+        $codebase_classlikes = $codebase->classlikes;
+
         $appearing_method_id = $codebase_methods->getAppearingMethodId($method_id);
 
         $appearing_method_class = null;
@@ -113,35 +143,15 @@ final class MethodVisibilityAnalyzer
             return null;
         }
 
-        $storage = $codebase->methods->getStorage($declaring_method_id, $with_pseudo);
+        $storage = $codebase_methods->getStorage($declaring_method_id, $with_pseudo);
         $visibility = $storage->visibility;
 
+        // a `use` adaptation (`foo as private`) changes the visibility of a trait method in the class using it
         if ($appearing_method_name
             && isset($appearing_class_storage->trait_visibility_map[$appearing_method_name])
         ) {
             $visibility = $appearing_class_storage->trait_visibility_map[$appearing_method_name];
         }
-
-        // Get oldest ancestor declaring $method_id
-        $overridden_method_ids = $codebase_methods->getOverriddenMethodIds($method_id);
-        // Remove traits and interfaces
-        while (($oldest_declaring_method_id = end($overridden_method_ids))
-            && !$codebase_classlikes->hasFullyQualifiedClassName(
-                $oldest_declaring_method_id->fq_class_name,
-                null,
-                $context,
-            )
-        ) {
-            array_pop($overridden_method_ids);
-        }
-        if (empty($overridden_method_ids)) {
-            // We prefer appearing method id over declaring method id because declaring method id could be a trait
-            $oldest_ancestor_declaring_method_id = $appearing_method_id;
-        } else {
-            // Oldest ancestor is at end of array
-            $oldest_ancestor_declaring_method_id = array_pop($overridden_method_ids);
-        }
-        $oldest_ancestor_declaring_method_class = $oldest_ancestor_declaring_method_id->fq_class_name ?? null;
 
         switch ($visibility) {
             case ClassLikeAnalyzer::VISIBILITY_PUBLIC:
@@ -149,37 +159,41 @@ final class MethodVisibilityAnalyzer
 
             case ClassLikeAnalyzer::VISIBILITY_PRIVATE:
                 if (!$context->self || $appearing_method_class !== $context->self) {
-                    if (IssueBuffer::acceptsOrRecords(
-                        new InaccessibleMethod(
-                            'Cannot access private method ' . $codebase_methods->getCasedMethodId($method_id) .
-                                ($context->self !== null ? ' from context ' . $context->self : ''),
-                            $code_location,
-                        ),
-                        $suppressed_issues,
-                    )) {
-                        return false;
-                    }
+                    return 'Cannot access private method ' . $codebase_methods->getCasedMethodId($method_id)
+                        . ($context->self !== null ? ' from context ' . $context->self : '');
                 }
 
                 return null;
 
             case ClassLikeAnalyzer::VISIBILITY_PROTECTED:
                 if (!$context->self) {
-                    if (IssueBuffer::acceptsOrRecords(
-                        new InaccessibleMethod(
-                            'Cannot access protected method ' . $method_id,
-                            $code_location,
-                        ),
-                        $suppressed_issues,
-                    )) {
-                        return false;
-                    }
-
-                    return null;
+                    return 'Cannot access protected method ' . $method_id;
                 }
 
+                // Get oldest ancestor declaring $method_id
+                $overridden_method_ids = $codebase_methods->getOverriddenMethodIds($method_id);
+                // Remove traits and interfaces
+                while (($oldest_declaring_method_id = end($overridden_method_ids))
+                    && !$codebase_classlikes->hasFullyQualifiedClassName(
+                        $oldest_declaring_method_id->fq_class_name,
+                        null,
+                        $context,
+                    )
+                ) {
+                    array_pop($overridden_method_ids);
+                }
+                if ($overridden_method_ids === []) {
+                    // the appearing method id, not the declaring one, which could be a trait
+                    $oldest_ancestor_declaring_method_id = $appearing_method_id;
+                } else {
+                    // Oldest ancestor is at end of array
+                    $oldest_ancestor_declaring_method_id = array_pop($overridden_method_ids);
+                }
+                $oldest_ancestor_declaring_method_class = $oldest_ancestor_declaring_method_id->fq_class_name ?? null;
+
                 if ($oldest_ancestor_declaring_method_class !== null
-                    && $codebase_classlikes->classExtends($oldest_ancestor_declaring_method_class, $context->self)
+                    && (strtolower($oldest_ancestor_declaring_method_class) === strtolower($context->self)
+                        || $codebase_classlikes->classExtends($oldest_ancestor_declaring_method_class, $context->self))
                 ) {
                     return null;
                 }
@@ -188,16 +202,8 @@ final class MethodVisibilityAnalyzer
                     && !$codebase_classlikes->classExtends($context->self, $oldest_ancestor_declaring_method_class)
                     && !$codebase_classlikes->classExtends($declaring_method_class, $context->self)
                 ) {
-                    if (IssueBuffer::acceptsOrRecords(
-                        new InaccessibleMethod(
-                            'Cannot access protected method ' . $codebase_methods->getCasedMethodId($method_id) .
-                                ' from context ' . $context->self,
-                            $code_location,
-                        ),
-                        $suppressed_issues,
-                    )) {
-                        return false;
-                    }
+                    return 'Cannot access protected method ' . $codebase_methods->getCasedMethodId($method_id)
+                        . ' from context ' . $context->self;
                 }
         }
 

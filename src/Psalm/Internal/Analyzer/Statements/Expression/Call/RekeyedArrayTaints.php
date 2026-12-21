@@ -109,11 +109,16 @@ final class RekeyedArrayTaints
         }
 
         $args = $stmt->getArgs();
+        $rekeys_returned = isset(self::RETURNS[$function_id])
+            && !self::keepsKeys($statements_analyzer, $function_id, $args);
+
+        if (!$rekeys_returned && !isset(self::CHANGES[$function_id])) {
+            return $stmt_type;
+        }
+
         $location = new CodeLocation($statements_analyzer, $stmt);
 
-        if (isset(self::RETURNS[$function_id])
-            && !self::keepsKeys($statements_analyzer, $function_id, $args)
-        ) {
+        if ($rekeys_returned) {
             $args_by_param = self::getArgsByParam($function_id, $args);
             $positions = $args_by_param === null
                 ? null

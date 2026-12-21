@@ -10,6 +10,8 @@ use PHPUnit\Framework\TestCase as BaseTestCase;
 use PhpParser\Comment\Doc;
 use Psalm\Aliases;
 use Psalm\Codebase;
+use Psalm\Exception\DocblockParseException;
+use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Provider\FakeFileProvider;
@@ -108,6 +110,33 @@ final class CommentAnalyzerTest extends BaseTestCase
         $this->assertSame('null|string', $comment_docblock[0]->type?->getId());
         $this->assertSame('$foo', $comment_docblock[0]->var_id);
         $this->assertSame('Some Description', $comment_docblock[0]->description);
+    }
+
+    #[DataProvider('providerInvalidDocblockVarType')]
+    public function testInvalidDocblockVarTypeKeepsTheParseError(string $type): void
+    {
+        $doc = '/**
+ * @var ' . $type . ' $foo
+ */
+';
+        $php_parser_doc = new Doc($doc);
+
+        try {
+            CommentAnalyzer::getTypeFromComment($this->codebase, $php_parser_doc, new FileScanner('somefile.php', 'somefile.php', false), new Aliases);
+            $this->fail('Expected a DocblockParseException');
+        } catch (DocblockParseException $e) {
+            $this->assertInstanceOf(TypeParseTreeException::class, $e->getPrevious());
+        }
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string}>
+     */
+    public static function providerInvalidDocblockVarType(): iterable
+    {
+        yield 'tokenizer' => ['int|\\'];
+        yield 'parser' => ['array<string'];
     }
 
     /**

@@ -34,7 +34,9 @@ final class ScannerTask implements Task
         $codebase->setTaintRegistrationChannel($channel);
 
         try {
-            return $codebase->scanner->scanAPath($this->file);
+            $codebase->scanner->scanAPath($this->file);
+
+            return null;
         } catch (Throwable $e) {
             throw CrashContext::forParent($e);
         } finally {
