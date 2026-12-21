@@ -996,6 +996,17 @@ final class AlgebraTest extends TestCase
             ['($a) || ($b)', '(!$a) || ($c)'],
         ];
 
+        yield 'resolvents of a clause with clauses that clash on each of its variables are redundant' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$b' => [new Falsy()], '$c' => [new Truthy()]],
+                ['$a' => [new Falsy()], '$d' => [new Truthy()]],
+                ['$a' => [new Truthy()], '$c' => [new Truthy()]],
+                ['$b' => [new Truthy()], '$d' => [new Truthy()]],
+            ],
+            ['($a) || ($b)', '(!$b) || ($c)', '(!$a) || ($d)'],
+        ];
+
         yield 'resolvent of clauses that clash on two variables is no tautology to remove' => [
             [
                 ['$a' => [new Truthy()], '$b' => [new Truthy()]],
@@ -1047,13 +1058,22 @@ final class AlgebraTest extends TestCase
             ['$a'],
         ];
 
-        yield 'clause that dropped a variable is compared again as a clause on the other one' => [
+        yield 'contradiction with what is left of two clauses is kept for the reconciler' => [
             [
                 ['$a' => [(new IsType(new TInt()))->getNegation()], '$c' => [(new IsType(new TInt()))->getNegation()]],
                 ['$a' => [new IsType(new TInt())], '$c' => [(new IsType(new TInt()))->getNegation()]],
                 ['$c' => [new IsType(new TInt())]],
             ],
-            ['$c is int', '$a is int'],
+            ['$c is int', '$c is not int', '$a is int'],
+        ];
+
+        yield 'clause that dropped a variable is compared again as a clause on the other ones' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()], '$c' => [new Truthy()]],
+                ['$a' => [new Falsy()], '$b' => [new Truthy()], '$c' => [new Truthy()]],
+                ['$b' => [new Falsy()], '$c' => [new Truthy()]],
+            ],
+            ['$c'],
         ];
 
         yield 'clause that dropped its first variable is compared again by the next one' => [
