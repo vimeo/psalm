@@ -160,6 +160,7 @@ use function max;
 use function min;
 use function preg_match;
 use function sprintf;
+use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
@@ -3438,6 +3439,18 @@ final class AssertionFinder
                 $var_id,
                 FormulaGenerator::getAssignedVarIds($expr->right, $this_class_name, $source->node_data),
             )
+        ) {
+            return null;
+        }
+
+        // a call in the default may write the property, as `$this->p ?? $this->init()` does
+        if ((str_contains($var_id, '->') || str_contains($var_id, '::'))
+            && (new PhpParser\NodeFinder())->findFirst(
+                $expr->right,
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\CallLike
+                    || $node instanceof PhpParser\Node\Expr\Include_
+                    || $node instanceof PhpParser\Node\Expr\Eval_,
+            ) !== null
         ) {
             return null;
         }
