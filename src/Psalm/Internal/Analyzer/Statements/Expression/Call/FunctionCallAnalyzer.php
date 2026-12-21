@@ -1259,7 +1259,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Expr $function_name,
         FunctionCallInfo $function_call_info,
     ): void {
-        if ($statements_analyzer->getTaintFlowGraphWithSuppressed() === null || $context->collect_initializations) {
+        if ($function_call_info->callable_methods === []
+            || $statements_analyzer->getTaintFlowGraphWithSuppressed() === null
+            || $context->collect_initializations
+        ) {
             return;
         }
 
