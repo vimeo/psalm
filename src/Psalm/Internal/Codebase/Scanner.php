@@ -1257,17 +1257,9 @@ final class Scanner
         try {
             if (Perf\Collector::$enabled) {
                 $deep = isset($this->files_to_deep_scan[$file_path]);
-                $file_name = $this->config->shortenFileName($file_path);
-                $perf_start = Perf\Collector::fileStart($file_path, $file_name);
-                // what it stays at if the file is not scanned at all
-                Perf\Collector::setScan('cold', 0);
+                $perf_start = Perf\Collector::fileStart($file_path, $this->config->shortenFileName($file_path));
                 $this->scanFile($file_path, $this->config->getFiletypeScanners(), $deep);
-                Perf\Collector::scanEnd(
-                    $file_path,
-                    $file_name,
-                    $perf_start,
-                    $deep,
-                );
+                Perf\Collector::scanEnd($perf_start, $deep);
             } else {
                 $this->scanFile(
                     $file_path,
