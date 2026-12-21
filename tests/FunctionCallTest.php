@@ -12406,6 +12406,15 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.5',
             ],
+            'redundantAssertInAnotherCaseIsReportedForTheAssertionOnly' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        Assert(is_int($i));
+                        return $i;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+                'error_levels' => ['WrongCaseFunction'],
+            ],
             'streamGetMetaDataUnknownKey' => [
                 'code' => <<<'PHP'
                     <?php
