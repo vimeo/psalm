@@ -741,13 +741,11 @@ final class LanguageServer extends Dispatcher
             return null;
         }
 
-        $root = $config->getProjectRoot();
-
         try {
             return Session::createShared(
                 $this->project_analyzer,
                 $config->error_baseline === null ? [] : ProjectBootstrap::readBaselineFile($config->error_baseline),
-                Mcp::getSetupFiles($config, $root, CliUtils::getVendorDir($root)),
+                Mcp::getSetupFiles($config, $config->base_dir, CliUtils::getVendorDir($config->base_dir)),
                 $config->base_dir,
             );
         } catch (ProjectBootstrapException) {

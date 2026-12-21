@@ -1051,7 +1051,7 @@ final class Config
         try {
             $base_dir = dirname($file_path);
             if (Path::isRelative($base_dir)) {
-                $base_dir = Path::makeAbsolute($base_dir, $current_dir);
+                $base_dir = Path::makeAbsolute($base_dir, (string) getcwd());
             }
 
             $config = self::loadFromXML($base_dir, $file_contents, $current_dir, $file_path);
@@ -1669,7 +1669,16 @@ final class Config
                 $config->installed_composer_packages,
                 true,
             );
-            $config->lowest_composer_php_version_id = self::getLowestPhpVersionId($composer_json);
+            try {
+                $config->lowest_composer_php_version_id = self::getLowestPhpVersionId($composer_json);
+            } catch (UnexpectedValueException $e) {
+                throw new UnexpectedValueException(
+                    'Invalid composer.json at ' . Composer::getJsonFilePath($config->getProjectRoot())
+                    . ': ' . $e->getMessage(),
+                    0,
+                    $e,
+                );
+            }
         }
 
         if (isset($config_xml->enableExtensions) && isset($config_xml->enableExtensions->extension)) {
