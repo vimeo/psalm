@@ -4386,7 +4386,7 @@ final class MagicMethodAnnotationTest extends TestCase
                     class B extends A {}',
                 'error_message' => 'ImplementedParamTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:33',
             ],
-            'magicMethodRepeatedInTheDocblockIsReportedOnItsFirstLine' => [
+            'magicMethodRepeatedInTheDocblockIsReportedOnItsLastLine' => [
                 'code' => '<?php
                     class C {}
                     class D {}
@@ -4404,7 +4404,7 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @method D foo(string $s)
                      */
                     class B extends A {}',
-                'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:',
+                'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:32',
             ],
             'magicMethodMismatchIsReportedOnItsOwnDocblockOfASecondClass' => [
                 'code' => '<?php
@@ -4432,7 +4432,7 @@ final class MagicMethodAnnotationTest extends TestCase
                     class E extends A {}',
                 'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:',
             ],
-            'magicMethodTextAlsoInTheDescriptionIsReportedOnTheDescriptionLine' => [
+            'magicMethodTextAlsoInTheDescriptionIsReportedOnTheTagLine' => [
                 'code' => '<?php
                     class C {}
                     class D {}
@@ -4450,9 +4450,9 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @method D foo(string $s)
                      */
                     class B extends A {}',
-                'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:',
+                'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:32',
             ],
-            'magicMethodWithExtraSpacesIsReportedOnTheFirstDocblockLine' => [
+            'magicMethodWithExtraSpacesIsReportedOnTheTagLine' => [
                 'code' => '<?php
                     class C {}
                     class D {}
@@ -4468,7 +4468,7 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @method D   foo(string  $s)
                      */
                     class B extends A {}',
-                'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:',
+                'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32',
             ],
             'parseBadMethodAnnotation' => [
                 'code' => '<?php

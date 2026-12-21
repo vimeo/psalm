@@ -134,6 +134,37 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A' => 'Ns\B',
                 ],
             ],
+            'renameClassInDocblockOfPromotedProperty' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class Old {}
+
+                    final class A {
+                        public function __construct(
+                            /** @var list<Old> */
+                            private array $list,
+                            /** @var Old|null */
+                            private $untyped,
+                        ) {}
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class Fresh {}
+
+                    final class A {
+                        public function __construct(
+                            /** @var list<Fresh> */
+                            private array $list,
+                            /** @var Fresh|null */
+                            private $untyped,
+                        ) {}
+                    }',
+                'migrations' => [
+                    'Ns\Old' => 'Ns\Fresh',
+                ],
+            ],
             'renameClassOfAShapeConstantKeyNextToAClassStringKeyInDocblock' => [
                 'input' => '<?php
                     namespace Ns;

@@ -51,50 +51,11 @@ final class PhpStormMetaScanner
             && $args[1]->value->getArgs()[0]->value instanceof PhpParser\Node\Expr\Array_
         ) {
             foreach ($args[1]->value->getArgs()[0]->value->items as $array_item) {
-                if ($array_item->key instanceof PhpParser\Node\Scalar\String_) {
-                    if ($array_item->value instanceof PhpParser\Node\Expr\ClassConstFetch
-                        && $array_item->value->class instanceof PhpParser\Node\Name\FullyQualified
-                        && $array_item->value->name instanceof PhpParser\Node\Identifier
-                        && strtolower($array_item->value->name->name)
-                    ) {
-                        $map[$array_item->key->value] = new Union([
-                            new TNamedObject($array_item->value->class->toString()),
-                        ]);
-                    } elseif ($array_item->value instanceof PhpParser\Node\Scalar\String_) {
-                        $map[$array_item->key->value] = $array_item->value->value;
-                    }
-                } elseif ($array_item->key instanceof PhpParser\Node\Expr\ClassConstFetch
-                    && $array_item->key->class instanceof PhpParser\Node\Name\FullyQualified
-                    && $array_item->key->name instanceof PhpParser\Node\Identifier
-                ) {
-                    $resolved_name = $array_item->key->class->getAttribute('resolvedName');
-                    if (!$resolved_name) {
-                        continue;
-                    }
+                $key = self::getMapKey($array_item->key, $codebase);
+                $value = self::getMapValue($array_item->value);
 
-                    $constant_type = $codebase->classlikes->getClassConstantType(
-                        $resolved_name,
-                        $array_item->key->name->name,
-                        ReflectionProperty::IS_PRIVATE,
-                    );
-
-                    if (!$constant_type instanceof Union || !$constant_type->isSingleStringLiteral()) {
-                        continue;
-                    }
-
-                    $meta_key = $constant_type->getSingleStringLiteral()->value;
-
-                    if ($array_item->value instanceof PhpParser\Node\Expr\ClassConstFetch
-                        && $array_item->value->class instanceof PhpParser\Node\Name\FullyQualified
-                        && $array_item->value->name instanceof PhpParser\Node\Identifier
-                        && strtolower($array_item->value->name->name)
-                    ) {
-                        $map[$meta_key] = new Union([
-                            new TNamedObject($array_item->value->class->toString()),
-                        ]);
-                    } elseif ($array_item->value instanceof PhpParser\Node\Scalar\String_) {
-                        $map[$meta_key] = $array_item->value->value;
-                    }
+                if ($key !== null && $value !== null) {
+                    $map[$key] = $value;
                 }
             }
         }
@@ -200,6 +161,60 @@ final class PhpStormMetaScanner
                 },
             );
         }
+    }
+
+    /**
+     * The string an item of a map() is for: a literal, or the value of a class constant
+     */
+    private static function getMapKey(?PhpParser\Node\Expr $key, Codebase $codebase): ?string
+    {
+        if ($key instanceof PhpParser\Node\Scalar\String_) {
+            return $key->value;
+        }
+
+        if (!$key instanceof PhpParser\Node\Expr\ClassConstFetch
+            || !$key->class instanceof PhpParser\Node\Name\FullyQualified
+            || !$key->name instanceof PhpParser\Node\Identifier
+        ) {
+            return null;
+        }
+
+        $resolved_name = $key->class->getAttribute('resolvedName');
+        if (!$resolved_name) {
+            return null;
+        }
+
+        $constant_type = $codebase->classlikes->getClassConstantType(
+            $resolved_name,
+            $key->name->name,
+            ReflectionProperty::IS_PRIVATE,
+        );
+
+        return $constant_type?->isSingleStringLiteral()
+            ? $constant_type->getSingleStringLiteral()->value
+            : null;
+    }
+
+    /**
+     * What an item of a map() gives: the object of a `\Foo::class`, or a pattern such as `'@'`
+     *
+     * @psalm-mutation-free
+     */
+    private static function getMapValue(PhpParser\Node\Expr $value): Union|string|null
+    {
+        if ($value instanceof PhpParser\Node\Scalar\String_) {
+            return $value->value;
+        }
+
+        if ($value instanceof PhpParser\Node\Expr\ClassConstFetch
+            && $value->class instanceof PhpParser\Node\Name\FullyQualified
+            && $value->name instanceof PhpParser\Node\Identifier
+            && strtolower($value->name->name) === 'class'
+        ) {
+            return new Union([new TNamedObject($value->class->toString())]);
+        }
+
+        return null;
     }
 
     /**
