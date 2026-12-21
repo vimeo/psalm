@@ -56,10 +56,12 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_diff_key;
 use function array_fill_keys;
 use function array_keys;
 use function array_pop;
 use function array_search;
+use function array_slice;
 use function count;
 use function end;
 use function explode;
@@ -1376,6 +1378,31 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * Analyses the values of the constants and the properties
+     *
+     * @param array<PhpParser\Node\Stmt> $member_stmts
+     */
+    protected function analyzeMemberStatements(
+        array $member_stmts,
+        Context $context,
+        ?Context $global_context,
+    ): void {
+        $statements_analyzer = new StatementsAnalyzer($this, new NodeDataProvider(), true);
+        $added_suppressions = array_diff_key(
+            $this->storage->suppressed_issues,
+            $statements_analyzer->getSuppressedIssues(),
+        );
+        $statements_analyzer->addSuppressedIssues($added_suppressions);
+
+        // no member depends on the value of another one
+        while ($statements_analyzer->analyze($member_stmts, $context, $global_context) === false) {
+            $member_stmts = array_slice($statements_analyzer->unanalyzed_statements, 1);
+        }
+
+        $statements_analyzer->removeSuppressedIssues($added_suppressions);
     }
 
     protected function renameClassConstant(Codebase $codebase, PhpParser\Node\Const_ $const): void

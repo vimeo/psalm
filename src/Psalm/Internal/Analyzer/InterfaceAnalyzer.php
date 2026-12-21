@@ -17,7 +17,6 @@ use Psalm\Issue\UndefinedInterface;
 use Psalm\IssueBuffer;
 use UnexpectedValueException;
 
-use function array_slice;
 use function strtolower;
 
 /**
@@ -251,12 +250,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
 
         MethodComparator::comparePseudoMethods($codebase, $class_storage);
 
-        $statements_analyzer = new StatementsAnalyzer($this, new NodeDataProvider(), true);
-
-        // no member depends on the value of another one
-        while ($statements_analyzer->analyze($member_stmts, $interface_context, null) === false) {
-            $member_stmts = array_slice($statements_analyzer->unanalyzed_statements, 1);
-        }
+        $this->analyzeMemberStatements($member_stmts, $interface_context, null);
 
         ClassConstAnalyzer::analyze($this->storage, $this->getCodebase());
     }
