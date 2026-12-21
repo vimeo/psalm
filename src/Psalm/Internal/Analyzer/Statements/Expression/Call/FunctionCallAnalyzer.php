@@ -1291,7 +1291,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            $parent_nodes = self::getTypeOfTrialCall($statements_analyzer, $context, $call)->parent_nodes ?? [];
+            $call_context = clone $context;
+            $parent_nodes = self::getTypeOfTrialCall($statements_analyzer, $call_context, $call)->parent_nodes ?? [];
 
             if ($parent_nodes !== []) {
                 $statements_analyzer->node_data->setType(
@@ -1300,12 +1301,21 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         ->addParentNodes($parent_nodes),
                 );
             }
+
+            // the variables passed by reference and the object hold what the method leaves in them. What they held may
+            // still be there, as another of the callables the call target may be can run
+            foreach ($call_context->vars_in_scope as $var_id => $type) {
+                if (isset($context->vars_in_scope[$var_id]) && $context->vars_in_scope[$var_id] !== $type) {
+                    $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]
+                        ->addParentNodes($type->parent_nodes);
+                }
+            }
         }
     }
 
     /**
-     * The type of a call one of the callables of a call gives, from a trial analysis that leaves the context, the node
-     * types and the issues alone
+     * The type of a call one of the callables of a call gives, from a trial analysis that leaves the node types and the
+     * issues alone
      */
     private static function getTypeOfTrialCall(
         StatementsAnalyzer $statements_analyzer,
@@ -1321,7 +1331,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
 
         try {
-            ExpressionAnalyzer::analyze($statements_analyzer, $call, clone $context);
+            ExpressionAnalyzer::analyze($statements_analyzer, $call, $context);
 
             return $statements_analyzer->node_data->getType($call);
         } finally {
@@ -1359,7 +1369,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $type = Type::combineUnionTypes(
                     self::getTypeOfTrialCall(
                         $statements_analyzer,
-                        $context,
+                        clone $context,
                         new VirtualFuncCall($function_name, $stmt->getArgs(), $stmt->getAttributes()),
                     ) ?? Type::getMixed(),
                     $type,

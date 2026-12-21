@@ -25,6 +25,7 @@ use Psalm\Type\Union;
 use function array_any;
 use function array_keys;
 use function dirname;
+use function explode;
 use function in_array;
 use function strtolower;
 
@@ -45,6 +46,9 @@ final class NativeClassTaintAnalyzer
 {
     /** @var ?array<lowercase-string, ObjectFlow> */
     private static ?array $object_flow_map = null;
+
+    /** @var ?array<string, true> the names of the methods of the map */
+    private static ?array $object_flow_methods = null;
 
     /**
      * @param list<PhpParser\Node\Arg> $args
@@ -234,17 +238,45 @@ final class NativeClassTaintAnalyzer
     }
 
     /**
-     * The entry of dictionaries/InternalTaintObjectFlowMap.php for the method, or for the method of the closest parent
-     * class having one
+     * Whether a class of dictionaries/InternalTaintObjectFlowMap.php has an entry for its method of this name
      *
-     * @return ?ObjectFlow
+     * @param lowercase-string $method_name
      */
-    private static function getObjectFlow(Codebase $codebase, MethodIdentifier $method_id): ?array
+    public static function isObjectFlowMethod(string $method_name): bool
+    {
+        if (self::$object_flow_methods === null) {
+            self::$object_flow_methods = [];
+
+            foreach (self::getObjectFlowMap() as $method_id => $_) {
+                self::$object_flow_methods[explode('::', $method_id)[1]] = true;
+            }
+        }
+
+        return isset(self::$object_flow_methods[$method_name]);
+    }
+
+    /**
+     * @return array<lowercase-string, ObjectFlow>
+     */
+    private static function getObjectFlowMap(): array
     {
         if (self::$object_flow_map === null) {
             /** @var array<lowercase-string, ObjectFlow> */
             self::$object_flow_map = require(dirname(__DIR__, 8) . '/dictionaries/InternalTaintObjectFlowMap.php');
         }
+
+        return self::$object_flow_map;
+    }
+
+    /**
+     * The entry of dictionaries/InternalTaintObjectFlowMap.php for the method, or for the method of the closest parent
+     * class having one, unless the override called uses nothing of what that class keeps
+     *
+     * @return ?ObjectFlow
+     */
+    private static function getObjectFlow(Codebase $codebase, MethodIdentifier $method_id): ?array
+    {
+        $object_flow_map = self::getObjectFlowMap();
 
         $class_storage_provider = $codebase->classlike_storage_provider;
 
@@ -258,12 +290,25 @@ final class NativeClassTaintAnalyzer
         }
 
         foreach ($class_names as $class_name) {
-            if (isset(self::$object_flow_map[$class_name . '::' . $method_id->method_name])) {
-                return self::$object_flow_map[$class_name . '::' . $method_id->method_name];
+            $flow = $object_flow_map[$class_name . '::' . $method_id->method_name] ?? null;
+
+            if ($flow !== null) {
+                return self::ignoresBuiltinParent($codebase, $method_id) ? null : $flow;
             }
         }
 
         return null;
+    }
+
+    private static function ignoresBuiltinParent(Codebase $codebase, MethodIdentifier $method_id): bool
+    {
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
+        return $declaring_method_id !== null
+            && $codebase->methods->hasStorage($declaring_method_id)
+            && $codebase->methods->getStorage($declaring_method_id)->ignores_builtin_parent
+            // the properties of these give what the object keeps too
+            && !self::hasProperties($codebase->classlike_storage_provider->get($method_id->fq_class_name));
     }
 
     /**
