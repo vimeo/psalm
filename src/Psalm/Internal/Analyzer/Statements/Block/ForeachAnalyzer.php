@@ -209,6 +209,47 @@ final class ForeachAnalyzer
     }
 
     /**
+     * Gives the variables the types the @var of the foreach declares, in its body
+     *
+     * @param list<VarDocblockComment> $var_comments
+     */
+    private static function applyVarComments(
+        StatementsAnalyzer $statements_analyzer,
+        array $var_comments,
+        Context $context,
+        Context $foreach_context,
+    ): void {
+        foreach ($var_comments as $var_comment) {
+            if (!$var_comment->var_id || !$var_comment->type) {
+                continue;
+            }
+
+            $comment_type = TypeExpander::expandUnion(
+                $statements_analyzer->codebase,
+                $var_comment->type,
+                $context->self,
+                $context->self,
+                $statements_analyzer->getParentFQCLN(),
+            );
+            $comment_type = TypeParser::narrowIntersectedTemplates($comment_type, $statements_analyzer->codebase);
+
+            if (isset($foreach_context->vars_in_scope[$var_comment->var_id])) {
+                $existing_var_type = $foreach_context->vars_in_scope[$var_comment->var_id];
+                $comment_type = $comment_type->setProperties([
+                    'parent_nodes' => $existing_var_type->parent_nodes,
+                    'by_ref' => $existing_var_type->by_ref,
+                ]);
+            }
+
+            $foreach_context->vars_in_scope[$var_comment->var_id] = $comment_type;
+
+            if ($var_comment->var_id === '$this') {
+                AssignmentAnalyzer::scopeToDocblockThis($statements_analyzer, $comment_type, $foreach_context);
+            }
+        }
+    }
+
+    /**
      * @return  false|null
      */
     public static function analyze(
@@ -390,40 +431,11 @@ final class ForeachAnalyzer
             );
         }
 
-        foreach ($var_comments as $var_comment) {
-            if (!$var_comment->var_id || !$var_comment->type) {
-                continue;
-            }
-
-            $comment_type = TypeExpander::expandUnion(
-                $codebase,
-                $var_comment->type,
-                $context->self,
-                $context->self,
-                $statements_analyzer->getParentFQCLN(),
-            );
-            $comment_type = TypeParser::narrowIntersectedTemplates($comment_type, $codebase);
-
-            if (isset($foreach_context->vars_in_scope[$var_comment->var_id])) {
-                $existing_var_type = $foreach_context->vars_in_scope[$var_comment->var_id];
-                $comment_type = $comment_type->setProperties([
-                    'parent_nodes' => $existing_var_type->parent_nodes,
-                    'by_ref' => $existing_var_type->by_ref,
-                ]);
-            }
-
-            $foreach_context->vars_in_scope[$var_comment->var_id] = $comment_type;
-
-            if ($var_comment->var_id === '$this') {
-                AssignmentAnalyzer::scopeToDocblockThis($statements_analyzer, $comment_type, $foreach_context);
-            }
-        }
+        self::applyVarComments($statements_analyzer, $var_comments, $context, $foreach_context);
 
         self::trackKeyAndValueNodes($stmt, $iterator_type, $foreach_marker, $foreach_context);
 
-        if (!$iterates_nothing) {
-            self::addItemAtTheKey($statements_analyzer, $stmt, $iterator_type, $value_type, $foreach_context);
-        }
+        self::addItemAtTheKey($statements_analyzer, $stmt, $iterator_type, $value_type, $foreach_context);
 
         $loop_scope = new LoopScope($foreach_context, $context);
         $loop_scope->body_start = ($stmt->keyVar ?? $stmt->valueVar)->getStartFilePos();
@@ -831,6 +843,7 @@ final class ForeachAnalyzer
             || !$stmt->keyVar instanceof PhpParser\Node\Expr\Variable
             || !is_string($stmt->keyVar->name)
             || $iterator_type === null
+            || $value_type->isNever()
             || !SimpleAssertionReconciler::withTemplatesAsTheirBounds($iterator_type)->isArray()
         ) {
             return;
