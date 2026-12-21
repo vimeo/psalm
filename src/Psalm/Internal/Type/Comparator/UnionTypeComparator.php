@@ -947,9 +947,10 @@ final class UnionTypeComparator
             return array_values($input_type->getAtomicTypes());
         }
 
+        $expand_template_projections = !self::hasTemplateProjection($container_type);
         $input_parts = self::withDependentGetClassesOfUnionsSplit(self::withConditionalsSplit(
             $codebase,
-            self::getTypeParts($codebase, $input_type, !self::hasTemplateProjection($container_type)),
+            self::getTypeParts($codebase, $input_type, $expand_template_projections),
         ));
 
         if ($container_type->hasTemplateOrStatic()) {
@@ -959,6 +960,20 @@ final class UnionTypeComparator
         $parts = [];
 
         while ($input_part = array_shift($input_parts)) {
+            // key-of<T>, value-of<T> or T[K] a template stands for are within their bound as they are in the input
+            if ($expand_template_projections
+                && ($input_part instanceof TTemplateKeyOf
+                    || $input_part instanceof TTemplateValueOf
+                    || $input_part instanceof TTemplateIndexedAccess)
+            ) {
+                $bound_parts = self::getTypeParts($codebase, new Union([$input_part]), true);
+
+                if ($bound_parts !== [$input_part]) {
+                    $input_parts = [...$input_parts, ...$bound_parts];
+                    continue;
+                }
+            }
+
             // a rigid template of a callable type with no bound is no stand-in for mixed, see AtomicTypeComparator
             if ($input_part instanceof TTemplateParam
                 && !$input_part->extra_types

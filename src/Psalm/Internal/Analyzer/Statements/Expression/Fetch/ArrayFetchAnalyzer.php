@@ -3936,14 +3936,17 @@ final class ArrayFetchAnalyzer
             } elseif ($atomic_offset_type instanceof TTemplateKeyOf
                 || $atomic_offset_type instanceof TTemplateValueOf
             ) {
-                $has_valid_absolute_offset = self::checkArrayOffsetType(
-                    $offset_type,
-                    TypeExpander::expandTemplateKeyOfAndValueOf(
+                $atomic_offset_union = new Union([$atomic_offset_type]);
+                $expanded_offset_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $atomic_offset_union);
+
+                // a key of a bound that can't be resolved is still an array key
+                $has_valid_absolute_offset = $expanded_offset_type === $atomic_offset_union
+                    ? $atomic_offset_type instanceof TTemplateKeyOf
+                    : self::checkArrayOffsetType(
+                        $offset_type,
+                        $expanded_offset_type->getAtomicTypes(),
                         $codebase,
-                        new Union([$atomic_offset_type]),
-                    )->getAtomicTypes(),
-                    $codebase,
-                );
+                    );
 
                 if ($has_valid_absolute_offset) {
                     break;
