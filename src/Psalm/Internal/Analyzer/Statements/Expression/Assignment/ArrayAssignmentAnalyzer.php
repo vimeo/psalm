@@ -2299,38 +2299,40 @@ final class ArrayAssignmentAnalyzer
 
     /**
      * The type of $item, which a nested write writes to, with the node of its fetch from the array holding it: where
-     * the write replaces what the array held under the key of $item, what $item keeps only flows through it
+     * the write replaces what the array held under the key of $item, what $item keeps only flows through it. The
+     * variable use graph follows the array through that write whatever the key.
      */
     private static function fetchItemOfAnOverwrittenKey(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\ArrayDimFetch $item,
+        PhpParser\Node\Expr $item,
         ?string $item_var_id,
         Union $item_type,
-        Context $context,
     ): Union {
-        $array_type = $statements_analyzer->node_data->getType($item->var);
-        $key_values = self::getDimKeyValues($statements_analyzer, $item->dim);
-
-        if ($array_type === null
-            || !$statements_analyzer->getDataFlowGraphWithSuppressed()
-            || self::getCopyPathType($array_type, $key_values) === '='
+        if (!$item instanceof PhpParser\Node\Expr\ArrayDimFetch
+            || !($taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
+            || !($array_type = $statements_analyzer->node_data->getType($item->var))
         ) {
             return $item_type;
         }
 
-        $fetched_type = $item_type;
-        $key_type = new Union($key_values);
+        $key_values = self::getDimKeyValues($statements_analyzer, $item->dim);
 
-        ArrayFetchAnalyzer::taintArrayFetch(
-            $statements_analyzer,
-            $item->var,
-            $item_var_id,
-            $fetched_type,
-            $key_type,
-            $context,
+        if (self::getCopyPathType($array_type, $key_values) === '=' || !isset($key_values[0])) {
+            return $item_type;
+        }
+
+        $item_node = DataFlowNode::getForAssignment(
+            $item_var_id ?? 'arrayvalue-fetch',
+            new CodeLocation($statements_analyzer, $item->var),
         );
+        $taint_flow_graph->addNode($item_node);
+        $statements_analyzer->variable_use_graph?->addTaintOnlySource($item_node);
 
-        return $item_type->addParentNodes($fetched_type->parent_nodes);
+        foreach ($array_type->parent_nodes as $array_node) {
+            $taint_flow_graph->addPath($array_node, $item_node, 'arrayvalue-fetch-\'' . $key_values[0]->value . '\'');
+        }
+
+        return $item_type->addParentNodes([$item_node->id => $item_node]);
     }
 
     /**
@@ -2776,15 +2778,12 @@ final class ArrayAssignmentAnalyzer
                 $statements_analyzer->node_data->setType($child_stmt->var, $array_type);
             }
 
-            if ($child_stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-                $array_type = self::fetchItemOfAnOverwrittenKey(
-                    $statements_analyzer,
-                    $child_stmt->var,
-                    $parent_var_id,
-                    $array_type,
-                    $context,
-                );
-            }
+            $array_type = self::fetchItemOfAnOverwrittenKey(
+                $statements_analyzer,
+                $child_stmt->var,
+                $parent_var_id,
+                $array_type,
+            );
 
             // a string's negative offset counts from its end; an ArrayAccess is taken to key its items as an array does
             if ($written_offset !== null && !self::isArrayOnWrite($array_type)) {
