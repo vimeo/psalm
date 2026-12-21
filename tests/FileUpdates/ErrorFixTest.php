@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
@@ -277,6 +278,36 @@ final class ErrorFixTest extends TestCase
 
         $issues = IssueBuffer::clear();
         $this->assertSame($issues_after, array_column($issues[$src . 'B.php'] ?? [], 'type'));
+    }
+
+    public function testAnInheritedMethodKeepsItsReferencesWhenTheHeaderOfTheChildChanges(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $this->file_provider->registerFile($src . 'A.php', '<?php class A { public function a(): void {} }');
+        $this->file_provider->registerFile(
+            $src . 'P.php',
+            '<?php class P { public function get(): void { (new A())->a(); } }',
+        );
+        $this->file_provider->registerFile($src . 'E.php', '<?php class E extends P {}');
+
+        foreach (['A.php', 'P.php', 'E.php'] as $file) {
+            $codebase->addFilesToAnalyze([$src . $file => $src . $file]);
+        }
+
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->file_provider->registerFile($src . 'E.php', '<?php final class E extends P {}');
+        $codebase->reloadFiles($this->project_analyzer, [$src . 'E.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertArrayHasKey(
+            CodeUseGraph::functionLikeNode('p::get'),
+            $codebase->code_use_graph->getReferencingNodes(CodeUseGraph::functionLikeNode('a::a')),
+        );
     }
 
     public function testAMethodOfAFileCreatedAgainKeepsItsReferences(): void

@@ -285,9 +285,11 @@ final class FileReferenceProvider
             if ($codebase->classlike_storage_provider->has($fq_class_name_lc)) {
                 $storage = $codebase->classlike_storage_provider->get($fq_class_name_lc);
 
-                // those of the traits it uses are analysed as its own
+                // those of the traits it uses are analysed as its own, those of its parents are not
                 foreach ($storage->appearing_method_ids as $appearing_method_id) {
-                    $nodes[CodeUseGraph::functionLikeNode(strtolower((string) $appearing_method_id))] = true;
+                    if (strtolower($appearing_method_id->fq_class_name) === $fq_class_name_lc) {
+                        $nodes[CodeUseGraph::functionLikeNode(strtolower((string) $appearing_method_id))] = true;
+                    }
                 }
             }
 
