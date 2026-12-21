@@ -59,7 +59,7 @@ $git = static function (array $arguments) use ($run): array {
  * The provider cases (`'name' => [` in a `provide*` method) and test methods of a test file, with the line they
  * start on and their body without that line, so that a case that is only renamed keeps its body.
  *
- * @return array<string, array{line: int, body: string}> keyed by "@name" for cases and the name for methods
+ * @return array<string, array{line: int, body: string}> keyed by "provider@name" for cases and the name for methods
  */
 $getCases = static function (string $code): array {
     $lines = explode("\n", $code);
@@ -79,7 +79,8 @@ $getCases = static function (string $code): array {
             && preg_match('/^( +)(yield )?\'([^\']+)\' => \[$/', $line, $matches)
         ) {
             $end = $matches[1] . ($matches[2] === '' ? '],' : '];');
-            $key = '@' . $matches[3];
+            // a data-set name may be used by several providers of the file
+            $key = $method . '@' . $matches[3];
         } else {
             continue;
         }
@@ -127,8 +128,10 @@ foreach ($git(['diff', '--name-only', '--diff-filter=AM', $base, 'HEAD', '--', '
             ? $base_cases[$key]['body'] === $case['body']
             // only renamed
             : isset($base_bodies[$case['body']]);
-        if (!$unchanged) {
-            $selected[] = ['file' => $file, 'key' => $key, 'line' => $case['line']];
+        // the cases of several providers with the same name run together
+        $name = strstr($key, '@') ?: $key;
+        if (!$unchanged && !isset($selected[$file . ' ' . $name])) {
+            $selected[$file . ' ' . $name] = ['file' => $file, 'key' => $name, 'line' => $case['line']];
         }
     }
 }
