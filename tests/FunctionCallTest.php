@@ -6303,6 +6303,38 @@ final class FunctionCallTest extends TestCase
                     '$mayNotMatch===' => 'array<array-key, string>',
                 ],
             ],
+            'importedPregMatchComparedToOne' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function preg_match as matches;
+
+                    function f(string $s): void {
+                        if (matches("/^(a)(b)$/", $s, $m) === 1) {
+                            /** @psalm-check-type-exact $m = list{non-empty-string, non-empty-string, non-empty-string} */
+                        }
+                    }',
+            ],
+            'pregMatchOfTheNamespaceComparedToOneIsNotTheBuiltinOne' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /** @param-out list<int> $m */
+                    function preg_match(string $pattern, string $s, mixed &$m): int {
+                        $m = [strlen($pattern . $s)];
+
+                        return 1;
+                    }
+
+                    function f(string $s): void {
+                        if (preg_match("/^(a)(b)$/", $s, $m) === 1) {
+                            /** @psalm-check-type-exact $m = list<int> */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'pregMatchGroupsInAnAndWhoseVariableWasAssignedBefore' => [
                 'code' => '<?php
                     /** @param non-empty-string $s */
