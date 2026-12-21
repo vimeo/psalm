@@ -2115,6 +2115,7 @@ final class PreloaderList {
         \Psalm\Type\MutableTypeVisitor::class,
         \Psalm\Type\MutableUnion::class,
         \Psalm\Type\Reconciler::class,
+        \Psalm\Type\RecursiveUnion::class,
         \Psalm\Type\TaintKind::class,
         \Psalm\Type\TypeNode::class,
         \Psalm\Type\TypeVisitor::class,

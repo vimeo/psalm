@@ -38,7 +38,7 @@ abstract class TypeVisitor
             return false;
         }
 
-        if (!$node instanceof Union || $node->getRecursiveParts() === null) {
+        if (!$node instanceof RecursiveUnion) {
             return $node->visit($this);
         }
 

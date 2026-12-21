@@ -70,6 +70,7 @@ use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TUnknownClassString;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Atomic\TVoid;
+use Psalm\Type\RecursiveUnion;
 use Psalm\Type\Union;
 use ReflectionProperty;
 use WeakMap;
@@ -317,7 +318,7 @@ final class TypeExpander
      */
     private static function keepRecursive(Codebase $codebase, Union $type): ?Union
     {
-        if (self::$expanding_aliases === [] || !$type->hasTypeAlias()) {
+        if (!$type->hasTypeAlias()) {
             return null;
         }
 
@@ -375,10 +376,9 @@ final class TypeExpander
         bool $expand_templates = false,
         bool $throw_on_unresolvable_constant = false,
     ): Union {
-        $recursive_parts = $return_type->getRecursiveParts();
-
         // the aliases are expanded when it is unfolded, the types next to them here, like `static`
-        if ($recursive_parts !== null) {
+        if ($return_type instanceof RecursiveUnion) {
+            $recursive_parts = $return_type->getRecursiveParts();
             $expanded_parts = [];
 
             foreach ($recursive_parts as $part) {
@@ -404,7 +404,9 @@ final class TypeExpander
             ]);
         }
 
-        $recursive_type = $evaluate_class_constants ? self::keepRecursive($codebase, $return_type) : null;
+        $recursive_type = $evaluate_class_constants && self::$expanding_aliases !== []
+            ? self::keepRecursive($codebase, $return_type)
+            : null;
 
         if ($recursive_type !== null) {
             return $recursive_type;

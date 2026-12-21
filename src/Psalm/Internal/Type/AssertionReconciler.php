@@ -106,6 +106,7 @@ use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Reconciler;
+use Psalm\Type\RecursiveUnion;
 use Psalm\Type\Union;
 
 use function array_all;
@@ -1930,7 +1931,7 @@ final class AssertionReconciler extends Reconciler
             }
         }
 
-        if ($existing_type->getRecursiveParts() === null && $new_type->getRecursiveParts() === null) {
+        if (!$existing_type instanceof RecursiveUnion && !$new_type instanceof RecursiveUnion) {
             return self::filterUnfoldedTypeWithAnother(
                 $codebase,
                 $existing_type,

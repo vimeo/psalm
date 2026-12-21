@@ -4,11 +4,8 @@ declare(strict_types=1);
 
 namespace Psalm\Type;
 
-use LogicException;
 use Override;
 use Psalm\Internal\DataFlow\DataFlowNode;
-use Psalm\Internal\SerializedProperties;
-use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\FromTypeVariableMarker;
 use Psalm\Storage\ImmutableNonCloneableTrait;
@@ -57,37 +54,15 @@ use function ksort;
  *      has_mutations?: bool,
  *      different?: bool,
  *      parent_nodes?: array<string, DataFlowNode>,
- *      propagate_parent_nodes?: bool,
- *      recursive_parts?: non-empty-list<Atomic>,
- *      id?: string,
- *      exact_id?: string
+ *      propagate_parent_nodes?: bool
  * }
  * @api
  */
-final class Union implements TypeNode
+class Union implements TypeNode
 {
     use ImmutableNonCloneableTrait;
     use UnionTrait;
-    use UnserializeMemoryUsageSuppressionTrait {
-        __serialize as private serializeProperties;
-    }
-
-    /** the properties a recursive union computes when one of them is first read */
-    private const UNFOLDED_PROPERTIES = [
-        'types' => true,
-        'literal_string_types' => true,
-        'typed_class_strings' => true,
-        'literal_int_types' => true,
-        'literal_float_types' => true,
-    ];
-
-    /**
-     * The types of a union inside a recursive type alias, where the aliases are not unfolded. Reading the atomic types
-     * unfolds them one level.
-     *
-     * @var non-empty-list<Atomic>|null
-     */
-    private ?array $recursive_parts = null;
+    use UnserializeMemoryUsageSuppressionTrait;
 
     /**
      * A union of recursive aliases, and possibly other types, that is unfolded when its atomic types are read. With a
@@ -123,11 +98,9 @@ final class Union implements TypeNode
 
         ksort($parts_by_id);
 
-        $id = implode('|', array_keys($parts_by_id));
-        $parts = array_values($parts_by_id);
-
-        $union = new self($parts, ['recursive_parts' => $parts, 'id' => $id, 'exact_id' => $id] + $properties);
-        // __get() gives them
+        $union = new RecursiveUnion(array_values($parts_by_id), $properties);
+        $union->id = $union->exact_id = implode('|', array_keys($parts_by_id));
+        // RecursiveUnion::__get() gives them
         unset(
             $union->types,
             $union->literal_string_types,
@@ -140,50 +113,34 @@ final class Union implements TypeNode
     }
 
     /**
+     * The types and aliases of a recursive union, null for another one
+     *
      * @internal
      * @return non-empty-list<Atomic>|null
      * @psalm-mutation-free
      */
     public function getRecursiveParts(): ?array
     {
-        return $this->recursive_parts;
+        return null;
     }
 
     /**
-     * Gives the properties that depend on the atomic types of a recursive union, which makeRecursive() leaves unset
+     * @param non-empty-list<Atomic> $parts
+     * @psalm-mutation-free
+     */
+    protected function setRecursiveParts(array $parts): self
+    {
+        return self::makeRecursive($parts, $this->getNonDefaultProperties());
+    }
+
+    /**
+     * A property RecursiveUnion can't read, as it is private
      *
      * @psalm-mutation-free
      */
-    public function __get(string $name): mixed
+    protected static function readProperty(self $union, string $name): mixed
     {
-        if ($this->recursive_parts === null || !isset(self::UNFOLDED_PROPERTIES[$name])) {
-            throw new LogicException('Undefined property ' . self::class . '::$' . $name);
-        }
-
-        /** @psalm-suppress ImpureMethodCall Cache */
-        return TypeExpander::unfoldRecursive($this)->$name;
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    public function __isset(string $name): bool
-    {
-        return $this->recursive_parts !== null && isset(self::UNFOLDED_PROPERTIES[$name]);
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    public function __serialize(): array
-    {
-        $properties = $this->serializeProperties();
-
-        if ($this->recursive_parts !== null) {
-            $properties[SerializedProperties::UNSET_KEY] = array_keys(self::UNFOLDED_PROPERTIES);
-        }
-
-        return $properties;
+        return $union->$name;
     }
 
     /**
@@ -514,8 +471,7 @@ final class Union implements TypeNode
      */
     public function forgetMixedNumber(): self
     {
-        // a recursive union is never mixed
-        $mixed = $this->recursive_parts === null ? $this->types['mixed'] ?? null : null;
+        $mixed = $this->types['mixed'] ?? null;
 
         if (!$mixed instanceof TMixed || !$mixed->is_number) {
             return $this;
@@ -550,16 +506,10 @@ final class Union implements TypeNode
     #[Override]
     public static function visitMutable(MutableTypeVisitor $visitor, &$node, bool $cloned): bool
     {
-        $recursive_parts = $node->recursive_parts;
         $result = true;
         $changed = false;
-        $types = $recursive_parts ?? $node->types;
+        $types = $node->types;
         foreach ($types as &$type) {
-            // an alias can't hold a template, or anything else to replace: only the types next to it can
-            if ($recursive_parts !== null && $type instanceof TTypeAlias) {
-                continue;
-            }
-
             $type_orig = $type;
             $result = $visitor->traverse($type);
             $changed = $changed || $type_orig !== $type;
@@ -570,9 +520,7 @@ final class Union implements TypeNode
         unset($type);
 
         if ($changed) {
-            $node = $recursive_parts === null
-                ? $node->setTypes($types)
-                : self::makeRecursive(array_values($types), $node->getNonDefaultProperties());
+            $node = $node->setTypes($types);
         }
 
         return $result;

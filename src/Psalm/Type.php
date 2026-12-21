@@ -67,6 +67,7 @@ use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\MutableUnion;
+use Psalm\Type\RecursiveUnion;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -782,9 +783,10 @@ abstract class Type
             return $type_1;
         }
 
-        $recursive_union = $overwrite_empty_array && $overwrite_array_values
-            ? null
-            : TypeCombiner::combineRecursive($type_1, $type_2, $codebase);
+        $recursive_union = ($type_1 instanceof RecursiveUnion || $type_2 instanceof RecursiveUnion)
+            && !($overwrite_empty_array && $overwrite_array_values)
+            ? TypeCombiner::combineRecursive($type_1, $type_2, $codebase)
+            : null;
 
         if ($type_1->isVanillaMixed() && $type_2->isVanillaMixed()) {
             $combined_type = $type_1->isMixedNumber() && $type_2->isMixedNumber()
@@ -1025,7 +1027,7 @@ abstract class Type
         $is_outermost = false;
         $intersection = null;
 
-        if ($type_1->getRecursiveParts() !== null || $type_2->getRecursiveParts() !== null) {
+        if ($type_1 instanceof RecursiveUnion || $type_2 instanceof RecursiveUnion) {
             $pair = $type_1->getId() . '&' . $type_2->getId();
 
             // the same types around these ones: type_1 holds at least the values of both
