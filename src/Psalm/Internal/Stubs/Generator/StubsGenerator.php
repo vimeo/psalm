@@ -50,6 +50,7 @@ use Psalm\Type;
 use Psalm\Type\Union;
 
 use UnexpectedValueException;
+use function array_diff_key;
 use function array_values;
 use function count;
 use function dirname;
@@ -57,7 +58,6 @@ use function explode;
 use function is_int;
 use function reset;
 use function rtrim;
-use function strpos;
 use function strtolower;
 
 /**
@@ -90,14 +90,11 @@ final class StubsGenerator
                 continue;
             }
 
-            $name_parts = explode('\\', $storage->name);
-
-            $classlike_name = array_pop($name_parts);
-            $namespace_name = implode('\\', $name_parts);
-
-            if (!isset($namespaced_nodes[$namespace_name])) {
-                $namespaced_nodes[$namespace_name] = [];
+            if ($storage->anonymous) {
+                continue;
             }
+
+            [$namespace_name, $classlike_name] = self::splitName($storage->name);
 
             $namespaced_nodes[$namespace_name][$classlike_name] = ClassLikeStubGenerator::getClassLikeNode(
                 $codebase,
@@ -106,7 +103,7 @@ final class StubsGenerator
             );
         }
 
-        $all_function_names = [];
+        $functions = [];
 
         foreach ($codebase->functions->getAllStubbedFunctions() as $function_storage) {
             if ($function_storage->location
@@ -119,20 +116,7 @@ final class StubsGenerator
                 throw new UnexpectedValueException('very bad');
             }
 
-            $fq_name = $function_storage->cased_name;
-
-            $all_function_names[$fq_name] = true;
-
-            $name_parts = explode('\\', $fq_name);
-            $function_name = array_pop($name_parts);
-
-            $namespace_name = implode('\\', $name_parts);
-
-            $namespaced_nodes[$namespace_name][$fq_name] = self::getFunctionNode(
-                $function_storage,
-                $function_name,
-                $namespace_name
-            );
+            $functions[$function_storage->cased_name] = $function_storage;
         }
 
         // the constants of Psalm's own stubs and dependencies, which are global like those of the project's stubs
@@ -144,25 +128,7 @@ final class StubsGenerator
             }
         }
 
-        foreach ($codebase->getAllStubbedConstants() as $fq_name => $type) {
-            if ($type->isMixed() || isset($psalm_constants[$fq_name])) {
-                continue;
-            }
-
-            $name_parts = explode('\\', $fq_name);
-            $constant_name = array_pop($name_parts);
-
-            $namespace_name = implode('\\', $name_parts);
-
-            $namespaced_nodes[$namespace_name][$fq_name] = new StmtVirtualConst_(
-                [
-                    new VirtualConst(
-                        $constant_name,
-                        self::getExpressionFromType($type, true)
-                    )
-                ]
-            );
-        }
+        $constants = array_diff_key($codebase->getAllStubbedConstants(), $psalm_constants);
 
         foreach ($file_provider->getAll() as $file_storage) {
             if (str_starts_with($file_storage->file_path, $psalm_base)) {
@@ -170,49 +136,45 @@ final class StubsGenerator
             }
 
             foreach ($file_storage->functions as $function_storage) {
-                if (!$function_storage->cased_name) {
-                    continue;
+                if ($function_storage->cased_name !== null) {
+                    $functions[$function_storage->cased_name] ??= $function_storage;
                 }
-
-                $fq_name = $function_storage->cased_name;
-
-                if (isset($all_function_names[$fq_name])) {
-                    continue;
-                }
-
-                $all_function_names[$fq_name] = true;
-
-                $name_parts = explode('\\', $fq_name);
-                $function_name = array_pop($name_parts);
-
-                $namespace_name = implode('\\', $name_parts);
-
-                $namespaced_nodes[$namespace_name][$fq_name] = self::getFunctionNode(
-                    $function_storage,
-                    $function_name,
-                    $namespace_name
-                );
             }
 
             foreach ($file_storage->constants as $fq_name => $type) {
-                if ($type->isMixed()) {
-                    continue;
+                if (!$type->isMixed()) {
+                    $constants[$fq_name] = $type;
                 }
-
-                $name_parts = explode('\\', $fq_name);
-                $constant_name = array_pop($name_parts);
-
-                $namespace_name = implode('\\', $name_parts);
-
-                $namespaced_nodes[$namespace_name][$fq_name] = new StmtVirtualConst_(
-                    [
-                        new VirtualConst(
-                            $constant_name,
-                            self::getExpressionFromType($type, true)
-                        )
-                    ]
-                );
             }
+        }
+
+        // a function, a constant and a class can have the same name: the suffixes keep their keys apart
+        foreach ($functions as $fq_name => $function_storage) {
+            [$namespace_name, $function_name] = self::splitName($fq_name);
+
+            $namespaced_nodes[$namespace_name][$fq_name . ' function'] = self::getFunctionNode(
+                $codebase,
+                $function_storage,
+                $function_name,
+                $namespace_name,
+            );
+        }
+
+        foreach ($constants as $fq_name => $type) {
+            if ($type->isMixed()) {
+                continue;
+            }
+
+            [$namespace_name, $constant_name] = self::splitName($fq_name);
+
+            $namespaced_nodes[$namespace_name][$fq_name . ' const'] = new StmtVirtualConst_(
+                [
+                    new VirtualConst(
+                        $constant_name,
+                        self::getExpressionFromType($type, true),
+                    ),
+                ],
+            );
         }
 
         ksort($namespaced_nodes);
@@ -233,7 +195,20 @@ final class StubsGenerator
         return $prettyPrinter->prettyPrintFile($namespace_stmts);
     }
 
+    /**
+     * @return array{string, string} the namespace, empty for the global one, and the short name
+     * @psalm-pure
+     */
+    public static function splitName(string $fq_name): array
+    {
+        $name_parts = explode('\\', $fq_name);
+        $short_name = array_pop($name_parts);
+
+        return [implode('\\', $name_parts), $short_name];
+    }
+
     private static function getFunctionNode(
+        Codebase $codebase,
         FunctionLikeStorage $function_storage,
         string $function_name,
         string $namespace_name
@@ -241,7 +216,8 @@ final class StubsGenerator
         return new VirtualFunction(
             $function_name,
             [
-                'params' => self::getFunctionParamNodes($function_storage),
+                'byRef' => $function_storage->returns_by_ref,
+                'params' => self::getFunctionParamNodes($codebase, $function_storage),
                 'returnType' => $function_storage->signature_return_type
                     ? self::getParserTypeFromPsalmType($function_storage->signature_return_type)
                     : null,
@@ -313,16 +289,18 @@ final class StubsGenerator
     /**
      * @return list<PhpParser\Node\Param>
      */
-    public static function getFunctionParamNodes(FunctionLikeStorage $method_storage): array
+    public static function getFunctionParamNodes(Codebase $codebase, FunctionLikeStorage $method_storage): array
     {
         $param_nodes = [];
 
         foreach ($method_storage->params as $param) {
+            $default_type = $param->is_optional && !$param->is_variadic
+                ? $param->resolveDefaultType($codebase->classlikes, null) ?? Type::getMixed()
+                : null;
+
             $param_nodes[] = new VirtualParam(
                 new VirtualVariable($param->name),
-                $param->default_type instanceof Union
-                    ? self::getExpressionFromType($param->default_type, true)
-                    : null,
+                $default_type ? self::getExpressionFromType($default_type, true) : null,
                 $param->signature_type
                     ? self::getParserTypeFromPsalmType($param->signature_type)
                     : null,
