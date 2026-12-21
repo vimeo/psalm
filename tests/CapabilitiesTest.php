@@ -13,6 +13,7 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+use Psalm\Type;
 
 use function array_filter;
 use function array_map;
@@ -3054,6 +3055,22 @@ final class CapabilitiesTest extends TestCase
                         return $i;
                     }',
             ],
+            'writeCachesInAClosureTypeAndBesideAnAlias' => [
+                'code' => '<?php
+                    /** @psalm-type Storage = write-props|write-caches */
+                    final class Repo {
+                        /** @psalm-capabilities write-caches, Storage */
+                        public function save(): void {}
+
+                        /**
+                         * @psalm-capabilities write-caches
+                         * @param Closure[write-caches](): int $f
+                         */
+                        public function call(Closure $f): int {
+                            return $f();
+                        }
+                    }',
+            ],
             'capabilitiesAlias' => [
                 'code' => '<?php
                     /** @psalm-type Storage = write-props|io */
@@ -5961,6 +5978,17 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:25 - Method SubFactory::make must declare @psalm-return-fresh, as Factory::make does',
             ],
+            'mutationFreeFunctionCannotCallAWriteCachesClosure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-mutation-free
+                     * @param Closure[write-caches](): int $f
+                     */
+                    function caller(Closure $f): int {
+                        return $f();
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
             'mutationFreeFunctionCannotCallAWriteCachesFunction' => [
                 'code' => '<?php
                     final class Memo {
@@ -8374,6 +8402,24 @@ final class CapabilitiesTest extends TestCase
                         parse_str($query, $result);
                     }',
                 'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - The context is pure but function call on parse_str requires write-refs',
+            ],
+            'namedArgumentOfAByReferenceVariadicWritesIt' => [
+                'code' => '<?php
+                    /** @psalm-capabilities write-refs */
+                    function reset_all(int &...$refs): void {}
+
+                    final class Counter {
+                        private int $n = 0;
+
+                        /** @psalm-mutation-free */
+                        public function get(): int {
+                            reset_all(n: $this->n);
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:29 - The context is read-props but function call on reset_all requires write-this-props',
+                'error_levels' => ['ImpurePropertyAssignment'],
+                'php_version' => '8.0',
             ],
             'parseStrIntoAPropertyWritesIt' => [
                 'code' => '<?php
@@ -11019,6 +11065,30 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
+            'unsetAfterIssetOnArrayOrArrayAccessCallsOffsetUnset' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, int> */
+                    final class Vec implements ArrayAccess {
+                        /** @psalm-mutation-free */
+                        public function offsetExists($o): bool { return true; }
+                        /** @psalm-mutation-free */
+                        public function offsetGet($o): int { return 1; }
+                        /** @psalm-external-mutation-free */
+                        public function offsetSet($o, $v): void {}
+                        public function offsetUnset($o): void { echo "unset"; }
+                    }
+
+                    /**
+                     * @param array<int, int>|Vec $v
+                     * @psalm-external-mutation-free
+                     */
+                    function drop($v): void {
+                        if (isset($v[0])) {
+                            unset($v[0]);
+                        }
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
             'issetOnArrayAccessCallsOffsetExists' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<int, int> */
@@ -11181,6 +11251,104 @@ final class CapabilitiesTest extends TestCase
                     /** @psalm-mutation-free */
                     function first(Vec $v): int {
                         return $v[0] ?? 2;
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'coalesceOnArrayOrArrayAccessCallsOffsetGet' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, int> */
+                    final class Vec implements ArrayAccess {
+                        /** @psalm-mutation-free */
+                        public function offsetExists($o): bool { return true; }
+                        public function offsetGet($o): int { echo "get"; return 1; }
+                        /** @psalm-external-mutation-free */
+                        public function offsetSet($o, $v): void {}
+                        /** @psalm-external-mutation-free */
+                        public function offsetUnset($o): void {}
+                    }
+
+                    /**
+                     * @param array<int, int>|Vec $v
+                     * @psalm-mutation-free
+                     */
+                    function first($v): int {
+                        return $v[0] ?? 2;
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'readAfterIssetOnArrayOrArrayAccessCallsOffsetGet' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, int> */
+                    final class Vec implements ArrayAccess {
+                        /** @psalm-mutation-free */
+                        public function offsetExists($o): bool { return true; }
+                        public function offsetGet($o): int { echo "get"; return 1; }
+                        /** @psalm-external-mutation-free */
+                        public function offsetSet($o, $v): void {}
+                        /** @psalm-external-mutation-free */
+                        public function offsetUnset($o): void {}
+                    }
+
+                    /**
+                     * @param array<int, int>|Vec $v
+                     * @psalm-mutation-free
+                     */
+                    function first($v): int {
+                        if (isset($v[0])) {
+                            return $v[0];
+                        }
+
+                        return 2;
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'readAfterIssetOnATemplateBoundByArrayOrArrayAccessCallsOffsetGet' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, int> */
+                    final class Vec implements ArrayAccess {
+                        /** @psalm-mutation-free */
+                        public function offsetExists($o): bool { return true; }
+                        public function offsetGet($o): int { echo "get"; return 1; }
+                        /** @psalm-external-mutation-free */
+                        public function offsetSet($o, $v): void {}
+                        public function offsetUnset($o): void { echo "unset"; }
+                    }
+
+                    /**
+                     * @template T of array<int, int>|Vec
+                     * @param T $v
+                     * @psalm-mutation-free
+                     */
+                    function first($v): int {
+                        if (isset($v[0])) {
+                            return (int) $v[0];
+                        }
+
+                        return 2;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:42 - The context is read-props but method Vec::offsetGet',
+            ],
+            'unsetAfterIssetOnATemplateBoundByArrayOrArrayAccessCallsOffsetUnset' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, int> */
+                    final class Vec implements ArrayAccess {
+                        /** @psalm-mutation-free */
+                        public function offsetExists($o): bool { return true; }
+                        public function offsetGet($o): int { echo "get"; return 1; }
+                        /** @psalm-external-mutation-free */
+                        public function offsetSet($o, $v): void {}
+                        public function offsetUnset($o): void { echo "unset"; }
+                    }
+
+                    /**
+                     * @template T of array<int, int>|Vec
+                     * @param T $v
+                     * @psalm-external-mutation-free
+                     */
+                    function drop($v): void {
+                        if (isset($v[0])) {
+                            unset($v[0]);
+                        }
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
@@ -14734,6 +14902,16 @@ final class CapabilitiesTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testEveryCapabilityNameIsAType(): void
+    {
+        foreach (Capabilities::NAMES as $name => $capabilities) {
+            $type = Type::parseString($name);
+
+            $this->assertTrue(Capabilities::isPurityType($type), $name);
+            $this->assertSame($capabilities, Capabilities::fromType($type), $name);
+        }
     }
 
     public function testCapabilityNamesDenoteOneCapabilityEach(): void

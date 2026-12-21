@@ -7,6 +7,7 @@ namespace Psalm\Internal\Diff;
 use PhpParser;
 use UnexpectedValueException;
 
+use function array_push;
 use function count;
 use function is_string;
 use function strtolower;
@@ -58,59 +59,25 @@ final class ClassStatementsDiffer extends AstDiffer
         $add_or_delete = [];
         $deletion_ranges = [];
 
-        $name_lc = strtolower($name);
         foreach ($diff as $diff_elem) {
-            if ($diff_elem->type === DiffElem::TYPE_KEEP) {
-                if ($diff_elem->old instanceof PhpParser\Node\Stmt\ClassMethod) {
-                    $keep[] = $name_lc . '::' . strtolower((string) $diff_elem->old->name);
-                } elseif ($diff_elem->old instanceof PhpParser\Node\Stmt\Property) {
-                    foreach ($diff_elem->old->props as $prop) {
-                        $keep[] = $name_lc . '::$' . $prop->name;
-                    }
-                } elseif ($diff_elem->old instanceof PhpParser\Node\Stmt\ClassConst) {
-                    foreach ($diff_elem->old->consts as $const) {
-                        $keep[] = $name_lc . '::' . $const->name;
-                    }
-                } elseif ($diff_elem->old instanceof PhpParser\Node\Stmt\TraitUse) {
-                    foreach ($diff_elem->old->traits as $trait) {
-                        $keep[] = $name_lc . '&' . strtolower((string) $trait->getAttribute('resolvedName'));
-                    }
-                }
-            } elseif ($diff_elem->type === DiffElem::TYPE_KEEP_SIGNATURE) {
-                if ($diff_elem->old instanceof PhpParser\Node\Stmt\ClassMethod) {
-                    $keep_signature[] = $name_lc . '::' . strtolower((string) $diff_elem->old->name);
+            /** @var PhpParser\Node\Stmt */
+            $stmt = $diff_elem->old ?? $diff_elem->new;
 
+            if ($diff_elem->type === DiffElem::TYPE_KEEP) {
+                array_push($keep, ...self::getMemberIds($name, [$stmt]));
+            } elseif ($diff_elem->type === DiffElem::TYPE_KEEP_SIGNATURE) {
+                array_push($keep_signature, ...self::getMemberIds($name, [$stmt]));
+
+                if ($stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
                     // the body is analysed again, and what the old one reported is not in the range of the new one
                     // if the body got shorter
-                    $doc = $diff_elem->old->getDocComment();
-
-                    $deletion_ranges[] = [
-                        $doc ? $doc->getStartFilePos() : (int)$diff_elem->old->getAttribute('startFilePos'),
-                        (int)$diff_elem->old->getAttribute('endFilePos'),
-                    ];
-                } elseif ($diff_elem->old instanceof PhpParser\Node\Stmt\Property) {
-                    foreach ($diff_elem->old->props as $prop) {
-                        $keep_signature[] = $name_lc . '::$' . $prop->name;
-                    }
+                    $deletion_ranges[] = self::getRange($stmt);
                 }
-            } elseif ($diff_elem->type === DiffElem::TYPE_REMOVE || $diff_elem->type === DiffElem::TYPE_ADD) {
-                /** @var PhpParser\Node\Stmt */
-                $affected_elem = $diff_elem->type === DiffElem::TYPE_REMOVE ? $diff_elem->old : $diff_elem->new;
-                foreach (self::getMemberIds($name, [$affected_elem]) as $member_id) {
-                    $add_or_delete[] = $member_id;
-                }
+            } else {
+                array_push($add_or_delete, ...self::getMemberIds($name, [$stmt]));
 
                 if ($diff_elem->type === DiffElem::TYPE_REMOVE) {
-                    if ($doc = $affected_elem->getDocComment()) {
-                        $start = $doc->getStartFilePos();
-                    } else {
-                        $start = (int)$affected_elem->getAttribute('startFilePos');
-                    }
-
-                    $deletion_ranges[] = [
-                        $start,
-                        (int)$affected_elem->getAttribute('endFilePos'),
-                    ];
+                    $deletion_ranges[] = self::getRange($stmt);
                 }
             }
         }
@@ -134,7 +101,7 @@ final class ClassStatementsDiffer extends AstDiffer
                 $member_ids[] = $name_lc . '::' . $method_name;
                 if ($method_name === '__construct') {
                     foreach ($stmt->getParams() as $param) {
-                        if (!$param->flags || !$param->var instanceof PhpParser\Node\Expr\Variable) {
+                        if (!$param->isPromoted() || !$param->var instanceof PhpParser\Node\Expr\Variable) {
                             continue;
                         }
                         if (!is_string($param->var->name)) {
@@ -145,12 +112,14 @@ final class ClassStatementsDiffer extends AstDiffer
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
                 foreach ($stmt->props as $prop) {
-                    $member_ids[] = $name_lc . '::$' . $prop->name;
+                    $member_ids[] = $name_lc . '::$' . $prop->name->name;
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassConst) {
                 foreach ($stmt->consts as $const) {
-                    $member_ids[] = $name_lc . '::' . $const->name;
+                    $member_ids[] = $name_lc . '::' . $const->name->name;
                 }
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\EnumCase) {
+                $member_ids[] = $name_lc . '::' . $stmt->name->name;
             } elseif ($stmt instanceof PhpParser\Node\Stmt\TraitUse) {
                 foreach ($stmt->traits as $trait) {
                     $member_ids[] = $name_lc . '&' . strtolower((string) $trait->getAttribute('resolvedName'));
@@ -281,6 +250,11 @@ final class ClassStatementsDiffer extends AstDiffer
             }
 
             if ((string) $a->props[0]->name !== (string) $b->props[0]->name || $a->flags !== $b->flags) {
+                return false;
+            }
+
+            // a hook can change the type that is read or written
+            if ($a->hooks !== [] || $b->hooks !== []) {
                 return false;
             }
 

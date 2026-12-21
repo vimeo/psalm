@@ -2049,6 +2049,31 @@ final class ArrayFunctionCallTest extends TestCase
                     '$g' => 'array<string, int|null>',
                 ],
             ],
+            'arrayFilterOfAConstantWithTheNameOfAGlobalOne' => [
+                'code' => '<?php
+                    namespace {
+                        const ARR = [1, 2];
+                    }
+
+                    namespace Foo {
+                        const ARR = ["a" => "x"];
+
+                        array_filter(ARR, fn(string $k): bool => $k === getenv("K"), ARRAY_FILTER_USE_KEY);
+                    }',
+            ],
+            'arrayFilterModeFromAConstantWithTheNameOfAGlobalOne' => [
+                'code' => '<?php
+                    namespace {
+                        const MODE = 0;
+                    }
+
+                    namespace Foo {
+                        const MODE = 1;
+
+                        array_filter(["a" => 5, "b" => 12], fn(string $k): bool => $k !== "a", MODE + 1);
+                        array_filter(["a" => 5, "b" => 12], fn(string $k): bool => $k !== "a", 1 + MODE);
+                    }',
+            ],
             'arrayFilterIgnoreNullable' => [
                 'code' => '<?php
                     class A {
@@ -4168,6 +4193,57 @@ final class ArrayFunctionCallTest extends TestCase
                     '$e' => 'int<0, 1>',
                 ],
             ],
+            'arrayFunctionsKeepTheTemplateInAUnionWithAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string>
+                     * @param list<int>|T $a
+                     */
+                    function f(string $needle, array $a): void {
+                        $found = in_array($needle, $a, true);
+                        /** @psalm-check-type-exact $found = bool */;
+                        $filtered = array_filter($a);
+                        /** @psalm-check-type-exact $filtered = array<array-key, non-empty-mixed> */;
+                        /** @psalm-suppress MixedAssignment */
+                        $key = array_rand($a);
+                        /** @psalm-check-type-exact $key = mixed */;
+                        $replaced = $a;
+                        $removed = array_splice($a, 0, 1);
+                        /** @psalm-check-type-exact $removed = array<array-key, mixed> */;
+                        /** @psalm-check-type-exact $a = array<array-key, mixed> */;
+                        array_splice($replaced, 0, 1, [$needle]);
+                        /** @psalm-check-type-exact $replaced = array<array-key, mixed> */;
+                    }',
+            ],
+            'arrayFilterCallbackTakesTheKeysOfTheTemplateInAUnionWithAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string>
+                     * @param list<int>|T $a
+                     */
+                    function f(array $a): void {
+                        array_filter($a, fn($k) => is_string($k), ARRAY_FILTER_USE_KEY);
+                        array_filter($a, fn(string $v, int|string $k) => $v . $k !== "ab", ARRAY_FILTER_USE_BOTH);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'UnusedFunctionCall'],
+                'php_version' => '8.0',
+            ],
+            'arrayFunctionsIgnoreWhatIsNoArrayInAUnionWithAnArray' => [
+                'code' => '<?php
+                    /** @param list<int>|null $a */
+                    function f(string $needle, ?array $a): void {
+                        /** @psalm-suppress PossiblyNullArgument */
+                        $found = in_array($needle, $a, true);
+                        /** @psalm-check-type-exact $found = false */;
+                        /** @psalm-suppress PossiblyNullArgument */
+                        $filtered = array_filter($a);
+                        /** @psalm-check-type-exact $filtered = array<int<0, max>, int> */;
+                        /** @psalm-suppress PossiblyNullArgument */
+                        $key = array_rand($a);
+                        /** @psalm-check-type-exact $key = int<0, max> */;
+                    }',
+            ],
             'arrayRandMultiple' => [
                 'code' => '<?php
                     $vars = ["x" => "a", "y" => "b"];
@@ -5207,6 +5283,47 @@ final class ArrayFunctionCallTest extends TestCase
                     function foo(array $arr) {
                         return current($arr);
                     }',
+            ],
+            'currentOfAUnionWithATemplateKeepsEveryValueType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string>
+                     * @param list<int>|T $a
+                     */
+                    function foo(array $a): void {
+                        $b = current($a);
+                        $c = next($a);
+                        /** @psalm-check-type-exact $b = false|int|string */
+                        /** @psalm-check-type-exact $c = false|int|string */
+                    }',
+            ],
+            'resetOfANullableArrayIsAValueOfTheArray' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int>|null $a */
+                    function foo(?array $a): void {
+                        /** @psalm-suppress PossiblyNullArgument */
+                        $b = reset($a);
+                        /** @psalm-check-type-exact $b = int */
+                    }',
+            ],
+            'currentOfAnArrayOrAnObjectIsMixed' => [
+                'code' => '<?php
+                    final class Foo { public string $s = ""; }
+
+                    /**
+                     * @template T of Foo
+                     * @param list<int>|Foo $a
+                     * @param list<int>|T $b
+                     */
+                    function foo(array|Foo $a, array|Foo $b): void {
+                        $c = current($a);
+                        $d = current($b);
+                        /** @psalm-check-type-exact $c = mixed */
+                        /** @psalm-check-type-exact $d = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArgument', 'MixedAssignment'],
+                'php_version' => '8.0',
             ],
             'reset' => [
                 'code' => '<?php
@@ -10016,6 +10133,33 @@ final class ArrayFunctionCallTest extends TestCase
             'arrayFilterKeyCallbackLiteral' => [
                 'code' => '<?php
                     array_filter(["a" => 5, "b" => 12, "c" => null], "abs", ARRAY_FILTER_USE_KEY);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayFilterKeyCallbackOfAConstant' => [
+                'code' => '<?php
+                    const ARR = ["a" => 5, "b" => 12];
+                    array_filter(ARR, "abs", ARRAY_FILTER_USE_KEY);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayFilterKeyCallbackOfAConstantOfANamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    const ARR = ["a" => 5, "b" => 12];
+                    array_filter(ARR, "abs", ARRAY_FILTER_USE_KEY);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayFilterKeyCallbackOfAnImportedConstant' => [
+                'code' => '<?php
+                    namespace Foo {
+                        const ARR = ["a" => 5, "b" => 12];
+                    }
+
+                    namespace Bar {
+                        use const Foo\ARR;
+
+                        array_filter(ARR, "abs", ARRAY_FILTER_USE_KEY);
+                    }',
                 'error_message' => 'InvalidArgument',
             ],
             'arrayFilterBothCallback' => [

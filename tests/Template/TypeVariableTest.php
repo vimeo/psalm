@@ -93,6 +93,47 @@ final class TypeVariableTest extends TestCase
         );
     }
 
+    public function testAValueGivenToANestedVariableAfterItsHolderWasBuiltIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template T */
+                final class Memo {
+                    /** @param T $v */
+                    public function set($v): void {}
+                }
+
+                /** @template T */
+                final class Holder {
+                    /** @param T $value */
+                    public function __construct(public $value) {}
+                }
+
+                /** @param Holder<Memo<non-empty-string>> $h */
+                function takesHolder(Holder $h): void {}
+
+                function f(string $s): void {
+                    $memo = new Memo();
+                    $memo->set($s);
+                    $holder = new Holder($memo);
+                    takesHolder($holder);
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->line_from . ':' . $issue->column_from . ' ' . $issue->type;
+        }
+
+        $this->assertSame(['19:32 ArgumentTypeCoercion'], $issues);
+    }
+
     /**
      * @param list<string> $expected_issues
      */
@@ -1813,6 +1854,150 @@ final class TypeVariableTest extends TestCase
                         $bb = new Box(new Box(5));
                         $inner = $bb->value;
                         echo $inner->value + 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'boxStoredInAPairThatTheBoxIsGivenAnotherBoxTerminates' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function set($v): void {}
+                    }
+
+                    /** @template T */
+                    final class Pair {
+                        /** @param Box<T> $b */
+                        public function add(Box $b): void {}
+                    }
+
+                    function f(): void {
+                        $p = new Pair();
+                        $box = new Box();
+                        $p->add($box);
+                        $box->set(new Box());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'boxesGivenEachOtherTerminate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T $v */
+                        public function add(mixed $v): void {
+                            $this->items[] = $v;
+                        }
+
+                        /** @return list<T> */
+                        public function all(): array {
+                            return $this->items;
+                        }
+                    }
+
+                    $a = new Box();
+                    $b = new Box();
+                    $a->add($b);
+                    $b->add($a);
+                    $a->add(1);
+                    $x = $a->all();',
+                'assertions' => [
+                    '$a===' => 'Box<`_0:1|Box<`_1:Box<`_0>>>',
+                    '$x===' => 'list<`_0:1|Box<`_1:Box<`_0>>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'boxStoredInAPairThatIsPassedToAPairParameterAfterTheAdd' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function set($v): void {}
+                    }
+
+                    /** @template T */
+                    final class Pair {
+                        /** @param Box<T> $b */
+                        public function add(Box $b): void {}
+                    }
+
+                    /** @param Pair<Box<string>> $pair */
+                    function takesPair(Pair $pair): void {}
+
+                    function f(): void {
+                        $p = new Pair();
+                        $box = new Box();
+                        $p->add($box);
+                        $box->set(new Box());
+                        takesPair($p);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'boxStoredInAPairThatIsPassedToAPairParameterBeforeTheAdd' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function set($v): void {}
+                    }
+
+                    /** @template T */
+                    final class Pair {
+                        /** @param Box<T> $b */
+                        public function add(Box $b): void {}
+                    }
+
+                    /** @param Pair<Box<string>> $pair */
+                    function takesPair(Pair $pair): void {}
+
+                    function f(): void {
+                        $p = new Pair();
+                        $box = new Box();
+                        takesPair($p);
+                        $p->add($box);
+                        $box->set(new Box());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'weakMapCreatedInAWeakMapOfTypedWeakMaps' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var ?WeakMap<stdClass, WeakMap<stdClass, array{expansions: array<string, int>}|false>> */
+                        private static ?WeakMap $memo = null;
+
+                        public static function get(stdClass $outer, stdClass $inner): int {
+                            self::$memo ??= new WeakMap();
+                            $by_inner = self::$memo[$outer] ??= new WeakMap();
+
+                            $entry = $by_inner[$inner] ?? null;
+                            /** @psalm-check-type-exact $entry = array{expansions: array<string, int>}|false|null */;
+
+                            if ($entry === null) {
+                                $entry = ["expansions" => []];
+                                $by_inner[$inner] = $entry;
+                            }
+
+                            if ($entry === false) {
+                                return 0;
+                            }
+
+                            $entry["expansions"]["k"] = 1;
+                            $by_inner[$inner] = $entry;
+                            /** @psalm-check-type-exact $entry = array{expansions: array{k: 1, ...<string, int>}} */;
+
+                            return $entry["expansions"]["k"];
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -7128,6 +7313,96 @@ final class TypeVariableTest extends TestCase
                         clear(editor($box));
                     }',
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectGivenAnObjectByNameToAVariadicIsNotWidened' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Editor {
+                        /**
+                         * @param T $seed
+                         * @param Box<T> ...$boxes
+                         */
+                        public function __construct(mixed $seed, Box ...$boxes) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $seed
+                     * @param Box<T> ...$boxes
+                     * @return Editor<T>
+                     */
+                    function make(mixed $seed, Box ...$boxes): Editor {
+                        return new Editor($seed, ...$boxes);
+                    }
+
+                    /** @param Editor<Animal> $editor */
+                    function edit(Editor $editor): void {}
+
+                    /** @param Box<Dog> $box */
+                    function takeDogs(Box $box): void {}
+
+                    function test(Dog $dog): void {
+                        $box = new Box($dog);
+                        edit(new Editor($dog, box: $box));
+                        takeDogs($box);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:38:30 - Argument 1 of edit expects Editor<Animal>, but Editor<Dog> provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultGivenAnObjectByNameToAVariadicIsNotWidened' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Editor {
+                        /**
+                         * @param T $seed
+                         * @param Box<T> ...$boxes
+                         */
+                        public function __construct(mixed $seed, Box ...$boxes) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $seed
+                     * @param Box<T> ...$boxes
+                     * @return Editor<T>
+                     */
+                    function make(mixed $seed, Box ...$boxes): Editor {
+                        return new Editor($seed, ...$boxes);
+                    }
+
+                    /** @param Editor<Animal> $editor */
+                    function edit(Editor $editor): void {}
+
+                    /** @param Box<Dog> $box */
+                    function takeDogs(Box $box): void {}
+
+                    function test(Dog $dog): void {
+                        $box = new Box($dog);
+                        edit(make($dog, box: $box));
+                        takeDogs($box);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:38:30 - Argument 1 of edit expects Editor<Animal>, but Editor<Dog> provided',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

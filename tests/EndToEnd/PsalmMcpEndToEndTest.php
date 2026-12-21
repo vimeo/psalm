@@ -606,6 +606,72 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         );
     }
 
+    public function testTheMembersOfATemplateAndOfAnEnumCaseAreThoseOfItsBoundAndOfTheEnum(): void
+    {
+        file_put_contents(self::$tmpDir . '/src/Printer.php', <<<'PHP'
+            <?php
+            namespace Acme\SampleProject;
+
+            /** @template T of User */
+            final class Printer
+            {
+                /** @param T $user */
+                public function print(User $user): string
+                {
+                    return $user->getName();
+                }
+            }
+
+            function suit(Suit $suit): string
+            {
+                return $suit === Suit::Hearts ? $suit->value : '';
+            }
+
+            enum Saison
+            {
+                case Été;
+                case Hiver;
+            }
+            PHP);
+        $this->writeShapes();
+        $namespace = 'Acme\SampleProject\\';
+
+        $this->assertStringContainsString(
+            'public function getName(): string',
+            $this->callTool('psalm_members', ['file' => 'src/Printer.php', 'line' => 10, 'text' => '$user']),
+        );
+        $this->assertStringContainsString(
+            "Constants:\ncase Hearts",
+            $this->callTool('psalm_members', ['file' => 'src/Printer.php', 'line' => 16, 'text' => '$suit->']),
+        );
+
+        // the types that psalm_inspect shows
+        $this->assertStringContainsString(
+            'public function getName(): string',
+            $this->callTool('psalm_members', ['type' => "Té:{$namespace}Printer as {$namespace}User|null"]),
+        );
+        $this->assertStringContainsString(
+            "Constants:\ncase Été",
+            $this->callTool('psalm_members', ['type' => "enum({$namespace}Saison::Été)"]),
+        );
+    }
+
+    public function testTheMembersOfAClassWhoseParentIsMissingAreListed(): void
+    {
+        file_put_contents(
+            self::$tmpDir . '/src/Orphan.php',
+            "<?php\nnamespace Acme\\SampleProject;\n\n/** @method int magic() */\n"
+                . "final class Orphan extends \\Missing\\Base\n{\n    public function own(): void {}\n}\n",
+        );
+        $this->initPsalm();
+        $this->startServer();
+
+        $output = $this->callTool('psalm_members', ['type' => 'Acme\SampleProject\Orphan']);
+        $this->assertStringContainsString('extends Missing\Base', $output);
+        $this->assertStringContainsString('public function own(): void', $output);
+        $this->assertStringContainsString('@method final public function magic(): int', $output);
+    }
+
     public function testTheImplementationsAndOverridesAreListed(): void
     {
         $this->writeShapes();
@@ -651,6 +717,33 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             'No taint issue found there.',
             $this->callTool('psalm_trace', ['file' => 'src/Tainted.php', 'line' => 2]),
         );
+    }
+
+    public function testTheStepsOfTheTaintIssuesInTheBaselineAreShown(): void
+    {
+        file_put_contents(self::$tmpDir . '/src/Tainted.php', "<?php\necho (string) \$_GET['name'];\n");
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            ['runTaintAnalysis="false"', '<psalm'],
+            ['runTaintAnalysis="true"', '<psalm errorBaseline="psalm-baseline.xml"'],
+            $config,
+        ));
+        file_put_contents(
+            self::$tmpDir . '/psalm-baseline.xml',
+            '<?xml version="1.0" encoding="UTF-8"?><files><file src="src/Tainted.php">'
+                . '<TaintedHtml><code><![CDATA[echo (string) $_GET[\'name\'];]]></code></TaintedHtml></file></files>',
+        );
+        $this->startServer();
+
+        $this->assertStringNotContainsString('TaintedHtml - src/Tainted.php', $this->callTool('psalm_check', []));
+
+        $output = $this->callTool('psalm_trace', ['file' => 'src/Tainted.php']);
+        $this->assertStringContainsString('TaintedHtml - src/Tainted.php:2:', $output);
+
+        // the trace shows them, but they stay in the baseline
+        $output = $this->callTool('psalm_check', ['types' => ['TaintedHtml']]);
+        $this->assertStringNotContainsString('TaintedHtml - src/Tainted.php', $output);
     }
 
     public function testTheFixesAreShownAndWritten(): void
@@ -910,6 +1003,44 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
         $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
         $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
+    }
+
+    public function testABaselineChangedWhileTheLanguageServerRunsIsLoadedAgain(): void
+    {
+        $this->skipWithoutFork();
+
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            str_replace('<psalm', '<psalm errorBaseline="psalm-baseline.xml"', $config),
+        );
+        $baseline = self::$tmpDir . '/psalm-baseline.xml';
+        file_put_contents($baseline, '<?xml version="1.0" encoding="UTF-8"?><files/>');
+        $file = self::$tmpDir . '/src/FileWithErrors.php';
+        $contents = (string) file_get_contents($file);
+        [$language_server, $pipes] = $this->startLanguageServer($file, str_replace("return 'bar';", 'return 12345;', $contents));
+
+        try {
+            $this->startServer();
+
+            $output = $this->callTool('psalm_check', ['paths' => ['src']]);
+            $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
+            $this->assertSame(0, $this->countWorkers());
+
+            file_put_contents($baseline, '<?xml version="1.0" encoding="UTF-8"?><files>'
+                . '<file src="src/FileWithErrors.php">'
+                . '<InvalidReturnType><code><![CDATA[int]]></code></InvalidReturnType></file></files>');
+
+            $output = $this->callTool('psalm_check', ['paths' => ['src']]);
+            $this->assertStringNotContainsString('InvalidReturnType', $output);
+            $this->assertStringContainsString('InvalidReturnStatement', $output);
+        } finally {
+            proc_terminate($language_server);
+            fclose($pipes[0]);
+            fclose($pipes[1]);
+            proc_close($language_server);
+        }
     }
 
     /**
@@ -1539,6 +1670,82 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertCount(1, array_unique((array) file(self::$tmpDir . '/src/pids', FILE_IGNORE_NEW_LINES)));
         $this->assertStringContainsString('InvalidReturnType', $output);
         $this->assertStringContainsString('2 issues found in 2 files.', $output);
+    }
+
+    public function testATypeCoverageBelowTheMinimumIsReported(): void
+    {
+        file_put_contents(self::$tmpDir . '/src/FileWithErrors.php', "<?php\n\$typed = 1;\necho \$typed;\n");
+        file_put_contents(
+            self::$tmpDir . '/src/Mixed.php',
+            "<?php\nfunction mixed(array \$a): void { \$b = \$a['b']; }\n",
+        );
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            str_replace('<psalm', '<psalm minTypeCoverage="100"', $config),
+        );
+        $this->startServer();
+
+        $below = '% is below the minimum of 100.00%, so a full `psalm` run fails.';
+        $output = $this->callTool('psalm_check', []);
+        $this->assertStringContainsString($below, $output);
+
+        // a check of paths measures nothing, and doesn't change what the last full one found
+        $this->assertStringNotContainsString('Type coverage', $this->callTool('psalm_check', ['paths' => ['src']]));
+        $this->assertStringContainsString($below, $this->callTool('psalm_check', ['types' => ['InvalidReturnType']]));
+
+        unlink(self::$tmpDir . '/src/Mixed.php');
+        $this->assertStringNotContainsString('Type coverage', $this->callTool('psalm_check', []));
+    }
+
+    public function testACallThatFiltersTheIssuesDoesNotAnalyseAnUnchangedProjectAgain(): void
+    {
+        $this->initPsalm();
+        $dir = self::$tmpDir;
+        file_put_contents($dir . '/LogPlugin.php', <<<'PHP'
+            <?php
+            use Psalm\Plugin\EventHandler\AfterFileAnalysisInterface;
+            use Psalm\Plugin\EventHandler\Event\AfterFileAnalysisEvent;
+
+            final class LogPlugin implements AfterFileAnalysisInterface
+            {
+                public static function afterAnalyzeFile(AfterFileAnalysisEvent $event): void
+                {
+                    if (basename($event->getStatementsSource()->getFilePath()) === 'FileWithErrors.php') {
+                        file_put_contents(__DIR__ . '/analyses.txt', "1\n", FILE_APPEND);
+                    }
+                }
+            }
+            PHP);
+        // a server loads the project again if one of these was written in the second it started
+        touch($dir . '/LogPlugin.php', time() - 60);
+        $config = (string) file_get_contents($dir . '/psalm.xml');
+        file_put_contents($dir . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><plugin filename="LogPlugin.php" /></plugins></psalm>',
+            $config,
+        ));
+        $this->startServer();
+        $filtered = ['types' => ['InvalidReturnType']];
+
+        $this->assertStringContainsString('InvalidReturnType', $this->callTool('psalm_check', []));
+        $this->assertStringStartsWith('1 issue of type InvalidReturnType', $this->callTool('psalm_check', $filtered));
+        $this->assertCount(1, self::readLines($dir . '/analyses.txt'));
+
+        // the taint analysis is another one
+        $this->callTool('psalm_trace', []);
+        $this->callTool('psalm_trace', ['types' => ['TaintedHtml']]);
+        $this->callTool('psalm_check', $filtered);
+        $this->assertCount(2, self::readLines($dir . '/analyses.txt'));
+
+        // without a filter, the project is analysed again
+        $this->callTool('psalm_check', []);
+        $this->assertCount(3, self::readLines($dir . '/analyses.txt'));
+
+        file_put_contents($dir . '/src/FileWithErrors.php', '<?php function nowFixed(): int { return 1; }');
+        $this->assertStringStartsWith('0 issues of type InvalidReturnType', $this->callTool('psalm_check', $filtered));
+        $this->assertCount(4, self::readLines($dir . '/analyses.txt'));
     }
 
     public function testTheUnusedCodeAndSuppressionsOfTheWholeProjectAreCheckedAgainAfterAChange(): void

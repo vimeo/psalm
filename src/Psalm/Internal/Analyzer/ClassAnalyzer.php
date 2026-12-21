@@ -473,6 +473,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $this->checkUnimplementedAbstractMethods($class_context);
 
+        FunctionLikeAnalyzer::taintByRefParamsOutOfInheritedMethods($codebase, $storage);
+
         AttributesAnalyzer::analyze(
             $this,
             $class_context,
@@ -758,16 +760,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             [],
         );
 
-        if ($codebase->config->eventDispatcher->dispatchAfterClassLikeAnalysis($event) === false) {
-            return;
-        }
-        $file_manipulations = $event->getFileReplacements();
-        if ($file_manipulations) {
-            FileManipulationBuffer::add(
-                $this->getFilePath(),
-                $file_manipulations,
-            );
-        }
+        $codebase->config->eventDispatcher->dispatchAfterClassLikeAnalysis($event);
+        FileManipulationBuffer::add($this->getFilePath(), $event->getFileReplacements());
     }
 
     private static function checkOverrideAttributeOfProperty(
@@ -1536,8 +1530,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         // Iterate over parent classes to find template-covariants, and replace the upper bound with the
                         // standin. Since @template-covariant allows child classes, we want to use the standin type
                         // instead of the template extended type.
-                        $parent_class = $storage->parent_class;
-                        while ($parent_class !== null) {
+                        foreach ($storage->parent_classes as $parent_class) {
                             $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
                             foreach ($parent_storage->template_covariants ?? [] as $pt_offset => $covariant) {
                                 if ($covariant) {
@@ -1556,7 +1549,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                     }
                                 }
                             }
-                            $parent_class = $parent_storage->parent_class;
                         }
 
                         $template_result = new TemplateResult([], $lower_bounds);
@@ -2284,8 +2276,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $method_context->constructor_exits = new ConstructorExits(
                 $constructor_analyzer->getFunctionLikeStorage(),
             );
-
-            $constructor_analyzer->forgetReturnVars();
 
             $constructor_source = $constructor_analyzer->getSource();
             if ($constructor_source instanceof TraitAnalyzer) {
@@ -3223,8 +3213,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
         }
 
+        // a diff run never skips the own methods of an anonymous class: it is only reached when the code around it is
+        // analysed again, which deletes its issues
+        $is_method_of_anonymous_class = $this->class->name === null && $actual_method_id_str === $trait_safe_method_id;
+
         // recorded issues may be discarded, as for the constructor
         if (!$method_already_analyzed
+            && !$is_method_of_anonymous_class
             && !$class_context->collect_initializations
             && !IssueBuffer::isRecording()
         ) {

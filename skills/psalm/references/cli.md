@@ -18,7 +18,7 @@ Run Psalm on the PHP version CI uses: a Psalm installed in a tool directory (`to
 | `github`, `sarif`, `checkstyle`, `junit`, `codeclimate`, … | CI integrations |
 
 `--report=FILE` writes a second report in the format of the file's extension (`.json`, `.sarif`,
-`checkstyle.xml`, …) next to the output on stdout; `scripts/summary.php` reads the JSON one.
+`checkstyle.xml`, `count.txt`, …) next to the output on stdout; `scripts/summary.php` reads the JSON one.
 
 ## Cache and speed
 

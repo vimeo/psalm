@@ -83,6 +83,7 @@ use const SORT_STRING;
  *     classlikes_data: ClassLikesThreadData,
  *     scanner_data: ThreadData,
  *     issues:array<string, list<IssueData>>,
+ *     issue_handlers: array{type: string, index: int, count: int}[],
  *     changed_members:array<string, array<string, bool>>,
  *     unchanged_signature_members:array<string, array<string, bool>>,
  *     diff_map:array<string, array<int, array{int, int, int, int}>>,
@@ -624,63 +625,27 @@ final class Scanner
             Preloader::preload($this->progress);
             await($pool->runAll(new InitScannerTask));
             Perf\Collector::poolStep('init_us');
+            $remaining = $file_count;
             $pool->run(
                 $files_to_scan,
                 ScannerTask::class,
-                function (): void {
+                function () use (&$remaining): void {
                     $this->progress->taskDone(0);
+
+                    if (--$remaining === 0) {
+                        Perf\Collector::poolStep('run_us');
+                    }
                 },
                 // Register custom taints a worker discovers in this (parent) process's single registry, so
                 // every worker resolves a given taint name to the same bit.
                 fn(string $taint_type): array => $this->codebase->registerTaintFromWorker($taint_type),
+                new ShutdownScannerTask,
+                // the results of a worker that has no files left, while the others still scan theirs
+                function (array $pool_data) use ($earlier_classlike_storages): void {
+                    $this->mergeWorkerData($pool_data, $earlier_classlike_storages);
+                    Perf\Collector::mergeDone();
+                },
             );
-
-            Perf\Collector::poolStep('run_us');
-
-            foreach ($pool->runAllThenKill(new ShutdownScannerTask) as $pool_data) {
-                Perf\Collector::addWorkerData($pool_data['perf'] ?? null);
-
-                IssueBuffer::addIssues($pool_data['issues']);
-
-                $this->codebase->statements_provider->addChangedMembers(
-                    $pool_data['changed_members'],
-                );
-                $this->codebase->statements_provider->addUnchangedSignatureMembers(
-                    $pool_data['unchanged_signature_members'],
-                );
-                $this->codebase->statements_provider->addDiffMap(
-                    $pool_data['diff_map'],
-                );
-                $this->codebase->statements_provider->addDeletionRanges(
-                    $pool_data['deletion_ranges'],
-                );
-                $this->codebase->statements_provider->addErrors($pool_data['errors']);
-
-                if ($this->codebase->taint_flow_graph && $pool_data['taint_data']) {
-                    $this->codebase->taint_flow_graph->addGraph($pool_data['taint_data']);
-                }
-
-                $this->codebase->file_storage_provider->addMore(
-                    $pool_data['file_storage'],
-                    $this->codebase->functions,
-                );
-                $this->codebase->classlike_storage_provider->addMore(
-                    $pool_data['classlike_storage'],
-                    $earlier_classlike_storages,
-                    $this->codebase->analysis_php_version_id,
-                );
-
-                $this->codebase->classlikes->addThreadData($pool_data['classlikes_data']);
-
-                $this->addThreadData($pool_data['scanner_data']);
-
-                $this->codebase->addGlobalConstantTypes($pool_data['global_constants']);
-                $this->codebase->addUnresolvedGlobalConstants($pool_data['unresolved_global_constants']);
-                $this->codebase->addDeprecatedGlobalConstants($pool_data['deprecated_global_constants']);
-                $this->codebase->functions->addGlobalFunctions($pool_data['global_functions']);
-
-                Perf\Collector::mergeDone();
-            }
 
             $this->file_storage_provider->orderScanned(
                 $earlier_file_storages,
@@ -689,7 +654,7 @@ final class Scanner
             );
             Perf\Collector::mergeDone();
 
-            unset($pool, $pool_data, $earlier_file_storages, $earlier_new_file_storages);
+            unset($pool, $earlier_file_storages, $earlier_new_file_storages);
             Perf\Collector::poolEnd();
         } else {
             foreach ($files_to_scan as $file_path => $_) {
@@ -715,6 +680,58 @@ final class Scanner
         $this->file_reference_provider->addClassLikeAliases($classlike_aliases);
 
         return true;
+    }
+
+    /**
+     * @param PoolData $pool_data
+     * @param array<string, ClassLikeStorage> $earlier_classlike_storages the storages held before the pool
+     */
+    private function mergeWorkerData(array $pool_data, array $earlier_classlike_storages): void
+    {
+        Perf\Collector::addWorkerData($pool_data['perf'] ?? null);
+
+        IssueBuffer::addIssues($pool_data['issues']);
+
+        if ($this->config->find_unused_issue_handler_suppression) {
+            $this->config->combineIssueHandlerSuppressions($pool_data['issue_handlers']);
+        }
+
+        $this->codebase->statements_provider->addChangedMembers(
+            $pool_data['changed_members'],
+        );
+        $this->codebase->statements_provider->addUnchangedSignatureMembers(
+            $pool_data['unchanged_signature_members'],
+        );
+        $this->codebase->statements_provider->addDiffMap(
+            $pool_data['diff_map'],
+        );
+        $this->codebase->statements_provider->addDeletionRanges(
+            $pool_data['deletion_ranges'],
+        );
+        $this->codebase->statements_provider->addErrors($pool_data['errors']);
+
+        if ($this->codebase->taint_flow_graph && $pool_data['taint_data']) {
+            $this->codebase->taint_flow_graph->addGraph($pool_data['taint_data']);
+        }
+
+        $this->codebase->file_storage_provider->addMore(
+            $pool_data['file_storage'],
+            $this->codebase->functions,
+        );
+        $this->codebase->classlike_storage_provider->addMore(
+            $pool_data['classlike_storage'],
+            $earlier_classlike_storages,
+            $this->codebase->analysis_php_version_id,
+        );
+
+        $this->codebase->classlikes->addThreadData($pool_data['classlikes_data']);
+
+        $this->addThreadData($pool_data['scanner_data']);
+
+        $this->codebase->addGlobalConstantTypes($pool_data['global_constants']);
+        $this->codebase->addUnresolvedGlobalConstants($pool_data['unresolved_global_constants']);
+        $this->codebase->addDeprecatedGlobalConstants($pool_data['deprecated_global_constants']);
+        $this->codebase->functions->addGlobalFunctions($pool_data['global_functions']);
     }
 
     private function convertClassesToFilePaths(ClassLikes $classlikes): void
@@ -1257,17 +1274,9 @@ final class Scanner
         try {
             if (Perf\Collector::$enabled) {
                 $deep = isset($this->files_to_deep_scan[$file_path]);
-                $file_name = $this->config->shortenFileName($file_path);
-                $perf_start = Perf\Collector::fileStart($file_path, $file_name);
-                // what it stays at if the file is not scanned at all
-                Perf\Collector::setScan('cold', 0);
+                $perf_start = Perf\Collector::fileStart($file_path, $this->config->shortenFileName($file_path));
                 $this->scanFile($file_path, $this->config->getFiletypeScanners(), $deep);
-                Perf\Collector::scanEnd(
-                    $file_path,
-                    $file_name,
-                    $perf_start,
-                    $deep,
-                );
+                Perf\Collector::scanEnd($perf_start, $deep);
             } else {
                 $this->scanFile(
                     $file_path,

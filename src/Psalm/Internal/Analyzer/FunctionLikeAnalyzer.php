@@ -98,6 +98,7 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -113,11 +114,9 @@ use UnexpectedValueException;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
-use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_merge;
-use function array_search;
 use function array_slice;
 use function array_values;
 use function count;
@@ -173,14 +172,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     protected bool $is_static = false;
 
     /**
+     * The variables at the returns, null unless the analysis adds the mutations of the body to its context
+     *
      * @var ?array<string, Union>
      */
-    protected ?array $return_vars_in_scope = [];
+    private ?array $return_vars_in_scope = null;
 
     /**
-     * @var ?array<string, bool>
+     * @var array<string, bool>
      */
-    protected ?array $return_vars_possibly_in_scope = [];
+    private array $return_vars_possibly_in_scope = [];
 
     private ?Union $local_return_type = null;
 
@@ -360,6 +361,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         array &$byref_vars = [],
     ): ?bool {
         $storage = $this->storage;
+
+        // the variables at the returns of an earlier analysis of the body are not those of this one: it may follow
+        // calls the earlier one did not
+        $this->return_vars_in_scope = $add_mutations ? [] : null;
+        $this->return_vars_possibly_in_scope = [];
 
         // the code runs under the strict_types of its own file, which for a trait is not the file of the class
         $context->strict_types = DeclareAnalyzer::declaresStrictTypes($this->codebase, $this->getFilePath());
@@ -674,7 +680,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         // the context of an arrow function is that of the function-like it is in
         $context->by_ref_param_out_nodes = [];
 
-        // see ArgumentsAnalyzer::getByRefParamOutNode() and FunctionCallReturnTypeFetcher::taintCallableReturnType()
+        // see ArgumentsAnalyzer::getByRefParamOutNodes() and FunctionCallReturnTypeFetcher::taintCallableReturnType()
         $out_method_id = $cased_method_id ?? ($this instanceof ClosureAnalyzer ? $this->getClosureId() : null);
 
         if ($out_method_id !== null && $codebase->taint_flow_graph) {
@@ -1021,7 +1027,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         if ($statements_analyzer->owns_type_variable_tracker) {
             $statements_analyzer->type_variable_tracker->reconcile(
-                $codebase,
                 $storage->location ?? new CodeLocation($this, $this->function),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1717,12 +1722,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 );
             }
 
-            if ($this->return_vars_possibly_in_scope !== null) {
-                $context->vars_possibly_in_scope = [
-                    ...$context->vars_possibly_in_scope,
-                    ...$this->return_vars_possibly_in_scope,
-                ];
-            }
+            $context->vars_possibly_in_scope = [
+                ...$context->vars_possibly_in_scope,
+                ...$this->return_vars_possibly_in_scope,
+            ];
 
             foreach ($context->vars_in_scope as $var => $_) {
                 if (!str_starts_with($var, '$this->') && $var !== '$this') {
@@ -1759,17 +1762,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $context,
         );
 
-        if ($codebase->config->eventDispatcher->dispatchAfterFunctionLikeAnalysis($event) === false) {
+        $stopped = $codebase->config->eventDispatcher->dispatchAfterFunctionLikeAnalysis($event) === false;
+        FileManipulationBuffer::add($this->getFilePath(), $event->getFileReplacements());
+
+        if ($stopped) {
             return false;
-        }
-
-        $file_manipulations = $event->getFileReplacements();
-
-        if ($file_manipulations) {
-            FileManipulationBuffer::add(
-                $this->getFilePath(),
-                $file_manipulations,
-            );
         }
 
         $t = $storage instanceof MethodStorage
@@ -2043,13 +2040,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $overridden_method_ids = array_map(strval(...), $overridden_method_ids);
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
-        // specialized like the by-reference parameter out nodes of its calls (see
-        // ArgumentsAnalyzer::getByRefParamOutNode())
-        $specialization_location = $storage->specialize_call
-            || TaintFlowGraph::getSpeculativelySpecializedCallee($codebase, $storage) !== null
-                ? $storage->location
-                : null;
-
         // the classes a method overridden is called through (see getCasedBodyMethodId())
         foreach ($class_storage->parent_classes + $class_storage->class_implements as $ancestor) {
             $ancestor_method_id = new MethodIdentifier($ancestor, strtolower((string) $storage->cased_name));
@@ -2061,45 +2051,134 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 continue;
             }
 
-            $overridden_storage = $codebase->methods->getStorage($declaring_method_id);
-            $overridden_cased_method_id = self::getCasedBodyMethodId($codebase, $ancestor_method_id);
+            self::linkByRefParamsOut(
+                $codebase,
+                $codebase->taint_flow_graph,
+                $storage,
+                $cased_method_id,
+                $codebase->methods->getStorage($declaring_method_id),
+                self::getCasedBodyMethodId($codebase, $ancestor_method_id),
+            );
+        }
+    }
 
-            foreach ($storage->params as $offset => $param) {
-                if (!$param->by_ref
-                    || !isset($overridden_storage->params[$offset])
-                    || !$overridden_storage->params[$offset]->by_ref
+    /**
+     * As taintOverriddenByRefParamsOut(), for what the analysis of the body of a method doesn't know it implements or
+     * overrides: the methods of the interfaces of a class inheriting it, and those of the alias a class using its trait
+     * gives it.
+     */
+    public static function taintByRefParamsOutOfInheritedMethods(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+    ): void {
+        if (!$codebase->taint_flow_graph) {
+            return;
+        }
+
+        $overridden_methods = [];
+
+        foreach ($class_storage->class_implements as $interface) {
+            $interface_storage = $codebase->classlikes->getStorageFor($interface);
+            $overridden_methods[$interface] = array_keys($interface_storage->methods ?? []);
+        }
+
+        if ($class_storage->trait_alias_map !== []) {
+            foreach ($class_storage->parent_classes as $parent_class) {
+                $overridden_methods[$parent_class] = array_keys($class_storage->trait_alias_map);
+            }
+        }
+
+        foreach ($overridden_methods as $ancestor => $method_names) {
+            foreach ($method_names as $method_name) {
+                $ancestor_method_id = new MethodIdentifier($ancestor, $method_name);
+                $overridden_method_id = $codebase->methods->getDeclaringMethodId($ancestor_method_id);
+
+                if ($overridden_method_id === null
+                    // the analysis of a method the class declares links it
+                    || isset($class_storage->methods[$method_name])
+                    || !isset($class_storage->overridden_method_ids[$method_name][$overridden_method_id->fq_class_name])
                 ) {
                     continue;
                 }
 
-                $out_node = DataFlowNode::getForMethodArgumentOut(
-                    $cased_method_id,
-                    $offset,
-                    $storage,
-                    $specialization_location,
-                );
-                $overridden_out_node = DataFlowNode::getForMethodArgumentOut(
-                    $overridden_cased_method_id,
-                    $offset,
-                    $overridden_storage,
-                );
+                $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
+                $method_id = new MethodIdentifier($class_storage->name, $method_name);
+                $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
-                $codebase->taint_flow_graph->addNode($out_node);
-                $codebase->taint_flow_graph->addNode($overridden_out_node);
-                $codebase->taint_flow_graph->addPath($out_node, $overridden_out_node, 'param-out');
+                if ($declaring_method_id === null
+                    || !array_any(
+                        $overridden_storage->params,
+                        static fn(FunctionLikeParameter $param): bool => $param->by_ref,
+                    )
+                ) {
+                    continue;
+                }
+
+                self::linkByRefParamsOut(
+                    $codebase,
+                    $codebase->taint_flow_graph,
+                    $codebase->methods->getStorage($declaring_method_id),
+                    self::getCasedBodyMethodId($codebase, $method_id),
+                    $overridden_storage,
+                    self::getCasedBodyMethodId($codebase, $ancestor_method_id),
+                );
             }
         }
     }
 
+    private static function linkByRefParamsOut(
+        Codebase $codebase,
+        TaintFlowGraph $graph,
+        FunctionLikeStorage $storage,
+        string $cased_method_id,
+        FunctionLikeStorage $overridden_storage,
+        string $overridden_cased_method_id,
+    ): void {
+        // specialized like the by-reference parameter out nodes of its calls (see
+        // ArgumentsAnalyzer::getByRefParamOutNodes())
+        $specialization_location = $storage->specialize_call
+            || TaintFlowGraph::getSpeculativelySpecializedCallee($codebase, $storage) !== null
+                ? $storage->location
+                : null;
+
+        foreach ($storage->params as $offset => $param) {
+            if (!$param->by_ref
+                || !isset($overridden_storage->params[$offset])
+                || !$overridden_storage->params[$offset]->by_ref
+            ) {
+                continue;
+            }
+
+            $out_node = DataFlowNode::getForMethodArgumentOut(
+                $cased_method_id,
+                $offset,
+                $storage,
+                $specialization_location,
+            );
+            $overridden_out_node = DataFlowNode::getForMethodArgumentOut(
+                $overridden_cased_method_id,
+                $offset,
+                $overridden_storage,
+            );
+
+            $graph->addNode($out_node);
+            $graph->addNode($overridden_out_node);
+            $graph->addPath($out_node, $overridden_out_node, 'param-out');
+        }
+    }
+
+    /**
+     * @param array<string> $suppressed_issues
+     */
     private function checkParamDefault(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
-        FunctionLikeStorage $storage,
         FunctionLikeParameter $function_param,
         PhpParser\Node\Expr $default,
         Union $param_type,
         ?string $cased_method_id,
         int $offset,
+        array $suppressed_issues,
     ): void {
         $this->analyzeParamDefault($statements_analyzer, $default, $context, $function_param);
 
@@ -2135,7 +2214,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         . ' does not match the given type ' . $default_param_type->getId(),
                     $type_location,
                 ),
-                $storage->suppressed_issues,
+                $suppressed_issues,
             );
         }
 
@@ -2165,7 +2244,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         if ($message !== null) {
             IssueBuffer::maybeAdd(
                 new InvalidParamDefault($message, $type_location),
-                $storage->suppressed_issues,
+                $suppressed_issues,
             );
         }
     }
@@ -2911,7 +2990,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         : $param->type,
                 '$' . $param->name . ' of ' . $name,
                 $param->type_location,
-                $this->getSuppressedIssues(),
+                $this->getSuppressedIssues()
+                    + (self::getPromotedProperty($codebase, $storage, $param)->suppressed_issues ?? []),
             );
         }
 
@@ -2927,6 +3007,109 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $this->getSuppressedIssues(),
             );
         }
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function getPromotedProperty(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        FunctionLikeParameter $param,
+    ): ?PropertyStorage {
+        return $param->promoted_property && $storage instanceof MethodStorage && $storage->defining_fqcln !== null
+            ? $codebase->classlike_storage_provider->get($storage->defining_fqcln)->properties[$param->name] ?? null
+            : null;
+    }
+
+    /**
+     * @return array<string, DataFlowNode> the node of the parameter, by its id
+     */
+    private function addParamToDataFlow(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeStorage $storage,
+        FunctionLikeParameter $function_param,
+        ?string $cased_method_id,
+        int $offset,
+    ): array {
+        if ($statements_analyzer->data_flow_graph === null || $function_param->location === null) {
+            return [];
+        }
+
+        $param_assignment = DataFlowNode::getForAssignment(
+            '$' . $function_param->name,
+            $function_param->location,
+        );
+
+        $statements_analyzer->data_flow_graph->addNode($param_assignment);
+
+        if (!$function_param->is_variadic && ArgumentAnalyzer::mayTakeObjectsAndOthers($function_param)) {
+            $statements_analyzer->taint_flow_graph?->addObjectParameter($param_assignment);
+        }
+
+        // the arguments a closure is called with through a variable flow into its parameters, see
+        // FunctionCallReturnTypeFetcher::taintCallableReturnType()
+        $param_method_id = $cased_method_id
+            ?? ($this instanceof ClosureAnalyzer ? $this->getClosureId() : null);
+
+        if ($param_method_id !== null) {
+            $type_source = DataFlowNode::getForMethodArgument(
+                $param_method_id,
+                $offset,
+                $storage,
+                null,
+            );
+
+            $removed_taints = $function_param->signature_type?->getTaintsToRemove($this->codebase->getInputTaints())
+                ?? 0;
+
+            $statements_analyzer->data_flow_graph->addPath(
+                $type_source,
+                $param_assignment,
+                'param',
+                0,
+                $removed_taints,
+            );
+
+            $arguments = [$type_source];
+
+            // the arguments after the first, see ArgumentAnalyzer::addVariadicArgumentPath()
+            if ($function_param->is_variadic) {
+                $variadic_source = DataFlowNode::getForVariadicArguments($type_source);
+                $arguments[] = $variadic_source;
+
+                $statements_analyzer->data_flow_graph->addPath(
+                    $variadic_source,
+                    $param_assignment,
+                    'param',
+                    0,
+                    $removed_taints,
+                );
+            }
+
+            self::addStackTraceSink(
+                $statements_analyzer,
+                $function_param,
+                $param_method_id,
+                $offset,
+                $arguments,
+            );
+
+            // what the body gets in a parameter with `@psalm-taint-source` is a source, not the arguments of
+            // the calls; without a body, nothing gets it
+            $source_taints = $function_param->taint_source_types & ~$removed_taints;
+            if ($source_taints !== 0 && $this->function->getStmts() !== null) {
+                $statements_analyzer->getTaintFlowGraphWithSuppressed()?->addSource(
+                    $param_assignment->setTaints($source_taints),
+                );
+            }
+        }
+
+        if ($storage->variadic) {
+            $this->param_nodes += [$param_assignment->id => $param_assignment];
+        }
+
+        return [$param_assignment->id => $param_assignment];
     }
 
     /**
@@ -2958,11 +3141,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $signature_type_location = $function_param->signature_type_location;
 
             // the property type a promoted parameter inherits is checked where it is written, the native type here
-            $inherited_type = $function_param->promoted_property
-                && $storage instanceof MethodStorage
-                && $storage->defining_fqcln !== null
-                && ($codebase->classlike_storage_provider->get($storage->defining_fqcln)
-                    ->properties[$function_param->name]->inherited_type ?? false);
+            $promoted_property = self::getPromotedProperty($codebase, $storage, $function_param);
+            $inherited_type = $promoted_property->inherited_type ?? false;
+
+            // what the docblock of a promoted property suppresses is suppressed for its type
+            $type_suppressed_issues = $storage->suppressed_issues + ($promoted_property->suppressed_issues ?? []);
 
             // a docblock type inherited from an overridden method keeps the native types the override adds, which
             // are checked where the override declares them
@@ -3000,86 +3183,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 );
             }
 
-
-            $parent_nodes = [];
-            if ($statements_analyzer->data_flow_graph
-                && $function_param->location
-            ) {
-                $param_assignment = DataFlowNode::getForAssignment(
-                    $function_param_id,
-                    $function_param->location,
-                );
-
-                $statements_analyzer->data_flow_graph->addNode($param_assignment);
-
-                if (!$function_param->is_variadic && ArgumentAnalyzer::mayTakeObjectsAndOthers($function_param)) {
-                    $statements_analyzer->taint_flow_graph?->addObjectParameter($param_assignment);
-                }
-
-                // the arguments a closure is called with through a variable flow into its parameters, see
-                // FunctionCallReturnTypeFetcher::taintCallableReturnType()
-                $param_method_id = $cased_method_id
-                    ?? ($this instanceof ClosureAnalyzer ? $this->getClosureId() : null);
-
-                if ($param_method_id !== null) {
-                    $type_source = DataFlowNode::getForMethodArgument(
-                        $param_method_id,
-                        $offset,
-                        $storage,
-                        null,
-                    );
-
-                    $removed_taints = $function_param->signature_type?->getTaintsToRemove($codebase->getInputTaints())
-                        ?? 0;
-
-                    $statements_analyzer->data_flow_graph->addPath(
-                        $type_source,
-                        $param_assignment,
-                        'param',
-                        0,
-                        $removed_taints,
-                    );
-
-                    $arguments = [$type_source];
-
-                    // the arguments after the first, see ArgumentAnalyzer::addVariadicArgumentPath()
-                    if ($function_param->is_variadic) {
-                        $variadic_source = DataFlowNode::getForVariadicArguments($type_source);
-                        $arguments[] = $variadic_source;
-
-                        $statements_analyzer->data_flow_graph->addPath(
-                            $variadic_source,
-                            $param_assignment,
-                            'param',
-                            0,
-                            $removed_taints,
-                        );
-                    }
-
-                    self::addStackTraceSink(
-                        $statements_analyzer,
-                        $function_param,
-                        $param_method_id,
-                        $offset,
-                        $arguments,
-                    );
-
-                    // what the body gets in a parameter with `@psalm-taint-source` is a source, not the arguments of
-                    // the calls; without a body, nothing gets it
-                    $source_taints = $function_param->taint_source_types & ~$removed_taints;
-                    if ($source_taints !== 0 && $this->function->getStmts() !== null) {
-                        $statements_analyzer->getTaintFlowGraphWithSuppressed()?->addSource(
-                            $param_assignment->setTaints($source_taints),
-                        );
-                    }
-                }
-
-                if ($storage->variadic) {
-                    $this->param_nodes += [$param_assignment->id => $param_assignment];
-                }
-
-                $parent_nodes = [$param_assignment->id => $param_assignment];
-            }
+            $parent_nodes = $this->addParamToDataFlow(
+                $statements_analyzer,
+                $storage,
+                $function_param,
+                $cased_method_id,
+                $offset,
+            );
 
             if ($function_param->type) {
                 $param_type = $function_param->type;
@@ -3089,7 +3199,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $param_type,
                         $this,
                         $function_param->type_location,
-                        $storage->suppressed_issues,
+                        $type_suppressed_issues,
                         $context,
                     );
                 }
@@ -3124,7 +3234,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                                 "Could not resolve constant {$e->class_name}::{$e->const_name}",
                                 $function_param->type_location,
                             ),
-                            $storage->suppressed_issues,
+                            $type_suppressed_issues,
                         );
                     }
                 }
@@ -3153,7 +3263,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         && !(new TypeChecker(
                             $this,
                             $function_param->type_location,
-                            $storage->suppressed_issues,
+                            $type_suppressed_issues,
                             [],
                             false,
                             $function_param->type !== $own_param?->type,
@@ -3260,7 +3370,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     if ($codebase->shouldFixIssueType(
                         'MismatchingDocblockParamType',
                         $this->getFilePath(),
-                        $storage->suppressed_issues,
+                        $type_suppressed_issues,
                     )) {
                         $this->addOrUpdateParamType($project_analyzer, $function_param->name, $signature_type, true);
 
@@ -3273,14 +3383,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                                 '\', should be \'' . $signature_type->getId() . '\'',
                             $function_param->type_location,
                         ),
-                        $storage->suppressed_issues,
+                        $type_suppressed_issues,
                         true,
                     );
 
                     if ($signature_type->check(
                         $this,
-                        $function_param->type_location,
-                        $storage->suppressed_issues,
+                        $signature_type_location ?? $function_param->type_location,
+                        $type_suppressed_issues,
                         [],
                         false,
                     ) === false) {
@@ -3291,39 +3401,53 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
             }
 
+            // an argument passed by name has its name as key
+            if ($function_param->int_keyed_docblock_type !== null
+                && $storage->allowsNamedArguments()
+                && $codebase->analysis_php_version_id >= 8_00_00
+            ) {
+                if ($codebase->shouldFixIssueType(
+                    'MismatchingDocblockParamType',
+                    $this->getFilePath(),
+                    $type_suppressed_issues,
+                )) {
+                    $this->addOrUpdateParamType($project_analyzer, $function_param->name, $var_type, true);
+
+                    continue;
+                }
+
+                IssueBuffer::maybeAdd(
+                    new MismatchingDocblockParamType(
+                        'Parameter ' . $function_param_id . ' has wrong type \''
+                            . $function_param->int_keyed_docblock_type . '\', should be \'' . $var_type->getId() . '\'',
+                        $function_param->type_location,
+                    ),
+                    $type_suppressed_issues,
+                    true,
+                );
+            }
+
             if ($parser_param && $parser_param->default) {
                 $this->checkParamDefault(
                     $statements_analyzer,
                     $context,
-                    $storage,
                     $function_param,
                     $parser_param->default,
                     $param_type,
                     $cased_method_id,
                     $offset,
+                    $type_suppressed_issues,
                 );
             }
 
-            if (!$has_template_types && !$inherited_type) {
-                if ($param_type->isVoid()) {
-                    IssueBuffer::maybeAdd(
-                        new ParadoxicalCondition(
-                            'Parameter cannot be void',
-                            $function_param->type_location,
-                        ),
-                        $this->suppressed_issues,
-                    );
-                }
-
-                if ($param_type->isNever()) {
-                    IssueBuffer::maybeAdd(
-                        new ParadoxicalCondition(
-                            'Parameter cannot be never',
-                            $function_param->type_location,
-                        ),
-                        $this->suppressed_issues,
-                    );
-                }
+            if (!$has_template_types && !$inherited_type && ($param_type->isVoid() || $param_type->isNever())) {
+                IssueBuffer::maybeAdd(
+                    new ParadoxicalCondition(
+                        'Parameter cannot be ' . ($param_type->isVoid() ? 'void' : 'never'),
+                        $function_param->type_location,
+                    ),
+                    $this->suppressed_issues + $type_suppressed_issues,
+                );
             }
 
             if (($inherited_type
@@ -3343,7 +3467,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 if ($signature_classes && (new Union($signature_classes))->check(
                     $this->source,
                     $function_param->signature_type_location,
-                    $this->suppressed_issues,
+                    $this->suppressed_issues + $type_suppressed_issues,
                     [],
                     false,
                 ) === false) {
@@ -3614,6 +3738,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     public function addReturnTypes(Context $context): void
     {
+        if ($this->return_vars_in_scope === null) {
+            return;
+        }
+
         if ($context->finally_scope !== null) {
             $context->finally_scope->returns[] = new PendingReturn(
                 $this,
@@ -3629,41 +3757,17 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * The variables at the returns of an earlier analysis of the body are not those of the next one: it may follow
-     * calls the earlier one did not
-     *
-     * @psalm-external-mutation-free
-     */
-    public function forgetReturnVars(): void
-    {
-        $this->return_vars_in_scope = [];
-        $this->return_vars_possibly_in_scope = [];
-    }
-
-    /**
      * @param array<string, Union> $vars_in_scope
      * @param array<string, bool> $vars_possibly_in_scope
      * @psalm-external-mutation-free
      */
     public function addReturnVars(array $vars_in_scope, array $vars_possibly_in_scope): void
     {
-        if ($this->return_vars_in_scope !== null) {
-            $this->return_vars_in_scope = TypeAnalyzer::combineKeyedTypes(
-                $vars_in_scope,
-                $this->return_vars_in_scope,
-            );
-        } else {
-            $this->return_vars_in_scope = $vars_in_scope;
-        }
-
-        if ($this->return_vars_possibly_in_scope !== null) {
-            $this->return_vars_possibly_in_scope = [
-                ...$vars_possibly_in_scope,
-                ...$this->return_vars_possibly_in_scope,
-            ];
-        } else {
-            $this->return_vars_possibly_in_scope = $vars_possibly_in_scope;
-        }
+        $this->return_vars_in_scope = TypeAnalyzer::combineKeyedTypes(
+            $vars_in_scope,
+            $this->return_vars_in_scope ?? [],
+        );
+        $this->return_vars_possibly_in_scope += $vars_possibly_in_scope;
     }
 
     public function examineParamTypes(
@@ -4754,18 +4858,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $unused_params = [];
 
         foreach ($statements_analyzer->getUnusedVarLocations() as [$var_name, $original_location]) {
-            if (!array_key_exists(substr($var_name, 1), $storage->param_lookup)) {
+            $position = $storage->getParamOffset(substr($var_name, 1));
+
+            if ($position === null) {
                 continue;
             }
 
             if ($this->isIgnoredForUnusedParam($var_name)) {
                 continue;
-            }
-
-            $position = array_search(substr($var_name, 1), array_keys($storage->param_lookup), true);
-
-            if ($position === false) {
-                throw new UnexpectedValueException('$position should not be false here');
             }
 
             if ($storage->params[$position]->promoted_property) {

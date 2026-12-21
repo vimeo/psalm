@@ -12,6 +12,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayCreationInfo;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
@@ -28,7 +29,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\Functions;
@@ -95,11 +95,9 @@ use function array_filter;
 use function array_intersect_key;
 use function array_key_exists;
 use function array_key_first;
-use function array_key_last;
 use function array_keys;
 use function array_map;
 use function array_merge;
-use function array_reduce;
 use function array_reverse;
 use function array_search;
 use function array_slice;
@@ -295,14 +293,10 @@ final class ArgumentsAnalyzer
             && !str_contains($method_id, '::')
             && InternalCallMapHandler::inCallMap($method_id);
 
-        $last_param = $function_params !== null && $function_params !== []
-            ? $function_params[array_key_last($function_params)]
-            : null;
-
         foreach ($args as $argument_offset => $arg) {
             // what a by-reference parameter leaves in the argument is its type, which the callee can't widen
             $param = $function_params !== null
-                ? self::getParamOfArg($function_params, $last_param, $arg, $argument_offset)
+                ? self::getParamOfArg($function_params, $arg, $argument_offset)
                 : null;
 
             if (!$in_call_map && !($param && $param->by_ref)) {
@@ -511,10 +505,6 @@ final class ArgumentsAnalyzer
         Context $context,
         ?TemplateResult $template_result = null,
     ): ?bool {
-        $last_param = $function_params
-            ? $function_params[count($function_params) - 1]
-            : null;
-
         self::passArgumentDocblocksToTheirExpressions($args);
 
         // false when the analysis failed, null when an array modifying function is analysed, else true
@@ -538,7 +528,6 @@ final class ArgumentsAnalyzer
                 $context,
                 $args,
                 $function_params,
-                $last_param,
                 $template_result,
             );
         }
@@ -573,7 +562,7 @@ final class ArgumentsAnalyzer
                 continue;
             }
 
-            $param = self::getParamOfArg($function_params, $last_param, $arg, $argument_offset);
+            $param = self::getParamOfArg($function_params, $arg, $argument_offset);
 
             // the operands of the `$eq` of the fields of a MongoDB filter literal
             if ($arg->value instanceof PhpParser\Node\Expr\Array_ && $statements_analyzer->taint_flow_graph) {
@@ -645,7 +634,6 @@ final class ArgumentsAnalyzer
                         $statements_analyzer,
                         $args,
                         $function_params,
-                        $last_param,
                         $argument_offset,
                         $context,
                         $template_result ?? new TemplateResult([], []),
@@ -940,33 +928,47 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * The parameter an argument is passed to: the one it is named after, else the one at its position, a variadic one
-     * taking the rest
+     * The parameter an argument is passed to, see getParamOffsetOfArg()
      *
      * @param array<int, FunctionLikeParameter> $function_params
      * @psalm-capabilities read-props
      */
     public static function getParamOfArg(
         array $function_params,
-        ?FunctionLikeParameter $last_param,
         PhpParser\Node\Arg $arg,
         int $argument_offset,
     ): ?FunctionLikeParameter {
+        $param_offset = self::getParamOffsetOfArg($function_params, $arg, $argument_offset);
+
+        return $param_offset === null ? null : $function_params[$param_offset];
+    }
+
+    /**
+     * The offset of the parameter an argument is passed to: the one it is named after, else the one at its position, a
+     * variadic one taking the rest, named arguments included. An unpacked argument starts at that parameter, and may
+     * go on to those after it.
+     *
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @psalm-capabilities read-props
+     */
+    public static function getParamOffsetOfArg(
+        array $function_params,
+        PhpParser\Node\Arg $arg,
+        int $argument_offset,
+    ): ?int {
         if ($arg->name) {
-            foreach ($function_params as $candidate_param) {
-                if ($candidate_param->name === $arg->name->name) {
-                    return $candidate_param;
+            foreach ($function_params as $param_offset => $function_param) {
+                if ($function_param->name === $arg->name->name) {
+                    return $param_offset;
                 }
             }
-
-            return $last_param && $last_param->is_variadic ? $last_param : null;
+        } elseif (isset($function_params[$argument_offset])) {
+            return $argument_offset;
         }
 
-        if ($argument_offset < count($function_params)) {
-            return $function_params[$argument_offset];
-        }
+        $last_offset = count($function_params) - 1;
 
-        return $last_param && $last_param->is_variadic ? $last_param : null;
+        return $last_offset >= 0 && $function_params[$last_offset]->is_variadic ? $last_offset : null;
     }
 
     /**
@@ -1078,7 +1080,6 @@ final class ArgumentsAnalyzer
             }
         }
 
-        $last_param = $function_params ? $function_params[count($function_params) - 1] : null;
         $bound_later = [];
         $given = [];
         $earlier_args = [];
@@ -1096,7 +1097,7 @@ final class ArgumentsAnalyzer
                 continue;
             }
 
-            $param = self::getParamOfArg($function_params, $last_param, $arg, $offset);
+            $param = self::getParamOfArg($function_params, $arg, $offset);
 
             if (!$param) {
                 continue;
@@ -1206,14 +1207,13 @@ final class ArgumentsAnalyzer
         Context $context,
         array $args,
         array $function_params,
-        ?FunctionLikeParameter $last_param,
         TemplateResult $template_result,
     ): array {
         $bound_templates = [];
         $needed_templates = [];
 
         foreach ($args as $offset => $arg) {
-            $param = self::getParamOfArg($function_params, $last_param, $arg, $offset);
+            $param = self::getParamOfArg($function_params, $arg, $offset);
             $bound_templates[$offset] = $param && $param->type ? self::getTemplateKeys($param->type) : [];
 
             if (!$param || !$param->type || $arg->unpack || !self::mayBeAnalyzedAfterOtherArguments($arg->value)) {
@@ -1312,7 +1312,7 @@ final class ArgumentsAnalyzer
             }
 
             // the closure would see what an argument analysed before it assigns
-            if ($waiting && self::mayChangeTheScope($arg, $function_params, $last_param, $offset)) {
+            if ($waiting && self::mayChangeTheScope($arg, $function_params, $offset)) {
                 return $args;
             }
 
@@ -1718,10 +1718,9 @@ final class ArgumentsAnalyzer
     private static function mayChangeTheScope(
         PhpParser\Node\Arg $arg,
         array $function_params,
-        ?FunctionLikeParameter $last_param,
         int $offset,
     ): bool {
-        if ($arg->byRef || self::getParamOfArg($function_params, $last_param, $arg, $offset)?->by_ref) {
+        if ($arg->byRef || self::getParamOfArg($function_params, $arg, $offset)?->by_ref) {
             return true;
         }
 
@@ -1750,7 +1749,6 @@ final class ArgumentsAnalyzer
         StatementsAnalyzer $statements_analyzer,
         array $args,
         array $function_params,
-        ?FunctionLikeParameter $last_param,
         int $argument_offset,
         Context $context,
         TemplateResult $template_result,
@@ -1779,7 +1777,7 @@ final class ArgumentsAnalyzer
                 break;
             }
 
-            $param = self::getParamOfArg($function_params, $last_param, $arg, $offset);
+            $param = self::getParamOfArg($function_params, $arg, $offset);
             $input_type = $statements_analyzer->node_data->getType($arg->value);
 
             if (!$param || !$param->type || !$input_type || $arg->unpack) {
@@ -1856,7 +1854,6 @@ final class ArgumentsAnalyzer
         StatementsAnalyzer $statements_analyzer,
         array $args,
         array $function_params,
-        ?FunctionLikeParameter $last_param,
         int $argument_offset,
         Context $context,
         TemplateResult $template_result,
@@ -1865,7 +1862,6 @@ final class ArgumentsAnalyzer
             $statements_analyzer,
             $args,
             $function_params,
-            $last_param,
             $argument_offset,
             $context,
             $template_result,
@@ -1877,7 +1873,7 @@ final class ArgumentsAnalyzer
                 break;
             }
 
-            $param = self::getParamOfArg($function_params, $last_param, $arg, $offset);
+            $param = self::getParamOfArg($function_params, $arg, $offset);
             $input_type = $statements_analyzer->node_data->getType($arg->value);
 
             if (!$param || !$param->by_ref || !$param->type || !$input_type || !$param->type->hasTemplate()) {
@@ -3178,7 +3174,6 @@ final class ArgumentsAnalyzer
                 $template_result,
                 $args,
                 $function_params,
-                $last_param,
             );
         }
 
@@ -3186,23 +3181,13 @@ final class ArgumentsAnalyzer
 
         if (count($function_params) > count($args) && !$has_packed_var) {
             for ($i = count($args), $iMax = count($function_params); $i < $iMax; $i++) {
-                if ($function_params[$i]->default_type
-                    && $function_params[$i]->type
-                    && $function_params[$i]->type->hasTemplate()
-                ) {
-                    if ($function_params[$i]->default_type instanceof Union) {
-                        $default_type = $function_params[$i]->default_type;
-                    } else {
-                        $default_type_atomic = ConstantTypeResolver::resolve(
-                            $codebase->classlikes,
-                            $function_params[$i]->default_type,
-                            $statements_analyzer,
-                        );
+                if ($function_params[$i]->type?->hasTemplate()) {
+                    $default_type = $function_params[$i]->resolveDefaultType(
+                        $codebase->classlikes,
+                        $statements_analyzer,
+                    );
 
-                        $default_type = new Union([$default_type_atomic]);
-                    }
-
-                    if ($default_type->hasLiteralValue()) {
+                    if ($default_type?->hasLiteralValue()) {
                         ArgumentAnalyzer::checkArgumentMatches(
                             $statements_analyzer,
                             $cased_method_id,
@@ -3514,7 +3499,7 @@ final class ArgumentsAnalyzer
                     $codebase,
                     $method_id_string,
                     $cased_method_id,
-                    $last_param,
+                    $arg_function_params[$argument_offset][$first_param_offset],
                     $function_params,
                     $first_param_offset,
                     $arg,
@@ -3628,14 +3613,16 @@ final class ArgumentsAnalyzer
 
         // the type of these by-ref params names templates that later arguments bind: handled once they are bound
         foreach ($postponed_by_ref_offsets as $argument_offset => $_) {
+            $first_param_offset = array_key_first($arg_function_params[$argument_offset]);
+
             self::handlePossiblyMatchingByRefParam(
                 $statements_analyzer,
                 $codebase,
                 $method_id_string,
                 $cased_method_id,
-                $last_param,
+                $arg_function_params[$argument_offset][$first_param_offset],
                 $function_params,
-                array_key_first($arg_function_params[$argument_offset]),
+                $first_param_offset,
                 $args[$argument_offset],
                 $context,
                 $template_result,
@@ -4028,7 +4015,7 @@ final class ArgumentsAnalyzer
         Codebase $codebase,
         string $method_id,
         ?string $cased_method_id,
-        ?FunctionLikeParameter $last_param,
+        FunctionLikeParameter $function_param,
         array $function_params,
         int $argument_offset,
         PhpParser\Node\Arg $arg,
@@ -4041,7 +4028,7 @@ final class ArgumentsAnalyzer
         bool $specialize_taint,
         array $args,
     ): ?bool {
-        if (self::phpTakesArgumentByReference($method_id, $argument_offset)
+        if (self::phpTakesArgumentByReference($method_id, $arg, $argument_offset)
             && ($arg->value instanceof VirtualPipeValue
                 || $arg->value instanceof PhpParser\Node\Scalar
                 || $arg->value instanceof PhpParser\Node\Expr\Cast
@@ -4096,111 +4083,83 @@ final class ArgumentsAnalyzer
             $by_ref_type = null;
             $by_ref_out_type = null;
             $source_param = null;
-            $function_param = null;
 
             $check_null_ref = true;
 
-            if ($last_param) {
-                if ($arg->name !== null) {
-                    $function_param = array_reduce(
-                        $function_params,
-                        static function (
-                            ?FunctionLikeParameter $function_param,
-                            FunctionLikeParameter $param,
-                        ) use (
-                            $arg,
-                        ) {
-                            if ($param->name === $arg->name->name) {
-                                return $param;
-                            }
-                            return $function_param;
-                        },
-                        null,
+            if ($function_param->type) {
+                $by_ref_type = $function_param->type;
+            }
+            if ($function_param->out_type) {
+                $by_ref_out_type = $function_param->out_type;
+            }
+
+            if (!str_contains($method_id, '::')) {
+                $source_param = $function_param->name;
+            }
+
+            if ($by_ref_type && $by_ref_type->isNullable()) {
+                $check_null_ref = false;
+            }
+
+            if ($template_result && $by_ref_type) {
+                $original_by_ref_type = $by_ref_type;
+
+                $by_ref_type = TemplateStandinTypeReplacer::replace(
+                    $by_ref_type,
+                    $template_result,
+                    $codebase,
+                    $statements_analyzer,
+                    // a variable that is not defined yet is null in the function
+                    $statements_analyzer->node_data->getType($arg->value)
+                        ?? ($arg->value instanceof PhpParser\Node\Expr\Variable ? Type::getNull() : null),
+                    $argument_offset,
+                    $context->self,
+                    $context->calling_method_id ?: $context->calling_function_id,
+                );
+
+                if ($template_result->lower_bounds) {
+                    $original_by_ref_type = TemplateInferredTypeReplacer::replace(
+                        $original_by_ref_type,
+                        $template_result,
+                        $codebase,
                     );
-                    if ($function_param === null) {
-                        return false;
-                    }
-                } elseif ($argument_offset < count($function_params)) {
-                    $function_param = $function_params[$argument_offset];
-                } else {
-                    $function_param = $last_param;
-                }
 
-                if ($function_param->type) {
-                    $by_ref_type = $function_param->type;
+                    $by_ref_type = $original_by_ref_type;
                 }
-                if ($function_param->out_type) {
-                    $by_ref_out_type = $function_param->out_type;
+            }
+
+            if ($template_result && $by_ref_out_type) {
+                $original_by_ref_out_type = $by_ref_out_type;
+
+                $by_ref_out_type = TemplateStandinTypeReplacer::replace(
+                    $by_ref_out_type,
+                    $template_result,
+                    $codebase,
+                    $statements_analyzer,
+                    null,
+                    $argument_offset,
+                    $context->self,
+                    $context->calling_method_id ?: $context->calling_function_id,
+                );
+
+                if ($template_result->lower_bounds) {
+                    $original_by_ref_out_type = TemplateInferredTypeReplacer::replace(
+                        $original_by_ref_out_type,
+                        $template_result,
+                        $codebase,
+                    );
+
+                    $by_ref_out_type = $original_by_ref_out_type;
                 }
+            }
 
-                if (!str_contains($method_id, '::')) {
-                    $source_param = $function_param->name;
-                }
-
-                if ($by_ref_type && $by_ref_type->isNullable()) {
-                    $check_null_ref = false;
-                }
-
-                if ($template_result && $by_ref_type) {
-                    $original_by_ref_type = $by_ref_type;
-
-                    $by_ref_type = TemplateStandinTypeReplacer::replace(
+            if ($by_ref_type && $function_param->is_variadic && $arg->unpack) {
+                $by_ref_type = new Union([
+                    new TArray([
+                        Type::getInt(),
                         $by_ref_type,
-                        $template_result,
-                        $codebase,
-                        $statements_analyzer,
-                        // a variable that is not defined yet is null in the function
-                        $statements_analyzer->node_data->getType($arg->value)
-                            ?? ($arg->value instanceof PhpParser\Node\Expr\Variable ? Type::getNull() : null),
-                        $argument_offset,
-                        $context->self,
-                        $context->calling_method_id ?: $context->calling_function_id,
-                    );
-
-                    if ($template_result->lower_bounds) {
-                        $original_by_ref_type = TemplateInferredTypeReplacer::replace(
-                            $original_by_ref_type,
-                            $template_result,
-                            $codebase,
-                        );
-
-                        $by_ref_type = $original_by_ref_type;
-                    }
-                }
-
-                if ($template_result && $by_ref_out_type) {
-                    $original_by_ref_out_type = $by_ref_out_type;
-
-                    $by_ref_out_type = TemplateStandinTypeReplacer::replace(
-                        $by_ref_out_type,
-                        $template_result,
-                        $codebase,
-                        $statements_analyzer,
-                        null,
-                        $argument_offset,
-                        $context->self,
-                        $context->calling_method_id ?: $context->calling_function_id,
-                    );
-
-                    if ($template_result->lower_bounds) {
-                        $original_by_ref_out_type = TemplateInferredTypeReplacer::replace(
-                            $original_by_ref_out_type,
-                            $template_result,
-                            $codebase,
-                        );
-
-                        $by_ref_out_type = $original_by_ref_out_type;
-                    }
-                }
-
-                if ($by_ref_type && $function_param->is_variadic && $arg->unpack) {
-                    $by_ref_type = new Union([
-                        new TArray([
-                            Type::getInt(),
-                            $by_ref_type,
-                        ]),
-                    ]);
-                }
+                    ]),
+                ]);
             }
 
             // the declared types as the caller sees them, with e.g. the class constants, int-masks and
@@ -4229,11 +4188,11 @@ final class ArgumentsAnalyzer
             // what the function-like leaves in the parameter (see FunctionLikeAnalyzer::taintByRefParamsOut())
             $out_type_holds_value = $out_type_given_args !== null && strtolower($method_id) === 'settype';
             if ($function_storage !== null
-                && $function_param !== null
                 && ($graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
             ) {
-                $out_node = self::getByRefParamOutNode(
-                    $codebase,
+                $out_nodes = self::getByRefParamOutNodes(
+                    $statements_analyzer,
+                    $arg->value,
                     $cased_method_id ?? $method_id,
                     $method_identifier,
                     $function_storage,
@@ -4242,20 +4201,21 @@ final class ArgumentsAnalyzer
                     $specialize_taint ? $call_location : null,
                 );
 
-                $graph->addNode($out_node);
+                foreach ($out_nodes as $out_node) {
+                    $graph->addNode($out_node);
+                }
 
                 // the value passed may still be there after a call of a function-like whose body isn't
                 // analyzed: one without a body, or out of the project files
                 $out_type_holds_value = self::hasAnalyzedBody($codebase, $method_identifier, $function_storage);
 
                 $by_ref_out_type = $out_type_holds_value
-                    ? $by_ref_out_type->setParentNodes([$out_node->id => $out_node])
-                    : $by_ref_out_type->addParentNodes([$out_node->id => $out_node]);
+                    ? $by_ref_out_type->setParentNodes($out_nodes)
+                    : $by_ref_out_type->addParentNodes($out_nodes);
             }
 
             // a builtin filling this parameter with data given to other ones (preg_match(), ...)
             if ($function_storage === null
-                && $function_param !== null
                 && ($graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
             ) {
                 $by_ref_out_type = self::addByRefFlows(
@@ -4300,7 +4260,7 @@ final class ArgumentsAnalyzer
                 $method_id && (str_contains($method_id, '::') || !InternalCallMapHandler::inCallMap($method_id)),
                 $check_null_ref,
                 $out_type_holds_value,
-                $function_param !== null && $function_param->may_keep_reference,
+                $function_param->may_keep_reference,
             );
         }
 
@@ -4640,33 +4600,74 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * The node of what the function-like called leaves in a by-reference parameter: that of the
-     * method in the class it appears in, specialized to the call like its arguments and return.
+     * The nodes of what the function-like called leaves in a by-reference parameter: that of the
+     * method in the class it appears in, specialized to the call like its arguments and return, or
+     * that of its body analyzed for the class of the object (see InheritedMethodTaints). The overrides
+     * the call may run instead leave theirs to the former (see
+     * FunctionLikeAnalyzer::taintOverriddenByRefParamsOut()).
      *
-     * @psalm-capabilities read-props
+     * @return non-empty-array<string, DataFlowNode>
      */
-    private static function getByRefParamOutNode(
-        Codebase $codebase,
+    private static function getByRefParamOutNodes(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
         string $cased_function_id,
         ?MethodIdentifier $method_id,
         FunctionLikeStorage $storage,
         FunctionLikeParameter $param,
         int $argument_offset,
         ?CodeLocation $specialization_location,
-    ): DataFlowNode {
+    ): array {
+        $codebase = $statements_analyzer->codebase;
+        $declaring_method_id = null;
+        $is_final = false;
+
         if ($method_id !== null) {
+            $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
             $cased_function_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $method_id);
-            $storage = $codebase->methods->getStorage(
-                $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id,
-            );
+            $storage = $codebase->methods->getStorage($declaring_method_id);
+            $is_final = $storage->final;
         }
 
-        return DataFlowNode::getForMethodArgumentOut(
+        $get_out_node = static fn(): DataFlowNode => DataFlowNode::getForMethodArgumentOut(
             $cased_function_id,
-            DataFlowNode::getParameterOffset($storage, $param, $argument_offset),
+            // the arguments a variadic parameter takes share its node
+            $storage->getParamOffset($param->name) ?? $argument_offset,
             $storage,
             $specialization_location,
         );
+        $out_node = $get_out_node();
+
+        if ($method_id === null || $declaring_method_id === null) {
+            return [$out_node->id => $out_node];
+        }
+
+        // like the argument (see ArgumentAnalyzer::processTaintedness())
+        /** @var string|null $body_class set by StaticCallAnalyzer */
+        $body_class = $expr->getAttribute(InheritedMethodTaints::BODY_CLASS_ATTRIBUTE);
+        $body_suffix = $body_class === null
+            ? null
+            : InheritedMethodTaints::getBodySuffix($statements_analyzer, $body_class, $declaring_method_id);
+        $body_suffix ??= InheritedMethodTaints::getBodySuffix(
+            $statements_analyzer,
+            $method_id->fq_class_name,
+            $declaring_method_id,
+        );
+
+        if ($body_suffix === null) {
+            return [$out_node->id => $out_node];
+        }
+
+        $body_out_node = InheritedMethodTaints::withMethodSuffix($declaring_method_id, $body_suffix, $get_out_node);
+
+        if ($is_final
+            || $expr->getAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE) === true
+            || $codebase->classlike_storage_provider->get($method_id->fq_class_name)->final
+        ) {
+            return [$body_out_node->id => $body_out_node];
+        }
+
+        return [$body_out_node->id => $body_out_node, $out_node->id => $out_node];
     }
 
     /**
@@ -4905,7 +4906,7 @@ final class ArgumentsAnalyzer
 
         $was_inside_by_ref_offset = $context->inside_by_ref_offset;
         $context->inside_by_ref_offset = $arg->value instanceof PhpParser\Node\Expr\ArrayDimFetch
-            && self::phpTakesArgumentByReference($method_id, $argument_offset);
+            && self::phpTakesArgumentByReference($method_id, $arg, $argument_offset);
 
         $read_as_set_superglobal = $var_id !== null
             && $arg->value instanceof PhpParser\Node\Expr\Variable
@@ -5021,8 +5022,11 @@ final class ArgumentsAnalyzer
      * Whether PHP takes the argument by reference, creating the array offset passed as it: a stub may take by
      * reference what PHP doesn't, as the one of fclose() does to close the resource it is given
      */
-    private static function phpTakesArgumentByReference(?string $method_id, int $argument_offset): bool
-    {
+    private static function phpTakesArgumentByReference(
+        ?string $method_id,
+        PhpParser\Node\Arg $arg,
+        int $argument_offset,
+    ): bool {
         $callables = $method_id === null ? null : InternalCallMapHandler::getCallablesFromCallMap($method_id);
 
         if ($callables === null) {
@@ -5030,14 +5034,7 @@ final class ArgumentsAnalyzer
         }
 
         foreach ($callables as $callable) {
-            $params = $callable->params ?? [];
-            $param = $params[$argument_offset] ?? null;
-
-            if ($param === null && $params !== [] && $params[count($params) - 1]->is_variadic) {
-                $param = $params[count($params) - 1];
-            }
-
-            if ($param !== null && $param->by_ref) {
+            if (self::getParamOfArg($callable->params ?? [], $arg, $argument_offset)?->by_ref) {
                 return true;
             }
         }
@@ -5062,7 +5059,6 @@ final class ArgumentsAnalyzer
         ?TemplateResult $template_result,
         array $args,
         array $function_params,
-        ?FunctionLikeParameter $last_param,
     ): ?TemplateResult {
         $template_types = CallAnalyzer::getTemplateTypesForCall(
             $codebase,
@@ -5096,7 +5092,7 @@ final class ArgumentsAnalyzer
         $upper_bounds_before = $template_result->upper_bounds;
 
         foreach ($args as $argument_offset => $arg) {
-            $function_param = self::getParamOfArg($function_params, $last_param, $arg, $argument_offset);
+            $function_param = self::getParamOfArg($function_params, $arg, $argument_offset);
 
             if (!$function_param
                 || !$function_param->type
@@ -5153,10 +5149,7 @@ final class ArgumentsAnalyzer
                     continue;
                 }
 
-                $type_variable_visitor = new ContainsTypeVariableVisitor();
-                $type_variable_visitor->traverse($bound_type);
-
-                if ($type_variable_visitor->matches()) {
+                if ((new ContainsTypeVariableVisitor())->isIn($bound_type)) {
                     continue;
                 }
 
@@ -5429,23 +5422,11 @@ final class ArgumentsAnalyzer
                     continue;
                 }
 
-                if ($param->type
-                    && $param->default_type
-                    && !$param->is_variadic
-                    && $template_result
-                ) {
-                    if ($param->default_type instanceof Union) {
-                        $default_type = $param->default_type;
-                    } else {
-                        $default_type_atomic = ConstantTypeResolver::resolve(
-                            $codebase->classlikes,
-                            $param->default_type,
-                            $statements_analyzer,
-                        );
+                $default_type = $param->type && !$param->is_variadic && $template_result
+                    ? $param->resolveDefaultType($codebase->classlikes, $statements_analyzer)
+                    : null;
 
-                        $default_type = new Union([$default_type_atomic]);
-                    }
-
+                if ($param->type && $default_type && $template_result) {
                     // a default that is one of the own atomic types of the parameter (`null` for `T|null`) says
                     // nothing about a template that an argument bound already, and that has no default of its own
                     // to fall back to
