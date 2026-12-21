@@ -2187,16 +2187,14 @@ final class AssertionReconciler extends Reconciler
             }
 
             if ($inferred === null) {
-                if (!$unknown_as_star) {
-                    // a template not passed straight to the parent: nothing is known about it
-                    return $child;
-                }
-
                 // a purity template is left to its bound, which a `*` cannot stand for
                 $bound = reset($type_map);
 
                 if (Capabilities::isPurityType($bound)) {
                     $inferred = PurityArguments::getOmittedArgument($bound);
+                } elseif (!$unknown_as_star) {
+                    // a template not passed straight to the parent: nothing is known about it
+                    return $child;
                 } else {
                     $inferred = Type::getMixed();
                     $projections[count($type_params)] = TypeArgumentProjection::Star;
@@ -2956,6 +2954,8 @@ final class AssertionReconciler extends Reconciler
         if ((self::canBeInterface($codebase, $type_1_atomic->value)
                 || self::canBeInterface($codebase, $type_2_atomic->value))
             && self::canBeIntersected($codebase, $type_1_atomic, $type_2_atomic)
+            && self::childMayHaveTypeArguments($codebase, $type_1_atomic, $type_2_atomic)
+            && self::childMayHaveTypeArguments($codebase, $type_2_atomic, $type_1_atomic)
         ) {
             if ($type_1_atomic instanceof TGenericObject && !$type_2_atomic instanceof TGenericObject) {
                 $type_2_atomic = self::inferTemplateParamsFromParent($codebase, $type_2_atomic, $type_1_atomic);
@@ -3190,27 +3190,48 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * Whether the type arguments `$child` gives its ancestor (`@extends Bag<string>`) may be those of `$ancestor`
+     * Whether the type arguments `$child` gives its ancestor (`@extends Bag<string>`, or `Child<string>` of a
+     * `@template T` `@extends Bag<T>`) may be those of `$ancestor`. Only invariant ones can rule it out: a covariant
+     * `Bag<never>` is a `Bag<int>` and a `Bag<string>`, as a contravariant `Bag<int|string>` is.
      */
     private static function childMayHaveTypeArguments(
         Codebase $codebase,
         TNamedObject $child,
         TNamedObject $ancestor,
     ): bool {
-        if (!$ancestor instanceof TGenericObject) {
+        if (!$ancestor instanceof TGenericObject
+            || !$codebase->classlike_storage_provider->has($ancestor->value)
+            || !$codebase->classlike_storage_provider->has($child->value)
+        ) {
             return true;
         }
 
         $ancestor_storage = $codebase->classlike_storage_provider->get($ancestor->value);
-        $extended_params = $codebase->classlike_storage_provider->get($child->value)
-            ->template_extended_params[$ancestor_storage->name] ?? [];
+        $child_storage = $codebase->classlike_storage_provider->get($child->value);
 
-        foreach (array_keys($ancestor_storage->template_types ?? []) as $offset => $template_name) {
-            if (isset($extended_params[$template_name], $ancestor->type_params[$offset])
+        if ($child_storage !== $ancestor_storage
+            && !isset($child_storage->template_extended_params[$ancestor_storage->name])
+        ) {
+            return true;
+        }
+
+        $child_params = TemplateStandinTypeReplacer::getMappedGenericTypeParams(
+            $codebase,
+            $child,
+            $ancestor,
+            $covariant_offsets,
+            container_type_params_contravariant: $contravariant_offsets,
+        );
+
+        foreach ($ancestor->type_params as $offset => $ancestor_param) {
+            if (isset($child_params[$offset])
+                && !($covariant_offsets[$offset] ?? false)
+                && !($contravariant_offsets[$offset] ?? false)
+                && !Capabilities::isPurityType($ancestor_param)
                 && !UnionTypeComparator::canExpressionTypesBeIdentical(
                     $codebase,
-                    $extended_params[$template_name],
-                    $ancestor->type_params[$offset],
+                    $child_params[$offset],
+                    $ancestor_param,
                 )
             ) {
                 return false;
@@ -3335,6 +3356,10 @@ final class AssertionReconciler extends Reconciler
         );
         if ($template_intersection !== null) {
             return $template_intersection;
+        }
+
+        if ($type_1_atomic instanceof TTemplateParam && $type_2_atomic instanceof TNamedObject) {
+            return self::narrowTemplateToClass($codebase, $type_1_atomic, $type_2_atomic);
         }
 
         //we filter both types of standard iterables
@@ -3566,6 +3591,27 @@ final class AssertionReconciler extends Reconciler
         return $asserted->setTypeParams($params);
     }
 
+    /**
+     * `T of Traversable<mixed, int>` narrowed to Iterator is a `T of Iterator<mixed, int>`. Null when no value of the
+     * template is of the class.
+     */
+    private static function narrowTemplateToClass(
+        Codebase $codebase,
+        TTemplateParam $template,
+        TNamedObject $class,
+    ): ?TTemplateParam {
+        foreach ($template->extra_types as $extra_type) {
+            if ($extra_type instanceof TNamedObject && !self::canBeIntersected($codebase, $extra_type, $class)) {
+                return null;
+            }
+        }
+
+        $bound = $template->as;
+        $narrowed_bound = self::filterTypeWithAnother($codebase, $bound, new Union([$class]));
+
+        return $narrowed_bound === null ? null : $template->replaceAs($narrowed_bound);
+    }
+
     private static function refineContainedAtomicWithAnother(
         Atomic $type_1_atomic,
         Atomic $type_2_atomic,
@@ -3633,18 +3679,7 @@ final class AssertionReconciler extends Reconciler
             && $type_1_atomic instanceof TTemplateParam
             && $type_1_atomic->as->hasObjectType()
         ) {
-            $type_1_as_init = $type_1_atomic->as;
-            $type_1_as = self::filterTypeWithAnother(
-                $codebase,
-                $type_1_as_init,
-                new Union([$type_2_atomic]),
-            );
-
-            if ($type_1_as === null) {
-                return null;
-            }
-
-            return $type_1_atomic->replaceAs($type_1_as);
+            return self::narrowTemplateToClass($codebase, $type_1_atomic, $type_2_atomic);
         } elseif ($type_1_atomic instanceof TNamedObject
             && $type_2_atomic instanceof TTemplateParam
             && $type_2_atomic->as->hasObjectType()

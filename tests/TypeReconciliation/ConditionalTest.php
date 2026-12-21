@@ -5101,6 +5101,26 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => ['RedundantConditionGivenDocblockType', 'RedundantCondition'],
                 'php_version' => '8.0',
             ],
+            'lateStaticOfACovariantClassNarrowedToAChildWithOtherTypeArgumentsStaysLateStatic' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    abstract class Bag {
+                        /** @psalm-if-this-is Bag<int> */
+                        public function narrow(): static {
+                            if ($this instanceof StringBag) {
+                                return $this;
+                            }
+
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @extends Bag<string> */
+                    class StringBag extends Bag {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'reconcileCallable' => [
                 'code' => '<?php
                     function reflectCallable(callable $callable): ReflectionFunctionAbstract {
