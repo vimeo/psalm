@@ -494,7 +494,7 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
      * from what the method itself makes flow to its return: a `@psalm-flow` or a taint source, its own or one of the
      * methods it overrides
      */
-    public function checkTaintEscapeWithoutEffect(): void
+    protected function checkTaintEscapeWithoutEffect(): void
     {
         $storage = $this->storage;
 
@@ -506,7 +506,13 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
             || $storage->taint_source_types !== 0
             || $storage->taint_source_keys !== []
             || $storage->conditional_taint_sources !== []
-            || MethodCallReturnTypeFetcher::getInheritedTaintSources($this->codebase, $this->getMethodId()) !== 0
+            // `@psalm-taint-source none` hides the sources of the overridden methods, which the escape would apply to
+            || (!$storage->no_taint_source
+                && (MethodCallReturnTypeFetcher::getInheritedTaintSources($this->codebase, $this->getMethodId()) !== 0
+                    || MethodCallReturnTypeFetcher::getInheritedConditionalTaintSources(
+                        $this->codebase,
+                        $this->getMethodId(),
+                    ) !== []))
         ) {
             return;
         }
