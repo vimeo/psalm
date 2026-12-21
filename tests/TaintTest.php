@@ -67,6 +67,7 @@ use function implode;
 use function in_array;
 use function ini_get;
 use function ini_set;
+use function is_string;
 use function ksort;
 use function memory_get_peak_usage;
 use function memory_get_usage;
@@ -2728,6 +2729,164 @@ final class TaintTest extends TestCase
                 [24, 'TaintedTextWithQuotes'],
                 [25, 'TaintedHtml'],
                 [25, 'TaintedTextWithQuotes'],
+            ],
+            array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
+        );
+    }
+
+    /**
+     * The calls of a function that isn't specialized share its nodes: what a plugin adds to or removes from the result
+     * of one of them, or a condition on its arguments removes, is only that call's.
+     */
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testTaintsRemovedFromACallThatIsNotSpecializedStayWithThatCall(bool $track_unused_variables): void
+    {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /**
+             * @psalm-impure
+             * @psalm-flow ($value) -> return
+             */
+            function frame(string $value): string { return ""; }
+
+            /**
+             * @psalm-impure
+             * @psalm-flow ($value) -> return
+             */
+            function frameAgain(string $value): string { return ""; }
+
+            /**
+             * @psalm-impure
+             * @psalm-flow ($value) -> return
+             * @psalm-taint-escape ($escape is true ? "html" : null)
+             */
+            function frameUnlessEscaped(string $value, bool $escape): string { return ""; }
+
+            /**
+             * @psalm-impure
+             * @psalm-flow ($value) -> return
+             */
+            function frameSecret(string $value): string { return ""; }
+
+            class Frame {
+                /** @psalm-flow ($value) -> return */
+                public static function of(string $value): string { return ""; }
+
+                /** @psalm-flow ($value) -> return */
+                public function wrap(string $value): string { return ""; }
+            }
+
+            $input = (string) $_GET["input"];
+            $safe = (string) $_GET["safe"];
+            $secret = (string) $_GET["secret"];
+
+            $a = frame($input);
+            echo $a;
+            $b = frame($safe);
+            echo $b;
+
+            $c = frameAgain($safe);
+            echo $c;
+            $d = frameAgain($input);
+            echo $d;
+
+            $e = Frame::of($input);
+            echo $e;
+            $f = Frame::of($safe);
+            echo $f;
+
+            $frame = new Frame();
+            $g = $frame->wrap($input);
+            echo $g;
+            $h = $frame->wrap($safe);
+            echo $h;
+
+            $i = frameUnlessEscaped($input, false);
+            echo $i;
+            $j = frameUnlessEscaped($input, true);
+            echo $j;
+
+            $k = frameSecret($input);
+            echo $k;
+            $l = frameSecret($secret);
+            echo $l;
+        ');
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass((new class implements AddTaintsInterface, RemoveTaintsInterface {
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function addTaints(AddRemoveTaintsEvent $event): int
+            {
+                return self::getFirstArgumentName($event) === 'secret' ? TaintKind::USER_SECRET : 0;
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function removeTaints(AddRemoveTaintsEvent $event): int
+            {
+                return self::getFirstArgumentName($event) === 'safe' ? TaintKind::INPUT_HTML : 0;
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            private static function getFirstArgumentName(AddRemoveTaintsEvent $event): ?string
+            {
+                $expr = $event->getExpr();
+
+                return ($expr instanceof FuncCall || $expr instanceof StaticCall || $expr instanceof MethodCall)
+                    && !$expr->isFirstClassCallable()
+                    && ($arg = $expr->getArgs()[0] ?? null) !== null
+                    && $arg->value instanceof Variable
+                    && is_string($arg->value->name)
+                    ? $arg->value->name
+                    : null;
+            }
+        })::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
+        ));
+
+        self::assertEqualsCanonicalizing(
+            [
+                [40, 'TaintedHtml'],
+                [40, 'TaintedTextWithQuotes'],
+                [42, 'TaintedTextWithQuotes'],
+                [45, 'TaintedTextWithQuotes'],
+                [47, 'TaintedHtml'],
+                [47, 'TaintedTextWithQuotes'],
+                [50, 'TaintedHtml'],
+                [50, 'TaintedTextWithQuotes'],
+                [52, 'TaintedTextWithQuotes'],
+                [56, 'TaintedHtml'],
+                [56, 'TaintedTextWithQuotes'],
+                [58, 'TaintedTextWithQuotes'],
+                [61, 'TaintedHtml'],
+                [61, 'TaintedTextWithQuotes'],
+                [63, 'TaintedTextWithQuotes'],
+                [66, 'TaintedHtml'],
+                [66, 'TaintedTextWithQuotes'],
+                [68, 'TaintedHtml'],
+                [68, 'TaintedTextWithQuotes'],
+                [68, 'TaintedUserSecret'],
             ],
             array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
         );

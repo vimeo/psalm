@@ -962,6 +962,13 @@ final class StaticCallAnalyzer extends CallAnalyzer
             }
         }
 
+        // the paths into the node of a call that isn't specialized are those of every call: what this one adds and
+        // removes is on the node of its own above
+        if ($specialization_location === null) {
+            $added_taints = 0;
+            $removed_taints = 0;
+        }
+
         if ($method_storage) {
             MethodCallReturnTypeFetcher::taintUsingStorage(
                 $codebase,
