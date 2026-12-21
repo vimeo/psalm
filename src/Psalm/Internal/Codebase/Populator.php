@@ -2690,11 +2690,16 @@ final class Populator
                         = $declaring_class_storage->methods[$declaring_method_id->method_name] ?? null;
 
                     // A `use T { f as public; }` adaptation does not rewrite the copied method's own
-                    // visibility -- Psalm keeps it in trait_visibility_map on the using class and every
-                    // consumer overlays it (see MethodVisibilityAnalyzer). Reading only
-                    // $declaring_method_storage->visibility would therefore still see `private` for a
-                    // method the parent exposes publicly, and would wrongly drop a real override.
-                    $declaring_visibility = $parent_storage->trait_visibility_map[$method_name_lc]
+                    // visibility -- Psalm keeps it in trait_visibility_map on the using class, which can be
+                    // an ancestor of the parent, and every consumer overlays it (see
+                    // MethodVisibilityAnalyzer). Reading only $declaring_method_storage->visibility would
+                    // therefore still see `private` for a method the parent exposes publicly, and would
+                    // wrongly drop a real override.
+                    $appearing_method_id = $parent_storage->appearing_method_ids[$method_name_lc] ?? null;
+                    $appearing_class_storage = $appearing_method_id !== null
+                        ? $this->classlike_storage_provider->get($appearing_method_id->fq_class_name)
+                        : $parent_storage;
+                    $declaring_visibility = $appearing_class_storage->trait_visibility_map[$method_name_lc]
                         ?? $declaring_method_storage?->visibility;
 
                     if (($declaring_method_storage === null

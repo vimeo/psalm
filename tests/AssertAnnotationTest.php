@@ -7057,10 +7057,24 @@ final class AssertAnnotationTest extends TestCase
                     $x = get();
                     (new C())->aliasCheck($x);
                     $y = get();
-                    (new C())->aliasSecret($y);',
+                    (new C())->aliasSecret($y);
+
+                    class Mid extends P {}
+
+                    class D extends Mid {
+                        public function aliasCheck(mixed $x): void {}
+                        public function aliasSecret(mixed $x): void {}
+                    }
+
+                    $x2 = get();
+                    (new D())->aliasCheck($x2);
+                    $y2 = get();
+                    (new D())->aliasSecret($y2);',
                 'assertions' => [
                     '$x===' => 'mixed',
                     '$y===' => 'mixed',
+                    '$x2===' => 'mixed',
+                    '$y2===' => 'mixed',
                 ],
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.3',
