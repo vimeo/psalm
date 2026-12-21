@@ -102,7 +102,6 @@ use function is_array;
 use function is_int;
 use function is_string;
 use function ltrim;
-use function pathinfo;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
@@ -118,7 +117,6 @@ use function trim;
 use function usort;
 use function var_export;
 
-use const PATHINFO_EXTENSION;
 use const PREG_SPLIT_DELIM_CAPTURE;
 use const PREG_SPLIT_NO_EMPTY;
 
@@ -448,14 +446,9 @@ final class ClassLikeNodeScanner
             // Keep the stubbed definition loaded on every version for analysis, but record the
             // version that introduced the class (from an `@since x.y` tag in a stub file) so its
             // use is reported as undefined when analysing an older PHP version without a polyfill.
-            if ($docblock_info
-                && $docblock_info->since_php_major_version
-                && !$is_overriding_stub
-                && $this->codebase->register_stub_files
-                && pathinfo($this->file_path, PATHINFO_EXTENSION) === 'phpstub'
-            ) {
-                $storage->since_php_version_id = $docblock_info->since_php_major_version * 10_000
-                    + $docblock_info->since_php_minor_version * 100;
+            if ($docblock_info && !$is_overriding_stub && $this->codebase->register_stub_files) {
+                $storage->since_php_version_id = DocComment::parsePreservingLength($doc_comment, true)
+                    ->parseSincePhpVersionId($this->file_path) ?? $storage->since_php_version_id;
             }
         }
 
@@ -1478,11 +1471,7 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            if (isset($comments->tags['template-extends'])
-                || isset($comments->tags['extends'])
-                || isset($comments->tags['template-implements'])
-                || isset($comments->tags['implements'])
-            ) {
+            if (isset($comments->combined_tags['extends']) || isset($comments->combined_tags['implements'])) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     'You must use @use or @template-use to parameterize traits',
                     new CodeLocation($this->file_scanner, $node, null, true),
