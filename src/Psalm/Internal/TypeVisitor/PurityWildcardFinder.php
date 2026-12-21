@@ -17,7 +17,7 @@ use Psalm\Type\TypeNode;
 final class PurityWildcardFinder extends TypeFinder
 {
     /**
-     * @psalm-external-mutation-free
+     * @psalm-pure
      * @return self::STOP_TRAVERSAL|null
      */
     #[Override]

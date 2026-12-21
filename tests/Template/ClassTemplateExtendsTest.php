@@ -2261,6 +2261,49 @@ final class ClassTemplateExtendsTest extends TestCase
                         }
                     }',
             ],
+            'inheritedIntersectionWithATemplatePassedThroughClassesInBetween' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @var (Countable&T)|null */
+                        public $property = null;
+
+                        /** @var (Countable&T)|null */
+                        public $redeclared = null;
+
+                        /** @param Countable&T $x */
+                        abstract public function take($x): int;
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Base<U>
+                     */
+                    abstract class Middle extends Base {}
+
+                    /**
+                     * @template V of object
+                     * @extends Middle<V>
+                     */
+                    class Child extends Middle {
+                        public $redeclared = null;
+
+                        public function take($x): int {
+                            return count($x);
+                        }
+                    }
+
+                    /**
+                     * @param Child<ArrayObject<int, int>> $child
+                     * @param ArrayObject<int, int> $object
+                     */
+                    function test(Child $child, ArrayObject $object): int {
+                        $child->property = $object;
+                        $child->redeclared = $object;
+
+                        return $child->take($object);
+                    }',
+            ],
             'inheritedIntersectionWithATemplateGivenATemplate' => [
                 'code' => '<?php
                     /** @template T of object */

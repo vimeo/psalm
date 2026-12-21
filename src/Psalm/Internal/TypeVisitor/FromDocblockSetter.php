@@ -40,6 +40,7 @@ final class FromDocblockSetter extends MutableTypeVisitor
 
     /**
      * @return self::STOP_TRAVERSAL|self::DONT_TRAVERSE_CHILDREN|null
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     #[Override]
     protected function enterNode(TypeNode &$type): ?int

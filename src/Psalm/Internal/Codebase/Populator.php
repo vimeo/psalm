@@ -2971,7 +2971,6 @@ final class Populator
 
                 $template_result ??= TemplateResult::fromExtendedParams($storage->template_extended_params);
 
-
                 $type = TemplateInferredTypeReplacer::replace($type, $template_result, null);
 
                 // a template replaced by its bound, or by `mixed` when the bound is missing, is still a docblock type

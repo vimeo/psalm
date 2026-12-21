@@ -490,7 +490,7 @@ final class Methods
 
     /**
      * @param array<string, array<string, Union>> $extends
-     * @return list<Atomic>
+     * @return non-empty-list<Atomic>
      * @psalm-pure
      */
     public static function getExtendedTemplatedTypes(
@@ -501,6 +501,8 @@ final class Methods
 
         if (isset($extends[$atomic_type->defining_class][$atomic_type->param_name])) {
             $extended_param = $extends[$atomic_type->defining_class][$atomic_type->param_name];
+            // classes that extend each other bind their templates to one another
+            unset($extends[$atomic_type->defining_class][$atomic_type->param_name]);
 
             foreach ($extended_param->getAtomicTypes() as $extended_atomic_type) {
                 if ($extended_atomic_type instanceof TTemplateParam) {

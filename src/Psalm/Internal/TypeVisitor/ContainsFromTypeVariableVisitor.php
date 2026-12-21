@@ -15,7 +15,7 @@ use Psalm\Type\TypeNode;
 final class ContainsFromTypeVariableVisitor extends TypeFinder
 {
     /**
-     * @psalm-external-mutation-free
+     * @psalm-pure
      */
     #[Override]
     protected function enterNode(TypeNode $type): ?int

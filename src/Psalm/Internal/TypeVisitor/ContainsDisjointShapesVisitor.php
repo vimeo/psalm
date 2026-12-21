@@ -14,7 +14,7 @@ use Psalm\Type\TypeNode;
 final class ContainsDisjointShapesVisitor extends TypeFinder
 {
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props
      */
     #[Override]
     protected function enterNode(TypeNode $type): ?int
