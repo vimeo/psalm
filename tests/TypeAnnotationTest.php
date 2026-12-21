@@ -212,6 +212,25 @@ final class TypeAnnotationTest extends TestCase
                     '$x===' => 'array{a: int}',
                 ],
             ],
+            'importedTypeAliasIntersectedWithStaticIsNotStaticElsewhere' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @psalm-type Alias = Foo */
+                    class Types {}
+
+                    /** @psalm-import-type Alias from Types */
+                    class Bar extends Foo {
+                        /**
+                         * @param Alias&static $static
+                         * @param Alias $foo
+                         */
+                        public function f($static, $foo): void {
+                            /** @psalm-check-type-exact $static = Bar&static */;
+                            /** @psalm-check-type-exact $foo = Foo */;
+                        }
+                    }',
+            ],
             'typeImportOfAnAliasDeclaredInADocblockBeforeAnotherOne' => [
                 'code' => '<?php
                     /**

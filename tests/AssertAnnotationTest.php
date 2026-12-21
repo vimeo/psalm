@@ -6632,6 +6632,25 @@ final class AssertAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingTemplateParam', 'InheritorViolation'],
             ],
+            'inheritorsNamedByAnImportedTypeAliasAreNarrowed' => [
+                'code' => '<?php
+                    /** @psalm-type Allowed = A|B */
+                    class Types {}
+
+                    /**
+                     * @psalm-import-type Allowed from Types
+                     * @psalm-inheritors Allowed
+                     */
+                    interface I {}
+                    class A implements I {}
+                    class B implements I {}
+
+                    function f(I $x): void {
+                        if (!$x instanceof A) {
+                            /** @psalm-check-type-exact $x = B */;
+                        }
+                    }',
+            ],
             'negatedInstanceofClosedInheritanceKeepsTheIntersection' => [
                 'code' => '<?php
                     /** @psalm-inheritors A|B */

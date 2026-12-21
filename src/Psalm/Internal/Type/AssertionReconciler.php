@@ -3105,7 +3105,14 @@ final class AssertionReconciler extends Reconciler
         Atomic $type_2_atomic,
         Codebase $codebase,
         bool $is_loose_equality,
-    ): ?TTemplateParam {
+    ): TTemplateParam|TTemplateParamClass|null {
+        // a class-string has no intersection of templates: the value is known as the one it is compared with
+        if ($type_1_atomic instanceof TTemplateParamClass && $type_2_atomic instanceof TTemplateParamClass) {
+            return $is_loose_equality || AtomicTypeComparator::canBeIdentical($codebase, $type_1_atomic, $type_2_atomic)
+                ? $type_2_atomic
+                : null;
+        }
+
         if (!$type_1_atomic instanceof TTemplateParam || !$type_2_atomic instanceof TTemplateParam) {
             return null;
         }

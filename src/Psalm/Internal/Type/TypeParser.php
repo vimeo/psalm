@@ -2205,7 +2205,7 @@ final class TypeParser
         if ($intersect_static
             && $first_type instanceof TNamedObject
         ) {
-            $first_type->is_static = true;
+            $first_type = $first_type->setIsStatic(true);
         }
 
         if ($keyed_intersection_types) {

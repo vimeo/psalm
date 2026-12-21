@@ -5,21 +5,29 @@ declare(strict_types=1);
 namespace Psalm\Internal\TypeVisitor;
 
 use Override;
+use Psalm\Codebase;
 use Psalm\Internal\Codebase\Methods;
+use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
+use Psalm\Type\Atomic\TTemplateIndexedAccess;
+use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
+use Psalm\Type\Atomic\TTemplatePropertiesOf;
+use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\MutableTypeVisitor;
 use Psalm\Type\TypeNode;
 use Psalm\Type\Union;
@@ -37,11 +45,14 @@ final class TypeLocalizer extends MutableTypeVisitor
 
     /**
      * @param array<string, array<string, Union>> $extends
+     * @param ?Codebase $codebase null while the classes are populated: the types computed from templates that take one
+     *     are then left as they are
      * @psalm-mutation-free
      */
     public function __construct(
         private readonly array $extends,
         private readonly string $base_fq_class_name,
+        private readonly ?Codebase $codebase = null,
     ) {
     }
 
@@ -74,12 +85,20 @@ final class TypeLocalizer extends MutableTypeVisitor
      */
     private function localizeAtomic(Atomic $atomic_type): array
     {
-        if ($this->intersectsTemplate($atomic_type)) {
-            $this->template_result ??= TemplateResult::fromExtendedParams($this->extends);
+        $expression = $this->localizeTemplateExpression($atomic_type);
 
+        if ($expression !== null) {
+            return array_values($expression->getAtomicTypes());
+        }
+
+        $intersection = $atomic_type instanceof TClassString && !$atomic_type instanceof TTemplateParamClass
+            ? $atomic_type->as_type
+            : $atomic_type;
+
+        if ($intersection !== null && $this->intersectsTemplate($intersection)) {
             return array_values(TemplateInferredTypeReplacer::replace(
                 new Union([$atomic_type]),
-                $this->template_result,
+                $this->getTemplateResult(),
                 null,
             )->getAtomicTypes());
         }
@@ -126,6 +145,64 @@ final class TypeLocalizer extends MutableTypeVisitor
     {
         return $template->defining_class === $this->base_fq_class_name
             || isset($this->extends[$template->defining_class]);
+    }
+
+    /**
+     * What a type computed from a template, as `value-of<T>`, is for the argument the class extended gives it. It is
+     * null for any other type, and where the argument, or what else it is computed from, is a template too.
+     */
+    private function localizeTemplateExpression(Atomic $atomic_type): ?Union
+    {
+        if ($atomic_type instanceof TTemplateIndexedAccess) {
+            $param_name = $atomic_type->array_param_name;
+        } elseif ($atomic_type instanceof TConditional
+            || $atomic_type instanceof TTemplateKeyOf
+            || $atomic_type instanceof TTemplateValueOf
+            || $atomic_type instanceof TTemplatePropertiesOf
+        ) {
+            $param_name = $atomic_type->param_name;
+        } else {
+            return null;
+        }
+
+        if ($this->codebase === null || !isset($this->extends[$atomic_type->defining_class][$param_name])) {
+            return null;
+        }
+
+        $template_result = $this->getTemplateResult();
+        $bounds = $template_result->lower_bounds[$param_name][$atomic_type->defining_class];
+
+        if (array_any($bounds, static fn(TemplateBound $bound): bool => $bound->type->hasTemplate())) {
+            return null;
+        }
+
+        if ($atomic_type instanceof TConditional) {
+            $branches = TemplateInferredTypeReplacer::getDecidedBranches(
+                $atomic_type,
+                $template_result,
+                $this->codebase,
+            );
+
+            if ($branches !== null) {
+                // the branches are those the conditional declares
+                (new self($this->extends, $this->base_fq_class_name, $this->codebase))->traverse($branches);
+            }
+
+            return $branches;
+        }
+
+        if ($atomic_type instanceof TTemplateIndexedAccess) {
+            return TemplateInferredTypeReplacer::resolveIndexedAccess($atomic_type, $template_result, $this->codebase);
+        }
+
+        $type = TemplateInferredTypeReplacer::replace(new Union([$atomic_type]), $template_result, $this->codebase);
+
+        return TypeExpander::expandUnion($this->codebase, $type, null, null, null);
+    }
+
+    private function getTemplateResult(): TemplateResult
+    {
+        return $this->template_result ??= TemplateResult::fromExtendedParams($this->extends);
     }
 
     /**

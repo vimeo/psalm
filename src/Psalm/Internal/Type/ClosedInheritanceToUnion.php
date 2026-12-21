@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type;
 
 use Psalm\Codebase;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
@@ -26,8 +27,9 @@ final class ClosedInheritanceToUnion
         foreach ($input->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TNamedObject) {
                 $storage = $codebase->classlikes->getStorageFor($atomic_type->value);
+                $inheritors = $storage === null ? null : self::getInheritors($codebase, $storage);
 
-                if (null === $storage || null === $storage->inheritors) {
+                if (null === $storage || null === $inheritors) {
                     $new_types[] = $atomic_type;
                     continue;
                 }
@@ -35,7 +37,7 @@ final class ClosedInheritanceToUnion
                 $template_result = self::getTemplateResult($atomic_type, $codebase);
 
                 $replaced_inheritors = TemplateInferredTypeReplacer::replace(
-                    $storage->inheritors,
+                    $inheritors,
                     $template_result,
                     $codebase,
                 );
@@ -68,6 +70,19 @@ final class ClosedInheritanceToUnion
         }
 
         return $input->setTypes($new_types);
+    }
+
+    /**
+     * The types `@psalm-inheritors` allows, the type aliases it names being replaced: one imported from another class
+     * is only known once every class is scanned
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public static function getInheritors(Codebase $codebase, ClassLikeStorage $storage): ?Union
+    {
+        return $storage->inheritors === null
+            ? null
+            : TypeExpander::expandUnion($codebase, $storage->inheritors, $storage->name, $storage->name, null);
     }
 
     /**
