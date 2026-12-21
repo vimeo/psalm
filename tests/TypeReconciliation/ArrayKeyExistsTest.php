@@ -555,6 +555,121 @@ final class ArrayKeyExistsTest extends TestCase
                         }
                     }',
             ],
+            'negatedArrayKeyExistsOfAConstantWithAKeyTheVariableCantBe' => [
+                'code' => '<?php
+                    final class Units {
+                        private const PARENTS = ["gram" => ["kilo", "pound"], "kilo" => ["ton"]];
+
+                        /** @return list<string> */
+                        public function withoutParent(): array {
+                            $roots = [];
+                            foreach (self::PARENTS["gram"] as $unit) {
+                                if (!array_key_exists($unit, self::PARENTS)) {
+                                    /** @psalm-check-type-exact $unit = "pound" */
+                                    $roots[] = $unit;
+                                } else {
+                                    /** @psalm-check-type-exact $unit = "kilo" */
+                                }
+                            }
+
+                            return $roots;
+                        }
+                    }',
+            ],
+            'negatedArrayKeyExistsOfIntKeysTheVariableCantBe' => [
+                'code' => '<?php
+                    const NAMES = [1 => "a", 5 => "b"];
+
+                    /** @param 5|7 $key */
+                    function ints(int $key): void {
+                        if (!array_key_exists($key, NAMES)) {
+                            /** @psalm-check-type-exact $key = 7 */
+                        }
+                    }
+
+                    /** @param 5|"x" $key */
+                    function intOrString(int|string $key): void {
+                        if (!array_key_exists($key, NAMES)) {
+                            /** @psalm-check-type-exact $key = "x" */
+                        } else {
+                            /** @psalm-check-type-exact $key = 5 */
+                        }
+                    }
+
+                    /** @param "5"|"x" $key */
+                    function numericString(string $key): void {
+                        if (!array_key_exists($key, NAMES)) {
+                            /** @psalm-check-type-exact $key = "x" */
+                        } else {
+                            /** @psalm-check-type-exact $key = "5" */
+                        }
+                    }
+
+                    /** @param int<3, 9> $key */
+                    function intRange(int $key): void {
+                        if (!array_key_exists($key, NAMES)) {
+                            /** @psalm-check-type-exact $key = int<3, 4>|int<6, 9> */
+                        } else {
+                            /** @psalm-check-type-exact $key = 5 */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedArrayKeyExistsOfANullableKey' => [
+                'code' => '<?php
+                    /** @param 5|7|null $key */
+                    function f(?int $key): void {
+                        if (!array_key_exists($key, [1 => "a", 5 => "b"])) {
+                            /** @psalm-check-type-exact $key = 7|null */
+                        } else {
+                            /** @psalm-check-type-exact $key = 5 */
+                        }
+                    }
+
+                    function g(?int $key): void {
+                        if (array_key_exists($key, [0 => "a", 5 => "b"])) {
+                            /** @psalm-check-type-exact $key = 0|5 */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArgument'],
+            ],
+            'negatedArrayKeyExistsOfATemplateWithAKeyItCantBe' => [
+                'code' => '<?php
+                    /**
+                     * @template T of "kilo"|"pound"
+                     * @param T $unit
+                     */
+                    function f(string $unit): void {
+                        if (!array_key_exists($unit, ["gram" => 1, "kilo" => 2])) {
+                            echo $unit;
+                        }
+                    }',
+            ],
+            'arrayKeyExistsAfterAConditionThatExcludesOneOfTheKeys' => [
+                'code' => '<?php
+                    /** @param "gram"|"kilo"|"pound" $unit */
+                    function f(string $unit): void {
+                        if ($unit !== "gram" && array_key_exists($unit, ["gram" => 1, "kilo" => 2])) {
+                            /** @psalm-check-type-exact $unit = "kilo" */
+                        } else {
+                            /** @psalm-check-type-exact $unit = "gram"|"pound" */
+                        }
+                    }',
+            ],
+            'arrayKeyExistsOfAVariableALoopChanges' => [
+                'code' => '<?php
+                    function f(): void {
+                        $unit = "kilo";
+                        while (array_key_exists($unit, ["gram" => "pound", "kilo" => "gram"])) {
+                            /** @psalm-check-type-exact $unit = "gram"|"kilo" */;
+                            $unit = $unit === "kilo" ? "gram" : "pound";
+                        }
+                        /** @psalm-check-type-exact $unit = "pound" */
+                    }',
+            ],
             'arrayKeyExistsAccess' => [
                 'code' => '<?php
                     /** @param array<int, string> $arr */
@@ -1872,6 +1987,24 @@ final class ArrayKeyExistsTest extends TestCase
                     $a = ["foo" => 1];
                     if (array_key_exists("bar", $a)) {}',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Type array{foo: 1} for $a has no key \'bar',
+            ],
+            'negatedArrayKeyExistsOfAUnionOfKeysTheArrayCantHaveIsRedundant' => [
+                'code' => '<?php
+                    foreach (["pound", "ton"] as $unit) {
+                        if (!array_key_exists($unit, ["gram" => 1, "kilo" => 2])) {
+                            echo $unit;
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'negatedArrayKeyExistsOfAUnionOfKeysTheArrayHasIsImpossible' => [
+                'code' => '<?php
+                    foreach (["gram", "kilo"] as $unit) {
+                        if (!array_key_exists($unit, ["gram" => 1, "kilo" => 2, "ton" => 3])) {
+                            echo $unit;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'negatedArrayKeyExistsOfAKeyALiteralArrayDoesNotHaveIsRedundant' => [
                 'code' => '<?php

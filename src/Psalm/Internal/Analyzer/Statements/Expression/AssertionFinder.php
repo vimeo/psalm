@@ -5183,8 +5183,8 @@ final class AssertionFinder
 
     /**
      * What a key that exists in an array as an int is: the int, or the string that PHP casts to it, whichever the type
-     * of the value looked up can be. A value that is not an int or a string (`true`, `1.0`) matches it too, so any
-     * other type keeps the loose comparison
+     * of the value looked up can be. Another value (`true`, `1.0`) matches it too, so any other type keeps the loose
+     * comparison, but for null, which only finds the key ''
      *
      * @return list<Assertion>
      * @psalm-pure
@@ -5199,7 +5199,10 @@ final class AssertionFinder
                 : [$atomic_type];
 
             foreach ($atomic_types as $bound_atomic_type) {
-                if (!$bound_atomic_type instanceof TInt && !$bound_atomic_type instanceof TString) {
+                if (!$bound_atomic_type instanceof TInt
+                    && !$bound_atomic_type instanceof TString
+                    && !$bound_atomic_type instanceof TNull
+                ) {
                     return [new IsLooselyEqual($int_key)];
                 }
             }
@@ -5218,6 +5221,35 @@ final class AssertionFinder
         }
 
         return $assertions;
+    }
+
+    /**
+     * The keys that the value looked up can be, or all of them when it can be none. The negations of the assertions
+     * are checked one by one: each has to be possible
+     *
+     * @param non-empty-list<Assertion> $key_assertions
+     * @return non-empty-list<Assertion>
+     */
+    private static function getPossibleKeyAssertions(
+        array $key_assertions,
+        Union $looked_up_type,
+        Codebase $codebase,
+    ): array {
+        $possible_assertions = [];
+
+        foreach ($key_assertions as $key_assertion) {
+            if (!$key_assertion instanceof IsIdentical
+                || UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    $looked_up_type,
+                    new Union([$key_assertion->type]),
+                )
+            ) {
+                $possible_assertions[] = $key_assertion;
+            }
+        }
+
+        return $possible_assertions ?: $key_assertions;
     }
 
     /**
@@ -5370,7 +5402,9 @@ final class AssertionFinder
 
         if ($narrows_key) {
             if (!$keys_may_be_missing) {
-                $if_types[$first_var_name] = [$literal_assertions];
+                $if_types[$first_var_name] = [$first_var_type && $source instanceof StatementsAnalyzer
+                    ? self::getPossibleKeyAssertions($literal_assertions, $first_var_type, $source->getCodebase())
+                    : $literal_assertions];
             } elseif ($source instanceof StatementsAnalyzer) {
                 // like in_array(), finding the key narrows it, but not finding it says nothing of it
                 $key_types = [];
