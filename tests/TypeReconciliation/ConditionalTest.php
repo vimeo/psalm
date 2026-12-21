@@ -9506,6 +9506,18 @@ final class ConditionalTest extends TestCase
                             return true;
                         }
 
+                        public function viaClosure(self|Other $o): bool {
+                            $f = function () use ($o): bool {
+                                if (get_class($o) !== self::class && !$o instanceof Other) {
+                                    return false;
+                                }
+
+                                return true;
+                            };
+
+                            return $f();
+                        }
+
                         public function selfOnly(): int {
                             return 1;
                         }
