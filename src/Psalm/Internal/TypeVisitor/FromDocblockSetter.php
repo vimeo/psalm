@@ -49,7 +49,7 @@ final class FromDocblockSetter extends MutableTypeVisitor
     {
         // enterNode() is not called for a recursive union
         if ($node instanceof RecursiveUnion && $this->only_atomic_class === null) {
-            $node = $node->setProperties(['from_docblock' => $this->from_docblock]);
+            $node = $node->setFromDocblockWithAliases($this->from_docblock);
         }
 
         return parent::traverse($node);
