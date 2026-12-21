@@ -986,9 +986,7 @@ final class TypeParser
             );
         }
 
-        if (in_array($generic_type, ['Closure', '\\Closure', 'pure-Closure', 'impure-Closure'], true)
-            || in_array($generic_type, ['callable', 'pure-callable', 'impure-callable', 'callable-object'], true)
-        ) {
+        if (isset(ParseTreeCreator::CALLABLE_KEYWORDS[$generic_type])) {
             // `Closure[purity]` / `callable[purity]` without a parameter list
             if ($parse_tree->children !== [] || count($purity_trees) !== 1) {
                 throw new TypeParseTreeException(
@@ -1825,7 +1823,7 @@ final class TypeParser
             }
 
             // the key type may be left out, and both
-            $value_type = array_pop($generic_params) ?? new Union([new TMixed(false, $from_docblock)]);
+            $value_type = array_pop($generic_params) ?? new Union([TMixed::omitted($from_docblock)]);
             $key_type = array_pop($generic_params) ?? new Union([new TMixed(false, $from_docblock)]);
 
             return new TIterable([$key_type, $value_type], [], $from_docblock, $purity_params[0]);
@@ -1836,6 +1834,10 @@ final class TypeParser
         if (in_array($generic_type_value_lc, ['traversable', 'iterator', 'iteratoraggregate'], true)
             || ($generic_type_value_lc === 'generator' && count($generic_params) < 2)
         ) {
+            if ($generic_params === []) {
+                $generic_params[] = new Union([TMixed::omitted($from_docblock)]);
+            }
+
             while (count($generic_params) < 2) {
                 array_unshift($generic_params, new Union([new TMixed(false, $from_docblock)]));
             }

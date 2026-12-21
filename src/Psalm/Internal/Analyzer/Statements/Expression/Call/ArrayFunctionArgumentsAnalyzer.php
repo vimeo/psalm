@@ -32,6 +32,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Issue\ArgumentTypeCoercion;
 use Psalm\Issue\CallableByReferenceMismatch;
@@ -43,10 +44,12 @@ use Psalm\Issue\TooFewArguments;
 use Psalm\Issue\TooManyArguments;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
@@ -60,7 +63,9 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_fill;
 use function array_filter;
+use function array_map;
 use function array_merge;
 use function array_pop;
 use function array_shift;
@@ -72,7 +77,11 @@ use function in_array;
 use function is_int;
 use function is_numeric;
 use function is_string;
+use function max;
+use function min;
 use function str_contains;
+use function str_ends_with;
+use function str_starts_with;
 use function strtolower;
 use function substr;
 
@@ -94,7 +103,7 @@ final class ArrayFunctionArgumentsAnalyzer
             return null;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $out_type = null;
 
         foreach ($callback_type->getAtomicTypes() as $callback_atomic) {
@@ -305,11 +314,11 @@ final class ArrayFunctionArgumentsAnalyzer
                         && $unpacked_arg_count === 0
                         && $closure_arg_type->isSingleAtomic()
                         ? CallableTemplates::instantiate(
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                             $closure_type,
                             [$array_arg_types[0]?->type_params[1]],
                         )
-                        : null) ?? CallableTemplates::atBounds($statements_analyzer->getCodebase(), $closure_type);
+                        : null) ?? CallableTemplates::atBounds($statements_analyzer->codebase, $closure_type);
                 }
 
                 self::checkClosureType(
@@ -592,19 +601,11 @@ final class ArrayFunctionArgumentsAnalyzer
                     continue;
                 }
 
-                if (ExpressionAnalyzer::analyze(
-                    $statements_analyzer,
-                    $arg->value,
-                    $context,
-                ) === false) {
-                    return false;
-                }
-
                 $arg_value_type = $statements_analyzer->node_data->getType($arg->value);
 
                 if ($arg_value_type && $arg->unpack) {
                     $arg_value_type = ArrayAnalyzer::getUnpackedType(
-                        $statements_analyzer->getCodebase(),
+                        $statements_analyzer->codebase,
                         $arg_value_type,
                     );
                 }
@@ -711,6 +712,19 @@ final class ArrayFunctionArgumentsAnalyzer
                         );
                     }
                 }
+            }
+
+            if ($method_id === 'array_unshift') {
+                $by_ref_type = new Union(
+                    array_map(
+                        static fn(Atomic $atomic): Atomic => self::renumberIntKeys(
+                            $atomic,
+                            $statements_analyzer->codebase->config->max_shaped_array_size,
+                        ),
+                        $by_ref_type->getAtomicTypes(),
+                    ),
+                    ['parent_nodes' => $by_ref_type->parent_nodes],
+                );
             }
 
             // the array now holds the values added to it too
@@ -919,9 +933,6 @@ final class ArrayFunctionArgumentsAnalyzer
             && $replacement_arg_type
             && $replacement_arg_type->hasArray()
         ) {
-            /**
-             * @var TArray|TKeyedArray
-             */
             $replacement_array_type = $replacement_arg_type->getArray();
 
             if (($replacement_array_type_generic = ArrayType::infer($replacement_array_type))
@@ -941,22 +952,39 @@ final class ArrayFunctionArgumentsAnalyzer
             }
 
             if ($replacement_array_type instanceof TKeyedArray) {
-                $was_list = $replacement_array_type->is_list;
-
                 $replacement_array_type = $replacement_array_type->getGenericArrayType();
+            }
 
-                if ($was_list) {
-                    if ($replacement_array_type instanceof TNonEmptyArray) {
-                        $replacement_array_type = Type::getNonEmptyListAtomic($replacement_array_type->type_params[1]);
-                    } else {
-                        $replacement_array_type = Type::getListAtomic($replacement_array_type->type_params[1]);
-                    }
-                }
+            // the replacement values are inserted with new int keys
+            if ($replacement_array_type instanceof TArray && !$replacement_array_type->isEmptyArray()) {
+                $replacement_array_type = $replacement_array_type instanceof TNonEmptyArray
+                    ? Type::getNonEmptyListAtomic($replacement_array_type->type_params[1])
+                    : Type::getListAtomic($replacement_array_type->type_params[1]);
+            }
+
+            if ($replacement_array_type instanceof TClassStringMap) {
+                $replacement_array_type = Type::getListAtomic(
+                    ClassStringMapBoundReplacer::getValueType($replacement_array_type),
+                );
             }
 
             // the array now holds the replacement values too
-            $by_ref_type = TypeCombiner::combine([$array_type, $replacement_array_type])
-                ->addParentNodes($replacement_arg_type->parent_nodes);
+            $by_ref_type = TypeCombiner::combine([$array_type, $replacement_array_type]);
+
+            if (($replacement_array_type instanceof TKeyedArray && $replacement_array_type->isNonEmpty())
+                || $replacement_array_type instanceof TNonEmptyArray
+            ) {
+                $by_ref_type = new Union(array_map(
+                    static fn(Atomic $atomic): Atomic => $atomic instanceof TArray
+                        && !$atomic instanceof TNonEmptyArray
+                        && !$atomic->isEmptyArray()
+                            ? new TNonEmptyArray($atomic->type_params)
+                            : $atomic,
+                    $by_ref_type->getAtomicTypes(),
+                ));
+            }
+
+            $by_ref_type = $by_ref_type->addParentNodes($replacement_arg_type->parent_nodes);
 
             AssignmentAnalyzer::assignByRefParam(
                 $statements_analyzer,
@@ -1029,7 +1057,7 @@ final class ArrayFunctionArgumentsAnalyzer
                     $context->vars_in_scope[$var_id],
                     $context,
                     $is_array_shift,
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                 );
                 $context->removeDescendents($var_id, $array_type);
                 $context->vars_in_scope[$var_id] = $array_type;
@@ -1071,6 +1099,39 @@ final class ArrayFunctionArgumentsAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * array_shift() and array_unshift() renumber the int keys, so an array with only int keys becomes a list of as
+     * many items
+     *
+     * @psalm-pure
+     */
+    private static function renumberIntKeys(Atomic $type, int $max_shaped_array_size): Atomic
+    {
+        if (!$type instanceof TArray || !$type->type_params[0]->isInt(true)) {
+            return $type;
+        }
+
+        $value_type = $type->type_params[1];
+
+        if (!$type instanceof TNonEmptyArray) {
+            return Type::getListAtomic($value_type);
+        }
+
+        $known_count = $type->count ?? $type->min_count;
+        if ($known_count === null) {
+            return Type::getNonEmptyListAtomic($value_type);
+        }
+
+        $shape_count = min($known_count, max(1, $max_shaped_array_size));
+
+        return TKeyedArray::make(
+            array_fill(0, $shape_count, $value_type),
+            null,
+            $type->count === $shape_count ? null : [Type::getListKey(), $value_type],
+            true,
+        );
     }
 
     /**
@@ -1191,6 +1252,15 @@ final class ArrayFunctionArgumentsAnalyzer
         if (!$array_atomic_types) {
             throw new AssertionError("We must have some types here!");
         }
+
+        if ($is_array_shift) {
+            foreach ($array_atomic_types as $offset => $array_atomic_type) {
+                $array_atomic_types[$offset] = self::renumberIntKeys(
+                    $array_atomic_type,
+                    $codebase->config->max_shaped_array_size,
+                );
+            }
+        }
         // several atomics may be arrays, which a Union would index by the same key
         return TypeCombiner::combine($array_atomic_types, $codebase);
     }
@@ -1223,7 +1293,7 @@ final class ArrayFunctionArgumentsAnalyzer
         }
 
         $key = $item->dim->value;
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $shapes = [];
         $item_types = [];
 
@@ -1259,7 +1329,7 @@ final class ArrayFunctionArgumentsAnalyzer
         array $array_arg_types,
         bool $check_functions,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$closure_type instanceof TClosure) {
             if ($method_id === 'array_map') {
@@ -1441,7 +1511,7 @@ final class ArrayFunctionArgumentsAnalyzer
         int $max_closure_param_count,
         array $array_arg_types,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $closure_params = $closure_type->params;
 
@@ -1463,7 +1533,7 @@ final class ArrayFunctionArgumentsAnalyzer
                     new CallableByReferenceMismatch(
                         'The callback of ' . $method_id . ' takes parameter ' . ($i + 1) . ' by reference, but it is'
                             . ' called with a value',
-                        new CodeLocation($statements_analyzer->getSource(), $closure_arg->value),
+                        new CodeLocation($statements_analyzer, $closure_arg->value),
                         $method_id,
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -1494,7 +1564,7 @@ final class ArrayFunctionArgumentsAnalyzer
                 new TooManyArguments(
                     'The callable passed to ' . $method_id . ' will be called with ' . $argument_text . ', expecting '
                         . $required_param_count,
-                    new CodeLocation($statements_analyzer->getSource(), $closure_arg),
+                    new CodeLocation($statements_analyzer, $closure_arg),
                     $method_id,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -1510,7 +1580,7 @@ final class ArrayFunctionArgumentsAnalyzer
                 new TooFewArguments(
                     'The callable passed to ' . $method_id . ' will be called with ' . $argument_text . ', expecting '
                         . $required_param_count,
-                    new CodeLocation($statements_analyzer->getSource(), $closure_arg),
+                    new CodeLocation($statements_analyzer, $closure_arg),
                     $method_id,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -1605,7 +1675,7 @@ final class ArrayFunctionArgumentsAnalyzer
         Union $callback_type,
         ?Union $extra_arg_type,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $element_types = self::getArrayWalkElementTypes(
             $array_type,
@@ -1658,9 +1728,9 @@ final class ArrayFunctionArgumentsAnalyzer
     }
 
     /**
-     * The key and value types array_walk() passes to its callback, or, for array_walk_recursive(), the keys and the
-     * values of the entries that are not arrays, at any depth. Null when the callback is never called, or when some
-     * value may hold arrays that can't be resolved.
+     * The key and value types a callback called with each entry of the array takes, or, when recursive as
+     * array_walk_recursive(), the keys and the values of the entries that are not arrays, at any depth. Null when the
+     * callback is never called, or when some value may hold arrays that can't be resolved.
      *
      * @return array{Union, Union}|null
      */
@@ -1676,6 +1746,104 @@ final class ArrayFunctionArgumentsAnalyzer
             ArrayAnalyzer::getReadKeyType(TypeCombiner::combine($element_types[0], $codebase)),
             TypeCombiner::combine($element_types[1], $codebase),
         ];
+    }
+
+    /**
+     * The callback at this offset as a function of ArgumentsAnalyzer::ARRAY_USER_COMPARE calls it, or null when what
+     * the arrays hold is not known. Both parameters take the values, or the keys, of any of the arrays, as PHP sorts
+     * each array with the callback. The functions matching the entries by key don't sort the values: they pass a value
+     * of the first array, then one of another array.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     */
+    public static function getUserCompareCallable(
+        StatementsAnalyzer $statements_analyzer,
+        string $method_id,
+        array $args,
+        int $argument_offset,
+    ): ?TCallable {
+        $compares_values = str_starts_with($method_id, 'array_u');
+        $compares_keys = str_ends_with($method_id, '_ukey') || str_ends_with($method_id, '_uassoc');
+        $array_count = count($args) - (int) $compares_values - (int) $compares_keys;
+
+        if ($argument_offset < $array_count) {
+            return null;
+        }
+
+        // the key callback comes last
+        $is_key_callback = $compares_keys && $argument_offset === count($args) - 1;
+        $codebase = $statements_analyzer->codebase;
+        $first_type = null;
+        $other_type = null;
+
+        for ($i = 0; $i < $array_count; ++$i) {
+            $array_type = !isset($args[$i]) || $args[$i]->unpack || $args[$i]->name !== null
+                ? null
+                : $statements_analyzer->node_data->getType($args[$i]->value);
+            $element_types = $array_type ? self::getArrayWalkElementTypes($array_type, $codebase, false) : null;
+
+            if ($element_types === null) {
+                return null;
+            }
+
+            $element_type = $element_types[$is_key_callback ? 0 : 1];
+
+            if ($i === 0) {
+                $first_type = $element_type;
+            } else {
+                $other_type = Type::combineUnionTypes($other_type, $element_type, $codebase);
+            }
+        }
+
+        if ($first_type === null) {
+            return null;
+        }
+
+        $any_type = Type::combineUnionTypes($first_type, $other_type, $codebase);
+
+        if ($any_type->isNever()) {
+            return null;
+        }
+
+        if ($is_key_callback
+            || !str_ends_with($method_id, 'assoc')
+            || $first_type->isNever()
+            || $other_type === null
+            || $other_type->isNever()
+        ) {
+            $first_type = $other_type = $any_type;
+        }
+
+        return new TCallable([
+            new FunctionLikeParameter('a', false, $first_type, is_optional: false),
+            new FunctionLikeParameter('b', false, $other_type, is_optional: false),
+        ], Type::getInt());
+    }
+
+    /**
+     * The callbacks of a function of ArgumentsAnalyzer::ARRAY_USER_COMPARE may also take only what the arrays hold
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @return array<int, FunctionLikeParameter>
+     */
+    public static function acceptUserCompareCallables(
+        StatementsAnalyzer $statements_analyzer,
+        string $method_id,
+        array $args,
+        array $function_params,
+    ): array {
+        foreach ($function_params as $offset => $param) {
+            $callable = self::getUserCompareCallable($statements_analyzer, $method_id, $args, $offset);
+
+            if ($callable !== null && $param->type !== null) {
+                $function_params[$offset] = $param->setType(
+                    Type::combineUnionTypes($param->type, new Union([$callable])),
+                );
+            }
+        }
+
+        return $function_params;
     }
 
     /**
@@ -1767,7 +1935,7 @@ final class ArrayFunctionArgumentsAnalyzer
         }
 
         return CallableTypeComparator::getCallableFromAtomic(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             $callback_atomic,
             null,
             $statements_analyzer,
@@ -1785,7 +1953,7 @@ final class ArrayFunctionArgumentsAnalyzer
         Union $input_type,
         Union $closure_param_type,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $closure_param_type = TypeExpander::expandUnion(
             $codebase,
@@ -1819,7 +1987,7 @@ final class ArrayFunctionArgumentsAnalyzer
             $input_type->ignore_nullable_issues,
             $input_type->ignore_falsable_issues,
         );
-        $location = new CodeLocation($statements_analyzer->getSource(), $closure_arg);
+        $location = new CodeLocation($statements_analyzer, $closure_arg);
 
         if ($union_comparison_results->type_coerced) {
             $before = $parameter . ', but parent type ';

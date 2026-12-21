@@ -176,7 +176,7 @@ final class PsalmRestarter extends XdebugHandler
      */
     private static function toBytes(string $value): int
     {
-        if (strlen($value) === 0) {
+        if ($value === '') {
             return 0;
         }
 

@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Perf;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scope\CaseScope;
 use Psalm\Internal\Scope\FinallyScope;
@@ -649,6 +650,8 @@ final class Context
      */
     public function __clone()
     {
+        Perf\Collector::work('context.clones');
+
         if ($this->references_in_scope) {
             $this->vars_in_scope = self::copyVarsInScope($this->vars_in_scope);
         }
@@ -1523,6 +1526,24 @@ final class Context
     }
 
     /**
+     * The variable the reference chain from $var_id ends at
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function getReferencedVarId(string $var_id): string
+    {
+        $seen = [];
+
+        while (isset($this->references_in_scope[$var_id]) && !isset($seen[$var_id])) {
+            $seen[$var_id] = true;
+            $var_id = $this->references_in_scope[$var_id];
+        }
+
+        return $var_id;
+    }
+
+    /**
      * Remove a variable from the context which might be a reference to another variable, or
      * referenced by another variable. Leaves the variable as possibly-in-scope, unlike remove().
      *
@@ -1718,7 +1739,7 @@ final class Context
                     if (!$negated_result_type->isNever()
                         && $failed_reconciliation !== Reconciler::RECONCILIATION_EMPTY
                         && UnionTypeComparator::isContainedBy(
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                             $negated_result_type,
                             $new_type,
                         )
@@ -2411,7 +2432,12 @@ final class Context
     public function calculateClauseNegations(): void
     {
         foreach ($this->clauses as $i => $clause) {
-            $this->clauses[$i] = $clause->calculateNegation();
+            $negated_clause = $clause->calculateNegation();
+
+            // the clauses are shared with clones: writing the same clause back would copy them
+            if ($negated_clause !== $clause) {
+                $this->clauses[$i] = $negated_clause;
+            }
         }
     }
 

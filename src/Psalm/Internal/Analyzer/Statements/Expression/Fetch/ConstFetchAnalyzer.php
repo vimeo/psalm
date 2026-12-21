@@ -31,7 +31,6 @@ use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\ReservedWord;
 use Psalm\Issue\UndefinedConstant;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -103,11 +102,11 @@ final class ConstFetchAnalyzer
                 break;
 
             default:
-                if (isset($statements_analyzer->getCodebase()->config->forbidden_constants[$const_name])) {
+                if (isset($statements_analyzer->codebase->config->forbidden_constants[$const_name])) {
                     IssueBuffer::maybeAdd(
                         new ForbiddenCode(
                             'You have forbidden the use of ' . $const_name,
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -127,7 +126,7 @@ final class ConstFetchAnalyzer
                     $const_type = $context->vars_in_scope[Context::PHP_VERSION_ID_VAR_ID] ?? $const_type;
                 }
 
-                $codebase = $statements_analyzer->getCodebase();
+                $codebase = $statements_analyzer->codebase;
 
                 [$fq_const_name, $is_unqualified] = self::resolveConstName(
                     $statements_analyzer,
@@ -156,7 +155,7 @@ final class ConstFetchAnalyzer
                 $global_const_name = $falls_back ? $const_name : $fq_const_name;
 
                 $reference_location = $codebase->collect_locations
-                    ? new CodeLocation($statements_analyzer->getSource(), $stmt)
+                    ? new CodeLocation($statements_analyzer, $stmt)
                     : null;
                 $codebase->addReferenceToConstant(
                     $global_const_name,
@@ -194,7 +193,7 @@ final class ConstFetchAnalyzer
                     IssueBuffer::maybeAdd(
                         new DeprecatedConstant(
                             $deprecation_message,
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -218,7 +217,7 @@ final class ConstFetchAnalyzer
                         new UndefinedConstant(
                             'Const ' . $const_name . ' is not defined'.
                                 ', consider enabling the allConstantsGlobal config option if scanning legacy codebases',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -238,7 +237,7 @@ final class ConstFetchAnalyzer
         ?Aliases $aliases = null,
         string $needed_by = '',
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $declared = self::getDeclaredConstants($statements_analyzer, $context);
 
         if ($declared === []) {
@@ -289,7 +288,7 @@ final class ConstFetchAnalyzer
             new UndefinedConstant(
                 'Const ' . $fq_name . ' is used before its declaration'
                     . ($needed_by !== '' ? ', by ' . $needed_by : ''),
-                new CodeLocation($statements_analyzer->getSource(), $location_node),
+                new CodeLocation($statements_analyzer, $location_node),
             ),
             $statements_analyzer->getSuppressedIssues(),
         );
@@ -338,7 +337,7 @@ final class ConstFetchAnalyzer
             $const_name = self::getConstName(
                 $args[0]->value,
                 $statements_analyzer->node_data,
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
                 $statements_analyzer->getAliases(),
             );
 
@@ -361,7 +360,7 @@ final class ConstFetchAnalyzer
         string $fq_class_name,
         ?string $const_name,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!self::getDeclaredConstants($statements_analyzer, $context)
             || !$codebase->classlike_storage_provider->has($fq_class_name)
@@ -475,7 +474,7 @@ final class ConstFetchAnalyzer
     private static function getDeclaredConstants(StatementsAnalyzer $statements_analyzer, Context $context): array
     {
         $source = $statements_analyzer->getSource();
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$context->check_consts
             || $codebase->config->hoist_constants
@@ -533,7 +532,7 @@ final class ConstFetchAnalyzer
         string $const_name,
         string $fq_const_name,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $since_php_version_id = self::getIntroducingPhpVersionId($codebase, $const_name);
 
         if ($since_php_version_id === null
@@ -548,7 +547,7 @@ final class ConstFetchAnalyzer
         IssueBuffer::maybeAdd(
             new UndefinedConstant(
                 'Constant ' . $const_name . ' ' . $codebase->getUnavailableSymbolMessageSuffix($since_php_version_id),
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
             ),
             $statements_analyzer->getSuppressedIssues(),
         );
@@ -632,18 +631,15 @@ final class ConstFetchAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
 
-        $taints = $codebase->getInputTaints();
-        $taints |= $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $taints &= ~$codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        $taints = ($statements_analyzer->codebase->getInputTaints() | $added_taints) & ~$removed_taints;
 
         if ($taints === 0) {
             return;
         }
 
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $location = new CodeLocation($statements_analyzer, $stmt);
 
         $source = DataFlowNode::getForTaint('STDIN', $location, $taints);
         $graph->addSource($source);
@@ -1061,7 +1057,7 @@ final class ConstFetchAnalyzer
             return $context->vars_in_scope[$short_const_name];
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $file_storage_provider = $codebase->file_storage_provider;
 
@@ -1111,7 +1107,7 @@ final class ConstFetchAnalyzer
         string $fq_const_name,
         bool $is_unqualified,
     ): ?string {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $file_storage_provider = $codebase->file_storage_provider;
 
         $const_name_parts = explode('\\', $fq_const_name);

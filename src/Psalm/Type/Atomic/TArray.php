@@ -12,8 +12,6 @@ use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
-use function count;
-
 /**
  * Denotes a simple array of the form `array<TKey, TValue>`. It expects an array with two elements, both union types.
  *
@@ -86,10 +84,6 @@ class TArray extends Atomic
             && $other_type instanceof TNonEmptyArray
             && ($this->count !== $other_type->count || $this->min_count !== $other_type->min_count)
         ) {
-            return false;
-        }
-
-        if (count($this->type_params) !== count($other_type->type_params)) {
             return false;
         }
 

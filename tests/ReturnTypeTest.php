@@ -1010,6 +1010,45 @@ final class ReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'returnAfterACallThatMayNotReturn' => [
+                'code' => '<?php
+                    /** @return int|never */
+                    function check(bool $b) {
+                        if ($b) {
+                            exit(1);
+                        }
+
+                        return 1;
+                    }
+
+                    $c = function (bool $b) {
+                        check($b);
+
+                        return "x";
+                    };
+
+                    $s = $c(false);',
+                'assertions' => [
+                    '$s===' => "'x'",
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'neverDeclaredWrappingACallThatMayNotReturn' => [
+                'code' => '<?php
+                    /** @return void|never */
+                    function stop() {
+                        if (rand(0, 10) > 5) {
+                            exit;
+                        }
+                    }
+
+                    /** @return int|never */
+                    function foo() {
+                        stop();
+
+                        return 1;
+                    }',
+            ],
             'voidNeverDeclaredWithAnExitPathAndAnExplicitReturn' => [
                 'code' => '<?php
                     /**
@@ -2612,6 +2651,130 @@ final class ReturnTypeTest extends TestCase
                     }
                     PHP,
             ],
+            'returnByReferenceCallOnAUnionOfClassesThatBothReturnAReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    final class B {
+                        private int $w = 1;
+
+                        public function &value(): int {
+                            return $this->w;
+                        }
+                    }
+
+                    function &f(A|B $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnByReferenceCallOnAnIntersectionOneOfWhosePartsReturnsAReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface I {
+                        public function value(): int;
+                    }
+
+                    class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    function &f(A&I $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'returnByReferenceCallOnAnIntersectionWhosePartReturningAReferenceIsLast' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface I {
+                        public function value(): int;
+                    }
+
+                    class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    function &f(I&A $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'returnByReferenceCallThroughAMagicCallReturningByReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    /** @method int value() */
+                    final class B {
+                        private int $w = 1;
+
+                        /** @param list<mixed> $args */
+                        public function &__call(string $name, array $args): int {
+                            return $this->w;
+                        }
+                    }
+
+                    function &f(B $x): int {
+                        return $x->value();
+                    }
+
+                    function &g(A|B $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnByReferenceItemOfAnArrayObjectOrOfWhatACallReturns' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param ArrayObject<string, int> $a */
+                    function &item(ArrayObject $a): int {
+                        return $a["k"];
+                    }
+
+                    /** @return list<int> */
+                    function values(): array {
+                        return [1];
+                    }
+
+                    function &first(): int {
+                        return values()[0];
+                    }
+                    PHP,
+            ],
             'returnByReferenceArrayItem' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3959,6 +4122,55 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'MoreSpecificReturnType',
             ],
+            'missingReturnTypeAfterACallThatMayNotReturn' => [
+                'code' => '<?php
+                    /** @return int|never */
+                    function check(bool $b) {
+                        if ($b) {
+                            exit(1);
+                        }
+
+                        return 1;
+                    }
+
+                    function foo(bool $b) {
+                        check($b);
+
+                        return "x";
+                    }',
+                'error_message' => 'MissingReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:30 - Method foo does not have a return type, expecting \'x',
+            ],
+            'missingReturnTypeOfAGeneratorYieldingAfterACallThatMayNotReturn' => [
+                'code' => '<?php
+                    /** @return void|never */
+                    function stop() {
+                        if (rand(0, 10) > 5) {
+                            exit;
+                        }
+                    }
+
+                    function gen() {
+                        stop();
+                        yield 1;
+                    }',
+                'error_message' => 'Method gen does not have a return type, expecting Generator<int, 1, mixed, null',
+            ],
+            'missingVoidReturnTypeAfterACallThatMayNotReturn' => [
+                'code' => '<?php
+                    /** @return void|never */
+                    function stop() {
+                        if (rand(0, 10) > 5) {
+                            exit;
+                        }
+                    }
+
+                    function foo() {
+                        stop();
+
+                        return;
+                    }',
+                'error_message' => 'Method foo does not have a return type, expecting void',
+            ],
             'voidNeverDeclaredWithOnlyAnImplicitReturnInAMethod' => [
                 'code' => '<?php
                     class A {
@@ -4807,6 +5019,205 @@ final class ReturnTypeTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'NonVariableReferenceReturn',
+            ],
+            'returnByReferenceCallOnAUnionOfClassesOneOfWhichReturnsAValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    final class B {
+                        public function value(): int {
+                            return 1;
+                        }
+                    }
+
+                    function &f(A|B $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+                'error_levels' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
+            ],
+            'returnByReferenceCallOnAUnionOfAnIntersectionAndAClassThatReturnsAValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface I {
+                        public function value(): int;
+                    }
+
+                    class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    final class B {
+                        public function value(): int {
+                            return 1;
+                        }
+                    }
+
+                    function &f((A&I)|B $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'returnByReferenceCallOnAnIntersectionNoPartOfWhichReturnsAReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface I {
+                        public function value(): int;
+                    }
+
+                    interface J {
+                        public function value(): int;
+                    }
+
+                    function &f(I&J $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'returnByReferenceCallOnAUnionOfClassesOneOfWhichReturnsAValueThroughAMagicCall' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    /** @method int value() */
+                    final class B {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): int {
+                            return 1;
+                        }
+                    }
+
+                    function &f(A|B $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'returnByReferenceCallOnAUnionOfClassesTheFirstOfWhichReturnsAValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    final class B {
+                        public function value(): int {
+                            return 1;
+                        }
+                    }
+
+                    function &f(B|A $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+                'error_levels' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
+            ],
+            'returnByReferenceStaticCallOnAUnionOfClassesOneOfWhichReturnsAValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private static int $v = 1;
+
+                        public static function &value(): int {
+                            return self::$v;
+                        }
+                    }
+
+                    final class B {
+                        public static function value(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param class-string<A>|class-string<B> $c */
+                    function &f(string $c): int {
+                        return $c::value();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+            ],
+            'returnByReferenceItemOfAClassConstant' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class M {
+                        const MAP = ["a" => 1];
+
+                        public function &get(string $k): int {
+                            return self::MAP[$k];
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+            ],
+            'returnByReferenceItemOfALiteralArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function &f(): int {
+                        return [1][0];
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+            ],
+            'returnByReferenceCharacterOfAString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function &f(string &$s): string {
+                        return $s[0];
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+            ],
+            'returnByReferenceItemOfAnArrayAccessWhoseOffsetGetReturnsAValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @implements ArrayAccess<string, int> */
+                    final class AA implements ArrayAccess {
+                        public function offsetExists(mixed $o): bool { return true; }
+                        public function offsetGet(mixed $o): int { return 1; }
+                        public function offsetSet(mixed $o, mixed $v): void {}
+                        public function offsetUnset(mixed $o): void {}
+                    }
+
+                    function &f(AA $a): int {
+                        return $a["k"];
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+                'error_levels' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
             ],
             'returnByReferenceCallThroughANullsafeChain' => [
                 'code' => <<<'PHP'
