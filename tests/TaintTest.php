@@ -5853,6 +5853,42 @@ final class TaintTest extends TestCase
                 $deep = ["a" => ["b" => ["mac" => hash_hmac("sha256", "a", "key"), "id" => stored()]]];
                 if ($deep["a"]["b"]["mac"] === $given) {} // TaintedTimingComparison
                 if ($deep["a"]["b"]["id"] === $given) {}',
+            'macsUnderKeysKnownInPart' => '
+                $given = stored();
+                $name = stored();
+                $mac = hash_hmac("sha256", "a", "key");
+                $prefixed = [];
+                $prefixed["sig_" . $name] = $mac;
+                if ($prefixed["sig_v1"] === $given) {} // TaintedTimingComparison
+                if (($prefixed["id"] ?? "") === $given) {}
+                $either = ["a" => $mac, "b" => $mac, "c" => stored(), "d" => stored()];
+                $key = rand(0, 1) ? "a" : "b";
+                if ($either[$key] === $given) {} // TaintedTimingComparison
+                $other_key = rand(0, 1) ? "c" : "d";
+                if ($either[$other_key] === $given) {}
+                /** @param array<string, string> $names */
+                function byName(array $names, string $given): bool {
+                    $macs = [];
+                    foreach ($names as $name => $value) {
+                        $macs[$name] = hash_hmac("sha256", $value, "key");
+                    }
+                    return $macs["a"] === $given; // TaintedTimingComparison
+                }',
+            'macsReplacedUnderTheirKey' => '
+                $given = stored();
+                $row = ["mac" => hash_hmac("sha256", "a", "key"), "old" => hash_hmac("sha256", "b", "key")];
+                $row["mac"] = "public";
+                $copy = $row;
+                if ($copy["mac"] === $given) {}
+                if ($copy["old"] === $given) {} // TaintedTimingComparison',
+            'macsThroughVariadicArguments' => '
+                /** @psalm-pure */
+                function first(string ...$values): string { return $values[0] ?? ""; }
+                /** @psalm-pure */
+                function second(string ...$values): string { return $values[1] ?? ""; }
+                $mac = hash_hmac("sha256", "a", "key");
+                if (first($mac, "a") === stored()) {} // TaintedTimingComparison
+                if (second("a", $mac) === stored()) {} // TaintedTimingComparison',
             // a plain hash in nested arrays is hardly one to verify
             'plainHashesInNestedArrays' => '
                 $given = (string) $_GET["t"];
