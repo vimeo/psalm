@@ -270,6 +270,29 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * What Context::$references_to_external_scope holds for a reference to $expr, null when it is a local variable
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isReferencedExprExternal(
+        StatementsAnalyzer $statements_analyzer,
+        Expr $expr,
+        string $var_id,
+        Context $context,
+    ): ?bool {
+        // TODO handle items and properties differently so they are detected as unused if what holds them is unused?
+        if ($expr instanceof PropertyFetch || $expr instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
+            return true;
+        }
+
+        $is_external = $context->references_to_external_scope[$var_id] ?? null;
+
+        return $expr instanceof ArrayDimFetch
+            ? $is_external === true || self::isItemExternal($statements_analyzer, $expr->var, $context)
+            : $is_external;
+    }
+
+    /**
      * Whether writing an item of $container, an array or an object, writes more than local variables
      *
      * @psalm-capabilities read-props
@@ -2196,7 +2219,7 @@ final class AssignmentAnalyzer
         // When assigning an existing reference as a reference it removes the
         // old reference, so it's no longer potentially from a confusing scope.
         unset($context->references_possibly_from_confusing_scope[$lhs_var_id]);
-        $rhs_is_external = $context->references_to_external_scope[$rhs_var_id] ?? null;
+        $rhs_is_external = self::isReferencedExprExternal($statements_analyzer, $stmt->expr, $rhs_var_id, $context);
         unset($context->references_to_external_scope[$lhs_var_id]);
         if ($rhs_is_external !== null) {
             $context->references_to_external_scope[$lhs_var_id] = $rhs_is_external;
@@ -2249,13 +2272,6 @@ final class AssignmentAnalyzer
         $context->references_in_scope[$lhs_var_id] = $rhs_var_id;
         $context->referenced_counts[$rhs_var_id] = ($context->referenced_counts[$rhs_var_id] ?? 0) + 1;
         $context->forgetReferencesReleasedFromBoundOnes($lhs_var_id);
-        if (str_contains($rhs_var_id, '[')) {
-            // Reference to array item, we always consider array items to be an external scope for references
-            // TODO handle differently so it's detected as unused if the array is unused?
-            $context->references_to_external_scope[$lhs_var_id] = $rhs_is_external === true
-                || !$stmt->expr instanceof ArrayDimFetch
-                || self::isItemExternal($statements_analyzer, $stmt->expr->var, $context);
-        }
         $property_fetch = $stmt->expr;
         while ($property_fetch instanceof ArrayDimFetch) {
             $property_fetch = $property_fetch->var;
@@ -2264,10 +2280,6 @@ final class AssignmentAnalyzer
         if ($property_fetch instanceof PropertyFetch
             || $property_fetch instanceof PhpParser\Node\Expr\StaticPropertyFetch
         ) {
-            // Reference to a property, we always consider properties to be an external scope for references
-            // TODO handle differently so it's detected as unused if the object is unused?
-            $context->references_to_external_scope[$lhs_var_id] = true;
-
             $property_ids = [];
             // only a write to a variable checks its reference constraint
             $referenced_type = $stmt->var instanceof PhpParser\Node\Expr\Variable
