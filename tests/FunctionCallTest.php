@@ -8386,6 +8386,20 @@ final class FunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'pregReplaceCallbackWithUnmatchedAsNullFlagInAVariable' => [
+                'code' => '<?php
+                    $flags = PREG_UNMATCHED_AS_NULL;
+                    preg_replace_callback(
+                        "#^([a-z]+)$|^([0-9]+)$#",
+                        fn (array $m): string => $m[1] === null ? "1" : "a",
+                        "1234567890",
+                        -1,
+                        $count,
+                        $flags,
+                    );',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'pregReplaceCallbackWithFlagsThatAreNotKnown' => [
                 'code' => '<?php
                     function spread(): void {

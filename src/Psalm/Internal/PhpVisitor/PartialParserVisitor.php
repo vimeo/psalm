@@ -328,25 +328,11 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
         if ($start_offset !== 0 || $end_offset !== 0 || $line_offset !== 0) {
             if ($start_offset !== 0) {
                 if ($cs) {
-                    $new_comments = [];
-
-                    foreach ($cs as $c) {
-                        if ($c instanceof PhpParser\Comment\Doc) {
-                            $new_comments[] = new PhpParser\Comment\Doc(
-                                $c->getText(),
-                                $c->getStartLine() + $line_offset,
-                                $c->getStartFilePos() + $start_offset,
-                            );
-                        } else {
-                            $new_comments[] = new PhpParser\Comment(
-                                $c->getText(),
-                                $c->getStartLine() + $line_offset,
-                                $c->getStartFilePos() + $start_offset,
-                            );
-                        }
-                    }
-
-                    $node->setAttribute('comments', $new_comments);
+                    $node->setAttribute('comments', OffsetShifterVisitor::shiftComments(
+                        $cs,
+                        $line_offset,
+                        static fn(int $pos): int => $pos + $start_offset,
+                    ));
 
                     $node->setAttribute('startFilePos', $attrs['startFilePos'] + $start_offset);
                 } else {
