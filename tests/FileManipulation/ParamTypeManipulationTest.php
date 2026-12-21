@@ -870,6 +870,43 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
+            'addMissingParamTypeBeforeACommentWithAnAmpersandOrAnEllipsis' => [
+                'input' => '<?php
+                    class C {
+                        public function foo(& /* read & write */ $bar) : void {
+                            $bar .= " me";
+                        }
+
+                        public function baz(/* a & b */ ... /* the ... rest */ $rest) : void {
+                        }
+                    }
+
+                    $a = "hello";
+                    (new C)->foo($a);
+                    (new C)->baz("hi");',
+                'output' => '<?php
+                    class C {
+                        /**
+                         * @psalm-param \'hello\' $bar
+                         */
+                        public function foo(string & /* read & write */ $bar) : void {
+                            $bar .= " me";
+                        }
+
+                        /**
+                         * @psalm-param \'hi\' $rest
+                         */
+                        public function baz(/* a & b */ string ... /* the ... rest */ $rest) : void {
+                        }
+                    }
+
+                    $a = "hello";
+                    (new C)->foo($a);
+                    (new C)->baz("hi");',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
             'addMissingParamAndReturnTypesWithTheDocblockOfTheParam' => [
                 'input' => '<?php
                     final class C {
