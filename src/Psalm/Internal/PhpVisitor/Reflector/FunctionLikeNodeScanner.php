@@ -55,12 +55,14 @@ use Psalm\Storage\Possibilities;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 use ReflectionFunction;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_any;
 use function array_fill_keys;
 use function array_keys;
 use function array_pop;
@@ -1883,8 +1885,8 @@ final class FunctionLikeNodeScanner
 
     /**
      * The names of the properties of `$this` the body of a method uses, or null if it may use the object otherwise,
-     * and so what a parent class keeps in it: `$this` itself, a property of a name not known statically, or a static
-     * call, which gives `$this` to a method of a parent class
+     * and so what a parent class keeps in it: `$this` itself, a property of a name not known statically, included code,
+     * or a call that can give `$this` to a method of a parent class, as static calls and those of callables do
      *
      * @param array<PhpParser\Node\Stmt> $stmts
      * @return ?list<string>
@@ -1908,15 +1910,14 @@ final class FunctionLikeNodeScanner
                     return false;
                 }
 
-                // `[parent::class, 'method']` is a callable
-                if ($node instanceof PhpParser\Node\Expr\ClassConstFetch) {
-                    return $node->class instanceof PhpParser\Node\Name
-                        && $node->class->isSpecialClassName()
-                        && $node->name instanceof PhpParser\Node\Identifier
-                        && $node->name->toLowerString() === 'class';
+                if ($node instanceof PhpParser\Node\Expr\FuncCall) {
+                    return !$node->name instanceof PhpParser\Node\Name
+                        || self::mayCallACallable($node->name->getLast());
                 }
 
                 return $node instanceof PhpParser\Node\Expr\StaticCall
+                    || $node instanceof PhpParser\Node\Expr\Include_
+                    || $node instanceof PhpParser\Node\Expr\Eval_
                     || ($node instanceof PhpParser\Node\Expr\Variable
                         && $node->name === 'this'
                         && !isset($property_objects[spl_object_id($node)]));
@@ -1924,5 +1925,19 @@ final class FunctionLikeNodeScanner
         );
 
         return $other_use === null ? $property_names : null;
+    }
+
+    /**
+     * Whether a builtin function of this name takes a callable, which it calls with the `$this` of its caller
+     */
+    private static function mayCallACallable(string $function_name): bool
+    {
+        return array_any(
+            InternalCallMapHandler::getCallablesFromCallMap($function_name) ?? [],
+            static fn(TCallable $callable): bool => array_any(
+                $callable->params ?? [],
+                static fn(FunctionLikeParameter $param): bool => str_contains($param->type?->getId() ?? '', 'callable'),
+            ),
+        );
     }
 }
