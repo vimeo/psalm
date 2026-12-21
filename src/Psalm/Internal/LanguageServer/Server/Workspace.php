@@ -64,8 +64,7 @@ final class Workspace
 
             if ($file_path === $composer_lock_file) {
                 $this->server->logInfo('Composer.lock file changed. Analyzing the open files again');
-                // not the references between files, which tell what to scan again for the other changes
-                $this->codebase->file_reference_provider->setAnalyzedMethods([]);
+                $this->server->analyzeAllMethods();
                 $reanalyze = true;
                 continue;
             }
@@ -79,7 +78,8 @@ final class Workspace
 
             $in_project = $this->codebase->config->isInProjectDirs($file_path);
 
-            if ($change->type === FileChangeType::DELETED) {
+            // a file that is back, e.g. of a package that composer replaced, only changed
+            if ($change->type === FileChangeType::DELETED && !$this->codebase->fileExists($file_path)) {
                 // e.g. the generated files of a cache
                 if (!$in_project && !$this->codebase->file_storage_provider->has($file_path)) {
                     continue;
@@ -101,6 +101,9 @@ final class Workspace
             //If the file is currently open then dont analyze it because its tracked in didChange
             if (!isset($this->codebase->file_provider->getOpenFilesPath()[$file_path])) {
                 $changed_files[$file_path] = $change->uri;
+                $reanalyze = true;
+            } elseif (!$this->codebase->file_storage_provider->has($file_path)) {
+                // it was opened before it was on disk, so it is not analyzed yet
                 $reanalyze = true;
             }
         }
