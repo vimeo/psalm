@@ -24,7 +24,12 @@ final class FinallyScope
     public array $returns = [];
 
     /**
-     * @param array<string, Union> $vars_in_scope
+     * @var array<string, Union>
+     */
+    public readonly array $vars_before_try;
+
+    /**
+     * @param array<string, Union> $vars_in_scope the variables before the try
      * @param ?TryScope $outer_try_scope the try the one of this finally is in
      * @psalm-mutation-free
      */
@@ -32,6 +37,7 @@ final class FinallyScope
         public array $vars_in_scope,
         public readonly ?TryScope $outer_try_scope = null,
     ) {
+        $this->vars_before_try = $vars_in_scope;
     }
 
     /**
@@ -46,22 +52,25 @@ final class FinallyScope
     }
 
     /**
-     * Adds a variable of a context that goes on to the finally block (return, throw, break, continue, catch)
+     * Adds the variables of a context that goes on to the finally block (return, throw, break, continue, catch)
      *
+     * @param array<string, Union> $vars_in_scope
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    public function addVarAtExit(string $var_id, Union $type, Codebase $codebase): void
+    public function addVarsAtExit(array $vars_in_scope, Codebase $codebase): void
     {
-        if (isset($this->vars_in_scope[$var_id])) {
-            if ($this->vars_in_scope[$var_id] !== $type) {
-                $this->vars_in_scope[$var_id] = Type::combineUnionTypes(
-                    $this->vars_in_scope[$var_id],
-                    $type,
-                    $codebase,
-                );
+        foreach ($vars_in_scope as $var_id => $type) {
+            if (isset($this->vars_in_scope[$var_id])) {
+                if ($this->vars_in_scope[$var_id] !== $type) {
+                    $this->vars_in_scope[$var_id] = Type::combineUnionTypes(
+                        $this->vars_in_scope[$var_id],
+                        $type,
+                        $codebase,
+                    );
+                }
+            } elseif (!self::isUnknownBeforeTry($var_id)) {
+                $this->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true, true);
             }
-        } elseif (!self::isUnknownBeforeTry($var_id)) {
-            $this->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true, true);
         }
     }
 }

@@ -595,6 +595,100 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'newThroughAnInheritedConstructorTakesTheDeepestBoundsLikeThroughItsOwn' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @param array<T>|T $x */
+                        public function __construct(public mixed $x) {}
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Box<U>
+                     */
+                    final class Sub extends Box {}
+
+                    $own = new Box([1]);
+                    $inherited = new Sub([1]);',
+                'assertions' => [
+                    '$own===' => 'Box<`_0:1>',
+                    '$inherited===' => 'Sub<`_1:1>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'newThroughAnInheritedConstructorKeepsAnIntRangeKeyOpen' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template T
+                     */
+                    class ArrayCollection {
+                        /** @param array<TKey, T> $elements */
+                        public function __construct(private array $elements) {}
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template T
+                     * @extends ArrayCollection<TKey, T>
+                     */
+                    final class MyArrayCollection extends ArrayCollection {}
+
+                    final class Bar {}
+
+                    final class Baz {
+                        /** @var MyArrayCollection<int, Bar> */
+                        private MyArrayCollection $bars;
+
+                        /** @param list<Bar> $bars */
+                        public function __construct(array $bars) {
+                            $this->bars = new MyArrayCollection($bars);
+                        }
+                    }
+
+                    /** @return list<Bar> */
+                    function bars(): array {
+                        return [];
+                    }
+
+                    $c = new MyArrayCollection(bars());',
+                'assertions' => [
+                    '$c===' => 'MyArrayCollection<int<0, max>, Bar>',
+                ],
+                'ignored_issues' => ['UnusedProperty'],
+                'php_version' => '8.0',
+            ],
+            'newThroughAnInheritedConstructorTakesAWiderArgumentLikeThroughItsOwn' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    class Ref {
+                        /** @param T $value */
+                        public function __construct(public object $value) {}
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Ref<U>
+                     */
+                    final class ChildRef extends Ref {}
+
+                    class Foo {}
+                    final class Sub extends Foo {}
+
+                    /** @param Ref<Foo> $ref */
+                    function takesFoo(Ref $ref): void {}
+
+                    $own = new Ref(new Sub());
+                    takesFoo($own);
+
+                    $inherited = new ChildRef(new Sub());
+                    takesFoo($inherited);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classImplementingADiamondOfInterfacesFitsTheirCommonParent' => [
                 'code' => '<?php
                     /** @template A */
@@ -757,6 +851,44 @@ final class ClassTemplateExtendsTest extends TestCase
                         /** @psalm-check-type-exact $named = list<int> */;
                     }',
                 'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedConstructorBindsATemplateGivenInsideAnExtendedTypeByEachVariadicArgument' => [
+                'code' => '<?php
+                    /** @template A */
+                    class Holder {
+                        /**
+                         * @param A ...$values
+                         * @no-named-arguments
+                         */
+                        public function __construct(mixed ...$values) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Holder<list<T>>
+                     */
+                    final class ListHolder extends Holder {}
+
+                    /** @template A */
+                    class NamedHolder {
+                        /** @param A ...$values */
+                        public function __construct(mixed ...$values) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends NamedHolder<list<T>>
+                     */
+                    final class NamedListHolder extends NamedHolder {}
+
+                    $positional = new ListHolder([1], ["a"]);
+                    $named = new NamedListHolder(ints: [1], strings: ["a"]);',
+                'assertions' => [
+                    '$positional' => 'ListHolder<int|string>',
+                    '$named' => 'NamedListHolder<int|string>',
+                ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -2082,6 +2214,301 @@ final class ClassTemplateExtendsTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'inheritedUnionKeepsTheMemberWithTheKeyOfTheTemplateArgument' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {
+                        /** @var T|array<string, int> */
+                        public $property = [];
+
+                        /** @param T|array<string, int> $x */
+                        abstract public function take($x): void;
+                    }
+
+                    /** @extends Base<array<string, string>> */
+                    class Child extends Base {
+                        public function take($x): void {
+                            /** @psalm-check-type-exact $x = array<string, int|string> */
+                            echo count($x);
+                        }
+                    }
+
+                    function test(Child $child): void {
+                        $child->take(["a" => 1]);
+                        $child->take(["a" => "b"]);
+                        $child->property = ["a" => 1];
+                        $child->property = ["a" => "b"];
+                    }',
+            ],
+            'inheritedIntersectionWithATemplateKeepsItsMembers' => [
+                'code' => '<?php
+                    interface Animal {
+                        public function name(): string;
+                    }
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @param T&Countable $x */
+                        abstract public function first($x): int;
+
+                        /** @param Countable&T $x */
+                        abstract public function second($x): int;
+
+                        /** @param list<T&Countable> $xs */
+                        abstract public function nested($xs): int;
+                    }
+
+                    /**
+                     * @template U of Animal
+                     * @extends Base<U>
+                     */
+                    abstract class Middle extends Base {}
+
+                    /** @extends Middle<Animal> */
+                    class Child extends Middle {
+                        public function first($x): int {
+                            return count($x) + strlen($x->name());
+                        }
+
+                        public function second($x): int {
+                            return count($x) + strlen($x->name());
+                        }
+
+                        public function nested($xs): int {
+                            return count($xs[0]) + strlen($xs[0]->name());
+                        }
+                    }',
+            ],
+            'inheritedIntersectionWithATemplateGivenAUnionIsAUnionOfIntersections' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @param T&Countable $x */
+                        abstract public function take($x): int;
+                    }
+
+                    /** @extends Base<A|B> */
+                    class Child extends Base {
+                        public function take($x): int {
+                            /** @psalm-check-type-exact $x = (A&Countable)|(B&Countable) */
+                            return count($x);
+                        }
+                    }',
+            ],
+            'inheritedIntersectionWithATemplatePassedThroughClassesInBetween' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @var (Countable&T)|null */
+                        public $property = null;
+
+                        /** @var (Countable&T)|null */
+                        public $redeclared = null;
+
+                        /** @param Countable&T $x */
+                        abstract public function take($x): int;
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Base<U>
+                     */
+                    abstract class Middle extends Base {}
+
+                    /**
+                     * @template V of object
+                     * @extends Middle<V>
+                     */
+                    class Child extends Middle {
+                        public $redeclared = null;
+
+                        public function take($x): int {
+                            return count($x);
+                        }
+                    }
+
+                    /**
+                     * @param Child<ArrayObject<int, int>> $child
+                     * @param ArrayObject<int, int> $object
+                     */
+                    function test(Child $child, ArrayObject $object): int {
+                        $child->property = $object;
+                        $child->redeclared = $object;
+
+                        return $child->take($object);
+                    }',
+            ],
+            'extendedIntersectionWithATemplateKeepsItsMembers' => [
+                'code' => '<?php
+                    interface Marked {
+                        public function mark(): int;
+                    }
+
+                    interface Named {
+                        public function name(): string;
+                    }
+
+                    class A {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @var (Countable&T)|null */
+                        public $property = null;
+
+                        /** @param T $x */
+                        abstract public function take($x): int;
+                    }
+
+                    /**
+                     * @template U of object
+                     * @template W of object
+                     * @extends Base<U&Marked&W>
+                     */
+                    abstract class Middle extends Base {}
+
+                    /**
+                     * @template V of object
+                     * @extends Middle<V, Named>
+                     */
+                    class Child extends Middle {
+                        public $property = null;
+
+                        public function take($x): int {
+                            return $x->mark() + strlen($x->name()) + ($this->property ? $this->property->mark() : 0);
+                        }
+                    }
+
+                    /** @extends Middle<A, Named> */
+                    class ConcreteChild extends Middle {
+                        public function take($x): int {
+                            /** @psalm-check-type-exact $x = A&Marked&Named */
+                            return $x->mark() + strlen($x->name());
+                        }
+                    }
+
+                    /** @param Child<A> $child */
+                    function test(Child $child): int {
+                        $property = $child->property;
+
+                        return $property ? $property->mark() + strlen($property->name()) : 0;
+                    }',
+            ],
+            'extendedIntersectionWithATemplateOfTwoParentsOfAnInterface' => [
+                'code' => '<?php
+                    interface Marked {
+                        public function mark(): int;
+                    }
+
+                    interface Named {
+                        public function name(): string;
+                    }
+
+                    class A {}
+
+                    class Good extends A implements Marked, Named {
+                        public function mark(): int {
+                            return 1;
+                        }
+
+                        public function name(): string {
+                            return "";
+                        }
+                    }
+
+                    /** @template T of object */
+                    interface Root {
+                        /** @param T $x */
+                        public function take($x): int;
+                    }
+
+                    /**
+                     * @template U of object
+                     * @template W of object
+                     * @extends Root<U&Marked&W>
+                     */
+                    interface First extends Root {}
+
+                    /**
+                     * @template U of object
+                     * @template W of object
+                     * @extends Root<U&Marked&W>
+                     */
+                    interface Second extends Root {}
+
+                    /**
+                     * @template X of object
+                     * @template Y of object
+                     * @extends First<X, Y>
+                     * @extends Second<X, Y>
+                     */
+                    interface Both extends First, Second {}
+
+                    /** @implements Both<A, Named> */
+                    abstract class Child implements Both {
+                        public function take($x): int {
+                            return $x->mark() + strlen($x->name());
+                        }
+                    }
+
+                    function test(Child $child): int {
+                        return $child->take(new Good);
+                    }',
+            ],
+            'extendedIntersectionWithATemplateHoldingTheTemplate' => [
+                'code' => '<?php
+                    class A {}
+
+                    /** @template TValue */
+                    interface Box {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @param T $x */
+                        abstract public function take($x): void;
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Base<U&Box<U>>
+                     */
+                    abstract class Middle extends Base {}
+
+                    /** @extends Middle<A> */
+                    class Child extends Middle {
+                        public function take($x): void {}
+                    }
+
+                    /** @param A&Box<A> $x */
+                    function test(Child $child, A $x): void {
+                        $child->take($x);
+                    }',
+            ],
+            'inheritedIntersectionWithATemplateGivenATemplate' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @param T&Countable $x */
+                        abstract public function take($x): int;
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Base<U>
+                     */
+                    class Child extends Base {
+                        public function take($x): int {
+                            return count($x);
+                        }
+                    }
+
+                    /** @param Child<ArrayObject<int, int>> $child */
+                    function test(Child $child): int {
+                        return $child->take(new ArrayObject([1]));
+                    }',
             ],
             'inheritedDocblockReturnTypeResolvesSwappedTemplates' => [
                 'code' => '<?php
@@ -8309,6 +8736,96 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'inheritedIntersectionWithATemplateRefusesATypeWithoutItsMembers' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @param T&Countable $x */
+                        abstract public function take($x): void;
+                    }
+
+                    /** @extends Base<Foo> */
+                    class Child extends Base {
+                        public function take($x): void {}
+                    }
+
+                    (new Child)->take(new Foo);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'inheritedPropertyOfAnIntersectionWithATemplateRefusesATypeWithoutItsMembers' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @var (T&Countable)|null */
+                        public $property = null;
+                    }
+
+                    /** @extends Base<Foo> */
+                    class Child extends Base {}
+
+                    function test(Child $child): void {
+                        $child->property = new Foo;
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'newThroughAnInheritedConstructorKeepsTheClassStringBoundOfARenamedTemplate' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    class Ref {
+                        /** @param class-string<T> $class */
+                        public function __construct(public string $class) {}
+                        /** @param class-string<T> $class */
+                        public function set(string $class): void {}
+                        /** @param T $o */
+                        public function put(object $o): void {}
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Ref<U>
+                     */
+                    final class ChildRef extends Ref {}
+
+                    class Foo {}
+                    final class Sub extends Foo {}
+
+                    $r = new ChildRef(Sub::class);
+                    $r->put(new Foo());',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:29 - Type Foo should be a subtype of Sub',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'newThroughAnInheritedConstructorKeepsTheClassStringBoundOfARenamedTemplateForAClassString' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    class Ref {
+                        /** @param class-string<T> $class */
+                        public function __construct(public string $class) {}
+                        /** @param class-string<T> $class */
+                        public function set(string $class): void {}
+                        /** @param T $o */
+                        public function put(object $o): void {}
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Ref<U>
+                     */
+                    final class ChildRef extends Ref {}
+
+                    class Foo {}
+                    final class Sub extends Foo {}
+
+                    $r = new ChildRef(Sub::class);
+                    $r->set(Foo::class);',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:29 - Argument 1 of ChildRef::set expects class-string<Sub>, but parent type Foo::class provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'classImplementingADiamondOfInterfacesDoesNotFitTheirParentOfAnotherArgument' => [
                 'code' => '<?php
                     /** @template A */

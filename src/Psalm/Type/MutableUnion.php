@@ -413,10 +413,6 @@ final class MutableUnion implements TypeNode
         if ($this->hasMixed() && !$this->isEmptyMixed()) {
             return $this;
         }
-        $old_type = $old_type->getBuilder();
-        if ($new_type) {
-            $new_type = $new_type->getBuilder();
-        }
 
         if ($new_type && $new_type->ignore_nullable_issues) {
             $this->ignore_nullable_issues = true;
@@ -426,9 +422,10 @@ final class MutableUnion implements TypeNode
             $this->ignore_falsable_issues = true;
         }
 
-        foreach ($old_type->types as $old_type_part) {
-            $had = isset($this->types[$old_type_part->getKey()]);
-            $this->removeType($old_type_part->getKey());
+        foreach ($old_type->getAtomicTypes() as $old_type_part) {
+            $old_key = $old_type_part->getKey();
+            $had = isset($this->types[$old_key]);
+            $this->removeType($old_key);
             if (!$had) {
                 if ($old_type_part instanceof TFalse
                     && isset($this->types['bool'])
@@ -476,7 +473,7 @@ final class MutableUnion implements TypeNode
         }
 
         if ($new_type) {
-            foreach ($new_type->types as $key => $new_type_part) {
+            foreach ($new_type->getAtomicTypes() as $key => $new_type_part) {
                 if (!isset($this->types[$key])
                     || ($new_type_part instanceof Scalar
                         && $new_type_part::class === $this->types[$key]::class)

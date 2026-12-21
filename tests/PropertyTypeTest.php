@@ -1301,7 +1301,7 @@ final class PropertyTypeTest extends TestCase
 
         sort($issues);
 
-        self::assertSame(['InvalidScalarArgument:11', 'UndefinedClass:9'], $issues);
+        self::assertSame(['InvalidScalarArgument:11', 'UnanalyzedCode:10', 'UndefinedClass:9'], $issues);
     }
 
     /**
@@ -3806,6 +3806,198 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyPassedByReferenceToAMethodOfAnotherOrANewObjectIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Helper {
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    final class Queue {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        public function __construct(private Helper $h) {}
+
+                        private function viaProperty(): void {
+                            $this->h->clear($this->q);
+                        }
+
+                        private function viaNew(): void {
+                            (new Helper())->clear($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaProperty();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+
+                            if ($this->q !== []) {
+                                $this->viaNew();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyPassedByReferenceToAMethodOfANewObjectOfTheClassIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    final class Queue extends Base {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        private function viaSelf(): void {
+                            (new self())->clear($this->q);
+                        }
+
+                        private function viaStatic(): void {
+                            (new static())->clear($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaSelf();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+
+                            if ($this->q !== []) {
+                                $this->viaStatic();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }
+
+                    class Box {
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    final class Crate extends Box {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        private function viaParent(): void {
+                            (new parent())->clear($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaParent();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyPassedByNameToAByReferenceVariadicIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    function reset_all(int &...$refs): void {
+                        foreach ($refs as &$ref) {
+                            $ref = 0;
+                        }
+                    }
+
+                    final class Counter {
+                        public int $n = 0;
+
+                        private function reset(): void {
+                            reset_all(n: $this->n);
+                        }
+
+                        public function run(): void {
+                            $this->n = 5;
+                            $this->reset();
+                            if ($this->n === 5) {
+                                echo "unchanged";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyPassedByReferenceToAMethodOfAnInheritedNullablePropertyIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    interface Clearer {
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void;
+                    }
+
+                    final class Helper implements Clearer {
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    abstract class Base {
+                        protected ?Clearer $h = null;
+                    }
+
+                    final class Queue extends Base {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        private function viaProperty(): void {
+                            $this->h?->clear($this->q);
+                        }
+
+                        private function outer(): void {
+                            $this->viaProperty();
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaProperty();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+
+                            if ($this->q !== []) {
+                                $this->outer();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'staticPropertyAssignedByAMethodTheCalledMethodCallsIsForgottenAfterTheCall' => [
                 'code' => '<?php
                     final class B {
@@ -4772,6 +4964,178 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.3',
+            ],
+            'itemsOfAPropertyOfAGenericParentWrittenByItsMethodKeepTheTemplateOfTheGenericChild' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var list<T> */
+                        protected array $all = [];
+
+                        /** @param T $value */
+                        protected function add(mixed $value): void {
+                            $this->all[] = $value;
+                        }
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Box<U>
+                     */
+                    class ObjectBox extends Box {
+                        /**
+                         * @param U $value
+                         * @return list<U>
+                         */
+                        public function fill(object $value): array {
+                            $this->add($value);
+
+                            return $this->all;
+                        }
+
+                        /** @param U $value */
+                        protected function push(object $value): void {
+                            $this->all[] = $value;
+                        }
+                    }
+
+                    /**
+                     * @template W of object
+                     * @extends ObjectBox<W>
+                     */
+                    final class NamedBox extends ObjectBox {
+                        /**
+                         * @param W $value
+                         * @return list<W>
+                         */
+                        public function fillNamed(object $value): array {
+                            $this->push($value);
+
+                            return $this->all;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'itemsOfAPropertyOfAGenericParentWrittenByItsMethodHaveTheTypeTheReceiverBinds' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var list<T> */
+                        public array $all = [];
+
+                        /** @param T $value */
+                        public function add(mixed $value): void {
+                            $this->all[] = $value;
+                        }
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Box<U>
+                     */
+                    final class ObjectBox extends Box {}
+
+                    /** @return ObjectBox<stdClass> */
+                    function bound(): ObjectBox {
+                        return new ObjectBox();
+                    }
+
+                    function unbound(): ObjectBox {
+                        return new ObjectBox();
+                    }
+
+                    $bound = bound();
+                    $bound->add(new stdClass());
+                    $bound_items = $bound->all;
+                    $unbound = unbound();
+                    $unbound->add(new stdClass());
+                    $unbound_items = $unbound->all;',
+                'assertions' => [
+                    '$bound_items===' => 'list<stdClass>',
+                    '$unbound_items===' => 'list<object>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'itemsOfAPropertyWrittenByAMethodOfAClassInBetweenHaveTheTypeTheReceiverBinds' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var list<T> */
+                        public array $all = [];
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Box<U>
+                     */
+                    class ObjectBox extends Box {
+                        /** @param U $value */
+                        public function push(object $value): void {
+                            $this->all[] = $value;
+                        }
+                    }
+
+                    /**
+                     * @template W of object
+                     * @extends ObjectBox<W>
+                     */
+                    final class NamedBox extends ObjectBox {}
+
+                    final class Foo {}
+
+                    /** @return NamedBox<stdClass> */
+                    function named(): NamedBox {
+                        return new NamedBox();
+                    }
+
+                    /**
+                     * @param NamedBox<Foo> $box
+                     * @return list<Foo>
+                     */
+                    function foos(NamedBox $box): array {
+                        $box->push(new Foo());
+                        return $box->all;
+                    }
+
+                    $named = named();
+                    $named->push(new stdClass());
+                    $named_items = $named->all;',
+                'assertions' => [
+                    '$named_items===' => 'list<stdClass>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'itemsOfAPropertyOfTheParentWrittenByAMethodOfThisKeepTheTemplateOfTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var list<T> */
+                        public array $all = [];
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Box<U>
+                     */
+                    final class ObjectBox extends Box {
+                        /** @param U $value */
+                        public function push(object $value): void {
+                            $this->all[] = $value;
+                        }
+
+                        /**
+                         * @param U $value
+                         * @return list<U>
+                         */
+                        public function pushed(object $value): array {
+                            $this->push($value);
+                            return $this->all;
+                        }
+                    }',
             ],
             'privatePropertyWithTheNameOfAPrivateOneAssignedByAParentMethodIsKept' => [
                 'code' => '<?php
@@ -12134,6 +12498,40 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'NullableReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'propertyPassedByValueToAMethodOfAnotherObjectIsKeptAfterTheCall' => [
+                'code' => '<?php
+                    final class Helper {
+                        /** @param list<string> $items */
+                        public function count(array $items): int {
+                            return count($items);
+                        }
+                    }
+
+                    final class Queue {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        public function __construct(private Helper $h) {}
+
+                        private function viaProperty(): void {
+                            $this->h->count($this->q);
+                            (new Helper())->count($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaProperty();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:24:38 - Type non-empty-list<string> for $this->q is never falsy',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'staticPropertyItemWrittenThenAssignedThroughAReferenceByAMethodIsForgottenAfterTheCall' => [
                 'code' => '<?php

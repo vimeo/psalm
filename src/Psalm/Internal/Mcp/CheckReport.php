@@ -136,7 +136,7 @@ final class CheckReport
             /** @var mixed $report */
             $report = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
         } catch (JsonException $e) {
-            throw new ToolError('Psalm wrote an invalid report: ' . $e->getMessage());
+            throw new ToolError('Psalm wrote an invalid report: ' . $e->getMessage(), 0, $e);
         }
 
         $issues = [];

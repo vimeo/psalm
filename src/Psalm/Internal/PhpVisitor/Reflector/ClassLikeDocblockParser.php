@@ -24,11 +24,9 @@ use function array_column;
 use function array_fill_keys;
 use function array_key_first;
 use function count;
-use function explode;
 use function preg_match;
 use function reset;
 use function strlen;
-use function substr_count;
 use function trim;
 
 /**
@@ -130,17 +128,6 @@ final class ClassLikeDocblockParser
 
         if (isset($parsed_docblock->tags['deprecated'])) {
             $info->deprecated = true;
-        }
-
-        if (isset($parsed_docblock->tags['since'])) {
-            $since = trim((string) reset($parsed_docblock->tags['since']));
-            // Only a PHP-version `@since` (major in 4/5/7/8, e.g. `8.5`) is meaningful here; the
-            // caller additionally restricts this to stub files, since `@since` is commonly used
-            // with a project version rather than the PHP version.
-            if (preg_match('/^([4578])\.(\d)(\.\d+)?(\s+PHP)?$/i', $since, $since_match)) {
-                $info->since_php_major_version = (int) $since_match[1];
-                $info->since_php_minor_version = (int) $since_match[2];
-            }
         }
 
         if (isset($parsed_docblock->tags['internal'])) {
@@ -265,25 +252,14 @@ final class ClassLikeDocblockParser
             $info->override_method_visibility = true;
         }
 
-        if (isset($parsed_docblock->tags['psalm-suppress'])) {
-            foreach ($parsed_docblock->tags['psalm-suppress'] as $offset => $suppress_entry) {
-                foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $suppressed_issue) {
-                    $info->suppressed_issues[$issue_offset + $offset] = $suppressed_issue;
-                }
-            }
-        }
+        $info->suppressed_issues = DocblockParser::getSuppressedIssues($parsed_docblock->tags['psalm-suppress'] ?? []);
 
         $imported_types = ($parsed_docblock->tags['phpstan-import-type'] ?? []) +
             ($parsed_docblock->tags['psalm-import-type'] ?? []);
 
         foreach ($imported_types as $offset => $imported_type_entry) {
             $info->imported_types[] = [
-                'line_number' => $comment->getStartLine() + substr_count(
-                    $comment->getText(),
-                    "\n",
-                    0,
-                    $offset - $comment->getStartFilePos(),
-                ),
+                'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
                 'start_offset' => $offset,
                 'end_offset' => $offset + strlen($imported_type_entry),
                 'parts' => CommentAnalyzer::splitDocLine($imported_type_entry),
@@ -325,8 +301,6 @@ final class ClassLikeDocblockParser
                 }
             }
 
-            $comment_lines = explode("\n", $comment->getText());
-
             foreach ($parsed_docblock->combined_tags['method'] as $offset => $method_entry) {
                 /** @var Doc $node_doc_comment */
                 $node_doc_comment = $node->getDocComment();
@@ -337,7 +311,6 @@ final class ClassLikeDocblockParser
                     $node,
                     $node_doc_comment,
                     $comment,
-                    $comment_lines,
                     $method_entry,
                     $offset,
                     $purity_template_map,
@@ -413,12 +386,7 @@ final class ClassLikeDocblockParser
             $info->properties[] = [
                 'name' => $parsed['name'],
                 'type' => $parsed['type'],
-                'line_number' => $comment->getStartLine() + substr_count(
-                    $comment->getText(),
-                    "\n",
-                    0,
-                    $offset - $comment->getStartFilePos(),
-                ),
+                'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
                 'tag' => $property_tag,
                 'start' => $offset,
                 'end' => $offset + $parsed['type_length'],

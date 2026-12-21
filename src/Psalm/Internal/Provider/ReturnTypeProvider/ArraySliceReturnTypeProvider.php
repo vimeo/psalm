@@ -12,6 +12,8 @@ use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -143,7 +145,13 @@ final class ArraySliceReturnTypeProvider implements FunctionReturnTypeProviderIn
             if ($atomic_type instanceof TArray) {
                 $return_atomic_types[] = $dont_preserve_int_keys && $atomic_type->type_params[0]->isInt()
                     ? Type::getListAtomic($atomic_type->type_params[1])
-                    : new TArray($atomic_type->type_params);
+                    : new TArray([
+                        self::getKeyTypeOfSlice(
+                            $atomic_type->type_params[0],
+                            $preserve_int_keys ?: ($dont_preserve_int_keys ? false : null),
+                        ),
+                        $atomic_type->type_params[1],
+                    ]);
                 continue;
             }
 
@@ -171,6 +179,40 @@ final class ArraySliceReturnTypeProvider implements FunctionReturnTypeProviderIn
         return $type && $type->isSingleIntLiteral() && !$type->isFromTypeVariable()
             ? $type->getSingleIntLiteral()->value
             : null;
+    }
+
+    /**
+     * The keys of the slice of a generic array: array_slice() numbers the int keys from 0 again, unless $preserve_keys
+     * is true. null means it may be either.
+     *
+     * @psalm-external-mutation-free
+     */
+    private static function getKeyTypeOfSlice(Union $key_type, ?bool $preserve_keys): Union
+    {
+        if ($preserve_keys === true) {
+            return $key_type;
+        }
+
+        $int_keys = [];
+        $other_keys = [];
+        foreach ($key_type->getAtomicTypes() as $key) {
+            if ($key instanceof TInt) {
+                $int_keys[] = $key;
+            } else {
+                $other_keys[] = $key;
+            }
+        }
+
+        if (!$int_keys) {
+            return $key_type;
+        }
+
+        // a range from 0 has room for as many keys from 0 as it holds
+        $renumbered_key = count($int_keys) === 1 && $int_keys[0] instanceof TIntRange && $int_keys[0]->min_bound === 0
+            ? $int_keys[0]
+            : new TIntRange(0, null);
+
+        return TypeCombiner::combine([...$preserve_keys === null ? $int_keys : [], ...$other_keys, $renumbered_key]);
     }
 
     /**

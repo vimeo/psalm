@@ -12,10 +12,17 @@
 // `readonly` in particular is spelled `@readonly` (immutable classes are readonly already).
 
 namespace {
-    /** @since 8.0 */
+    /**
+     * @since 8.0
+     * @psalm-purity-template TPurity(impure)
+     */
     interface Stringable
     {
-        /** @return string */
+        /**
+         * @psalm-capabilities read-props
+         * @psalm-purity-from-template TPurity
+         * @return string
+         */
         function __toString();
     }
 

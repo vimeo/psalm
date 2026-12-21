@@ -138,7 +138,6 @@ use function array_pop;
 use function array_push;
 use function array_shift;
 use function array_values;
-use function count;
 use function end;
 use function implode;
 use function is_int;
@@ -206,7 +205,7 @@ final class AssignmentAnalyzer
             . ':-:closure';
 
         try {
-            $storage = $statements_analyzer->getCodebase()->getClosureStorage(
+            $storage = $statements_analyzer->codebase->getClosureStorage(
                 $statements_analyzer->getFilePath(),
                 $closure_id,
             );
@@ -214,7 +213,7 @@ final class AssignmentAnalyzer
             return Type::getClosure();
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         // the self of the parameters, which a trait leaves open, is the class of the code that calls the closure
         $params = array_map(
@@ -259,7 +258,7 @@ final class AssignmentAnalyzer
             return Capabilities::WRITE_REFS;
         }
 
-        if (isset($context->references_to_external_scope[$var_id])) {
+        if ($context->references_to_external_scope[$var_id] ?? false) {
             // `global $x`, or a reference into another scope
             return isset($context->vars_in_scope[$var_id]) && $context->vars_in_scope[$var_id]->from_global_state
                 ? Capabilities::WRITE_GLOBALS
@@ -270,12 +269,306 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * Binds $item to what $rhs_var_id holds, in the array it is an item of
+     */
+    private static function bindItemToReference(
+        StatementsAnalyzer $statements_analyzer,
+        ArrayDimFetch $item,
+        string $lhs_var_id,
+        string $rhs_var_id,
+        Context $context,
+    ): void {
+        // the binding puts the item in the array, and replaces what the item was bound to before without writing it
+        unset($context->vars_in_scope[$lhs_var_id]);
+
+        $referenced_type = $context->vars_in_scope[$rhs_var_id];
+
+        ArrayAssignmentAnalyzer::updateArrayType(
+            $statements_analyzer,
+            $item,
+            null,
+            $referenced_type,
+            $context,
+        );
+
+        // an item of the same array, which the write of an item of unknown key forgets, still holds its value
+        $context->vars_in_scope[$rhs_var_id] ??= $referenced_type;
+
+        // what is written through the item can't be tracked: the array holding it counts as used
+        $root_var = $item->var;
+        while ($root_var instanceof ArrayDimFetch) {
+            $root_var = $root_var->var;
+        }
+
+        $root_var_id = ExpressionIdentifier::getExtendedVarId(
+            $root_var,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        if ($root_var_id !== null
+            && isset($context->vars_in_scope[$root_var_id])
+            && ($variable_use_graph = $statements_analyzer->variable_use_graph)
+        ) {
+            foreach ($context->vars_in_scope[$root_var_id]->parent_nodes as $parent_node) {
+                $variable_use_graph->addPath($parent_node, DataFlowNode::getForVariableUse(), 'variable-use');
+            }
+        }
+    }
+
+    /**
+     * What is written through a reference to a property, or to an item of one, has to be of the type of the property
+     */
+    private static function constrainReferenceToProperty(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\AssignRef $stmt,
+        string $lhs_var_id,
+        string $rhs_var_id,
+        bool $rhs_was_set,
+        bool $rhs_possibly_undefined,
+        Context $context,
+    ): void {
+        $property_fetch = $stmt->expr;
+        while ($property_fetch instanceof ArrayDimFetch) {
+            $property_fetch = $property_fetch->var;
+        }
+
+        if ($property_fetch instanceof PropertyFetch
+            || $property_fetch instanceof PhpParser\Node\Expr\StaticPropertyFetch
+        ) {
+            $property_ids = [];
+            // only a write to a variable checks its reference constraint
+            $referenced_type = $stmt->var instanceof PhpParser\Node\Expr\Variable
+                ? self::getReferencedPropertyType(
+                    $statements_analyzer,
+                    $stmt->expr,
+                    $context,
+                    $property_ids,
+                )
+                : null;
+
+            if ($referenced_type === null) {
+                IssueBuffer::maybeAdd(
+                    new UnsupportedPropertyReferenceUsage(
+                        new CodeLocation($statements_analyzer, $stmt),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            } else {
+                $codebase = $statements_analyzer->codebase;
+
+                if ($stmt->expr instanceof ArrayDimFetch) {
+                    self::makeReferencedArrayNonNull($statements_analyzer, $stmt->expr, $context, true);
+                }
+
+                // binding the reference needs to be able to write the property
+                foreach ($property_ids as $property_id) {
+                    if ($codebase->properties->getStorage($property_id)->hasAsymmetricVisibility()) {
+                        ClassLikeAnalyzer::checkPropertyVisibility(
+                            $property_id,
+                            $context,
+                            $statements_analyzer,
+                            new CodeLocation($statements_analyzer, $stmt->expr),
+                            $statements_analyzer->getSuppressedIssues(),
+                            true,
+                            true,
+                        );
+                    }
+                }
+
+                // what is written through the reference is written to the property
+                if (!$referenced_type->hasMixed()) {
+                    $context->byref_constraints[$lhs_var_id] = new ReferenceConstraint(
+                        $referenced_type,
+                        false,
+                        [$rhs_var_id],
+                        $referenced_type,
+                    );
+                }
+
+                // binding creates the item as null when it is not set (the reference's type only gets null above
+                // for an item known to be possibly unset, or of unknown key in a condition)
+                if ($stmt->expr instanceof ArrayDimFetch
+                    && ($rhs_possibly_undefined
+                        || (!$rhs_was_set && !self::getOffsetSetState($statements_analyzer, $stmt->expr)))
+                ) {
+                    if (!$referenced_type->isNullable() && !$referenced_type->hasMixed()) {
+                        IssueBuffer::maybeAdd(
+                            new PossiblyInvalidPropertyAssignmentValue(
+                                'Binding a reference to ' . $rhs_var_id . ' creates it as null when it is not set,'
+                                    . ' but it is declared as ' . $referenced_type->getId(),
+                                new CodeLocation($statements_analyzer, $stmt),
+                                $property_ids[0] ?? $rhs_var_id,
+                            ),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
+                    }
+                }
+            }
+        } elseif (isset($context->byref_constraints[$rhs_var_id])) {
+            // bound to what the other variable is bound to
+            $context->byref_constraints[$lhs_var_id] = $context->byref_constraints[$rhs_var_id];
+        }
+    }
+
+    /**
+     * What Context::$references_to_external_scope holds for a reference to $expr, null when it holds nothing
+     */
+    private static function isReferencedExprExternal(
+        StatementsAnalyzer $statements_analyzer,
+        Expr $expr,
+        string $var_id,
+        Context $context,
+    ): ?bool {
+        // TODO handle items and properties differently so they are detected as unused if what holds them is unused?
+        if ($expr instanceof PropertyFetch) {
+            return true;
+        }
+
+        $is_external = $context->references_to_external_scope[$var_id] ?? null;
+
+        return $expr instanceof ArrayDimFetch
+            ? $is_external === true || self::isItemExternal($statements_analyzer, $expr->var, $context)
+            : $is_external;
+    }
+
+    /**
+     * Whether writing an item of $container, an array or an object, writes more than local variables
+     */
+    public static function isItemExternal(
+        StatementsAnalyzer $statements_analyzer,
+        Expr $container,
+        Context $context,
+    ): bool {
+        while (true) {
+            $container_type = $statements_analyzer->node_data->getType($container);
+
+            if ($container_type === null || $container_type->hasMixed() || $container_type->hasObjectType()) {
+                return true;
+            }
+
+            if (!$container instanceof ArrayDimFetch) {
+                break;
+            }
+
+            // the item may be bound to an external reference
+            $container_id = ExpressionIdentifier::getExtendedVarId(
+                $container,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($container_id !== null && ($context->references_to_external_scope[$container_id] ?? false)) {
+                return true;
+            }
+
+            $container = $container->var;
+        }
+
+        return !$container instanceof PhpParser\Node\Expr\Variable
+            || !is_string($container->name)
+            || self::getExternalWriteCapabilities($context, '$' . $container->name) !== Capabilities::NONE
+            // bound to a static property
+            || str_contains($context->references_in_scope['$' . $container->name] ?? '', '::');
+    }
+
+    /**
+     * Charges writing the variable $root_expr, or an element of the array it holds, for what it may be shared with (see
+     * getExternalWriteCapabilities()). Assigning a by-reference parameter itself is charged by analyze()
+     */
+    public static function chargeRootWrite(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\Variable $root_expr,
+        string $root_name,
+        bool $is_element,
+    ): void {
+        $root_var_name = '$' . $root_name;
+
+        if (VariableFetchAnalyzer::isSuperGlobal($root_var_name)) {
+            $statements_analyzer->signalMutation(
+                Capabilities::WRITE_GLOBALS,
+                $context,
+                'superglobal ' . $root_var_name,
+                ImpureGlobalVariable::class,
+                $root_expr,
+            );
+        } elseif (isset($context->captured_by_ref[$root_var_name])) {
+            // `use (&$x)`: the closure writes state it shares with the enclosing scope, like
+            // a property of its own, plus whatever the enclosing scope needs to write it
+            $closure = $statements_analyzer->getSource();
+
+            if ($closure instanceof ClosureAnalyzer) {
+                $closure->captured_by_ref_writes[$root_var_name] = true;
+                $closure->signalling_by_ref_capture = true;
+            }
+
+            $statements_analyzer->signalMutation(
+                Capabilities::WRITE_THIS_PROPS | $context->captured_by_ref[$root_var_name],
+                $context,
+                'variable ' . $root_var_name . ' captured by reference',
+                ImpureByReferenceAssignment::class,
+                $root_expr,
+            );
+
+            if ($closure instanceof ClosureAnalyzer) {
+                $closure->signalling_by_ref_capture = false;
+            }
+        } elseif (isset($context->referenced_globals[$root_var_name])) {
+            $statements_analyzer->signalMutation(
+                Capabilities::WRITE_GLOBALS,
+                $context,
+                'global variable ' . $root_var_name,
+                ImpureGlobalVariable::class,
+                $root_expr,
+            );
+        } elseif (($context->references_to_external_scope[$root_var_name] ?? false)
+            && !(isset($context->vars_in_scope[$root_var_name]) && $context->vars_in_scope[$root_var_name]->by_ref)
+        ) {
+            // a reference into another scope: assigning a by-reference parameter is charged by analyze()
+            if (isset($context->vars_in_scope[$root_var_name])
+                && $context->vars_in_scope[$root_var_name]->from_global_state
+            ) {
+                // `global $x`
+                $statements_analyzer->signalMutation(
+                    Capabilities::WRITE_GLOBALS,
+                    $context,
+                    'global variable ' . $root_var_name,
+                    ImpureGlobalVariable::class,
+                    $root_expr,
+                );
+            } else {
+                // a reference into another scope: writing through it is what write-refs is
+                $statements_analyzer->signalMutation(
+                    Capabilities::WRITE_REFS,
+                    $context,
+                    'variable ' . $root_var_name . ' from outer scope',
+                    ImpureByReferenceAssignment::class,
+                    $root_expr,
+                );
+            }
+        } elseif ($is_element
+            && isset($context->vars_in_scope[$root_var_name])
+            && $context->vars_in_scope[$root_var_name]->by_ref
+        ) {
+            // an element of a by-reference parameter
+            $statements_analyzer->signalMutation(
+                Capabilities::WRITE_REFS,
+                $context,
+                'variable ' . $root_var_name . ' passed by reference',
+                ImpureByReferenceAssignment::class,
+                $root_expr,
+            );
+        }
+    }
+
+    /**
      * Writing a property of a constant (`CONFIG->debug = true`, `CONFIG->items[] = 1`, `unset(CONFIG->debug)`, passing
      * or binding it by reference) is a compile error before PHP 8.6, whatever the types are
      */
     public static function checkConstantObjectWrite(StatementsAnalyzer $statements_analyzer, Expr $assign_var): void
     {
-        if ($statements_analyzer->getCodebase()->analysis_php_version_id >= 8_06_00) {
+        if ($statements_analyzer->codebase->analysis_php_version_id >= 8_06_00) {
             return;
         }
 
@@ -291,7 +584,7 @@ final class AssignmentAnalyzer
             IssueBuffer::maybeAdd(
                 new ParseError(
                     'Cannot use temporary expression in write context before PHP 8.6',
-                    new CodeLocation($statements_analyzer->getSource(), $assign_var),
+                    new CodeLocation($statements_analyzer, $assign_var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -308,7 +601,7 @@ final class AssignmentAnalyzer
         Expr $assign_var,
         ?string $whole_write_error = '$GLOBALS can only be modified using the $GLOBALS[$name] = $value syntax',
     ): void {
-        if ($statements_analyzer->getCodebase()->analysis_php_version_id < 8_01_00) {
+        if ($statements_analyzer->codebase->analysis_php_version_id < 8_01_00) {
             return;
         }
 
@@ -322,7 +615,7 @@ final class AssignmentAnalyzer
 
         if ($error !== null) {
             IssueBuffer::maybeAdd(
-                new ParseError($error, new CodeLocation($statements_analyzer->getSource(), $assign_var)),
+                new ParseError($error, new CodeLocation($statements_analyzer, $assign_var)),
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
@@ -517,7 +810,7 @@ final class AssignmentAnalyzer
 
         $context->inside_assignment = true;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $base_assign_value = $assign_value;
         $value_goes_to_general_use = self::isGeneralUseTarget($assign_var);
@@ -589,84 +882,14 @@ final class AssignmentAnalyzer
         if ($root_expr instanceof PhpParser\Node\Expr\Variable
             && is_string($root_expr->name)
         ) {
-            $root_var_name = '$' . $root_expr->name;
-            if (VariableFetchAnalyzer::isSuperGlobal($root_var_name)) {
-                $root_is_superglobal = true;
-                $statements_analyzer->signalMutation(
-                    Capabilities::WRITE_GLOBALS,
-                    $context,
-                    'superglobal ' . $root_var_name,
-                    ImpureGlobalVariable::class,
-                    $root_expr,
-                );
-            } elseif (isset($context->captured_by_ref[$root_var_name])) {
-                // `use (&$x)`: the closure writes state it shares with the enclosing scope, like
-                // a property of its own, plus whatever the enclosing scope needs to write it
-                $closure = $statements_analyzer->getSource();
-
-                if ($closure instanceof ClosureAnalyzer) {
-                    $closure->captured_by_ref_writes[$root_var_name] = true;
-                    $closure->signalling_by_ref_capture = true;
-                }
-
-                $statements_analyzer->signalMutation(
-                    Capabilities::WRITE_THIS_PROPS | $context->captured_by_ref[$root_var_name],
-                    $context,
-                    'variable ' . $root_var_name . ' captured by reference',
-                    ImpureByReferenceAssignment::class,
-                    $root_expr,
-                );
-
-                if ($closure instanceof ClosureAnalyzer) {
-                    $closure->signalling_by_ref_capture = false;
-                }
-            } elseif (isset($context->referenced_globals[$root_var_name])) {
-                $statements_analyzer->signalMutation(
-                    Capabilities::WRITE_GLOBALS,
-                    $context,
-                    'global variable ' . $root_var_name,
-                    ImpureGlobalVariable::class,
-                    $root_expr,
-                );
-            } elseif (isset($context->references_to_external_scope[$root_var_name])
-                && !(isset($context->vars_in_scope[$root_var_name]) && $context->vars_in_scope[$root_var_name]->by_ref)
-            ) {
-                // a reference into another scope: a by-reference parameter is charged below
-                if (isset($context->vars_in_scope[$root_var_name])
-                    && $context->vars_in_scope[$root_var_name]->from_global_state
-                ) {
-                    // `global $x`
-                    $statements_analyzer->signalMutation(
-                        Capabilities::WRITE_GLOBALS,
-                        $context,
-                        'global variable ' . $root_var_name,
-                        ImpureGlobalVariable::class,
-                        $root_expr,
-                    );
-                } else {
-                    // a reference into another scope: writing through it is what write-refs is
-                    $statements_analyzer->signalMutation(
-                        Capabilities::WRITE_REFS,
-                        $context,
-                        'variable ' . $root_var_name . ' from outer scope',
-                        ImpureByReferenceAssignment::class,
-                        $root_expr,
-                    );
-                }
-            } elseif ($root_expr !== $assign_var
-                && isset($context->vars_in_scope[$root_var_name])
-                && $context->vars_in_scope[$root_var_name]->by_ref
-            ) {
-                // an element of a by-reference parameter: assigning the parameter itself is
-                // charged below
-                $statements_analyzer->signalMutation(
-                    Capabilities::WRITE_REFS,
-                    $context,
-                    'variable ' . $root_var_name . ' passed by reference',
-                    ImpureByReferenceAssignment::class,
-                    $root_expr,
-                );
-            }
+            $root_is_superglobal = VariableFetchAnalyzer::isSuperGlobal('$' . $root_expr->name);
+            self::chargeRootWrite(
+                $statements_analyzer,
+                $context,
+                $root_expr,
+                $root_expr->name,
+                $root_expr !== $assign_var,
+            );
         }
 
         if ($assign_value) {
@@ -944,34 +1167,20 @@ final class AssignmentAnalyzer
                 && !$comment_type
                 && !str_starts_with($var_id ?? '', '$_')
             ) {
-                $origin_locations = [];
-
-                if ($statements_analyzer->variable_use_graph) {
-                    foreach ($assign_value_type->parent_nodes as $parent_node) {
-                        $origin_locations = [
-                            ...$origin_locations,
-                            ...$statements_analyzer->variable_use_graph->getOriginLocations($parent_node),
-                        ];
-                    }
-                }
-
-                $origin_location = count($origin_locations) === 1 ? reset($origin_locations) : null;
-
                 $message = $var_id
                     ? 'Unable to determine the type that ' . $var_id . ' is being assigned to'
                     : 'Unable to determine the type of this assignment';
 
-                $issue_location = new CodeLocation($statements_analyzer->getSource(), $assign_var);
-
-                if ($origin_location && $origin_location->getHash() === $issue_location->getHash()) {
-                    $origin_location = null;
-                }
+                $issue_location = new CodeLocation($statements_analyzer, $assign_var);
 
                 IssueBuffer::maybeAdd(
                     new MixedAssignment(
                         $message,
                         $issue_location,
-                        $origin_location,
+                        $statements_analyzer->variable_use_graph?->getOriginLocation(
+                            $assign_value_type,
+                            $issue_location,
+                        ),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -997,7 +1206,7 @@ final class AssignmentAnalyzer
                     $statements_analyzer->type_variable_tracker->addBounds(
                         $constraint_comparison_result->type_variable_lower_bounds,
                         $constraint_comparison_result->type_variable_upper_bounds,
-                        new CodeLocation($statements_analyzer->getSource(), $assign_value ?? $assign_var),
+                        new CodeLocation($statements_analyzer, $assign_value ?? $assign_var),
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 } else {
@@ -1011,7 +1220,7 @@ final class AssignmentAnalyzer
                                     ? ' because it is a reference to ' . implode(' or ', $referenced_properties) . ', '
                                     : ' because it is passed by reference, ')
                                 . $assign_value_type->getId() . ' type found',
-                            new CodeLocation($statements_analyzer->getSource(), $assign_var),
+                            new CodeLocation($statements_analyzer, $assign_var),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1019,10 +1228,10 @@ final class AssignmentAnalyzer
             }
         }
 
-        if ($var_id === '$this' && IssueBuffer::accepts(
+        if ($var_id === '$this' && IssueBuffer::acceptsOrRecords(
             new InvalidScope(
                 'Cannot re-assign ' . $var_id,
-                new CodeLocation($statements_analyzer->getSource(), $assign_var),
+                new CodeLocation($statements_analyzer, $assign_var),
             ),
             $statements_analyzer->getSuppressedIssues(),
         )) {
@@ -1035,7 +1244,7 @@ final class AssignmentAnalyzer
             IssueBuffer::maybeAdd(
                 new LoopInvalidation(
                     'Variable ' . $var_id . ' has already been assigned in a for/foreach loop',
-                    new CodeLocation($statements_analyzer->getSource(), $assign_var),
+                    new CodeLocation($statements_analyzer, $assign_var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1072,7 +1281,7 @@ final class AssignmentAnalyzer
                 IssueBuffer::maybeAdd(
                     new AssignmentToVoid(
                         'Cannot assign ' . $var_id . ' to type void',
-                        new CodeLocation($statements_analyzer->getSource(), $assign_var),
+                        new CodeLocation($statements_analyzer, $assign_var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1089,7 +1298,7 @@ final class AssignmentAnalyzer
                 if (!IssueBuffer::acceptsOrRecords(
                     new NoValue(
                         'All possible types for this assignment were invalidated - This may be dead code',
-                        new CodeLocation($statements_analyzer->getSource(), $assign_var),
+                        new CodeLocation($statements_analyzer, $assign_var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 ) && !IssueBuffer::isRecordingRepeatedAnalysis()) {
@@ -1158,7 +1367,7 @@ final class AssignmentAnalyzer
         $suffix = '->' . $property_name;
         $alias_ids = [];
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $assigned_object_type = $context->vars_in_scope[substr($assigned_var_id, 0, -strlen($suffix))] ?? null;
 
         foreach ($context->clauses as $clause) {
@@ -1370,7 +1579,7 @@ final class AssignmentAnalyzer
         Doc $doc_comment,
         PhpParser\Node $issue_node,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($codebase->config->disable_var_parsing) {
             return [];
@@ -1387,7 +1596,7 @@ final class AssignmentAnalyzer
                 $codebase->file_storage_provider->get($statements_analyzer->getFilePath())->type_aliases,
             );
         } catch (DocblockParseException $e) {
-            $location = new CodeLocation($statements_analyzer->getSource(), $issue_node);
+            $location = new CodeLocation($statements_analyzer, $issue_node);
 
             IssueBuffer::maybeAdd(
                 $e instanceof IncorrectDocblockException
@@ -1412,7 +1621,7 @@ final class AssignmentAnalyzer
         Context $context,
         bool $by_ref = false,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $var_comment_type = TypeExpander::expandUnion(
             $codebase,
@@ -1466,7 +1675,7 @@ final class AssignmentAnalyzer
         Context $context,
         bool $can_be_unnecessary,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $existing_var_type = $context->vars_in_scope[$var_id] ?? null;
 
@@ -1538,7 +1747,7 @@ final class AssignmentAnalyzer
         $this_type = $this_type->isSingleAtomic() ? $this_type->getSingleAtomic() : null;
 
         if ($this_type instanceof TNamedObject
-            && $statements_analyzer->getCodebase()->classExists($this_type->value, null, $context)
+            && $statements_analyzer->codebase->classExists($this_type->value, null, $context)
         ) {
             $statements_analyzer->setFQCLN($this_type->value);
 
@@ -1585,7 +1794,7 @@ final class AssignmentAnalyzer
             TypeChecker::checkDeferredIntersections(
                 $var_comment->type,
                 $statements_analyzer,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer->getSuppressedIssues(),
                 $context,
             );
@@ -1601,7 +1810,7 @@ final class AssignmentAnalyzer
             /** @psalm-suppress UnusedMethodCall This actually has the side effect of generating issues */
             $var_comment_type->check(
                 $statements_analyzer,
-                $type_location ?? new CodeLocation($statements_analyzer->getSource(), $stmt),
+                $type_location ?? new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer->getSuppressedIssues(),
                 [],
                 false,
@@ -1631,7 +1840,7 @@ final class AssignmentAnalyzer
             IssueBuffer::maybeAdd(
                 new InvalidDocblock(
                     $e->getMessage(),
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1982,11 +2191,11 @@ final class AssignmentAnalyzer
         if ($doc_comment) {
             $var_comments = self::getVarComments($statements_analyzer, $doc_comment, $stmt);
 
-            if (!empty($var_comments) && $var_comments[0]->type !== null && $var_comments[0]->var_id === null) {
+            if ($var_comments !== [] && $var_comments[0]->type !== null && $var_comments[0]->var_id === null) {
                 IssueBuffer::maybeAdd(
                     new InvalidDocblock(
                         "Docblock type cannot be used for reference assignment",
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -2013,7 +2222,7 @@ final class AssignmentAnalyzer
                 $lhs_var_id,
                 $return_type,
             );
-            FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->getCodebase(), $context, $lhs_var_id);
+            FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->codebase, $context, $lhs_var_id);
             $context->forgetReferencesPossiblyBound($lhs_var_id);
             // the call may return a reference to any of them
             $context->forgetReleasedReferencesOf($lhs_var_id);
@@ -2076,6 +2285,10 @@ final class AssignmentAnalyzer
                 ?? Type::getMixed();
         }
 
+        $rhs_offset_is_set = $stmt->expr instanceof ArrayDimFetch
+            ? self::getOffsetSetState($statements_analyzer, $stmt->expr)
+            : null;
+
         $rhs_type = $context->vars_in_scope[$rhs_var_id];
         $rhs_possibly_undefined = $rhs_type->possibly_undefined || $rhs_type->possibly_undefined_from_try
             || $rhs_was_possibly_undefined
@@ -2084,7 +2297,7 @@ final class AssignmentAnalyzer
             || ($context->inside_conditional
                 && $stmt->expr instanceof ArrayDimFetch
                 && !$rhs_was_set
-                && !self::isOffsetSet($statements_analyzer, $stmt->expr));
+                && $rhs_offset_is_set !== true);
 
         // binding a reference to a variable or an offset that is not set creates it as null (a superglobal read
         // is taken as defined)
@@ -2100,7 +2313,7 @@ final class AssignmentAnalyzer
             && !$rhs_was_set
             && !$rhs_type->isNullable()
             && !$rhs_type->hasMixed()
-            && !self::isOffsetSet($statements_analyzer, $stmt->expr)
+            && !self::getOffsetSetState($statements_analyzer, $stmt->expr)
             && $statements_analyzer->node_data->getType($stmt->expr->var)?->isArray() === true
         ) {
             // an offset of unknown key outside a condition is taken as set, as a read of it is, but the binding
@@ -2109,13 +2322,17 @@ final class AssignmentAnalyzer
                 ->setProperties(['ignore_nullable_issues' => true]);
         }
 
-        FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->getCodebase(), $context, $lhs_var_id);
+        if ($stmt->expr instanceof ArrayDimFetch && $rhs_offset_is_set === false) {
+            self::createBoundOffsetInShape($statements_analyzer, $stmt->expr, $context, $rhs_var_id);
+        }
+
+        FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->codebase, $context, $lhs_var_id);
         $context->forgetReferencesPossiblyBound($lhs_var_id);
 
         if ($rhs_var_id === '$GLOBALS[\'' . substr($lhs_var_id, 1) . '\']') {
             $context->bound_globals[$lhs_var_id] = VariableFetchAnalyzer::getGlobalType(
                 $lhs_var_id,
-                $statements_analyzer->getCodebase()->analysis_php_version_id,
+                $statements_analyzer->codebase->analysis_php_version_id,
             );
         }
 
@@ -2143,49 +2360,14 @@ final class AssignmentAnalyzer
         // When assigning an existing reference as a reference it removes the
         // old reference, so it's no longer potentially from a confusing scope.
         unset($context->references_possibly_from_confusing_scope[$lhs_var_id]);
-        $rhs_is_external = isset($context->references_to_external_scope[$rhs_var_id]);
+        $rhs_is_external = self::isReferencedExprExternal($statements_analyzer, $stmt->expr, $rhs_var_id, $context);
         unset($context->references_to_external_scope[$lhs_var_id]);
-        if ($rhs_is_external) {
-            $context->references_to_external_scope[$lhs_var_id] = true;
+        if ($rhs_is_external !== null) {
+            $context->references_to_external_scope[$lhs_var_id] = $rhs_is_external;
         }
 
         if ($stmt->var instanceof ArrayDimFetch) {
-            // the binding puts the item in the array, and replaces what the item was bound to before without writing it
-            unset($context->vars_in_scope[$lhs_var_id]);
-
-            $referenced_type = $context->vars_in_scope[$rhs_var_id];
-
-            ArrayAssignmentAnalyzer::updateArrayType(
-                $statements_analyzer,
-                $stmt->var,
-                null,
-                $referenced_type,
-                $context,
-            );
-
-            // an item of the same array, which the write of an item of unknown key forgets, still holds its value
-            $context->vars_in_scope[$rhs_var_id] ??= $referenced_type;
-
-            // what is written through the item can't be tracked: the array holding it counts as used
-            $root_var = $stmt->var->var;
-            while ($root_var instanceof ArrayDimFetch) {
-                $root_var = $root_var->var;
-            }
-
-            $root_var_id = ExpressionIdentifier::getExtendedVarId(
-                $root_var,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-
-            if ($root_var_id !== null
-                && isset($context->vars_in_scope[$root_var_id])
-                && ($variable_use_graph = $statements_analyzer->variable_use_graph)
-            ) {
-                foreach ($context->vars_in_scope[$root_var_id]->parent_nodes as $parent_node) {
-                    $variable_use_graph->addPath($parent_node, DataFlowNode::getForVariableUse(), 'variable-use');
-                }
-            }
+            self::bindItemToReference($statements_analyzer, $stmt->var, $lhs_var_id, $rhs_var_id, $context);
         }
 
         // the variable is another value now: what was known of it before holds no more
@@ -2196,105 +2378,21 @@ final class AssignmentAnalyzer
         $context->references_in_scope[$lhs_var_id] = $rhs_var_id;
         $context->referenced_counts[$rhs_var_id] = ($context->referenced_counts[$rhs_var_id] ?? 0) + 1;
         $context->forgetReferencesReleasedFromBoundOnes($lhs_var_id);
-        if (str_contains($rhs_var_id, '[')) {
-            // Reference to array item, we always consider array items to be an external scope for references
-            // TODO handle differently so it's detected as unused if the array is unused?
-            $context->references_to_external_scope[$lhs_var_id] = true;
-        }
-        $property_fetch = $stmt->expr;
-        while ($property_fetch instanceof ArrayDimFetch) {
-            $property_fetch = $property_fetch->var;
-        }
-
-        if ($property_fetch instanceof PropertyFetch
-            || $property_fetch instanceof PhpParser\Node\Expr\StaticPropertyFetch
-        ) {
-            if ($property_fetch instanceof PropertyFetch) {
-                // Reference to object property, we always consider object properties to be an external scope for
-                // references
-                // TODO handle differently so it's detected as unused if the object is unused?
-                $context->references_to_external_scope[$lhs_var_id] = true;
-            }
-
-            $property_ids = [];
-            // only a write to a variable checks its reference constraint
-            $referenced_type = $stmt->var instanceof PhpParser\Node\Expr\Variable
-                ? self::getReferencedPropertyType(
-                    $statements_analyzer,
-                    $stmt->expr,
-                    $context,
-                    $property_ids,
-                )
-                : null;
-
-            if ($referenced_type === null) {
-                IssueBuffer::maybeAdd(
-                    new UnsupportedPropertyReferenceUsage(
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } else {
-                $codebase = $statements_analyzer->getCodebase();
-
-                if ($stmt->expr instanceof ArrayDimFetch) {
-                    self::makeReferencedArrayNonNull($statements_analyzer, $stmt->expr, $context, true);
-                }
-
-                // binding the reference needs to be able to write the property
-                foreach ($property_ids as $property_id) {
-                    if ($codebase->properties->getStorage($property_id)->hasAsymmetricVisibility()) {
-                        ClassLikeAnalyzer::checkPropertyVisibility(
-                            $property_id,
-                            $context,
-                            $statements_analyzer,
-                            new CodeLocation($statements_analyzer->getSource(), $stmt->expr),
-                            $statements_analyzer->getSuppressedIssues(),
-                            true,
-                            true,
-                        );
-                    }
-                }
-
-                // what is written through the reference is written to the property
-                if (!$referenced_type->hasMixed()) {
-                    $context->byref_constraints[$lhs_var_id] = new ReferenceConstraint(
-                        $referenced_type,
-                        false,
-                        [$rhs_var_id],
-                        $referenced_type,
-                    );
-                }
-
-                // binding creates the item as null when it is not set (the reference's type only gets null above
-                // for an item known to be possibly unset, or of unknown key in a condition)
-                if ($stmt->expr instanceof ArrayDimFetch
-                    && ($rhs_possibly_undefined
-                        || (!$rhs_was_set && !self::isOffsetSet($statements_analyzer, $stmt->expr)))
-                ) {
-                    if (!$referenced_type->isNullable() && !$referenced_type->hasMixed()) {
-                        IssueBuffer::maybeAdd(
-                            new PossiblyInvalidPropertyAssignmentValue(
-                                'Binding a reference to ' . $rhs_var_id . ' creates it as null when it is not set,'
-                                    . ' but it is declared as ' . $referenced_type->getId(),
-                                new CodeLocation($statements_analyzer->getSource(), $stmt),
-                                $property_ids[0] ?? $rhs_var_id,
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
-                    }
-                }
-            }
-        } elseif (isset($context->byref_constraints[$rhs_var_id])) {
-            // bound to what the other variable is bound to
-            $context->byref_constraints[$lhs_var_id] = $context->byref_constraints[$rhs_var_id];
-        }
+        self::constrainReferenceToProperty(
+            $statements_analyzer,
+            $stmt,
+            $lhs_var_id,
+            $rhs_var_id,
+            $rhs_was_set,
+            $rhs_possibly_undefined,
+            $context,
+        );
 
         unset($context->cond_referenced_var_ids[$lhs_var_id]);
         $context->assigned_var_ids[$lhs_var_id] = (int) $stmt->var->getAttribute('startFilePos');
         $context->possibly_assigned_var_ids[$lhs_var_id] = true;
 
-        $lhs_location = new CodeLocation($statements_analyzer->getSource(), $stmt->var);
+        $lhs_location = new CodeLocation($statements_analyzer, $stmt->var);
         if (!$stmt->var instanceof ArrayDimFetch
             && !$stmt->var instanceof PropertyFetch
             && !$stmt->var instanceof PhpParser\Node\Expr\StaticPropertyFetch
@@ -2368,7 +2466,7 @@ final class AssignmentAnalyzer
         Context $context,
         array &$property_ids,
     ): ?Union {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($expr instanceof ArrayDimFetch) {
             $array_type = self::getReferencedPropertyType($statements_analyzer, $expr->var, $context, $property_ids);
@@ -2565,42 +2663,123 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * Whether the type of the array $expr fetches an item of says the item is set
+     * The shape of a local array holds the offset a reference bound to it created (a property keeps its declared type).
+     * The chain is analysed again to write it, so it must not have side effects.
+     */
+    private static function createBoundOffsetInShape(
+        StatementsAnalyzer $statements_analyzer,
+        ArrayDimFetch $expr,
+        Context $context,
+        string $var_id,
+    ): void {
+        if (!self::isLocalArrayWithPlainOffsets($expr)) {
+            return;
+        }
+
+        $created_type = $context->vars_in_scope[$var_id];
+
+        ArrayAssignmentAnalyzer::updateArrayType(
+            $statements_analyzer,
+            $expr,
+            null,
+            $created_type,
+            $context,
+            true,
+            false,
+        );
+
+        $context->vars_in_scope[$var_id] = $created_type;
+    }
+
+    /**
+     * Whether $expr fetches an offset of a variable through keys that are a literal, a constant or a variable, which
+     * can be analysed again without evaluating anything twice
      *
      * @psalm-capabilities read-props
      */
-    private static function isOffsetSet(StatementsAnalyzer $statements_analyzer, ArrayDimFetch $expr): bool
+    private static function isLocalArrayWithPlainOffsets(ArrayDimFetch $expr): bool
+    {
+        while ($expr->var instanceof ArrayDimFetch) {
+            if (!self::isPlainOffset($expr->dim)) {
+                return false;
+            }
+
+            $expr = $expr->var;
+        }
+
+        return $expr->var instanceof PhpParser\Node\Expr\Variable && self::isPlainOffset($expr->dim);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isPlainOffset(?Expr $dim): bool
+    {
+        return $dim instanceof PhpParser\Node\Scalar\String_
+            || $dim instanceof PhpParser\Node\Scalar\Int_
+            || $dim instanceof PhpParser\Node\Expr\ConstFetch
+            || $dim instanceof PhpParser\Node\Expr\ClassConstFetch
+            || $dim instanceof PhpParser\Node\Expr\Variable;
+    }
+
+    /**
+     * Whether the type of the array $expr fetches an item of says the item is set: false when a shape says it may be
+     * missing, null when the type doesn't tell
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getOffsetSetState(StatementsAnalyzer $statements_analyzer, ArrayDimFetch $expr): ?bool
     {
         $array_type = $statements_analyzer->node_data->getType($expr->var);
         $key_type = $expr->dim ? $statements_analyzer->node_data->getType($expr->dim) : null;
 
         if ($array_type === null || $key_type === null) {
-            return false;
+            return null;
         }
 
         $keys = [];
 
         foreach ($key_type->getAtomicTypes() as $key_atomic_type) {
             if (!$key_atomic_type instanceof TLiteralInt && !$key_atomic_type instanceof TLiteralString) {
-                return false;
+                return null;
             }
 
             $keys[] = $key_atomic_type->value;
         }
 
+        $is_set = true;
+
         foreach ($array_type->getAtomicTypes() as $atomic_type) {
+            // the binding makes a null array one that holds the offset ({@see self::makeReferencedArrayNonNull()})
+            if (($atomic_type instanceof TArray && $atomic_type->isEmptyArray()) || $atomic_type instanceof TNull) {
+                $is_set = false;
+                continue;
+            }
+
             if (!$atomic_type instanceof TKeyedArray) {
-                return false;
+                return null;
             }
 
             foreach ($keys as $key) {
-                if (!isset($atomic_type->properties[$key]) || $atomic_type->properties[$key]->possibly_undefined) {
-                    return false;
+                if (!isset($atomic_type->properties[$key])) {
+                    // a list or another unsealed shape holds items it doesn't name
+                    if ($atomic_type->fallback_params !== null) {
+                        return null;
+                    }
+
+                    $is_set = false;
+                } elseif ($atomic_type->properties[$key]->possibly_undefined) {
+                    // a list keeps its shape, its optional items are those of its type
+                    if ($atomic_type->fallback_params !== null && $atomic_type->is_list) {
+                        return null;
+                    }
+
+                    $is_set = false;
                 }
             }
         }
 
-        return true;
+        return $is_set;
     }
 
     /**
@@ -2813,7 +2992,7 @@ final class AssignmentAnalyzer
             $by_ref_out_type = $context->assignKeyOfList($var_id, $by_ref_out_type);
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
             $property_id = ExpressionIdentifier::getVarId(
@@ -2837,7 +3016,7 @@ final class AssignmentAnalyzer
                     $property_id,
                     $context,
                     $statements_analyzer,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                     $statements_analyzer->getSuppressedIssues(),
                     true,
                     true,
@@ -2860,11 +3039,13 @@ final class AssignmentAnalyzer
                     );
                 }
 
-                if ($codebase->properties->hasStorage($property_id)) {
+                $property_storage = $codebase->properties->findStorage($property_id);
+
+                if ($property_storage !== null) {
                     $by_ref_out_type = InstancePropertyAssignmentAnalyzer::getStoredType(
                         $codebase,
                         $by_ref_out_type,
-                        $codebase->properties->getStorage($property_id)->signature_type,
+                        $property_storage->signature_type,
                     );
                 }
             }
@@ -2900,7 +3081,7 @@ final class AssignmentAnalyzer
                 $context->vars_possibly_in_scope[$var_id] = true;
 
                 if (!$statements_analyzer->hasVariable($var_id)) {
-                    $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+                    $location = new CodeLocation($statements_analyzer, $stmt);
 
                     if ($constrain_type
                         && $prevent_null
@@ -2964,7 +3145,7 @@ final class AssignmentAnalyzer
                                 $existing_type->parent_nodes,
                                 DataFlowNode::getForAssignment(
                                     $var_id . ' after a call',
-                                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                                    new CodeLocation($statements_analyzer, $stmt),
                                 ),
                             )
                             : $existing_type->parent_nodes,
@@ -2981,7 +3162,7 @@ final class AssignmentAnalyzer
                             $statements_analyzer,
                             $context,
                             $var_id,
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         );
                     }
 
@@ -3004,7 +3185,7 @@ final class AssignmentAnalyzer
                     $statements_analyzer,
                     $context,
                     $var_id,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 );
             }
 
@@ -3186,7 +3367,7 @@ final class AssignmentAnalyzer
         bool &$selects_fallback,
         ?Union &$fallback_key_type,
     ): ?Union {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $key_type = $item->key && !self::isChangedByLoop($item->key)
             ? $statements_analyzer->node_data->getType($item->key)
@@ -3242,7 +3423,7 @@ final class AssignmentAnalyzer
         string|int|null $offset_value,
         bool &$can_be_empty,
     ): ?Union {
-        $location = new CodeLocation($statements_analyzer->getSource(), $item->value);
+        $location = new CodeLocation($statements_analyzer, $item->value);
 
         if ($array instanceof TArray) {
             $can_be_empty = !$array instanceof TNonEmptyArray;
@@ -3253,7 +3434,7 @@ final class AssignmentAnalyzer
             }
 
             if ($offset_value !== null) {
-                $codebase = $statements_analyzer->getCodebase();
+                $codebase = $statements_analyzer->codebase;
                 $expected_offset_type = $array->type_params[0]->hasMixed()
                     ? Type::getArrayKey()
                     : $array->type_params[0];
@@ -3328,7 +3509,7 @@ final class AssignmentAnalyzer
             return null;
         }
 
-        $config = $statements_analyzer->getCodebase()->config;
+        $config = $statements_analyzer->codebase->config;
 
         // a key that is no single literal is a string or an int as the type of the keys that select the fallback says,
         // a template as its bound does
@@ -3385,7 +3566,7 @@ final class AssignmentAnalyzer
             IssueBuffer::maybeAdd(
                 new MixedArrayAccess(
                     'Cannot access array value on mixed variable ' . ($array_id ?? '(expression)'),
-                    new CodeLocation($statements_analyzer->getSource(), $var),
+                    new CodeLocation($statements_analyzer, $var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -3403,7 +3584,7 @@ final class AssignmentAnalyzer
                         new PossiblyInvalidArrayAccess(
                             'Cannot access array value on non-array variable '
                             . ($array_id ?? '(expression)') . ' of type ' . $assign_value_atomic_type->getId(),
-                            new CodeLocation($statements_analyzer->getSource(), $var),
+                            new CodeLocation($statements_analyzer, $var),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -3413,7 +3594,7 @@ final class AssignmentAnalyzer
                     new InvalidArrayAccess(
                         'Cannot access array value on non-array variable '
                         . ($array_id ?? '(expression)') . ' of type ' . $assign_value_atomic_type->getId(),
-                        new CodeLocation($statements_analyzer->getSource(), $var),
+                        new CodeLocation($statements_analyzer, $var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -3559,7 +3740,7 @@ final class AssignmentAnalyzer
             IssueBuffer::maybeAdd(
                 new MixedAssignment(
                     'Unable to determine the type that ' . $list_var_id . ' is being assigned to',
-                    new CodeLocation($statements_analyzer->getSource(), $var),
+                    new CodeLocation($statements_analyzer, $var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -3584,7 +3765,7 @@ final class AssignmentAnalyzer
             )->parent_nodes);
         }
 
-        $var_location = new CodeLocation($statements_analyzer->getSource(), $var);
+        $var_location = new CodeLocation($statements_analyzer, $var);
 
         if (!$var_type->parent_nodes) {
             $assignment_node = DataFlowNode::getForAssignment($list_var_id, $var_location);
@@ -3641,7 +3822,7 @@ final class AssignmentAnalyzer
 
         $message = 'Cannot access value with offset '
             . (is_string($offset_value) ? "'" . $offset_value . "'" : (string) $offset_value);
-        $location = new CodeLocation($statements_analyzer->getSource(), $var);
+        $location = new CodeLocation($statements_analyzer, $var);
 
         IssueBuffer::maybeAdd(
             $has_other_type
@@ -3713,12 +3894,12 @@ final class AssignmentAnalyzer
     ): void {
         $compile_error = self::getDestructuringCompileError(
             $assign_var,
-            $statements_analyzer->getCodebase()->analysis_php_version_id,
+            $statements_analyzer->codebase->analysis_php_version_id,
         );
 
         if ($compile_error !== null) {
             IssueBuffer::maybeAdd(
-                new ParseError($compile_error, new CodeLocation($statements_analyzer->getSource(), $assign_var)),
+                new ParseError($compile_error, new CodeLocation($statements_analyzer, $assign_var)),
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
@@ -3817,7 +3998,7 @@ final class AssignmentAnalyzer
         PhpParser\Node\ArrayItem $item,
         string|int|null $offset_value,
     ): Union {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($atomic_type instanceof TKeyedArray) {
             $can_be_empty = true;
@@ -3917,7 +4098,7 @@ final class AssignmentAnalyzer
                 IssueBuffer::maybeAdd(
                     new InvalidDocblock(
                         $e->getMessage(),
-                        new CodeLocation($statements_analyzer->getSource(), $assign_var),
+                        new CodeLocation($statements_analyzer, $assign_var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -3964,7 +4145,7 @@ final class AssignmentAnalyzer
             IssueBuffer::maybeAdd(
                 new InvalidArrayOffset(
                     'Cannot destructure non-array of type ' . $assign_value_type->getId(),
-                    new CodeLocation($statements_analyzer->getSource(), $assign_var),
+                    new CodeLocation($statements_analyzer, $assign_var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -4055,7 +4236,7 @@ final class AssignmentAnalyzer
                             if (IssueBuffer::accepts(
                                 new PossiblyUndefinedArrayOffset(
                                     'Possibly undefined array key',
-                                    new CodeLocation($statements_analyzer->getSource(), $var),
+                                    new CodeLocation($statements_analyzer, $var),
                                 ),
                                 $statements_analyzer->getSuppressedIssues(),
                             ) && !$assign_value_atomic_type->isGenericList()) {
@@ -4170,7 +4351,7 @@ final class AssignmentAnalyzer
                 IssueBuffer::maybeAdd(
                     new PossiblyNullArrayAccess(
                         'Cannot access array value on null variable ' . ($array_id ?? '(expression)'),
-                        new CodeLocation($statements_analyzer->getSource(), $var),
+                        new CodeLocation($statements_analyzer, $var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -4372,7 +4553,7 @@ final class AssignmentAnalyzer
                 $original_type = $context->vars_in_scope[$var_id] ?? null;
 
                 if ($original_type !== null) {
-                    self::keepOverwrittenNodesForCatches($context, $var_id, $original_type);
+                    $context->try_scope?->addOverwrittenNodes($var_id, $original_type->parent_nodes);
                 }
 
                 $context->vars_in_scope[$var_id] = $assign_value_type;
@@ -4581,7 +4762,7 @@ final class AssignmentAnalyzer
         int $var_object_id,
         PhpParser\Node\Expr $assign_value,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $assigned_condition = $assign_value instanceof PhpParser\Node\Expr\BooleanNot
             ? $assign_value->expr
@@ -4717,7 +4898,7 @@ final class AssignmentAnalyzer
         Context $context,
     ): Union {
         if ($extended_var_id) {
-            $assignment_location = new CodeLocation($statements_analyzer->getSource(), $assign_var);
+            $assignment_location = new CodeLocation($statements_analyzer, $assign_var);
             $assignment_node = DataFlowNode::getForAssignment($extended_var_id, $assignment_location);
 
             // Analysing taints, the new node hides from the taint graph the parent nodes nested in
@@ -4742,29 +4923,13 @@ final class AssignmentAnalyzer
         ];
 
         if ($extended_var_id !== null && isset($context->vars_in_scope[$extended_var_id])) {
-            self::keepOverwrittenNodesForCatches($context, $extended_var_id, $context->vars_in_scope[$extended_var_id]);
+            $context->try_scope?->addOverwrittenNodes(
+                $extended_var_id,
+                $context->vars_in_scope[$extended_var_id]->parent_nodes,
+            );
         }
 
         return $assign_value_type->setParentNodes($parent_nodes);
-    }
-
-    /**
-     * An exception could be thrown at any point of a try body, so a catch or the finally of a try the assignment is in
-     * uses all the previous assignments (see TryAnalyzer)
-     *
-     * @psalm-capabilities read-props|write-props
-     */
-    private static function keepOverwrittenNodesForCatches(
-        Context $context,
-        string $var_id,
-        Union $overwritten_type,
-    ): void {
-        for ($try_scope = $context->try_scope; $try_scope !== null; $try_scope = $try_scope->outer) {
-            $try_scope->overwritten_parent_nodes[$var_id] = [
-                ...($try_scope->overwritten_parent_nodes[$var_id] ?? []),
-                ...$overwritten_type->parent_nodes,
-            ];
-        }
     }
 
     private static function analyzeAssignValueDataFlow(
@@ -4787,7 +4952,7 @@ final class AssignmentAnalyzer
         if (!$graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
             $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]->setParentNodes([]);
         } else {
-            $var_location = new CodeLocation($statements_analyzer->getSource(), $assign_var);
+            $var_location = new CodeLocation($statements_analyzer, $assign_var);
 
             [$added_taints, $handler_removed_taints] = $statements_analyzer->getHandlerTaints($assign_var, $context);
             $removed_taints |= $handler_removed_taints;
@@ -4838,7 +5003,7 @@ final class AssignmentAnalyzer
         if ($assign_expr) {
             $new_parent_node = DataFlowNode::getForAssignment(
                 'assignment_expr',
-                new CodeLocation($statements_analyzer->getSource(), $assign_expr),
+                new CodeLocation($statements_analyzer, $assign_expr),
             );
 
             $data_flow_graph->addNode($new_parent_node);

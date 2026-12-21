@@ -9,6 +9,7 @@ use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
@@ -70,6 +71,7 @@ use Psalm\Issue\PossiblyNullIterator;
 use Psalm\Issue\RawObjectIteration;
 use Psalm\Issue\RedundantCondition;
 use Psalm\Issue\TypeDoesNotContainType;
+use Psalm\Issue\UnanalyzedCode;
 use Psalm\Issue\UndefinedClass;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualMethodCall;
@@ -114,7 +116,6 @@ use function array_unshift;
 use function array_values;
 use function assert;
 use function count;
-use function end;
 use function implode;
 use function in_array;
 use function is_string;
@@ -122,6 +123,7 @@ use function preg_match;
 use function reset;
 use function str_contains;
 use function str_ends_with;
+use function str_starts_with;
 use function strlen;
 use function strtolower;
 use function substr;
@@ -151,6 +153,7 @@ final class ForeachAnalyzer
         MixedAssignment::class => true,
         MixedMethodCall::class => true,
         MixedPropertyFetch::class => true,
+        UnanalyzedCode::class => true,
         NoValue::class => true,
         ParadoxicalCondition::class => true,
         RedundantCondition::class => true,
@@ -216,7 +219,7 @@ final class ForeachAnalyzer
 
         $doc_comment = $stmt->getDocComment();
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($doc_comment) {
             // reported where the assignment of the value reports it, so that it is reported once
@@ -297,6 +300,8 @@ final class ForeachAnalyzer
             );
         }
 
+        $entry_vars_in_scope = $context->vars_in_scope;
+
         $foreach_context = clone $context;
 
         if ($var_id && $foreach_context->hasVariable($var_id)) {
@@ -372,14 +377,21 @@ final class ForeachAnalyzer
             && is_string($stmt->valueVar->name)
         ) {
             // TODO support references with destructuring
-            $foreach_context->references_to_external_scope['$' . $stmt->valueVar->name] = true;
-            $foreach_context->forgetReferencesPossiblyBound('$' . $stmt->valueVar->name);
-
             $iterated_var_id = ExpressionIdentifier::getExtendedVarId(
                 $stmt->expr,
                 $statements_analyzer->getFQCLN(),
                 $statements_analyzer,
             );
+
+            $foreach_context->references_to_external_scope['$' . $stmt->valueVar->name]
+                = AssignmentAnalyzer::isItemExternal($statements_analyzer, $stmt->expr, $context)
+                // an item of the local array is bound to an external reference
+                || ($iterated_var_id !== null && array_any(
+                    $context->references_to_external_scope,
+                    static fn(bool $is_external, string $reference_id): bool => $is_external
+                        && str_starts_with($reference_id, $iterated_var_id . '['),
+                ));
+            $foreach_context->forgetReferencesPossiblyBound('$' . $stmt->valueVar->name);
 
             // what is written to the value is written to an item of the property
             $item_type = $iterated_var_id !== null
@@ -453,7 +465,7 @@ final class ForeachAnalyzer
 
         $vars_possibly_in_scope_before_loop = $context->vars_possibly_in_scope;
 
-        $loop_result = LoopAnalyzer::analyze(
+        LoopAnalyzer::analyze(
             $statements_analyzer,
             $stmt->stmts,
             [],
@@ -468,10 +480,8 @@ final class ForeachAnalyzer
             self::reportWhatIsNotDueToANeverItem();
             // the types the closures of the body return are made of the item
             FunctionDocblockManipulator::setManipulators($function_fixes_before);
-        }
-
-        if ($loop_result === false) {
-            return false;
+            // the body never runs
+            $statements_analyzer->resumeAnalysis();
         }
 
         if (!$inner_loop_context) {
@@ -515,6 +525,8 @@ final class ForeachAnalyzer
             $loop_scope,
             $vars_possibly_in_scope_before_loop,
         );
+
+        LoopAnalyzer::addVarsDefinedByTheLoop($context, $entry_vars_in_scope, $stmt);
 
         $context->mergeVariableChecks($inner_loop_context);
 
@@ -604,11 +616,7 @@ final class ForeachAnalyzer
 
         $sets_variables_by_name = $finder->findFirst(
             $stmt->stmts,
-            static fn(PhpParser\Node $node): bool => ($node instanceof PhpParser\Node\Expr\Variable
-                    && !is_string($node->name))
-                || ($node instanceof PhpParser\Node\Expr\FuncCall
-                    && $node->name instanceof PhpParser\Node\Name
-                    && in_array($node->name->toLowerString(), ['extract', 'parse_str'], true)),
+            ExpressionIdentifier::mayWriteAnyVariable(...),
         ) !== null;
 
         $is_changeable = static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Variable
@@ -715,23 +723,21 @@ final class ForeachAnalyzer
             }
         }
 
-        $finder = new NodeFinder();
-
         // a goto may leave the loop early
         if ($offset_types === []
-            || $finder->findFirstInstanceOf($stmt->stmts, PhpParser\Node\Stmt\Goto_::class) !== null
+            || (new NodeFinder())->findFirst(
+                $stmt->stmts,
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\Goto_
+                    || ExpressionIdentifier::mayWriteAnyVariable($node),
+            ) !== null
         ) {
             return;
         }
 
-        $assignment_mapper = new AssignmentMapVisitor($statements_analyzer->getFQCLN());
-        $traverser = new PhpParser\NodeTraverser();
-        $traverser->addVisitor($assignment_mapper);
-        $traverser->traverse($stmt->stmts);
-
-        // what the body may write, calls included
-        $assigned_var_ids = $assignment_mapper->getAssignedVarIds();
-        $written_var_ids = $assignment_mapper->getWrittenVarIds();
+        $written_var_ids = FormulaGenerator::getRootVarIds(
+            FormulaGenerator::getWrittenExprs($stmt->stmts, false, $statements_analyzer->node_data),
+            $statements_analyzer->getFQCLN(),
+        );
 
         // the targets of the loop change on every iteration
         $target_var_ids = AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar)
@@ -739,33 +745,14 @@ final class ForeachAnalyzer
 
         $context = $loop_scope->loop_parent_context;
 
-        // what the body writes, what a reference shares or a call may take by reference
+        // what the body writes or a reference shares
         $may_change = static fn(string $var_id): bool => isset($written_var_ids[$var_id])
             || $statements_analyzer->isCapturedByReference($var_id)
             || isset($context->references_in_scope[$var_id])
             || isset($context->references_to_external_scope[$var_id])
-            || ($context->referenced_counts[$var_id] ?? 0) > 0
-            || (isset($assigned_var_ids[$var_id]) && $finder->findFirst(
-                $stmt->stmts,
-                static function (PhpParser\Node $node) use ($statements_analyzer, $var_id): bool {
-                    if (!$node instanceof PhpParser\Node\Expr\CallLike) {
-                        return false;
-                    }
+            || ($context->referenced_counts[$var_id] ?? 0) > 0;
 
-                    foreach ($node->getRawArgs() as $position => $arg) {
-                        if ($arg instanceof PhpParser\Node\Arg
-                            && '$' . self::getRootVariableName($arg->value) === $var_id
-                            && self::mayPassByReference($statements_analyzer, $node, $position, $arg)
-                        ) {
-                            return true;
-                        }
-                    }
-
-                    return false;
-                },
-            ) !== null);
-
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($offset_types as $offset_var_id => $types) {
             if ($may_change($offset_var_id)) {
@@ -880,7 +867,7 @@ final class ForeachAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $written_type = null;
 
@@ -890,6 +877,7 @@ final class ForeachAnalyzer
             $inner_loop_context->vars_in_scope[$value_var_id] ?? null,
             $loop_scope->possibly_redefined_loop_parent_vars[$value_var_id] ?? null,
             $loop_scope->possibly_defined_loop_parent_vars[$value_var_id] ?? null,
+            $loop_scope->vars_at_passing_jumps[$value_var_id] ?? null,
         ] as $item_type) {
             if ($item_type !== null) {
                 $written_type = Type::combineUnionTypes($item_type, $written_type, $codebase);
@@ -902,7 +890,15 @@ final class ForeachAnalyzer
 
         $written_type = $written_type->setProperties(['by_ref' => false, 'parent_nodes' => []]);
 
-        $written_keys = self::getKeysWrittenToTheItem($statements_analyzer, $stmt->stmts, substr($value_var_id, 1));
+        $iterated_exprs = [];
+        $written_exprs = FormulaGenerator::getExprsWrittenAsAWhole(
+            $stmt->stmts,
+            false,
+            $statements_analyzer->node_data,
+            $iterated_exprs,
+        );
+        // iterating an item by reference adds no key to it
+        $written_keys = self::getKeysWrittenToTheItem($written_exprs, substr($value_var_id, 1));
 
         $array_type = $context->vars_in_scope[$array_var_id];
 
@@ -911,7 +907,14 @@ final class ForeachAnalyzer
         // iteration wrote the variable
         $visits_every_item = !in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true)
             && !self::mayDetachTheValueVariable($stmt->stmts, substr($value_var_id, 1))
-            && !self::mayWriteTheArrayOtherwise($statements_analyzer, $stmt, $array_var_id, $value_var_id, $context);
+            && !self::mayWriteTheArrayOtherwise(
+                $statements_analyzer,
+                $stmt,
+                [...$written_exprs, ...$iterated_exprs],
+                $array_var_id,
+                $value_var_id,
+                $context,
+            );
 
         $item_after_loop = static function (Union $item) use (
             $codebase,
@@ -967,6 +970,7 @@ final class ForeachAnalyzer
      * key is possibly undefined, of an unknown type, not one of the keys the items have, and not assigned in the loop.
      *
      * @param array<int|string, true>|null $written_keys the keys the loop assigns, null when it may assign any
+     * @psalm-capabilities read-props
      */
     private static function withoutKeysOfNarrowing(Union $written_type, Union $item_type, ?array $written_keys): Union
     {
@@ -1014,60 +1018,21 @@ final class ForeachAnalyzer
     }
 
     /**
-     * The keys that the statements assign in the array held by the variable (`$row['name'] = ...`, also as the start of
-     * a longer path), null when one is not a literal (`$row[$k] = ...`, `$row[] = ...`)
+     * The keys written in the array held by the variable (`$row['name'] = ...`, also as the start of a longer path),
+     * null when one is not a literal (`$row[$k] = ...`, `$row[] = ...`)
      *
-     * @param array<PhpParser\Node\Stmt> $stmts
+     * @param list<PhpParser\Node\Expr|string> $written_exprs what the body writes
      * @return array<int|string, true>|null
+     * @psalm-capabilities read-props
      */
-    private static function getKeysWrittenToTheItem(
-        StatementsAnalyzer $statements_analyzer,
-        array $stmts,
-        string $var_name,
-    ): ?array {
+    private static function getKeysWrittenToTheItem(array $written_exprs, string $var_name): ?array
+    {
         $keys = [];
 
-        $nodes = (new NodeFinder())->find(
-            $stmts,
-            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Assign
-                || $node instanceof PhpParser\Node\Expr\AssignOp
-                || $node instanceof PhpParser\Node\Expr\AssignRef
-                || $node instanceof PhpParser\Node\Expr\CallLike,
-        );
-
-        foreach ($nodes as $node) {
-            if ($node instanceof PhpParser\Node\Expr\CallLike) {
-                // a key passed to a call may be written through its parameter, the variable itself may be changed
-                foreach ($node->getRawArgs() as $position => $arg) {
-                    if (!$arg instanceof PhpParser\Node\Arg
-                        || !self::mayPassByReference($statements_analyzer, $node, $position, $arg)
-                    ) {
-                        continue;
-                    }
-
-                    $dim = self::getKeyOfTheItem($arg->value, $var_name);
-
-                    if ($dim === false) {
-                        continue;
-                    }
-
-                    if ($dim === null) {
-                        return null;
-                    }
-
-                    $keys[$dim] = true;
-                }
-
-                continue;
-            }
-
-            assert(
-                $node instanceof PhpParser\Node\Expr\Assign
-                || $node instanceof PhpParser\Node\Expr\AssignOp
-                || $node instanceof PhpParser\Node\Expr\AssignRef,
-            );
-
-            $dim = self::getKeyOfTheItem($node->var, $var_name);
+        foreach ($written_exprs as $target) {
+            $dim = is_string($target)
+                ? ($target === '$' . $var_name ? null : false)
+                : self::getKeyOfTheItem($target, $var_name);
 
             if ($dim === false) {
                 continue;
@@ -1085,8 +1050,8 @@ final class ForeachAnalyzer
 
     /**
      * Whether the body may end what the value variable is a reference to, so that an iteration does not write the
-     * item: it unsets the variable, assigns it by reference or makes a reference to it, binds it another way, or
-     * jumps with a `goto` over the statements that write it
+     * item: it unsets the variable, assigns it by reference or makes a reference to it, binds it another way, may
+     * write any variable, or jumps with a `goto` over the statements that write it
      *
      * @param array<PhpParser\Node\Stmt> $stmts
      */
@@ -1098,7 +1063,7 @@ final class ForeachAnalyzer
         return (new NodeFinder())->findFirst(
             $stmts,
             static function (PhpParser\Node $node) use ($is_the_variable, $var_name): bool {
-                if ($node instanceof PhpParser\Node\Stmt\Goto_) {
+                if ($node instanceof PhpParser\Node\Stmt\Goto_ || ExpressionIdentifier::mayWriteAnyVariable($node)) {
                     return true;
                 }
 
@@ -1133,20 +1098,23 @@ final class ForeachAnalyzer
     }
 
     /**
-     * Whether the body may write to the iterated array other than through the value variable: an assignment to it or
-     * to one of its offsets, passing it by reference, or, when the array is a property or a reference, a call (or a
-     * write to another variable, which may be bound to it)
+     * Whether the body may write to the iterated array other than through the value variable: a write to it or to one
+     * of its offsets, or, when the array is a property or a reference, a call (or a write to another variable, which
+     * may be bound to it)
+     *
+     * @param list<PhpParser\Node\Expr|string> $written_exprs what the body writes
      */
     private static function mayWriteTheArrayOtherwise(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Foreach_ $stmt,
+        array $written_exprs,
         string $array_var_id,
         string $value_var_id,
         Context $context,
     ): bool {
         $array_root = self::getRootVariableName($stmt->expr);
 
-        if ($array_root === null) {
+        if ($array_root === null || $array_root === '') {
             return true;
         }
 
@@ -1164,75 +1132,31 @@ final class ForeachAnalyzer
             );
         $any_call_writes = $is_reference || str_contains($array_var_id, '->') || str_contains($array_var_id, '::');
 
-        $writes = static fn(PhpParser\Node\Expr $target): bool => self::writesToTheArray(
-            $target,
-            $array_root,
-            $value_var_name,
-            $is_reference,
-        );
-
-        return (new NodeFinder())->findFirst(
-            $stmt->stmts,
-            static function (PhpParser\Node $node) use ($statements_analyzer, $writes, $any_call_writes): bool {
-                if ($node instanceof PhpParser\Node\Expr\CallLike) {
-                    if ($any_call_writes) {
-                        return true;
-                    }
-
-                    foreach ($node->getRawArgs() as $position => $arg) {
-                        if ($arg instanceof PhpParser\Node\Arg
-                            && self::mayPassByReference($statements_analyzer, $node, $position, $arg)
-                            && $writes($arg->value)
-                        ) {
-                            return true;
-                        }
-                    }
-
-                    return false;
-                }
-
-                if (ExpressionIdentifier::isVarWrite($node)) {
-                    return $writes($node->var);
-                }
-
-                if ($node instanceof PhpParser\Node\Stmt\Unset_) {
-                    return array_any($node->vars, $writes);
-                }
-
-                return false;
-            },
-        ) !== null;
-    }
-
-    /**
-     * @param bool $is_reference whether the array is a reference: then a write to another variable may reach it
-     * @psalm-capabilities read-props
-     */
-    private static function writesToTheArray(
-        PhpParser\Node\Expr $target,
-        string $array_root,
-        string $value_var_name,
-        bool $is_reference,
-    ): bool {
-        if ($target instanceof PhpParser\Node\Expr\List_ || $target instanceof PhpParser\Node\Expr\Array_) {
-            foreach ($target->items as $item) {
-                if ($item !== null
-                    && self::writesToTheArray($item->value, $array_root, $value_var_name, $is_reference)
-                ) {
-                    return true;
-                }
-            }
-
-            return false;
+        if ($any_call_writes
+            && (new NodeFinder())->findFirstInstanceOf($stmt->stmts, PhpParser\Node\Expr\CallLike::class) !== null
+        ) {
+            return true;
         }
 
-        $root = self::getRootVariableName($target);
+        return array_any(
+            $written_exprs,
+            static function (PhpParser\Node\Expr|string $target) use (
+                $array_root,
+                $value_var_name,
+                $is_reference,
+            ): bool {
+                $root = is_string($target) ? substr($target, 1) : self::getRootVariableName($target);
 
-        return $root === null || $root === $array_root || ($is_reference && $root !== $value_var_name);
+                return $root === null
+                    || $root === $array_root
+                    || ($is_reference && $root !== '' && $root !== $value_var_name);
+            },
+        );
     }
 
     /**
-     * The name of the variable an expression is a part of (`$a` of `$a['k']->p`), null when it is not one with a name
+     * The name of the variable an expression is a part of (`$a` of `$a['k']->p`), null when it is not one with a name,
+     * and an empty string when it is part of no variable (`f()['k']`, `[1, 2]`)
      *
      * @psalm-capabilities read-props
      */
@@ -1250,67 +1174,11 @@ final class ForeachAnalyzer
             $expr = $expr->var;
         }
 
-        return $expr instanceof PhpParser\Node\Expr\Variable && is_string($expr->name) ? $expr->name : null;
-    }
-
-    /**
-     * Whether the call may take the argument at the position by reference: false only for a function that is known
-     * and takes it by value. A named argument is matched by its name, an unpacked one (or one after it) may reach any
-     * parameter.
-     */
-    private static function mayPassByReference(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\CallLike $call,
-        int $position,
-        PhpParser\Node\Arg $arg,
-    ): bool {
-        if (!$call instanceof PhpParser\Node\Expr\FuncCall || !$call->name instanceof PhpParser\Node\Name) {
-            return true;
+        if (!$expr instanceof PhpParser\Node\Expr\Variable) {
+            return '';
         }
 
-        foreach ($call->getRawArgs() as $other_position => $other_arg) {
-            if ($other_position > $position) {
-                break;
-            }
-
-            if (!$other_arg instanceof PhpParser\Node\Arg || $other_arg->unpack) {
-                return true;
-            }
-        }
-
-        $functions = $statements_analyzer->getCodebase()->functions;
-        $function_name = $call->name->toString();
-
-        foreach ([
-            $functions->getFullyQualifiedFunctionNameFromString($function_name, $statements_analyzer),
-            $function_name,
-        ] as $function_id) {
-            $function_id = strtolower($function_id);
-
-            if (!$functions->functionExists($statements_analyzer, $function_id)) {
-                continue;
-            }
-
-            $params = $functions->getStorage($statements_analyzer, $function_id)->params;
-            $param = null;
-
-            if ($arg->name !== null) {
-                foreach ($params as $named_param) {
-                    if ($named_param->name === $arg->name->name && !$named_param->is_variadic) {
-                        $param = $named_param;
-                        break;
-                    }
-                }
-            } else {
-                $param = $params[$position] ?? null;
-            }
-
-            $param ??= ($last = end($params)) !== false && $last->is_variadic ? $last : null;
-
-            return $param === null || $param->by_ref;
-        }
-
-        return true;
+        return is_string($expr->name) ? $expr->name : null;
     }
 
     /**
@@ -1382,7 +1250,7 @@ final class ForeachAnalyzer
 
         $array_node = DataFlowNode::getForAssignment(
             $array_var_id,
-            new CodeLocation($statements_analyzer->getSource(), $stmt->expr),
+            new CodeLocation($statements_analyzer, $stmt->expr),
         );
 
         $graph->addNode($array_node);
@@ -1406,7 +1274,7 @@ final class ForeachAnalyzer
             && $object_type->isSingleAtomic()
             && ($object_atomic_type = $object_type->getSingleAtomic()) instanceof TNamedObject
         ) {
-            $codebase = $statements_analyzer->getCodebase();
+            $codebase = $statements_analyzer->codebase;
             $property_id = $object_atomic_type->value . '::$' . $stmt->expr->name->name;
             $declaring_class = $codebase->properties->getDeclaringClassForProperty($property_id, true);
 
@@ -1475,7 +1343,7 @@ final class ForeachAnalyzer
             return [$key_type, $value_type];
         }
 
-        $location = new CodeLocation($statements_analyzer->getSource(), $expr);
+        $location = new CodeLocation($statements_analyzer, $expr);
 
         $key_node = DataFlowNode::getForAssignment('foreach key', $location);
         $value_node = DataFlowNode::getForAssignment('foreach value', $location);
@@ -1505,7 +1373,7 @@ final class ForeachAnalyzer
         Union $type,
         Context $context,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         [$key_type, $value_type] = self::taintObjectIteration($statements_analyzer, $expr, $type, null, null);
 
@@ -1663,7 +1531,7 @@ final class ForeachAnalyzer
             IssueBuffer::maybeAdd(
                 new NullIterator(
                     'Cannot iterate over null',
-                    new CodeLocation($statements_analyzer->getSource(), $expr),
+                    new CodeLocation($statements_analyzer, $expr),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1682,7 +1550,7 @@ final class ForeachAnalyzer
             IssueBuffer::maybeAdd(
                 new PossiblyNullIterator(
                     'Cannot iterate over nullable var ' . $iterator_type,
-                    new CodeLocation($statements_analyzer->getSource(), $expr),
+                    new CodeLocation($statements_analyzer, $expr),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1692,7 +1560,7 @@ final class ForeachAnalyzer
             IssueBuffer::maybeAdd(
                 new PossiblyFalseIterator(
                     'Cannot iterate over falsable var ' . $iterator_type,
-                    new CodeLocation($statements_analyzer->getSource(), $expr),
+                    new CodeLocation($statements_analyzer, $expr),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1935,7 +1803,7 @@ final class ForeachAnalyzer
                     if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                         $statements_analyzer,
                         $iterator_atomic_type->value,
-                        new CodeLocation($statements_analyzer->getSource(), $expr),
+                        new CodeLocation($statements_analyzer, $expr),
                         $context,
                         $statements_analyzer->getSuppressedIssues(),
                         new ClassLikeNameOptions(true),
@@ -2002,7 +1870,7 @@ final class ForeachAnalyzer
                 IssueBuffer::maybeAdd(
                     new PossibleRawObjectIteration(
                         'Possibly undesired iteration over regular object ' . reset($raw_object_types),
-                        new CodeLocation($statements_analyzer->getSource(), $expr),
+                        new CodeLocation($statements_analyzer, $expr),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -2010,7 +1878,7 @@ final class ForeachAnalyzer
                 IssueBuffer::maybeAdd(
                     new RawObjectIteration(
                         'Possibly undesired iteration over regular object ' . reset($raw_object_types),
-                        new CodeLocation($statements_analyzer->getSource(), $expr),
+                        new CodeLocation($statements_analyzer, $expr),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -2024,7 +1892,7 @@ final class ForeachAnalyzer
                 IssueBuffer::maybeAdd(
                     new PossiblyInvalidIterator(
                         $message,
-                        new CodeLocation($statements_analyzer->getSource(), $expr),
+                        new CodeLocation($statements_analyzer, $expr),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -2032,7 +1900,7 @@ final class ForeachAnalyzer
                 IssueBuffer::maybeAdd(
                     new InvalidIterator(
                         $message,
-                        new CodeLocation($statements_analyzer->getSource(), $expr),
+                        new CodeLocation($statements_analyzer, $expr),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -2783,7 +2651,7 @@ final class ForeachAnalyzer
 
         // the iterated expression was analysed and counted by the loop, which also may have side effects
         // (`$a ??= new B()`)
-        $analyzer = $statements_analyzer->getCodebase()->analyzer;
+        $analyzer = $statements_analyzer->codebase->analyzer;
         $file_path = $statements_analyzer->getFilePath();
         $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
 
