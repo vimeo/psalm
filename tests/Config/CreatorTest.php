@@ -132,6 +132,30 @@ final class CreatorTest extends TestCase
         $this->assertSame($expected_level, Creator::getLevel([$issue], 1));
     }
 
+    public function testLevelIsNeverAboveTheMostLenientOne(): void
+    {
+        $issue = new IssueData(
+            IssueData::SEVERITY_ERROR,
+            1,
+            1,
+            'CheckType',
+            'Checked variable $a = int does not match $a = string',
+            'src/File.php',
+            '/tmp/app/src/File.php',
+            '',
+            '',
+            0,
+            0,
+            0,
+            0,
+            1,
+            1,
+            error_level: 8,
+        );
+
+        $this->assertSame(8, Creator::getLevel([$issue], 1));
+    }
+
     /**
      * @return array<string, array{string, string, int}>
      * @psalm-pure
