@@ -7020,6 +7020,130 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.1',
             ],
+            'privateTraitAliasOfTheParentDoesNotGiveItsAssertionToAMethodOfTheSameName' => [
+                'code' => '<?php
+                    trait T {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void {
+                            if (!is_string($x)) {
+                                throw new Exception();
+                            }
+                        }
+
+                        /** @psalm-assert string $x */
+                        private function secret(mixed $x): void {
+                            $this->check($x);
+                        }
+                    }
+
+                    class P {
+                        use T { check as private aliasCheck; secret as aliasSecret; }
+
+                        public function go(mixed $x, mixed $y): void {
+                            $this->aliasCheck($x);
+                            $this->aliasSecret($y);
+                        }
+                    }
+
+                    class C extends P {
+                        public function aliasCheck(mixed $x): void {}
+                        public function aliasSecret(mixed $x): void {}
+                    }
+
+                    function get(): mixed {
+                        return 1;
+                    }
+
+                    $x = get();
+                    (new C())->aliasCheck($x);
+                    $y = get();
+                    (new C())->aliasSecret($y);',
+                'assertions' => [
+                    '$x===' => 'mixed',
+                    '$y===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.3',
+            ],
+            'constructorDoesNotInheritTheAssertionOfTheParentConstructor' => [
+                'code' => '<?php
+                    class A {
+                        /** @psalm-assert string $x */
+                        public function __construct(mixed $x) {
+                            if (!is_string($x)) {
+                                throw new Exception();
+                            }
+                        }
+                    }
+
+                    class B extends A {
+                        public function __construct(mixed $x) {}
+                    }
+
+                    class C extends B {
+                        public function __construct(mixed $x, mixed $y) {
+                            parent::__construct($x);
+                            /** @psalm-check-type-exact $x = mixed */;
+                            A::__construct($y);
+                            /** @psalm-check-type-exact $y = string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assertionOfAMethodTheParentTakesFromATraitIsInherited' => [
+                'code' => '<?php
+                    trait T {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void {
+                            if (!is_string($x)) {
+                                throw new Exception();
+                            }
+                        }
+                    }
+
+                    class P {
+                        use T;
+                    }
+
+                    class C extends P {
+                        #[Override]
+                        public function check(mixed $x): void {
+                            parent::check($x);
+                        }
+                    }
+
+                    function f(C $c, mixed $x): string {
+                        $c->check($x);
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assertionOfAGenericParentInterfaceMethodIsInheritedByTheInterface' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {
+                        /** @psalm-assert T $x */
+                        public function check(mixed $x): void;
+                    }
+
+                    /** @extends I<int> */
+                    interface J extends I {
+                        #[Override]
+                        public function check(mixed $x): void;
+                    }
+
+                    function f(J $j, mixed $x): int {
+                        $j->check($x);
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'assertionOfAParentInterfaceMethodIsInheritedByTheInterface' => [
                 'code' => '<?php
                     interface I {

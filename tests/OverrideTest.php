@@ -213,6 +213,28 @@ final class OverrideTest extends TestCase
                     }
                 ',
             ],
+            'privateAliasOfATraitMethodRedeclaredByChildIsNotAnOverride' => [
+                'code' => '<?php
+                    trait T {
+                        public function f(): void {}
+                        private function g(): void {}
+                    }
+
+                    class A {
+                        use T { f as private aliasOfF; g as aliasOfG; }
+
+                        public function bar(): void {
+                            $this->aliasOfF();
+                            $this->aliasOfG();
+                        }
+                    }
+
+                    class B extends A {
+                        public function aliasOfF(): void {}
+                        public function aliasOfG(): void {}
+                    }
+                ',
+            ],
             'traitPrivateMethodRedeclaredByChildIsNotAnOverride' => [
                 'code' => '<?php
                     trait T {

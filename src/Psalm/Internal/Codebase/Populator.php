@@ -2663,15 +2663,13 @@ final class Populator
             if ($method_name_lc !== '__construct'
                 || $parent_storage->preserve_constructor_signature
                 || ($this->classlike_storage_provider->get($declaring_method_id->fq_class_name)
-                    ->methods['__construct'] ?? null)?->abstract
+                    ->methods[$declaring_method_id->method_name] ?? null)?->abstract
             ) {
                 if ($parent_storage->is_trait) {
                     $declaring_class = $declaring_method_id->fq_class_name;
                     $declaring_class_storage = $this->classlike_storage_provider->get($declaring_class);
 
-                    if (isset($declaring_class_storage->methods[$method_name_lc])
-                        && $declaring_class_storage->methods[$method_name_lc]->abstract
-                    ) {
+                    if (($declaring_class_storage->methods[$declaring_method_id->method_name] ?? null)?->abstract) {
                         $storage->overridden_method_ids[$method_name_lc][$declaring_method_id->fq_class_name]
                             = $declaring_method_id;
                     }
@@ -2687,7 +2685,9 @@ final class Populator
                     $declaring_class_storage = $this->classlike_storage_provider->get(
                         $declaring_method_id->fq_class_name,
                     );
-                    $declaring_method_storage = $declaring_class_storage->methods[$method_name_lc] ?? null;
+                    // the trait has the method under its own name, not the alias a `use` adaptation gives it
+                    $declaring_method_storage
+                        = $declaring_class_storage->methods[$declaring_method_id->method_name] ?? null;
 
                     // A `use T { f as public; }` adaptation does not rewrite the copied method's own
                     // visibility -- Psalm keeps it in trait_visibility_map on the using class and every

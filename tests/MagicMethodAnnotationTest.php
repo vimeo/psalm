@@ -2490,6 +2490,25 @@ final class MagicMethodAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'staticMethodTagOfAParentInterfaceDescribingItsOwnMethodIsInherited' => [
+                'code' => '<?php
+                    /** @method static int make() */
+                    interface Tagged {
+                        /** @return int|string */
+                        public static function make();
+                    }
+
+                    interface Child extends Tagged {}
+
+                    /** @var class-string<Tagged> $tagged */
+                    $made = $tagged::make();
+                    /** @var class-string<Child> $child */
+                    $child_made = $child::make();',
+                'assertions' => [
+                    '$made===' => 'int',
+                    '$child_made===' => 'int',
+                ],
+            ],
             'staticMethodOfAnInterfaceWinsOverTheStaticMethodTagOfAParentInterface' => [
                 'code' => '<?php
                     /** @method static string make() */

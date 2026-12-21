@@ -1830,7 +1830,11 @@ final class FunctionLikeDocblockScanner
                     ? $storage->getParamOffset($flow->callable_param)
                     : null;
 
-                foreach ($callable_offset !== null ? $flow->sources : [] as $source_param) {
+                if ($callable_offset === null) {
+                    continue;
+                }
+
+                foreach ($flow->sources as $source_param) {
                     // the object the method is called on
                     if ($source_param === 'this') {
                         $storage->callable_param_argument_this_sources[$callable_offset] = $flow->path_type;
