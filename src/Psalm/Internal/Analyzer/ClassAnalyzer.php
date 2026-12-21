@@ -20,6 +20,7 @@ use Psalm\Exception\CircularReferenceException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
@@ -2021,12 +2022,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         $uninitialized_private_properties = false;
         $has_untyped_property = false;
 
-        $initialized_by_stubbed_constructor = isset($storage->declaring_method_ids['__construct'])
-            ? self::getPropertiesInitializedByStubbedConstructor(
-                $codebase,
-                $storage,
-                $classlike_storage_provider->get($storage->declaring_method_ids['__construct']->fq_class_name),
-            )
+        $constructor_class_storage = isset($storage->declaring_method_ids['__construct'])
+            ? $classlike_storage_provider->get($storage->declaring_method_ids['__construct']->fq_class_name)
+            : null;
+        // the stub of a built-in class describes the real constructor, which may leave properties unset
+        $initialized_by_stubbed_constructor = $constructor_class_storage !== null
+            && self::hasStubbedUserlandConstructor($constructor_class_storage, $config)
+            ? self::getPropertiesInitializedByStubbedConstructor($codebase, $storage, $constructor_class_storage)
             : [];
 
         foreach ($storage->appearing_property_ids as $property_name => $appearing_property_id) {
@@ -2472,15 +2474,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         $stubbed_class_storage = $constructor_class_storage;
         while ($stubbed_class_storage->stubbed) {
             $declaring_storages = self::getWithUsedTraits($codebase, $stubbed_class_storage);
-            foreach ($declaring_storages as $declaring_storage_lc => $declaring_storage) {
+            foreach ($declaring_storages as $declaring_storage) {
                 foreach ($declaring_storage->properties as $property_name => $property_storage) {
-                    $declaring_class = $storage->declaring_property_ids[$property_name] ?? null;
-
-                    // a property shadowing a private one of the stubbed class is another property
                     if (!$property_storage->is_static
-                        && $declaring_class !== null
-                        && (strtolower($declaring_class) === $declaring_storage_lc
-                            || $property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE)
+                        && StaticCallAnalyzer::isPropertyOf($storage, $property_name, $declaring_storage)
                     ) {
                         $initialized[$property_name] = true;
                     }
