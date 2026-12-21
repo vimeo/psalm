@@ -412,7 +412,7 @@ final class AtomicStaticCallAnalyzer
         $args = $stmt->isFirstClassCallable() ? [] : $stmt->getArgs();
 
         $method_visible = $naive_method_exists
-            && MethodAnalyzer::isMethodVisible($method_id, $context, $statements_analyzer->getSource());
+            && MethodAnalyzer::isMethodVisible($method_id, $context, $statements_analyzer);
 
         // the caller can't access the method, so PHP calls __callStatic() of the class, which forwards to its mixins
         $hidden_by_magic_call = $naive_method_exists
@@ -568,7 +568,7 @@ final class AtomicStaticCallAnalyzer
                     MethodVisibilityAnalyzer::analyze(
                         $method_id,
                         $context,
-                        $statements_analyzer->getSource(),
+                        $statements_analyzer,
                         new CodeLocation($statements_analyzer, $stmt),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1119,7 +1119,7 @@ final class AtomicStaticCallAnalyzer
             && MethodVisibilityAnalyzer::analyze(
                 $method_id,
                 $context,
-                $statements_analyzer->getSource(),
+                $statements_analyzer,
                 $code_location,
                 $statements_analyzer->getSuppressedIssues(),
             ) === false

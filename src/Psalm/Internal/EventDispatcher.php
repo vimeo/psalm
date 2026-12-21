@@ -534,7 +534,7 @@ final class EventDispatcher
         }
     }
 
-    public function dispatchAfterClassLikeAnalysis(AfterClassLikeAnalysisEvent $event): ?false
+    public function dispatchAfterClassLikeAnalysis(AfterClassLikeAnalysisEvent $event): void
     {
         foreach ($this->after_classlike_checks as $handler) {
             try {
@@ -547,15 +547,13 @@ final class EventDispatcher
                     )
                     : $handler::afterStatementAnalysis($event)) === false
                 ) {
-                    return false;
+                    return;
                 }
             } catch (Throwable $e) {
                 CrashContext::recordHook($e, AfterClassLikeAnalysisInterface::class, $handler);
                 throw $e;
             }
         }
-
-        return null;
     }
 
     public function dispatchAfterClassLikeVisit(AfterClassLikeVisitEvent $event): void

@@ -45,10 +45,18 @@ use Psalm\Plugin\EventHandler\Event\AfterStatementAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeFileAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeStatementAnalysisEvent;
+use Psalm\Plugin\EventHandler\Event\MethodExistenceProviderEvent;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
+use Psalm\Plugin\EventHandler\Event\MethodVisibilityProviderEvent;
+use Psalm\Plugin\EventHandler\Event\PropertyExistenceProviderEvent;
+use Psalm\Plugin\EventHandler\Event\PropertyTypeProviderEvent;
 use Psalm\Plugin\EventHandler\Event\PropertyVisibilityProviderEvent;
 use Psalm\Plugin\EventHandler\Event\StringInterpreterEvent;
+use Psalm\Plugin\EventHandler\MethodExistenceProviderInterface;
 use Psalm\Plugin\EventHandler\MethodReturnTypeProviderInterface;
+use Psalm\Plugin\EventHandler\MethodVisibilityProviderInterface;
+use Psalm\Plugin\EventHandler\PropertyExistenceProviderInterface;
+use Psalm\Plugin\EventHandler\PropertyTypeProviderInterface;
 use Psalm\Plugin\EventHandler\PropertyVisibilityProviderInterface;
 use Psalm\Plugin\EventHandler\StringInterpreterInterface;
 use Psalm\PluginRegistrationSocket;
@@ -965,6 +973,162 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ['read a', 'write a', 'read b', 'write b'],
             array_values(array_unique($plugin::$accesses)),
         );
+    }
+
+    /**
+     * @return array<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerWritesOfAPluginProperty(): array
+    {
+        return [
+            'unset' => ['unset($foo->magic);'],
+            'unsetItem' => ['unset($foo->magic["a"]);'],
+            'assignment' => ['$foo->magic = ["a" => 1];'],
+        ];
+    }
+
+    #[DataProvider('providerWritesOfAPluginProperty')]
+    public function testPropertyVisibilityProviderCanLeaveTheWritesOfItsPropertyToPsalm(string $write): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $plugin = new class implements
+            PropertyExistenceProviderInterface,
+            PropertyTypeProviderInterface,
+            PropertyVisibilityProviderInterface {
+            /**
+             * @psalm-pure
+             */
+            #[Override]
+            public static function getClassLikeNames(): array
+            {
+                return ['Foo'];
+            }
+
+            #[Override]
+            public static function doesPropertyExist(PropertyExistenceProviderEvent $event): ?bool
+            {
+                return $event->getPropertyName() === 'magic' ? true : null;
+            }
+
+            #[Override]
+            public static function getPropertyType(PropertyTypeProviderEvent $event): ?Union
+            {
+                return Type::getArray();
+            }
+
+            #[Override]
+            public static function isPropertyVisible(PropertyVisibilityProviderEvent $event): ?bool
+            {
+                return $event->isReadMode() ? true : null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class Foo {}
+
+                function f(Foo $foo): void {
+                    ' . $write . '
+                }',
+        );
+
+        // no issue, and no crash
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testMethodProvidersCanReadTheTypesOfTheCall(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $plugin = new class implements MethodExistenceProviderInterface, MethodVisibilityProviderInterface {
+            /** @var array<string, true> */
+            public static array $methods = [];
+
+            /**
+             * @psalm-pure
+             */
+            #[Override]
+            public static function getClassLikeNames(): array
+            {
+                return ['Ns\Foo'];
+            }
+
+            #[Override]
+            public static function doesMethodExist(MethodExistenceProviderEvent $event): ?bool
+            {
+                // throws for the source of another scope than the call
+                if ($event->getSource()?->getNodeTypeProvider() !== null) {
+                    self::$methods['exists ' . $event->getMethodNameLowercase()] = true;
+                }
+
+                return null;
+            }
+
+            #[Override]
+            public static function isMethodVisible(MethodVisibilityProviderEvent $event): ?bool
+            {
+                $event->getSource()->getNodeTypeProvider();
+                self::$methods['visible ' . $event->getMethodNameLowercase()] = true;
+
+                return null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            namespace Ns;
+
+            class Foo {
+                public function __construct() {}
+                public function __clone() {}
+                public function method(): void {}
+                public static function staticMethod(): void {}
+            }
+
+            $foo = new Foo();
+            $foo->method();
+            Foo::staticMethod();
+            $bar = clone $foo;
+            $bar->method();
+            $bar->missing();',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        foreach (['exists missing', 'visible __clone', 'visible __construct', 'visible method', 'visible staticmethod'] as $call) {
+            self::assertArrayHasKey($call, $plugin::$methods);
+        }
     }
 
     public function testMethodProviderHooksValidArg(): void
@@ -4232,6 +4396,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
     /**
      * @return array<string, array{object}>
+     * @psalm-pure
      */
     public static function providerStoppingHandlers(): array
     {

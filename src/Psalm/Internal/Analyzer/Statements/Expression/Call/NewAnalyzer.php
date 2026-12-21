@@ -956,7 +956,7 @@ final class NewAnalyzer extends CallAnalyzer
             if (MethodVisibilityAnalyzer::analyze(
                 $method_id,
                 $context,
-                $statements_analyzer->getSource(),
+                $statements_analyzer,
                 new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer->getSuppressedIssues(),
             ) === false) {
