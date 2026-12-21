@@ -41,6 +41,13 @@ final class PathMapperTest extends TestCase
         $this->assertSame('/app', $mapper->mapClientToServer('/home/user/project'));
     }
 
+    public function testTheCaseOfADriveLetterDoesNotMatter(): void
+    {
+        $mapper = new PathMapper('/app', 'C:\\project');
+
+        $this->assertSame('/app/a.php', $mapper->mapClientToServer('c:/project/a.php'));
+    }
+
     #[DataProvider('mappingProvider')]
     public function testMapsClientToServer(
         string $server_root,

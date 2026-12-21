@@ -120,6 +120,7 @@ final class Workspace
      * A notification sent from the client to the server to signal the change of configuration settings. Clients that
      * push settings send their psalm section along, the others are asked for it.
      *
+     * @param array|object|null $settings the type tells the dispatcher that it may be an array
      * @psalm-suppress PossiblyUnusedMethod
      */
     public function didChangeConfiguration(mixed $settings = null): void
