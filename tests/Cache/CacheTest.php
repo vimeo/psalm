@@ -390,6 +390,19 @@ final class CacheTest extends TestCase
         self::assertSame(['src/B.php' => ['b::h' => 1]], $codebase->analyzer->getAnalyzedMethods());
     }
 
+    public function testAMethodThatAnEarlierRunRemovedCanBeAnalyzedAgain(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->analyzer->setAnalyzedMethod('src/B.php', 'b::g');
+        $data = ShutdownAnalyzerTask::collect($codebase);
+
+        $codebase->analyzer->removeAnalyzedMethod('src/B.php', 'b::g');
+        $codebase->analyzer->loadCachedResults($this->project_analyzer);
+        $codebase->analyzer->mergeWorkerData($codebase, $data);
+
+        self::assertSame(['src/B.php' => ['b::g' => 1]], $codebase->analyzer->getAnalyzedMethods());
+    }
+
     public function testTheFileMapsOfAWorkerAreNotReplacedByThoseAnotherOneInherited(): void
     {
         $codebase = $this->project_analyzer->getCodebase();
