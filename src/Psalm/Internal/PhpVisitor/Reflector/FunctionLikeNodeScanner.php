@@ -1635,12 +1635,11 @@ final class FunctionLikeNodeScanner
                 $stmt->stmts,
                 static fn(PhpParser\Node\Stmt $s): bool => $s instanceof PhpParser\Node\Stmt\Nop,
             );
-            // the taints of a body that isn't analyzed aren't followed
-            $storage->ignores_builtin_parent = $stmt->stmts !== null
+            $storage->only_this_properties_used = $stmt->stmts !== null
                 && !$storage->stubbed
-                && $this->file_scanner->will_analyze
                 && NativeClassTaintAnalyzer::isObjectFlowMethod($method_name_lc)
-                && !self::mayUseBuiltinParent($stmt->stmts);
+                ? self::getOnlyThisPropertiesUsed($stmt->stmts)
+                : null;
 
             if ($stmt->isPrivate() && $stmt->isFinal() && $method_name_lc !== '__construct') {
                 $this->file_storage->scan_issues[] = new PrivateFinalMethod(
@@ -1883,35 +1882,47 @@ final class FunctionLikeNodeScanner
     }
 
     /**
-     * Whether the body of a method may use what a builtin parent class keeps in the object: it uses `$this` other than
-     * to read or write a property of it, or calls a method of a parent class
+     * The names of the properties of `$this` the body of a method uses, or null if it may use the object otherwise,
+     * and so what a parent class keeps in it: `$this` itself, a property of a name not known statically, or a static
+     * call, which gives `$this` to a method of a parent class
      *
      * @param array<PhpParser\Node\Stmt> $stmts
+     * @return ?list<string>
      */
-    private static function mayUseBuiltinParent(array $stmts): bool
+    private static function getOnlyThisPropertiesUsed(array $stmts): ?array
     {
+        $property_names = [];
         $property_objects = [];
 
-        return (new PhpParser\NodeFinder())->findFirst(
+        $other_use = (new PhpParser\NodeFinder())->findFirst(
             $stmts,
-            static function (PhpParser\Node $node) use (&$property_objects): bool {
-                if ($node instanceof PhpParser\Node\Expr\PropertyFetch) {
+            static function (PhpParser\Node $node) use (&$property_names, &$property_objects): bool {
+                if ($node instanceof PhpParser\Node\Expr\PropertyFetch
+                    && $node->var instanceof PhpParser\Node\Expr\Variable
+                    && $node->var->name === 'this'
+                    && $node->name instanceof PhpParser\Node\Identifier
+                ) {
+                    $property_names[] = $node->name->name;
                     $property_objects[spl_object_id($node->var)] = true;
 
                     return false;
                 }
 
-                if ($node instanceof PhpParser\Node\Expr\StaticCall) {
-                    return !$node->class instanceof PhpParser\Node\Name
-                        || $node->class->isSpecialClassName()
-                        || !$node->name instanceof PhpParser\Node\Identifier
-                        || NativeClassTaintAnalyzer::isObjectFlowMethod($node->name->toLowerString());
+                // `[parent::class, 'method']` is a callable
+                if ($node instanceof PhpParser\Node\Expr\ClassConstFetch) {
+                    return $node->class instanceof PhpParser\Node\Name
+                        && $node->class->isSpecialClassName()
+                        && $node->name instanceof PhpParser\Node\Identifier
+                        && $node->name->toLowerString() === 'class';
                 }
 
-                return $node instanceof PhpParser\Node\Expr\Variable
-                    && $node->name === 'this'
-                    && !isset($property_objects[spl_object_id($node)]);
+                return $node instanceof PhpParser\Node\Expr\StaticCall
+                    || ($node instanceof PhpParser\Node\Expr\Variable
+                        && $node->name === 'this'
+                        && !isset($property_objects[spl_object_id($node)]));
             },
-        ) !== null;
+        );
+
+        return $other_use === null ? $property_names : null;
     }
 }
