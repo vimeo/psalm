@@ -3620,7 +3620,7 @@ final class ArgumentAnalyzer
             : $argument_offset;
 
         // [offset, name, whether it may be any following parameter, element]
-        $arguments = [[$param_offset, $function_param->is_variadic ? $argument_name : null, false, null]];
+        $arguments = [[$param_offset, $argument_name, false, null]];
 
         if ($unpacked_argument_offset !== null && $function_param->is_variadic) {
             $unpacked_type = $statements_analyzer->node_data->getType($expr);
@@ -3689,9 +3689,9 @@ final class ArgumentAnalyzer
 
     /**
      * The nodes that the call of the method at $call_location, giving the parameter at $param_offset (or the one of
-     * the name $variadic_argument_name, which the variadic parameter takes), goes through to the overrides of the
-     * classes extending it that may run: one shared by the calls for the overrides whose body is shared, and the
-     * parameters of this call's specialization of the overrides specialized by call.
+     * the name $argument_name, if the argument has one), goes through to the overrides of the classes extending it
+     * that may run: one shared by the calls for the overrides whose body is shared, and the parameters of this call's
+     * specialization of the overrides specialized by call.
      *
      * @return list<DataFlowNode>
      */
@@ -3702,7 +3702,7 @@ final class ArgumentAnalyzer
         FunctionLikeParameter $function_param,
         int $param_offset,
         bool $specialize_taint,
-        ?string $variadic_argument_name,
+        ?string $argument_name,
         bool $any_following,
         CodeLocation $call_location,
     ): array {
@@ -3716,7 +3716,7 @@ final class ArgumentAnalyzer
             $cased_method_id,
             $param_offset,
             $specialize_taint,
-            $variadic_argument_name,
+            $argument_name,
             $any_following,
         );
 
@@ -3736,7 +3736,7 @@ final class ArgumentAnalyzer
                 $function_param,
                 $param_offset,
                 $specialize_taint,
-                $variadic_argument_name,
+                $argument_name,
                 $any_following,
             ));
 
@@ -3792,7 +3792,7 @@ final class ArgumentAnalyzer
         FunctionLikeParameter $function_param,
         int $param_offset,
         bool $specialize_taint,
-        ?string $variadic_argument_name,
+        ?string $argument_name,
         bool $any_following,
     ): ?array {
         $new_sinks = [];
@@ -3816,15 +3816,15 @@ final class ArgumentAnalyzer
             $is_override = $dependent_appearing_method_id !== null
                 && (string) $dependent_appearing_method_id !== (string) $appearing_method_id;
 
-            // An argument of a variadic parameter binds to the parameters of the override that take it: a named
-            // one the fixed parameter of that name, else the variadic one; one that may be any following the
-            // position, each from it; any other the one at its position. The variadic parameter is keyed by
-            // position, but never before its own index (see DataFlowNode::getParameterOffset()).
+            // An argument binds to the parameters of the override that take it: a named one the fixed parameter of
+            // that name, else the variadic one; one that may be any following the position, each from it; any
+            // other the one at its position. The variadic parameter is keyed by position, but never before its own
+            // index (see DataFlowNode::getParameterOffset()).
             $dependent_offsets = [$param_offset];
             $dependent_variadic_offset = null;
 
-            if ($function_param->is_variadic && $dependent_storage) {
-                $dependent_offsets = $variadic_argument_name === null && !$any_following ? [$param_offset] : [];
+            if (($function_param->is_variadic || $argument_name !== null) && $dependent_storage) {
+                $dependent_offsets = $argument_name === null && !$any_following ? [$param_offset] : [];
 
                 foreach ($dependent_storage->params as $i => $dependent_param) {
                     if ($dependent_param->is_variadic) {
@@ -3835,10 +3835,14 @@ final class ArgumentAnalyzer
                         }
                     } elseif ($any_following
                         ? $i >= $param_offset
-                        : $dependent_param->name === $variadic_argument_name
+                        : $dependent_param->name === $argument_name
                     ) {
                         $dependent_offsets[] = $i;
                     }
+                }
+
+                if ($dependent_offsets === [] && !$function_param->is_variadic) {
+                    $dependent_offsets[] = $param_offset;
                 }
             }
 
