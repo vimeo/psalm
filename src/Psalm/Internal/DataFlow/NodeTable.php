@@ -12,7 +12,6 @@ use function assert;
 use function count;
 use function is_bool;
 use function is_int;
-use function ord;
 use function pack;
 use function strlen;
 use function strpos;
@@ -239,7 +238,10 @@ final class NodeTable
      */
     private static function flags(string $row): int
     {
-        return ord($row[0]);
+        $values = unpack('C', $row);
+        assert($values !== false);
+
+        return $values[1];
     }
 
     /**
