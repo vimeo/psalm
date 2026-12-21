@@ -20,7 +20,6 @@ use Psalm\Internal\Diff\FileDiffer;
 use Psalm\Internal\Diff\FileStatementsDiffer;
 use Psalm\Internal\Fork\IgbinarySerializer;
 use Psalm\Internal\Perf;
-use Psalm\Internal\PhpTraverser\CustomTraverser;
 use Psalm\Internal\PhpVisitor\CloningVisitor;
 use Psalm\Internal\PhpVisitor\PartialApplicationVisitor;
 use Psalm\Internal\PhpVisitor\PartialParserVisitor;
@@ -471,7 +470,7 @@ final class StatementsProvider
         $error_handler = new Collecting();
 
         if ($existing_statements && $file_changes && $existing_file_contents) {
-            $clashing_traverser = new CustomTraverser;
+            $clashing_traverser = new PhpParser\NodeTraverser;
             $offset_analyzer = new PartialParserVisitor(
                 $parser,
                 $error_handler,

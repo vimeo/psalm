@@ -124,8 +124,7 @@ final class DocComment
         $ret = [];
 
         foreach (explode(',', $matches['issues']) as $suppressed_issue) {
-            $issue_offset += strspn($suppressed_issue, "\t\n\f\r ");
-            $ret[$issue_offset] = trim($suppressed_issue);
+            $ret[$issue_offset + strspn($suppressed_issue, "\t\n\f\r ")] = trim($suppressed_issue);
             $issue_offset += strlen($suppressed_issue) + 1;
         }
 
