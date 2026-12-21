@@ -2254,6 +2254,9 @@ final class Populator
                 $parent_storage->template_extended_params,
             );
         }
+
+        // classes that extend each other would bind the templates of the class to themselves
+        unset($storage->template_extended_params[$storage->name]);
     }
 
     private function populateInterfaceDataFromParentInterface(

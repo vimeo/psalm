@@ -672,8 +672,13 @@ final class StaticCallAnalyzer extends CallAnalyzer
             $construct_class_storage,
             $codebase->config,
         );
-        $ancestor_class_storage = $construct_class_storage;
-        while (true) {
+        foreach ([$construct_class_storage->name, ...$construct_class_storage->parent_classes] as $class_name) {
+            $ancestor_class_storage = $codebase->classlike_storage_provider->get($class_name);
+
+            if (!$userland_constructor && !$ancestor_class_storage->stubbed) {
+                break;
+            }
+
             foreach ($ancestor_class_storage->properties as $property_name => $property_storage) {
                 $context_type = $context->vars_in_scope['$this->' . $property_name] ?? null;
                 if (!$property_storage->is_static
@@ -686,18 +691,6 @@ final class StaticCallAnalyzer extends CallAnalyzer
                             'initialized' => true,
                         ]);
                 }
-            }
-
-            if ($ancestor_class_storage->parent_class === null) {
-                break;
-            }
-
-            $ancestor_class_storage = $codebase->classlike_storage_provider->get(
-                $ancestor_class_storage->parent_class,
-            );
-
-            if (!$userland_constructor && !$ancestor_class_storage->stubbed) {
-                break;
             }
         }
     }

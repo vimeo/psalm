@@ -1528,8 +1528,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         // Iterate over parent classes to find template-covariants, and replace the upper bound with the
                         // standin. Since @template-covariant allows child classes, we want to use the standin type
                         // instead of the template extended type.
-                        $parent_class = $storage->parent_class;
-                        while ($parent_class !== null) {
+                        foreach ($storage->parent_classes as $parent_class) {
                             $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
                             foreach ($parent_storage->template_covariants ?? [] as $pt_offset => $covariant) {
                                 if ($covariant) {
@@ -1548,7 +1547,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                     }
                                 }
                             }
-                            $parent_class = $parent_storage->parent_class;
                         }
 
                         $template_result = new TemplateResult([], $lower_bounds);
