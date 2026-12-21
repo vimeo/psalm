@@ -17,6 +17,7 @@ use Psalm\Node\Expr\VirtualTernary;
 use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Storage\Assertion\IsIsset;
 use Psalm\Type;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
@@ -72,6 +73,38 @@ final class CoalesceAnalyzer
      *
      * @return ($var_id is null ? null : string)
      */
+    /**
+     * Whether the array an item is taken of has its key, as after an assignment to it in an earlier block: an assertion
+     * about an offset of the item leaves the array as it was
+     */
+    private static function isKeyOfItsArray(
+        PhpParser\Node\Expr\ArrayDimFetch $item,
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+    ): bool {
+        if ($item->dim instanceof PhpParser\Node\Scalar\String_ || $item->dim instanceof PhpParser\Node\Scalar\Int_) {
+            $key = $item->dim->value;
+        } else {
+            return false;
+        }
+
+        $array_id = ExpressionIdentifier::getExtendedVarId(
+            $item->var,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        $array_type = $array_id !== null ? $context->vars_in_scope[$array_id] ?? null : null;
+
+        foreach ($array_type?->getAtomicTypes() ?? [] as $atomic) {
+            if ($atomic instanceof TKeyedArray && isset($atomic->properties[$key])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static function getDisplayName(?string $var_id, CodeLocation $code_location): ?string
     {
         if ($var_id === null || !str_starts_with($var_id, self::TEMPORARY_VAR_PREFIX)) {
@@ -108,6 +141,7 @@ final class CoalesceAnalyzer
             if ($item_id !== null
                 && !isset($context->assigned_var_ids[$item_id])
                 && ($context->vars_in_scope[$item_id] ?? null)?->isMixed()
+                && !self::isKeyOfItsArray($chain->var, $statements_analyzer, $context)
             ) {
                 $chain->setAttribute(self::COALESCED_OFFSET_ATTRIBUTE, true);
             }
