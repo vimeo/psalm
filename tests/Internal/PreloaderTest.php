@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Internal;
 
-use LanguageServerProtocol\ClientInfo;
+use LanguageServerProtocol\ClientCapabilities;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Psalm\Internal\Preloader;
@@ -18,10 +18,10 @@ final class PreloaderTest extends TestCase
     #[RunInSeparateProcess]
     public function testLoadsTheClasses(): void
     {
-        $this->assertFalse(class_exists(ClientInfo::class, false));
+        $this->assertFalse(class_exists(ClientCapabilities::class, false));
 
         Preloader::preload(new VoidProgress());
 
-        $this->assertTrue(class_exists(ClientInfo::class, false));
+        $this->assertTrue(class_exists(ClientCapabilities::class, false));
     }
 }
