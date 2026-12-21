@@ -1973,6 +1973,16 @@ final class UnusedCodeTest extends TestCase
 
                     f(true);',
             ],
+            'assertInAnotherCaseIsNotUnused' => [
+                'code' => '<?php
+                    function f(?string $s): void {
+                        Assert($s !== null);
+                        echo $s;
+                    }
+
+                    f("a");',
+                'ignored_issues' => ['WrongCaseFunction'],
+            ],
             'pureMethodCallAsTheLeftOperandOfACoalesceThatThrows' => [
                 'code' => '<?php
                     final class A {

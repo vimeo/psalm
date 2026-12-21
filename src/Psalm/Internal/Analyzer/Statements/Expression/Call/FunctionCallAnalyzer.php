@@ -78,6 +78,7 @@ use Psalm\Plugin\EventHandler\Event\AfterEveryFunctionCallAnalysisEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\Possibilities;
 use Psalm\Type;
@@ -760,8 +761,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             );
         }
 
+        // the variable may still hold what the parameter was given, next to the callables assigned to it
+        FunctionCallReturnTypeFetcher::taintCallableParamCall($statements_analyzer, $stmt, $real_stmt, $context);
+
         if ($function_call_info->callable_ids === []) {
-            FunctionCallReturnTypeFetcher::taintCallableParamCall($statements_analyzer, $stmt, $real_stmt, $context);
             self::taintCallOfUnknownCallable($statements_analyzer, $stmt, $real_stmt);
         }
 
@@ -2764,7 +2767,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     private static function getStorageOfClosureOfScope(
         StatementsAnalyzer $statements_analyzer,
         TClosure $closure,
-    ): ?FunctionLikeStorage {
+    ): ?FunctionStorage {
         return $closure->callable_id === null
             ? null
             : $statements_analyzer->codebase->file_storage_provider
@@ -3666,7 +3669,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         // on its arguments, which AssertionFinder no longer makes for a remembered call; a builtin without arguments
         // (`get_defined_vars()`, `func_get_args()`) reads the scope, which no argument tracks
         if ($stmt->getArgs() === []
-            || isset(self::ARGUMENT_ASSERTING_BUILTINS[strtolower($function_call_info->function_id)])
+            || isset(self::ARGUMENT_ASSERTING_BUILTINS[$function_call_info->function_id])
             || array_all($stmt_type->getAtomicTypes(), static fn(Atomic $atomic): bool => $atomic instanceof TBool)
         ) {
             return false;
