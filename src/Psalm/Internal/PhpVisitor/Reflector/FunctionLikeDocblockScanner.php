@@ -37,6 +37,7 @@ use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\TypeScanner;
 use Psalm\Issue\InvalidDocblock;
+use Psalm\Issue\MismatchingDocblockParamType;
 use Psalm\Issue\PossiblyInvalidDocblockTag;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\ArrayKeyDoesNotExist;
@@ -60,9 +61,11 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Storage\NamedArguments;
 use Psalm\Storage\Possibilities;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
@@ -70,6 +73,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function array_column;
 use function array_diff;
@@ -1381,9 +1385,25 @@ final class FunctionLikeDocblockScanner
                 $array_type = $new_param_type->getArray();
 
                 if ($array_type instanceof TKeyedArray) {
+                    $documented_key_type = $array_type->getGenericKeyType();
                     $new_param_type = $array_type->getGenericValueType();
                 } else {
-                    $new_param_type = $array_type->type_params[1];
+                    [$documented_key_type, $new_param_type] = $array_type->type_params;
+                }
+
+                // an argument passed by name has its name as key
+                if ($codebase->analysis_php_version_id >= 8_00_00
+                    && $storage->allowsNamedArguments()
+                    && array_all(
+                        $documented_key_type->getAtomicTypes(),
+                        static fn(Atomic $key_type): bool => $key_type instanceof TInt,
+                    )
+                ) {
+                    $storage->docblock_issues[] = new MismatchingDocblockParamType(
+                        'Parameter $' . $param_name . ' has wrong type \'' . $array_type->getId()
+                            . '\', should be \'array<array-key, ' . $new_param_type->getId() . '>\'',
+                        $docblock_type_location,
+                    );
                 }
             }
 

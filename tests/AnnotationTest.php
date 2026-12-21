@@ -2347,6 +2347,78 @@ final class AnnotationTest extends TestCase
                     foo(...["hello", "goodbye"]);
                     bar(...["hello", "goodbye"]);',
             ],
+            'variadicArrayAnnotationThatAcceptsStringKeys' => [
+                'code' => '<?php
+                    /** @param array<string> $s */
+                    function values(string ...$s): void {
+                        echo implode(",", $s);
+                    }
+                    /** @param array<int|string, string> $s */
+                    function intOrStringKeys(string ...$s): void {
+                        echo implode(",", $s);
+                    }
+                    /** @param array<string, string> $s */
+                    function stringKeys(string ...$s): void {
+                        echo implode(",", $s);
+                    }
+                    /** @param list<string> ...$s */
+                    function listItems(array ...$s): void {
+                        echo count($s);
+                    }
+                    /** @method void lists(list<string> ...$s) */
+                    interface WithMagicMethod {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicListAnnotationWithoutNamedArguments' => [
+                'code' => '<?php
+                    /**
+                     * @no-named-arguments
+                     * @param list<string> $s
+                     * @return list<string>
+                     */
+                    function strings(string ...$s): array {
+                        return $s;
+                    }
+
+                    /** @no-named-arguments */
+                    final class A {
+                        /**
+                         * @param array<int, string> $s
+                         * @return list<string>
+                         */
+                        public function strings(string ...$s): array {
+                            return $s;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicListAnnotationBeforeNamedArguments' => [
+                'code' => '<?php
+                    /** @param list<string> $s */
+                    function strings(string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'variadicListAnnotationSuppressed' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $s
+                     * @psalm-suppress MismatchingDocblockParamType
+                     */
+                    function strings(string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'spreadOperatorByRefAnnotation' => [
                 'code' => '<?php
                     /**
@@ -5429,6 +5501,60 @@ final class AnnotationTest extends TestCase
                     function foo(string ...$_s) : void {}
                     foo(...[5]);',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'variadicListAnnotationWithNamedArguments' => [
+                'code' => '<?php
+                    /** @param list<string> $s */
+                    function strings(string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - Parameter $s has wrong type \'list<string>\', should be \'array<array-key, string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicIntKeysAnnotationWithNamedArguments' => [
+                'code' => '<?php
+                    /** @param array<int, string> $s */
+                    function strings(string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - Parameter $s has wrong type \'array<int, string>\', should be \'array<array-key, string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicShapeAnnotationWithNamedArguments' => [
+                'code' => '<?php
+                    /** @param array{0: int, 1?: string} $s */
+                    function strings(int|string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - Parameter $s has wrong type \'array{0: int, 1?: string}\', should be \'array<array-key, int|string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicListAnnotationWithoutNativeType' => [
+                'code' => '<?php
+                    /** @param list<string> $s */
+                    function strings(...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - Parameter $s has wrong type \'list<string>\', should be \'array<array-key, string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicListAnnotationOfAnInterfaceMethod' => [
+                'code' => '<?php
+                    interface I {
+                        /** @param list<string> $s */
+                        public function strings(string ...$s): void;
+                    }',
+                'error_message' => 'MismatchingDocblockParamType',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'spreadOperatorByRefAnnotationBadCall1' => [
                 'code' => '<?php
