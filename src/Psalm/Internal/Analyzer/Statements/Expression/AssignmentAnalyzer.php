@@ -1142,7 +1142,9 @@ final class AssignmentAnalyzer
     ): void {
         $suffix = '->' . $property_name;
         $alias_ids = [];
-        $assigned_object_id = substr($assigned_var_id, 0, -strlen($suffix));
+
+        $codebase = $statements_analyzer->codebase;
+        $assigned_object_type = $context->vars_in_scope[substr($assigned_var_id, 0, -strlen($suffix))] ?? null;
 
         foreach ($context->clauses as $clause) {
             foreach ($clause->possibilities as $var_id => $_) {
@@ -1150,13 +1152,17 @@ final class AssignmentAnalyzer
                     continue;
                 }
 
+                $object_type = $context->vars_in_scope[substr($var_id, 0, -strlen($suffix))] ?? null;
+
                 // an object that can't be the assigned one has its own property
-                if (!InstancePropertyAssignmentAnalyzer::mayBeTheSameObject(
-                    $statements_analyzer->codebase,
-                    $context,
-                    substr($var_id, 0, -strlen($suffix)),
-                    $assigned_object_id,
-                )) {
+                if ($object_type !== null
+                    && $assigned_object_type !== null
+                    && !UnionTypeComparator::canExpressionTypesBeIdentical(
+                        $codebase,
+                        $object_type,
+                        $assigned_object_type,
+                    )
+                ) {
                     continue;
                 }
 
