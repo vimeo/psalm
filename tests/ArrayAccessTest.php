@@ -6621,9 +6621,9 @@ final class ArrayAccessTest extends TestCase
                         public function offsetSet(int $offset, array $value): void {}
                         public function offsetUnset(int $offset): void {}
                     }
-                    function f(Bag $s): void {
-                        $c = $s[0][1] ?? null;
-                    }',
+                    /** @var Bag $s */
+                    $s = new Bag();
+                    $c = $s[0][1] ?? null;',
                 'assertions' => ['$c===' => 'null|string'],
             ],
             'coalescedOffsetOfStringOrIterableHasTheIterableValue' => [
