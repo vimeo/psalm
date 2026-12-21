@@ -4987,6 +4987,30 @@ final class MethodCallTest extends TestCase
                         }
                     }',
             ],
+            'methodExistsOfAnObjectOfAnUnknownClassMayFindTheMethod' => [
+                'code' => '<?php
+                    /** @return \\Missing\\Response */
+                    function render() {
+                        throw new Exception();
+                    }
+
+                    $r = render();
+                    $with_method = null;
+                    $callable = null;
+
+                    if (method_exists($r, "withException")) {
+                        $with_method = $r;
+                    }
+
+                    if (is_callable([$r, "send"])) {
+                        $callable = $r;
+                    }',
+                'assertions' => [
+                    '$with_method===' => 'Missing\\Response&object{withexception()}|null',
+                    '$callable===' => 'Missing\\Response&object{send()}|null',
+                ],
+                'ignored_issues' => ['UndefinedDocblockClass'],
+            ],
             'negatedMethodExistsOfAnObjectOrAnotherType' => [
                 'code' => '<?php
                     class A {
@@ -8262,6 +8286,21 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition',
+            ],
+            'methodExistsOfAnEnumWithoutTheMethodIsImpossible' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                    }
+
+                    function f(Suit $s): void {
+                        if (method_exists($s, "missing")) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'pdoStatementLobStreamContentsCanBeFalse' => [
                 'code' => '<?php
