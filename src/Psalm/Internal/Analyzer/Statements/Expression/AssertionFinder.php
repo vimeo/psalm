@@ -541,7 +541,8 @@ final class AssertionFinder
                 }
 
                 if ($var_name) {
-                    $if_types[$var_name] = [[new IsEqualIsset]];
+                    // an array that has an offset is not empty, whatever the offset is
+                    $if_types[$var_name] = [[new IsEqualIsset], [new NonEmptyCountable(false)]];
                 }
             }
 
@@ -1669,7 +1670,7 @@ final class AssertionFinder
     /**
      * The class named by a string literal or a `Foo::class` constant.
      */
-    private static function getLiteralClassName(PhpParser\Node\Expr $expr): ?string
+    public static function getLiteralClassName(PhpParser\Node\Expr $expr): ?string
     {
         if ($expr instanceof PhpParser\Node\Scalar\String_) {
             $class = ltrim($expr->value, '\\');
@@ -2431,6 +2432,7 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual|Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
+     * @psalm-capabilities read-props
      */
     private static function hasNullVariable(
         PhpParser\Node\Expr\BinaryOp $conditional,
@@ -2460,6 +2462,8 @@ final class AssertionFinder
 
     /**
      * Whether the expression is the literal `true` or `false` (either if `$value` is null)
+     *
+     * @psalm-mutation-free
      */
     public static function isBoolLiteral(PhpParser\Node\Expr $expr, ?bool $value = null): bool
     {
@@ -2519,6 +2523,7 @@ final class AssertionFinder
      * value is known to be it, unless the comparison has a literal bool on its other side
      *
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @psalm-capabilities read-props
      */
     private static function getBoolPosition(
         PhpParser\Node\Expr\BinaryOp $conditional,
@@ -2550,6 +2555,7 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @psalm-capabilities read-props
      */
     public static function hasFalseVariable(
         PhpParser\Node\Expr\BinaryOp $conditional,
@@ -2560,6 +2566,7 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @psalm-capabilities read-props
      */
     public static function hasTrueVariable(
         PhpParser\Node\Expr\BinaryOp $conditional,
@@ -2632,6 +2639,24 @@ final class AssertionFinder
             && !$expr->isPartialFunctionApplication()
             && in_array(self::getCalledFunctionId($expr, $source), $lowercase_names, true)
             && count($expr->getArgs()) >= $min_args;
+    }
+
+    /**
+     * The array a count() or sizeof() call counts the items of, if $expr is one
+     */
+    public static function getCountedArray(PhpParser\Node\Expr $expr, FileSource $source): ?PhpParser\Node\Expr
+    {
+        if (!$expr instanceof PhpParser\Node\Expr\FuncCall
+            || !self::isFunctionCallToOneOf($expr, $source, ['count', 'sizeof'])
+            || !self::isTopLevelCount($expr, $source)
+        ) {
+            return null;
+        }
+
+        $array_arg = $expr->getArgs()[0] ?? null;
+
+        // `count(...$args)` counts the first item of $args
+        return $array_arg !== null && !$array_arg->unpack ? $array_arg->value : null;
     }
 
     /**
@@ -3212,10 +3237,10 @@ final class AssertionFinder
     }
 
     /**
-     * The argument that isn't null where the type check is $holds: that of `is_string($a)` where it does, that of
-     * `is_null($a)` where it doesn't
+     * The nullsafe chain that isn't null where the type check of it is $holds: that of `is_string($a?->p)` where it
+     * does, that of `is_null($a?->p)` where it doesn't
      */
-    public static function getArgumentCheckedNotToBeNull(
+    public static function getNullsafeChainCheckedNotToBeNull(
         PhpParser\Node\Expr $conditional,
         bool $holds,
         FileSource $source,
@@ -3228,12 +3253,23 @@ final class AssertionFinder
             return null;
         }
 
+        $argument = $conditional->getArgs()[0]->value;
+        $chain = $argument;
+
+        while ($chain instanceof PhpParser\Node\Expr\Assign) {
+            $chain = $chain->expr;
+        }
+
+        if (self::getReceiversOfNullsafeLinks($chain) === []) {
+            return null;
+        }
+
         $function_id = self::getCalledFunctionId($conditional, $source);
 
         return $function_id !== null
             && self::getIsAssertion($function_id) !== null
             && $holds === ($function_id !== 'is_null')
-                ? $conditional->getArgs()[0]->value
+                ? $argument
                 : null;
     }
 
@@ -3370,6 +3406,7 @@ final class AssertionFinder
      * A `class_exists()` or `trait_exists()` that does not autoload: a class it accepts is already loaded.
      *
      * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-capabilities read-props
      */
     private static function isLoadedExistsCheck(array $args): bool
     {
@@ -4751,7 +4788,7 @@ final class AssertionFinder
         StatementsAnalyzer $source,
     ): string {
         return ExpressionIdentifier::getExtendedVarId($expr, $this_class_name, $source)
-            ?? '*' . (int) $expr->getAttribute('startFilePos') . ':' . (int) $expr->getAttribute('endFilePos');
+            ?? ExpressionIdentifier::getPositionId($expr);
     }
 
     /**
@@ -5719,6 +5756,8 @@ final class AssertionFinder
                     && !strpos($first_var_name, '[')
                 ) {
                     $if_types[$array_root . '[' . $first_var_name . ']'] = [[new ArrayKeyExists()]];
+                } elseif (!isset($if_types[$array_root])) {
+                    $if_types[$array_root] = [[new NonEmptyCountable(false)]];
                 }
             }
         }

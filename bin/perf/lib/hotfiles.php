@@ -124,12 +124,13 @@ function diffProfiles(array $base, array $head): array
  *     projects: array<string, array{
  *         stages: list<array<string, mixed>>, files: list<array<string, mixed>>, delta_us: int
  *     }>,
- *     caps: array<string, array{base: ?array<string, int>, head: ?array<string, int>}>
+ *     caps: array<string, array{base: ?array<string, int>, head: ?array<string, int>}>,
+ *     work: array<string, array{base: ?array<string, int>, head: ?array<string, int>}>
  * }
  */
 function collectHotFiles(array $plan, string $inDir, array $projects): array
 {
-    $failures = $hot = $caps = [];
+    $failures = $hot = $caps = $work = [];
     foreach ($plan['jobs'] as $job) {
         $dir = "{$inDir}/perf-{$job['job']}";
         try {
@@ -165,6 +166,7 @@ function collectHotFiles(array $plan, string $inDir, array $projects): array
 
             if (count($profiles) === 2) {
                 $caps[$name] = ['base' => profileCaps($profiles['base']), 'head' => profileCaps($profiles['head'])];
+                $work[$name] = ['base' => profileWork($profiles['base']), 'head' => profileWork($profiles['head'])];
                 $diff = diffProfiles($profiles['base'], $profiles['head']);
                 if ($diff['files'] !== []) {
                     $hot[$name] = $diff + ['delta_us' => array_sum(array_map(
@@ -178,7 +180,7 @@ function collectHotFiles(array $plan, string $inDir, array $projects): array
 
     uasort($hot, static fn(array $a, array $b): int => $b['delta_us'] <=> $a['delta_us']);
 
-    return ['failures' => $failures, 'projects' => $hot, 'caps' => $caps];
+    return ['failures' => $failures, 'projects' => $hot, 'caps' => $caps, 'work' => $work];
 }
 
 /**
@@ -287,6 +289,119 @@ function renderCaps(array $caps): string
 }
 
 /**
+ * How many times the analysis did each kind of work (`work` of the profile, absent before it existed), by name; null
+ * when the profile has no `work`, so it was not counted.
+ *
+ * @param array<mixed> $profile
+ * @return ?array<string, int>
+ */
+function profileWork(array $profile): ?array
+{
+    if (!is_array($profile['work'] ?? null)) {
+        return null;
+    }
+
+    $work = [];
+    foreach ($profile['work'] as $name => $count) {
+        if (is_string($name) && is_int($count)) {
+            $work[$name] = $count;
+        }
+    }
+
+    return $work;
+}
+
+/**
+ * Informational "work" block: how much work of each kind the analysis did, summed over the projects, base → head,
+ * with the projects where it changed most. The counts are the same in every run of the same code, so any change
+ * comes from the PR. One line when no count changed; the head totals alone when base did not count them.
+ *
+ * @param array<string, array{base: ?array<string, int>, head: ?array<string, int>}> $work by project
+ */
+function renderWork(array $work): string
+{
+    $rows = [];
+    $changedProjects = [];
+    $compared = 0;
+    foreach ($work as $project => $sides) {
+        if ($sides['head'] === null) {
+            continue;
+        }
+
+        if ($sides['base'] !== null) {
+            $compared++;
+        }
+
+        foreach (array_keys(($sides['base'] ?? []) + $sides['head']) as $name) {
+            $head = $sides['head'][$name] ?? 0;
+            $rows[$name]['head'] = ($rows[$name]['head'] ?? 0) + $head;
+            if ($sides['base'] === null) {
+                continue;
+            }
+
+            $base = $sides['base'][$name] ?? 0;
+            $rows[$name]['base'] = ($rows[$name]['base'] ?? 0) + $base;
+            if ($base !== $head) {
+                $rows[$name]['projects'][$project] = [$base, $head];
+                $changedProjects[$project] = true;
+            }
+        }
+    }
+
+    if ($rows === []) {
+        return '';
+    }
+
+    if ($compared > 0 && $changedProjects === []) {
+        return "\nWork: the counts of the analysis work are the same as base on the {$compared} profiled project(s)."
+            . "\n";
+    }
+
+    ksort($rows);
+    $lines = [];
+    foreach ($rows as $name => $row) {
+        if (!isset($row['base'])) {
+            $lines[] = '| ' . tableCell((string) $name) . ' | ' . fmtInt($row['head']) . ' | |';
+            continue;
+        }
+
+        $projects = $row['projects'] ?? [];
+        uasort(
+            $projects,
+            static fn(array $a, array $b): int => abs(workPct($b[0], $b[1])) <=> abs(workPct($a[0], $a[1])),
+        );
+        $cells = [];
+        foreach (array_slice($projects, 0, CAPS_PROJECTS_PER_ROW, true) as $project => [$base, $head]) {
+            $cells[] = $project . ' ' . fmtPct(workPct($base, $head), 2);
+        }
+
+        $more = count($projects) - count($cells);
+        $lines[] = '| ' . tableCell((string) $name) . ' | ' . fmtInt($row['base']) . ' → ' . fmtInt($row['head'])
+            . ($row['base'] !== $row['head'] ? ' (' . fmtPct(workPct($row['base'], $row['head']), 2) . ')' : '')
+            . ' | ' . implode(' · ', $cells) . ($more > 0 ? " · … and {$more} more" : '') . ' |';
+    }
+
+    return sprintf(
+        "\n<details><summary>Work: %s</summary>\n\n",
+        $compared > 0
+            ? sprintf('changed on %d of %d profiled project(s)', count($changedProjects), $compared)
+            : 'counted on head only',
+    )
+        . 'How many times the analysis did each kind of work in the profiled run of each side, summed over the '
+        . 'projects (docs/running_psalm/performance.md). Unlike times, these counts are the same in every run, so '
+        . "a change comes from the PR. Informational, never changes the verdict.\n\n"
+        . ($compared > 0 ? "| Work | base → head | change by project |\n" : "| Work | head | |\n") . "|:--|--:|:--|\n"
+        . implode("\n", $lines) . "\n"
+        . "\n</details>\n";
+}
+
+/** Relative change of a count, in percent; a count that starts from 0 grows by 100 %. */
+function workPct(int $base, int $head): float
+{
+    return $base === 0 ? ($head === 0 ? 0.0 : 100.0) : 100.0 * ($head - $base) / $base;
+}
+
+/**
  * Path cell: the end of the path (cut from the left) as a code span whose fence is longer than any backtick run in
  * it, so the name stays literal; CR and LF become visible markers and cannot end the row.
  */
@@ -323,7 +438,12 @@ function hotRow(array $r, bool $isFile): string
     );
 }
 
-/** "No hot-files data for: symfony (head: invalid JSON), laravel (base: --help failed)"; '' without failures. */
+/**
+ * One line per reason, with the projects it applies to: "No profile, so no hot files, caps or work, for 2 projects
+ * (head: invalid JSON): symfony, laravel."; '' without failures.
+ *
+ * @param list<array{project: string, side: string, reason: string}> $failures
+ */
 function hotFailuresLine(array $failures): string
 {
     $byProject = [];
@@ -331,12 +451,22 @@ function hotFailuresLine(array $failures): string
         $byProject[$f['project']][] = "{$f['side']}: {$f['reason']}";
     }
 
-    $items = [];
+    $byReasons = [];
     foreach ($byProject as $name => $reasons) {
-        $items[] = "{$name} (" . implode(', ', $reasons) . ')';
+        $byReasons[implode(', ', $reasons)][] = $name;
     }
 
-    return $items === [] ? '' : "\nNo hot-files data for: " . implode(', ', $items) . ".\n";
+    $lines = '';
+    foreach ($byReasons as $reasons => $names) {
+        $lines .= sprintf(
+            "\nNo profile, so no hot files, caps or work, for %s (%s): %s.\n",
+            count($names) === 1 ? '1 project' : count($names) . ' projects',
+            $reasons,
+            implode(', ', $names),
+        );
+    }
+
+    return $lines;
 }
 
 function hotFilesFailed(string $message): string

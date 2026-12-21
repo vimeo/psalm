@@ -110,7 +110,7 @@ final class TaintStore
 
         $key = null;
         if ($flow->store_key !== null) {
-            $key = self::getParamOffset($storage, $flow->store_key);
+            $key = $storage->getParamOffset($flow->store_key);
             if ($key === null) {
                 return;
             }
@@ -120,7 +120,7 @@ final class TaintStore
             // `Store::$data[$key] -> $callback()`: what the callables given to the parameter are called with
             $callable_param = null;
             if ($flow->callable_param !== null) {
-                $callable_param = self::getParamOffset($storage, $flow->callable_param);
+                $callable_param = $storage->getParamOffset($flow->callable_param);
                 if ($callable_param === null) {
                     return;
                 }
@@ -143,7 +143,7 @@ final class TaintStore
         foreach ($flow->sources as $source_param) {
             // what the callables given to the parameter return
             $is_callable = str_ends_with($source_param, '()');
-            $offset = self::getParamOffset($storage, $is_callable ? substr($source_param, 0, -2) : $source_param);
+            $offset = $storage->getParamOffset($is_callable ? substr($source_param, 0, -2) : $source_param);
             if ($offset === null) {
                 continue;
             }
@@ -222,7 +222,7 @@ final class TaintStore
                 }
 
                 $callable_return_node = FunctionCallReturnTypeFetcher::getCallableParamReturnNode(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                     $storage,
                     $cased_function_id,
                     $method_id,
@@ -241,7 +241,7 @@ final class TaintStore
             $graph->addNode($write_node);
 
             $names = self::getKeyNames($statements_analyzer, $write['key'], $write['is_list'], $args);
-            foreach (self::getStores($statements_analyzer->getCodebase(), $write, $method_id, true) as $store) {
+            foreach (self::getStores($statements_analyzer->codebase, $write, $method_id, true) as $store) {
                 self::addWrite($graph, $store, $names, $write_node, $write['path_type']);
             }
         }
@@ -256,7 +256,7 @@ final class TaintStore
 
                 $read_node = DataFlowNode::getForCallableParamStoreRead(
                     $method_id
-                        ? FunctionLikeAnalyzer::getCasedBodyMethodId($statements_analyzer->getCodebase(), $method_id)
+                        ? FunctionLikeAnalyzer::getCasedBodyMethodId($statements_analyzer->codebase, $method_id)
                         : $cased_function_id,
                     $read['callable_param'],
                     $specialization_location,
@@ -270,7 +270,7 @@ final class TaintStore
             $graph->addNode($read_node);
 
             $names = self::getKeyNames($statements_analyzer, $read['key'], $read['is_list'], $args);
-            foreach (self::getStores($statements_analyzer->getCodebase(), $read, $method_id, false) as $store) {
+            foreach (self::getStores($statements_analyzer->codebase, $read, $method_id, false) as $store) {
                 self::addRead($graph, $store, $names, $read_node, $read['path_type']);
             }
 
@@ -405,7 +405,7 @@ final class TaintStore
         }
 
         $type = $statements_analyzer->node_data->getType($expr);
-        $names = $type === null ? null : self::getExactNames($statements_analyzer->getCodebase(), $type);
+        $names = $type === null ? null : self::getExactNames($statements_analyzer->codebase, $type);
 
         return $names ?? [[false, self::getKnownStart($statements_analyzer, $expr) ?? '']];
     }
@@ -595,12 +595,7 @@ final class TaintStore
 
             $offset = $index;
             if ($arg->name !== null) {
-                $offset = null;
-                foreach ($storage->params as $i => $param) {
-                    if ($param->name === $arg->name->name) {
-                        $offset = $i;
-                    }
-                }
+                $offset = $storage->getParamOffset($arg->name->name);
 
                 if ($offset === null) {
                     return null;
@@ -613,20 +608,6 @@ final class TaintStore
         }
 
         return $by_param;
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    public static function getParamOffset(FunctionLikeStorage $storage, string $param_name): ?int
-    {
-        foreach ($storage->params as $i => $param_storage) {
-            if ($param_storage->name === $param_name) {
-                return $i;
-            }
-        }
-
-        return null;
     }
 
     /**
@@ -671,7 +652,7 @@ final class TaintStore
                 $value_type = $atomic instanceof TKeyedArray
                     ? $atomic->getGenericValueType()
                     : $atomic->type_params[1];
-                $names = self::getExactNames($statements_analyzer->getCodebase(), $value_type);
+                $names = self::getExactNames($statements_analyzer->codebase, $value_type);
             }
 
             if ($names === null) {
@@ -745,7 +726,7 @@ final class TaintStore
                 $method_id = $method->getMethodId();
 
                 return StringStartScanner::getParameterStart(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                     $method_id->fq_class_name,
                     $method_id->method_name,
                     $offset,
@@ -762,7 +743,7 @@ final class TaintStore
      */
     private static function getKnownStartOfMember(StatementsAnalyzer $statements_analyzer, Expr $expr): ?string
     {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $self = $statements_analyzer->getFQCLN();
         if ($self === null) {
             return null;
@@ -827,7 +808,7 @@ final class TaintStore
         StatementsAnalyzer $statements_analyzer,
         string $function_id,
     ): ?string {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         return self::hasFunctionStorage($statements_analyzer, $function_id)
             ? StringStartScanner::getFunctionStart(
@@ -850,7 +831,7 @@ final class TaintStore
         }
 
         $function_id = strtolower(
-            $statements_analyzer->getCodebase()->functions->getFullyQualifiedFunctionNameFromString(
+            $statements_analyzer->codebase->functions->getFullyQualifiedFunctionNameFromString(
                 $name->toString(),
                 $statements_analyzer,
             ),
@@ -866,7 +847,7 @@ final class TaintStore
      */
     private static function hasFunctionStorage(StatementsAnalyzer $statements_analyzer, string $function_id): bool
     {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         return isset($codebase->file_storage_provider->get($statements_analyzer->getRootFilePath())
                 ->declaring_function_ids[$function_id])

@@ -59,7 +59,7 @@ final class CallableStringResolver
         Context $context,
         CodeLocation $location,
     ): string|MethodIdentifier|null {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $id = self::getId($codebase, $callable);
 

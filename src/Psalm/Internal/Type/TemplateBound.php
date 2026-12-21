@@ -40,6 +40,21 @@ final class TemplateBound
          */
         public ?CodeLocation $pos = null,
     ) {
+        // an object that holds a number typed `mixed` may be given any other value
+        $this->type = $type->forgetMixedNumber();
+    }
+
+    /**
+     * Whether the bound is a value an argument gave, which leaves the template open to any wider type: an invariant
+     * argument (`Box<T>`) pins it, and one that didn't bind it says nothing about it
+     *
+     * @psalm-mutation-free
+     */
+    public function isFromValue(): bool
+    {
+        return $this->arg_offset !== null
+            && $this->equality_bound_classlike === null
+            && !$this->from_constraint_fallback;
     }
 
     /**
@@ -81,6 +96,11 @@ final class TemplateBound
      * (`$storage[$o] = $v` passes `$v` to offsetSet()).
      */
     public bool $from_argument_value = false;
+
+    /**
+     * Whether the type holds a type variable, once it is known
+     */
+    public ?bool $has_type_variable = null;
 
     /**
      * The id of the property (`Box::$value`) whose assignment recorded this

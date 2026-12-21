@@ -3132,6 +3132,64 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'closureParamHoldingAConditionalOnAClassTemplateTakesTheBranchOfTheReceiver' => [
+                'code' => '<?php
+                    class Model {}
+                    final class Pivot {
+                        public function save(): void {}
+                    }
+
+                    /** @template-covariant T */
+                    final class Coll {
+                        /** @return T */
+                        public function first(): object {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @template TAccessor of string */
+                    final class Relation {
+                        /**
+                         * @param callable(Coll<(TAccessor is "pivot" ? Model&object{pivot: Pivot} : Model&object{pivot: null})>): void $callback
+                         */
+                        public function chunk(callable $callback): void {}
+
+                        /** @param callable(list<(TAccessor is "pivot" ? Pivot : null)>): void $callback */
+                        public function inList(callable $callback): void {}
+
+                        /** @param callable(callable((TAccessor is "pivot" ? Pivot : null)): void): void $callback */
+                        public function nested(callable $callback): void {}
+                    }
+
+                    /**
+                     * @param Relation<"pivot"> $pivots
+                     * @param Relation<"membership"> $members
+                     * @param Relation<string> $any
+                     */
+                    function run(Relation $pivots, Relation $members, Relation $any): void {
+                        $pivots->chunk(function (Coll $c): void {
+                            $p = $c->first()->pivot;
+                            /** @psalm-check-type-exact $p = Pivot */
+                        });
+                        $pivots->inList(function (array $l): void {
+                            /** @psalm-check-type-exact $l = list<Pivot> */
+                        });
+                        $pivots->nested(function (callable $f): void {
+                            $f(new Pivot());
+                        });
+                        $members->chunk(function (Coll $c): void {
+                            $m = $c->first()->pivot;
+                            /** @psalm-check-type-exact $m = null */
+                        });
+                        $any->chunk(function (Coll $c): void {
+                            $a = $c->first()->pivot;
+                            /** @psalm-check-type-exact $a = Pivot|null */
+                        });
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'closureParamOfAConditionalInAnInheritedDocblockTakesTheBranchOfTheReceiver' => [
                 'code' => '<?php
                     final class Model {}
@@ -3945,6 +4003,34 @@ final class ConditionalReturnTypeTest extends TestCase
                 ],
                 'ignored_issues' => ['InvalidArgument'],
                 'php_version' => '8.0',
+            ],
+            'paramConditionalOnClosureWrittenInATraitIsDecided' => [
+                'code' => '<?php
+                    final class Proxy {}
+
+                    trait Tappable {
+                        /**
+                         * @param (callable(static): mixed)|null $callback
+                         * @return ($callback is null ? Proxy : static)
+                         */
+                        public function tap($callback = null) {
+                            return $callback === null ? new Proxy() : $this;
+                        }
+
+                        public function run(): void {
+                            $inline = $this->tap(function (self $_x): void {});
+                            /** @psalm-check-type-exact $inline = Json */;
+                            $f = function (self $_x): void {};
+                            $variable = $this->tap($f);
+                            /** @psalm-check-type-exact $variable = Json */;
+                            $proxy = $this->tap();
+                            /** @psalm-check-type-exact $proxy = Proxy */;
+                        }
+                    }
+
+                    final class Json {
+                        use Tappable;
+                    }',
             ],
             'paramConditionalOnClosureOfSupertypeParamInLoopKeepsMastersResult' => [
                 'code' => '<?php
@@ -5347,6 +5433,39 @@ final class ConditionalReturnTypeTest extends TestCase
 
                     new Uninferred(function ($_a): void {}, takesPivot(...));',
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'closureParamHoldingAConditionalOnAClassTemplateTakesOnlyTheBranchOfTheReceiver' => [
+                'code' => '<?php
+                    class Model {}
+                    final class Pivot {
+                        public function save(): void {}
+                    }
+
+                    /** @template-covariant T */
+                    final class Coll {
+                        /** @return T */
+                        public function first(): object {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @template TAccessor of string */
+                    final class Relation {
+                        /**
+                         * @param callable(Coll<(TAccessor is "pivot" ? Model&object{pivot: Pivot} : Model&object{pivot: null})>): void $callback
+                         */
+                        public function chunk(callable $callback): void {}
+                    }
+
+                    /** @param Relation<"membership"> $members */
+                    function run(Relation $members): void {
+                        $members->chunk(function (Coll $c): void {
+                            $c->first()->pivot->save();
+                        });
+                    }',
+                'error_message' => 'NullReference - src',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

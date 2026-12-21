@@ -13,8 +13,7 @@ use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
-use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
-use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\AtomicParts;
@@ -27,11 +26,9 @@ use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\InvalidClone;
 use Psalm\Issue\InvalidNamedArgument;
-use Psalm\Issue\InvalidPropertyAssignmentValue;
 use Psalm\Issue\MixedClone;
 use Psalm\Issue\ParseError;
 use Psalm\Issue\PossiblyInvalidClone;
-use Psalm\Issue\PossiblyInvalidPropertyAssignmentValue;
 use Psalm\Issue\TooFewArguments;
 use Psalm\Issue\TooManyArguments;
 use Psalm\Issue\UndefinedPropertyAssignment;
@@ -77,13 +74,13 @@ final class CloneAnalyzer
         $stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr);
 
         if ($stmt_expr_type) {
-            $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+            $location = new CodeLocation($statements_analyzer, $stmt);
             $stmt_expr_type = TypeVariableResolver::resolveTopLevel(
                 $stmt_expr_type,
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
             );
             $stmt_expr_type = TypeExpander::expandTemplateKeyOfAndValueOf(
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
                 $stmt_expr_type,
             );
 
@@ -115,10 +112,10 @@ final class CloneAnalyzer
         PhpParser\Node\Expr\FuncCall $stmt,
         Context $context,
     ): bool {
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $location = new CodeLocation($statements_analyzer, $stmt);
 
         // Below PHP 8.5 this is a compile error; still analyze for tooling.
-        if ($statements_analyzer->getCodebase()->analysis_php_version_id < 8_05_00) {
+        if ($statements_analyzer->codebase->analysis_php_version_id < 8_05_00) {
             IssueBuffer::maybeAdd(
                 new ParseError(
                     'Calling clone() as a function with arguments requires PHP 8.5',
@@ -151,7 +148,7 @@ final class CloneAnalyzer
                     IssueBuffer::maybeAdd(
                         new InvalidNamedArgument(
                             'Cannot use positional argument after named argument',
-                            new CodeLocation($statements_analyzer->getSource(), $arg),
+                            new CodeLocation($statements_analyzer, $arg),
                             'clone',
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -173,7 +170,7 @@ final class CloneAnalyzer
                     IssueBuffer::maybeAdd(
                         new InvalidNamedArgument(
                             'Parameter $' . $arg_name . ' of function clone is already passed by position',
-                            new CodeLocation($statements_analyzer->getSource(), $arg),
+                            new CodeLocation($statements_analyzer, $arg),
                             'clone',
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -186,7 +183,7 @@ final class CloneAnalyzer
                     IssueBuffer::maybeAdd(
                         new InvalidNamedArgument(
                             'Parameter $' . $arg_name . ' does not exist on function clone',
-                            new CodeLocation($statements_analyzer->getSource(), $arg),
+                            new CodeLocation($statements_analyzer, $arg),
                             'clone',
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -264,7 +261,7 @@ final class CloneAnalyzer
                     $statements_analyzer,
                     $context,
                     $location,
-                    ClassLikeAnalyzer::putExistingClassFirst($statements_analyzer->getCodebase(), $atomic_type),
+                    ClassLikeAnalyzer::putExistingClassFirst($statements_analyzer->codebase, $atomic_type),
                 )
             ) {
                 return true;
@@ -284,7 +281,7 @@ final class CloneAnalyzer
         Union $clone_type,
         PhpParser\Node $stmt,
     ): ?Union {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $immutable_cloned = false;
         // whether the __clone of a class of the object may keep a reference to the copy
@@ -486,7 +483,7 @@ final class CloneAnalyzer
         PhpParser\Node\Arg $with_properties_arg,
         ?Union $object_type,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $with_properties_value = $with_properties_arg->value;
         $with_properties_type = $statements_analyzer->node_data->getType($with_properties_value);
 
@@ -543,7 +540,7 @@ final class CloneAnalyzer
                 $fq_class_name,
                 $prop_name,
                 $value_type,
-                new CodeLocation($statements_analyzer->getSource(), $item->value),
+                new CodeLocation($statements_analyzer, $item->value),
             );
         }
     }
@@ -558,7 +555,7 @@ final class CloneAnalyzer
         Union $value_type,
         CodeLocation $location,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $property_id = $fq_class_name . '::$' . $prop_name;
 
         if (!$codebase->propertyExists($property_id, false, $statements_analyzer, $context)) {
@@ -652,7 +649,7 @@ final class CloneAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $comparison_result = new TypeComparisonResult();
 
         $type_match_found = UnionTypeComparator::isContainedBy(
@@ -668,26 +665,16 @@ final class CloneAnalyzer
             return;
         }
 
-        $possibly = UnionTypeComparator::canBeContainedBy(
-            $codebase,
+        $reporter = new PropertyTypeMismatchReporter(
+            $statements_analyzer,
             $value_type,
             $declared_type,
-            true,
-            true,
-            coerced_parts_match: true,
+            $location,
+            $property_id,
+            $property_id,
+            strict_types: false,
         );
-        $before = $property_id . ' with declared type \'' . $declared_type->getId()
-            . ($possibly ? '\' cannot be assigned possibly different type \'' : '\' cannot be assigned type \'');
-        $explanation = MismatchReasonPrinter::explain($codebase, $value_type, $declared_type);
-        $message = $before . $value_type->getId() . '\'' . $explanation->lines;
-        $issue = $possibly
-            ? new PossiblyInvalidPropertyAssignmentValue($message, $location, $property_id)
-            : new InvalidPropertyAssignmentValue($message, $location, $property_id);
-
-        IssueBuffer::maybeAdd(
-            TypeMismatchReporter::explained($issue, $explanation, $before, '\''),
-            $statements_analyzer->getSuppressedIssues(),
-        );
+        $reporter->reportMismatch($reporter->canFit());
     }
 
     /** Returns the single named class behind $object_type, or null if not exactly one. */

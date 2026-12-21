@@ -17,6 +17,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\DynamicFunctionStorage;
 use Psalm\Plugin\EventHandler\AfterClassLikeExistenceCheckInterface;
 use Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface;
 use Psalm\Plugin\EventHandler\AfterEveryFunctionCallAnalysisInterface;
@@ -2932,6 +2933,122 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testACheckOfAnArrayAccessOffsetKeepsTheTypeTheProviderOfOffsetGetGives(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="2"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->methods->return_type_provider->registerClosure(
+            'Cfg',
+            static fn(MethodReturnTypeProviderEvent $event): ?Union => $event->getMethodNameLowercase() === 'offsetget'
+                ? Type::getInt()
+                : null,
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            /** @implements ArrayAccess<string, int|string> */
+            final class Cfg implements ArrayAccess {
+                public function offsetExists(mixed $offset): bool {
+                    return true;
+                }
+
+                public function offsetGet(mixed $offset): int|string {
+                    return 1;
+                }
+
+                public function offsetSet(mixed $offset, mixed $value): void {}
+
+                public function offsetUnset(mixed $offset): void {}
+            }
+
+            function takesInt(int $_i): void {}
+
+            function f(Cfg $cfg): void {
+                takesInt($cfg["n"]);
+                if ($cfg["n"] !== 0) {
+                    takesInt($cfg["n"]);
+                }
+            }
+            ',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testACheckOfAnArrayAccessOffsetKeepsTheTypeTheProviderOfTheDeclaringClassOfOffsetGetGives(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="2"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->methods->return_type_provider->registerClosure(
+            'Base',
+            static fn(MethodReturnTypeProviderEvent $event): ?Union => $event->getMethodNameLowercase() === 'offsetget'
+                ? Type::getInt()
+                : null,
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            /** @implements ArrayAccess<string, int|string> */
+            abstract class Base implements ArrayAccess {
+                public function offsetExists(mixed $offset): bool {
+                    return true;
+                }
+
+                public function offsetGet(mixed $offset): int|string {
+                    return 1;
+                }
+
+                public function offsetSet(mixed $offset, mixed $value): void {}
+
+                public function offsetUnset(mixed $offset): void {}
+            }
+
+            final class Cfg extends Base {}
+
+            function takesInt(int $_i): void {}
+
+            function f(Cfg $cfg): void {
+                takesInt($cfg["n"]);
+                if ($cfg["n"] !== 0) {
+                    takesInt($cfg["n"]);
+                }
+            }
+            ',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testAfterMethodCallPluginsRefineTheTypeTheProviderOfTheHostGivesAStaticCall(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -4757,6 +4874,95 @@ final class PluginTest extends DeferredAnalyzerTestCase
         );
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testDynamicFunctionStorageProviderAsksTheNextHandlerWhenOneReturnsNull(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $storage_provider = $this->project_analyzer->getCodebase()->functions->dynamic_storage_provider;
+        $storage_provider->registerClosure('makeValue', static fn(): ?DynamicFunctionStorage => null);
+        $storage_provider->registerClosure(
+            'makeValue',
+            static function (): DynamicFunctionStorage {
+                $storage = new DynamicFunctionStorage();
+                $storage->return_type = Type::getString();
+
+                return $storage;
+            },
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            /** @return mixed */
+            function makeValue() { return 1; }
+
+            $value = makeValue();
+            ',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('string', $context->vars_in_scope['$value']->getId());
+    }
+
+    public function testDynamicFunctionStorageHandlersDoNotOutliveTheirCodebase(): void
+    {
+        $config_xml = '<?xml version="1.0"?>
+            <psalm
+                errorLevel="1"
+            ></psalm>';
+
+        $this->getProjectAnalyzerWithConfig(TestConfig::loadFromXML(dirname(__DIR__, 2) . DIRECTORY_SEPARATOR, $config_xml))
+            ->getCodebase()
+            ->functions
+            ->dynamic_storage_provider
+            ->registerClosure('makeValue', static fn(): ?DynamicFunctionStorage => null);
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(dirname(__DIR__, 2) . DIRECTORY_SEPARATOR, $config_xml),
+        );
+
+        $this->assertFalse($this->project_analyzer->getCodebase()->functions->dynamic_storage_provider->has('makeValue'));
+    }
+
+    public function testFunctionProvidersRegisteredWithAMixedCaseNameAreUsed(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $functions = $this->project_analyzer->getCodebase()->functions;
+        $functions->return_type_provider->registerClosure('makeValue', static fn(): Union => Type::getString());
+        $functions->existence_provider->registerClosure('makeValue', static fn(): bool => true);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        // only the existence provider knows the function
+        $this->addFile($file_path, '<?php $value = makeValue();');
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('string', $context->vars_in_scope['$value']->getId());
     }
 
     public function testPluginFixesTheIssueItDeclaresWhenAskedTo(): void
