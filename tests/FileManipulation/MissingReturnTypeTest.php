@@ -2523,6 +2523,29 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'safe_types' => true,
                 'allow_backwards_incompatible_changes' => true,
             ],
+            'keepTheCommentAfterTheDocblock' => [
+                'input' => '<?php
+                    /** Does it */
+                    // phpcs:ignore
+                    function foo() {
+                        return ["a"];
+                    }',
+                'output' => '<?php
+                    /**
+                     * Does it
+                     *
+                     * @return string[]
+                     *
+                     * @psalm-return list{\'a\'}
+                     */
+                    // phpcs:ignore
+                    function foo(): array {
+                        return ["a"];
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
             'staticPropertyFetch' => [
                 'input' => '<?php
                     final class Holder

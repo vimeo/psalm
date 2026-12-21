@@ -108,6 +108,7 @@ use const PHP_INT_MAX;
  *      unused_suppressions: array<string, array<int, int>>,
  *      used_suppressions: array<string, array<int, bool>>,
  *      function_docblock_manipulators: array<string, array<int, FunctionDocblockManipulator>>,
+ *      property_docblock_manipulators: array<string, array<int, PropertyDocblockManipulator>>,
  *      mutable_classes: array<string, CapabilitySet>,
  *      issue_handlers: array{type: string, index: int, count: int}[],
  *      perf?: WorkerPerf,
@@ -645,6 +646,7 @@ final class Analyzer
         }
 
         FunctionDocblockManipulator::addManipulators($pool_data['function_docblock_manipulators']);
+        PropertyDocblockManipulator::addManipulators($pool_data['property_docblock_manipulators']);
 
         $this->analyzed_methods = array_merge($pool_data['analyzed_methods'], $this->analyzed_methods);
 
