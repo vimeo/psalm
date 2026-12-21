@@ -263,8 +263,11 @@ final class Populator
             }
 
             foreach ($class_storage->properties as $property_storage) {
-                $property_storage->type = self::shareType($property_storage->type, $types);
-                $property_storage->signature_type = self::shareType($property_storage->signature_type, $types);
+                [$property_storage->type, $property_storage->signature_type] = self::shareTypes(
+                    $property_storage->type,
+                    $property_storage->signature_type,
+                    $types,
+                );
             }
         }
 
@@ -281,16 +284,45 @@ final class Populator
     private static function shareFunctionLikeTypes(FunctionLikeStorage $storage, array &$types): void
     {
         foreach ($storage->params as $param) {
-            $param->type = self::shareType($param->type, $types);
-            $param->signature_type = self::shareType($param->signature_type, $types);
+            [$param->type, $param->signature_type] = self::shareTypes($param->type, $param->signature_type, $types);
 
             if ($param->default_type instanceof Union) {
                 $param->default_type = self::shareType($param->default_type, $types);
             }
         }
 
-        $storage->return_type = self::shareType($storage->return_type, $types);
-        $storage->signature_return_type = self::shareType($storage->signature_return_type, $types);
+        [$storage->return_type, $storage->signature_return_type] = self::shareTypes(
+            $storage->return_type,
+            $storage->signature_return_type,
+            $types,
+        );
+    }
+
+    /**
+     * A declaration without a docblock type has the same instance as its type and signature type
+     *
+     * @param array<string, Union> $types
+     * @return array{?Union, ?Union}
+     */
+    private static function shareTypes(?Union $type, ?Union $signature_type, array &$types): array
+    {
+        $shared_type = self::shareType($type, $types);
+
+        return [$shared_type, $signature_type === $type ? $shared_type : self::shareType($signature_type, $types)];
+    }
+
+    /**
+     * A method without its own `@throws`, or with `{@inheritDoc}`, throws what the method it overrides throws
+     */
+    private static function inheritThrows(MethodStorage $method_storage, MethodStorage $overridden_storage): void
+    {
+        if ($overridden_storage->throws && (!$method_storage->throws || $method_storage->inheritdoc)) {
+            $method_storage->throws += $overridden_storage->throws;
+            $method_storage->throw_intersections += $overridden_storage->throw_intersections;
+            $method_storage->throws_alone += $overridden_storage->throws_alone;
+            $method_storage->inherited_throw_templates += $overridden_storage->throw_templates
+                + $overridden_storage->inherited_throw_templates;
+        }
     }
 
     /**
@@ -1422,17 +1454,7 @@ final class Populator
                         $interface_storage = $storage_provider->get($interface_fqcln);
 
                         if (isset($interface_storage->methods[$method_name])) {
-                            $interface_method_storage = $interface_storage->methods[$method_name];
-
-                            if ($interface_method_storage->throws
-                                && (!$method_storage->throws || $method_storage->inheritdoc)
-                            ) {
-                                $method_storage->throws += $interface_method_storage->throws;
-                                $method_storage->throw_intersections += $interface_method_storage->throw_intersections;
-                                $method_storage->throws_alone += $interface_method_storage->throws_alone;
-                                $method_storage->inherited_throw_templates += $interface_method_storage->throw_templates
-                                    + $interface_method_storage->inherited_throw_templates;
-                            }
+                            self::inheritThrows($method_storage, $interface_storage->methods[$method_name]);
                         }
                     }
                 }
@@ -1564,15 +1586,7 @@ final class Populator
                         continue;
                     }
 
-                    if ($declaring_method_storage->throws
-                        && (!$method_storage->throws || $method_storage->inheritdoc)
-                    ) {
-                        $method_storage->throws += $declaring_method_storage->throws;
-                        $method_storage->throw_intersections += $declaring_method_storage->throw_intersections;
-                        $method_storage->throws_alone += $declaring_method_storage->throws_alone;
-                        $method_storage->inherited_throw_templates += $declaring_method_storage->throw_templates
-                            + $declaring_method_storage->inherited_throw_templates;
-                    }
+                    self::inheritThrows($method_storage, $declaring_method_storage);
 
                     // a method without its own tag keeps the tag of the method it overrides, while a method that
                     // disallows named arguments is reported as MethodSignatureMismatch, as the parent allows them

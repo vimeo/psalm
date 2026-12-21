@@ -873,8 +873,21 @@ final class KeyedArrayComparator
         bool $is_key = false,
         bool $allow_float_int_equality = true,
     ): bool {
+        if (!$atomic_comparison_result) {
+            return UnionTypeComparator::isContainedBy(
+                $codebase,
+                $input_part,
+                $container_part,
+                $input_part->ignore_nullable_issues,
+                $input_part->ignore_falsable_issues,
+                null,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+            );
+        }
+
         $part_comparison = new TypeComparisonResult();
-        if ($named_shape && $atomic_comparison_result?->mismatch_reasons !== null) {
+        if ($named_shape && $atomic_comparison_result->mismatch_reasons !== null) {
             $part_comparison->mismatch_reasons = [];
         }
 
@@ -888,10 +901,6 @@ final class KeyedArrayComparator
             $allow_interface_equality,
             $allow_float_int_equality,
         );
-
-        if (!$atomic_comparison_result) {
-            return $is_contained;
-        }
 
         if ($is_contained) {
             $atomic_comparison_result->to_string_cast = $atomic_comparison_result->to_string_cast === true
@@ -1092,11 +1101,17 @@ final class KeyedArrayComparator
         $inferred_lower_bounds = [];
 
         if ($input_type_part instanceof TGenericObject) {
+            $offset = 0;
+
             foreach ($storage->template_types ?? [] as $template_name => $templates) {
-                foreach (array_keys($templates) as $offset => $defining_at) {
-                    $inferred_lower_bounds[$template_name][$defining_at] =
-                        $input_type_part->type_params[$offset];
+                if (isset($input_type_part->type_params[$offset])) {
+                    foreach (array_keys($templates) as $defining_at) {
+                        $inferred_lower_bounds[$template_name][$defining_at] =
+                            $input_type_part->type_params[$offset];
+                    }
                 }
+
+                $offset++;
             }
         }
 
@@ -1113,9 +1128,7 @@ final class KeyedArrayComparator
                 continue;
             }
 
-            $property_storage = $codebase->properties->hasStorage($property_id)
-                ? $codebase->properties->getStorage($property_id)
-                : null;
+            $property_storage = $codebase->properties->findStorage($property_id);
 
             // an object shape is read from outside the class: `$o->foo`
             if ($property_storage !== null

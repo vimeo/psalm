@@ -1216,7 +1216,6 @@
       <code><![CDATA[$property_name]]></code>
       <code><![CDATA[$property_name]]></code>
       <code><![CDATA[$property_name]]></code>
-      <code><![CDATA[$property_name]]></code>
     </PossiblyUndefinedIntArrayOffset>
   </file>
   <file src="src/Psalm/Internal/Codebase/PropertyMap.php">
@@ -1858,10 +1857,6 @@
       <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
-      <code><![CDATA[$var_id]]></code>
-      <code><![CDATA[$var_id]]></code>
-      <code><![CDATA[$var_id]]></code>
-      <code><![CDATA[$var_id]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Type/Comparator/AtomicTypeComparator.php">
@@ -1974,13 +1969,11 @@
       <code><![CDATA[$combination->array_min_counts]]></code>
       <code><![CDATA[$combination->array_min_counts]]></code>
       <code><![CDATA[$combination->class_string_types]]></code>
-      <code><![CDATA[$combination->class_string_types]]></code>
       <code><![CDATA[$combination->floats]]></code>
       <code><![CDATA[$combination->ints]]></code>
       <code><![CDATA[$combination->ints]]></code>
       <code><![CDATA[$combination->ints]]></code>
       <code><![CDATA[$combination->named_object_types]]></code>
-      <code><![CDATA[$combination->strings]]></code>
       <code><![CDATA[$combination->strings]]></code>
       <code><![CDATA[$combination->strings]]></code>
       <code><![CDATA[$combination->strings]]></code>
@@ -2475,8 +2468,6 @@
     </ImpureByReferenceAssignment>
     <ImpureMethodCall>
       <code><![CDATA[$codebase->classOrInterfaceExists($this->value)]]></code>
-      <code><![CDATA[$codebase->classOrInterfaceExists($this->value)]]></code>
-      <code><![CDATA[$codebase->classOrInterfaceExists($this->value)]]></code>
       <code><![CDATA[$visitor->traverse($type)]]></code>
       <code><![CDATA[$visitor->traverse($type)]]></code>
       <code><![CDATA[$visitor->traverse($value)]]></code>
@@ -2830,19 +2821,12 @@
       <code><![CDATA[TypeCombiner::combine($key_types)]]></code>
       <code><![CDATA[TypeCombiner::combine($key_types)]]></code>
     </ImpureMethodCall>
-    <ImpurePropertyAssignment>
-      <code><![CDATA[$cloned->properties]]></code>
-    </ImpurePropertyAssignment>
     <InvalidReturnStatement>
-      <code><![CDATA[new TArray([
-                    $never, $never,
-                ], $this->from_docblock)]]></code>
+      <code><![CDATA[$never_array]]></code>
+      <code><![CDATA[$never_array]]></code>
       <code><![CDATA[new TArray([
                     $replaced_list_type, $replaced_list_type,
                 ], $this->from_docblock)]]></code>
-      <code><![CDATA[new TArray([
-                $never, $never,
-            ], $this->from_docblock)]]></code>
     </InvalidReturnStatement>
     <InvalidReturnType>
       <code><![CDATA[self|TArray]]></code>
