@@ -10,6 +10,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
+use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -91,6 +92,7 @@ use function count;
 use function is_int;
 use function is_numeric;
 use function min;
+use function strcasecmp;
 use function strcspn;
 use function strlen;
 use function strtolower;
@@ -1382,6 +1384,10 @@ final class TypeCombiner
                 );
             }
 
+            if ($codebase && self::hasTheWidestPurityArguments($type, $codebase)) {
+                self::absorbNamedObjectsOf($combination, $type->value, $codebase);
+            }
+
             return null;
         }
 
@@ -1741,6 +1747,12 @@ final class TypeCombiner
                 }
             }
 
+            foreach ($combination->widest_generic_objects as $generic_class => $_) {
+                if (self::isSubtypeOf($type_key, $generic_class, $codebase)) {
+                    return null;
+                }
+            }
+
             $combination->named_object_types[$type_key] = $type;
 
             return null;
@@ -1857,6 +1869,77 @@ final class TypeCombiner
         }
 
         return $non_falsy ? new TNonFalsyString() : new TNonEmptyString();
+    }
+
+    /**
+     * `Stringable[impure]` is every `Stringable`: a class or interface that extends it adds nothing to a union that
+     * has it. Other generic objects keep their subtypes apart.
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function absorbNamedObjectsOf(
+        TypeCombination $combination,
+        string $generic_class,
+        Codebase $codebase,
+    ): void {
+        $combination->widest_generic_objects[$generic_class] = true;
+
+        foreach ($combination->named_object_types ?? [] as $key => $_) {
+            if (self::isSubtypeOf($key, $generic_class, $codebase)) {
+                unset($combination->named_object_types[$key]);
+            }
+        }
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function isSubtypeOf(string $class, string $parent, Codebase $codebase): bool
+    {
+        if (strcasecmp($class, $parent) === 0) {
+            return false;
+        }
+
+        return $codebase->classExists($class)
+            ? $codebase->classExtendsOrImplements($class, $parent)
+            : $codebase->interfaceExtends($class, $parent);
+    }
+
+    /**
+     * Whether each type argument is a purity argument that is the bound of its template, and no intersected type
+     * narrows the object either
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function hasTheWidestPurityArguments(TGenericObject $atomic, Codebase $codebase): bool
+    {
+        if ($atomic->extra_types !== []) {
+            return false;
+        }
+
+        foreach ($atomic->type_params as $type_param) {
+            if (!Capabilities::isPurityArgument($type_param)) {
+                return false;
+            }
+        }
+
+        if (!$codebase->classlike_storage_provider->has($atomic->value)) {
+            return false;
+        }
+
+        $templates = array_values($codebase->classlike_storage_provider->get($atomic->value)->template_types ?? []);
+
+        if (count($templates) !== count($atomic->type_params)) {
+            return false;
+        }
+
+        foreach ($atomic->type_params as $i => $type_param) {
+            if ($type_param->getId() !== array_values($templates[$i])[0]->getId()) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
