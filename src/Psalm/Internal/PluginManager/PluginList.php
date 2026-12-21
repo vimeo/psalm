@@ -7,9 +7,10 @@ namespace Psalm\Internal\PluginManager;
 use InvalidArgumentException;
 use RuntimeException;
 
+use function array_any;
 use function array_diff_key;
 use function array_flip;
-use function array_key_exists;
+use function array_keys;
 use function array_search;
 use function str_contains;
 
@@ -99,7 +100,10 @@ final class PluginList
 
     public function isEnabled(string $class): bool
     {
-        return array_key_exists($class, $this->getEnabled());
+        return array_any(
+            array_keys($this->getEnabled()),
+            static fn(string $enabled_class): bool => ConfigFile::isSameClass($enabled_class, $class),
+        );
     }
 
     public function enable(string $class): void

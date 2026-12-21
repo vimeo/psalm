@@ -14,11 +14,14 @@ use RuntimeException;
 use function assert;
 use function file_get_contents;
 use function file_put_contents;
+use function iterator_to_array;
+use function ltrim;
 use function sprintf;
 use function str_starts_with;
 use function strlen;
 use function strpos;
 use function strrpos;
+use function strtolower;
 use function substr;
 use function trim;
 
@@ -51,6 +54,16 @@ final class ConfigFile
         return Config::loadFromXMLFile($this->path, $this->current_dir);
     }
 
+    /**
+     * Whether two class names are the same whatever their case and leading backslash, as Config compares them
+     *
+     * @psalm-pure
+     */
+    public static function isSameClass(string $a, string $b): bool
+    {
+        return strtolower(ltrim($a, '\\')) === strtolower(ltrim($b, '\\'));
+    }
+
     public function removePlugin(string $plugin_class): void
     {
         $config_xml = $this->readXml();
@@ -67,10 +80,10 @@ final class ConfigFile
 
         $plugin_elements = $plugins_element->getElementsByTagName('pluginClass');
 
-        foreach ($plugin_elements as $plugin_element) {
-            if ($plugin_element->getAttribute('class') === $plugin_class) {
+        // a copy, as the list is live
+        foreach (iterator_to_array($plugin_elements) as $plugin_element) {
+            if (self::isSameClass($plugin_element->getAttribute('class'), $plugin_class)) {
                 self::removeWithItsLine($plugin_element);
-                break;
             }
         }
 

@@ -76,8 +76,9 @@ abstract class PluginToggleCommand extends Command
             $io->success('Plugin enabled');
         } elseif ($plugin_list->disable($plugin_class)) {
             $io->error(
-                'Psalm still enables this plugin: either the project uses the library it supports'
-                . ' (set loadLibraryPlugins="false" to prevent it), or a file the config includes lists it',
+                'Psalm still enables this plugin, though the config file does not list it: either the project'
+                . ' uses the library it supports (set loadLibraryPlugins="false" to prevent it), or a file the config'
+                . ' includes lists it',
             );
 
             return 1;
