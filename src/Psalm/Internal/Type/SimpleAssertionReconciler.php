@@ -713,6 +713,8 @@ final class SimpleAssertionReconciler extends Reconciler
 
     /**
      * A sealed shape with only optional keys that has an item has one of the keys: one shape for each of them.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getShapesWithAnItem(TKeyedArray $shape): Atomic
     {
@@ -739,6 +741,7 @@ final class SimpleAssertionReconciler extends Reconciler
      *
      * @param positive-int $count
      * @return list<Atomic>
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getSealedShapesWithCount(TKeyedArray $shape, int $count): array
     {

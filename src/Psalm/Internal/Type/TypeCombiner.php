@@ -3124,6 +3124,8 @@ final class TypeCombiner
 
     /**
      * Two sealed shapes that differ in one key hold together what one shape with both types under that key does.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function mergeShapesDifferingInOneKey(
         TKeyedArray $a,
