@@ -2350,6 +2350,74 @@ final class ClassTemplateExtendsTest extends TestCase
                             /** @psalm-check-type-exact $x = A&Marked&Named */
                             return $x->mark() + strlen($x->name());
                         }
+                    }
+
+                    /** @param Child<A> $child */
+                    function test(Child $child): int {
+                        $property = $child->property;
+
+                        return $property ? $property->mark() + strlen($property->name()) : 0;
+                    }',
+            ],
+            'extendedIntersectionWithATemplateOfTwoParentsOfAnInterface' => [
+                'code' => '<?php
+                    interface Marked {
+                        public function mark(): int;
+                    }
+
+                    interface Named {
+                        public function name(): string;
+                    }
+
+                    class A {}
+
+                    class Good extends A implements Marked, Named {
+                        public function mark(): int {
+                            return 1;
+                        }
+
+                        public function name(): string {
+                            return "";
+                        }
+                    }
+
+                    /** @template T of object */
+                    interface Root {
+                        /** @param T $x */
+                        public function take($x): int;
+                    }
+
+                    /**
+                     * @template U of object
+                     * @template W of object
+                     * @extends Root<U&Marked&W>
+                     */
+                    interface First extends Root {}
+
+                    /**
+                     * @template U of object
+                     * @template W of object
+                     * @extends Root<U&Marked&W>
+                     */
+                    interface Second extends Root {}
+
+                    /**
+                     * @template X of object
+                     * @template Y of object
+                     * @extends First<X, Y>
+                     * @extends Second<X, Y>
+                     */
+                    interface Both extends First, Second {}
+
+                    /** @implements Both<A, Named> */
+                    abstract class Child implements Both {
+                        public function take($x): int {
+                            return $x->mark() + strlen($x->name());
+                        }
+                    }
+
+                    function test(Child $child): int {
+                        return $child->take(new Good);
                     }',
             ],
             'extendedIntersectionWithATemplateHoldingTheTemplate' => [

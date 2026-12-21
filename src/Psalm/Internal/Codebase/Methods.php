@@ -508,12 +508,12 @@ final class Methods
             unset($extends[$atomic_type->defining_class][$atomic_type->param_name]);
 
             foreach ($extended_param->getAtomicTypes() as $extended_atomic_type) {
-                if ($extended_atomic_type instanceof TTemplateParam) {
-                    foreach (self::getExtendedTemplatedTypes($extended_atomic_type, $extends) as $type) {
-                        $extra_added_types[] = self::intersectWithMembersOf($extended_atomic_type, $type, $extends);
-                    }
-                } else {
-                    $extra_added_types[] = $extended_atomic_type;
+                $types = $extended_atomic_type instanceof TTemplateParam
+                    ? self::getExtendedTemplatedTypes($extended_atomic_type, $extends)
+                    : [$extended_atomic_type];
+
+                foreach ($types as $type) {
+                    $extra_added_types[] = self::intersectWithMembersOf($atomic_type, $type, $extends);
                 }
             }
         } else {
