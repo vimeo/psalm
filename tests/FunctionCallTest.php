@@ -5257,8 +5257,8 @@ final class FunctionCallTest extends TestCase
                     mb_parse_str("a[b][]=1", $mb_query);
                     $deep = $query["a"]["b"][0] ?? null;',
                 'assertions' => [
-                    '$query===' => 'array<int|non-empty-string, non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string>',
-                    '$mb_query===' => 'array<int|non-empty-string, non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string>',
+                    '$query===' => 'array<array-key, non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string>',
+                    '$mb_query===' => 'array<array-key, non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string>',
                     '$deep===' => 'non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
                 ],
             ],
@@ -11282,13 +11282,24 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'parseStrMayGiveIntKeys' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $query */
+                    function show(array $query): void {
+                        echo count($query);
+                    }
+
+                    parse_str("a=1", $query);
+                    show($query);',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
             'compactOfNestedNamesHoldingAnInt' => [
                 'code' => '<?php
                     /** @return array<string, mixed> */
                     function test(): array {
                         return compact("a", ["b", ["c", [1]]]);
                     }',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:45 - Argument 2 of compact',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:45 - Argument 2 of compact',
                 'error_levels' => ['UndefinedVariable'],
             ],
             'compactUndefinedVariable' => [

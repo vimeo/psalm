@@ -330,10 +330,10 @@ final class TypeExpander
                 $is_recursive = true;
                 // the same alias whatever the case or the class_alias() its class is named with
                 $class = $codebase->classlikes->getUnAliasedName($atomic->declaring_fq_classlike_name);
-                $parts[] = new TTypeAlias(
+                $parts[] = (new TTypeAlias(
                     $codebase->classlikes->getStorageFor($class)->name ?? $class,
                     $atomic->alias_name,
-                );
+                ))->setFromDocblock($atomic->from_docblock);
             } else {
                 $parts = [...$parts, ...self::expandAtomic($codebase, $atomic, null, null, null, true, true)];
             }
@@ -615,6 +615,14 @@ final class TypeExpander
             && self::namesStatic($codebase, $declaring_class, $alias->alias_name)
         ) {
             return [new TMixed(false, $alias->from_docblock)];
+        }
+
+        // these types are kept for every place that names the alias: whether they come from a docblock is told by the
+        // alias, since Psalm itself declares those of the values PHP gives
+        $definition = self::getClassTypeAlias($codebase, $alias, null)->replacement_atomic_types ?? [];
+
+        if ($definition !== [] && !$definition[0]->from_docblock) {
+            $alias = $alias->setFromDocblock(false);
         }
 
         return self::expandAtomic(

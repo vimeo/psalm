@@ -2,8 +2,8 @@
 
 namespace Psalm {
     /**
-     * Names the types of PHP that contain themselves. No such interface exists at runtime: it only holds the aliases,
-     * which `@psalm-import-type` can import.
+     * Names the types of PHP that contain themselves. No such class exists at runtime: it only holds the aliases, which
+     * `@psalm-import-type` can import, so nothing can extend it, implement it or create one.
      *
      * RequestInput is a value of $_GET, $_POST, $_COOKIE and $_REQUEST: `?a[b][]=c` nests as many arrays as it wants.
      * UploadedSizes and UploadedErrors are what $_FILES gives for a field whose name nests arrays.
@@ -13,38 +13,41 @@ namespace Psalm {
      * @psalm-type UploadedErrors = int<0, 8>|non-empty-array<int|non-empty-string, UploadedErrors>
      * @psalm-type VariableNames = string|array<array-key, VariableNames>
      */
-    interface RecursiveTypes
+    final class RecursiveTypes
     {
+        private function __construct()
+        {
+        }
     }
 }
 
 namespace {
-    if (PHP_VERSION_ID >= 80000) {
+    if (PHP_VERSION_ID < 80000) {
         /**
-         * @param-out array<int|non-empty-string, RequestInput> $result
-         */
-        function parse_str(string $string, &$result): void
-        {
-        }
-
-        /**
-         * @param-out array<int|non-empty-string, RequestInput> $result
-         */
-        function mb_parse_str(string $string, &$result): bool
-        {
-        }
-    } else {
-        /**
-         * @param-out array<int|non-empty-string, RequestInput> $result
+         * @param-out array<array-key, RequestInput> $result
          */
         function parse_str(string $encoded_string, &$result = null): void
         {
         }
 
         /**
-         * @param-out array<int|non-empty-string, RequestInput> $result
+         * @param-out array<array-key, RequestInput> $result
          */
         function mb_parse_str(string $encoded_string, &$result = null): bool
+        {
+        }
+    } else {
+        /**
+         * @param-out array<array-key, RequestInput> $result
+         */
+        function parse_str(string $string, &$result): void
+        {
+        }
+
+        /**
+         * @param-out array<array-key, RequestInput> $result
+         */
+        function mb_parse_str(string $string, &$result): bool
         {
         }
     }

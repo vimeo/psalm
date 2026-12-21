@@ -191,7 +191,7 @@ final class SuperGlobalsTest extends TestCase
                     }
 
                     // <input type="file" name="7">
-                    echo isset($_FILES[7]) ? 1 : 0;
+                    echo is_int(array_key_first($_FILES)) ? 1 : 0;
                 }
 
                 $size = $_FILES["many"]["size"][0] ?? null;
@@ -568,6 +568,73 @@ final class SuperGlobalsTest extends TestCase
             'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:27 - Argument 1 of trim expects string, but possibly different type non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string provided',
         ];
 
+        yield 'requestValueTypeIsNotFromADocblock' => [
+            'code' => '<?php
+                $value = $_GET["a"] ?? "";
+                if (is_int($value)) {
+                    echo $value;
+                }
+            ',
+            'error_message' => 'TypeDoesNotContainType',
+        ];
+
+        yield 'nestedRequestValueTypeIsNotFromADocblock' => [
+            'code' => '<?php
+                $value = $_GET["a"]["b"]["c"] ?? "";
+                if (is_int($value)) {
+                    echo $value;
+                }
+            ',
+            'error_message' => 'TypeDoesNotContainType',
+        ];
+
+        yield 'uploadedFileErrorTypeIsNotFromADocblock' => [
+            'code' => '<?php
+                if (is_string($_FILES["f"]["error"])) {
+                    echo 1;
+                }
+            ',
+            'error_message' => 'TypeDoesNotContainType',
+        ];
+
+        yield 'importedRequestInputIsFromADocblock' => [
+            'code' => '<?php
+                /** @psalm-import-type RequestInput from Psalm\RecursiveTypes */
+                final class Input {
+                    /** @param RequestInput $value */
+                    public static function show($value): void {
+                        if (is_int($value)) {
+                            echo $value;
+                        }
+                    }
+                }
+
+                Input::show($_GET["a"] ?? "");
+            ',
+            'error_message' => 'DocblockTypeContradiction',
+        ];
+
+        yield 'recursiveTypesCannotBeImplemented' => [
+            'code' => '<?php
+                final class Input implements Psalm\RecursiveTypes {}
+            ',
+            'error_message' => 'UndefinedInterface',
+        ];
+
+        yield 'uploadedFileGivenAsOneFileWithAnOptionalFullPath' => [
+            'code' => '<?php
+                /** @param array{name: string, full_path?: string, type: string, tmp_name: string, error: int, size: int} $file */
+                function save(array $file): void {
+                    echo $file["name"];
+                }
+
+                save($_FILES["f"]);
+            ',
+            'error_message' => 'ArgumentTypeCoercion',
+            'error_levels' => [],
+            'php_version' => '8.1',
+        ];
+
         yield 'requestInputHoldsNoInt' => [
             'code' => '<?php
                 /** @psalm-import-type RequestInput from Psalm\RecursiveTypes */
@@ -580,7 +647,7 @@ final class SuperGlobalsTest extends TestCase
 
                 Input::show(["a" => ["b" => ["c" => 1]]]);
             ',
-            'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:29 - Argument 1 of Input::show expects non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string, but array{a: array{b: array{c: 1}}} provided',
+            'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:29 - Argument 1 of Input::show expects non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string, but array{a: array{b: array{c: 1}}} provided',
             'error_levels' => ['ForbiddenCode'],
             'php_version' => '8.0',
         ];

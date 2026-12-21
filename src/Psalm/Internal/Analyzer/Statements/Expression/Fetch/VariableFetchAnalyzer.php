@@ -51,6 +51,9 @@ use function strpbrk;
  */
 final class VariableFetchAnalyzer
 {
+    /** Declares the aliases of the recursive types of PHP (see stubs/RecursiveTypes.phpstub) */
+    public const RECURSIVE_TYPES = 'Psalm\RecursiveTypes';
+
     private const SUPER_GLOBALS = [
         '$GLOBALS' => true,
         '$_SERVER' => true,
@@ -861,7 +864,9 @@ final class VariableFetchAnalyzer
      */
     private static function getRecursiveType(string $alias_name): Union
     {
-        return Union::makeRecursive([new TTypeAlias('Psalm\RecursiveTypes', $alias_name)]);
+        return Union::makeRecursive([
+            (new TTypeAlias(self::RECURSIVE_TYPES, $alias_name))->setFromDocblock(false),
+        ]);
     }
 
     /**
@@ -1062,7 +1067,7 @@ final class VariableFetchAnalyzer
             }
 
             $type = new Union([TKeyedArray::make($values)]);
-            $parent = new TArray([new Union([new TNonEmptyString(), new TInt()]), $type]);
+            $parent = new TArray([Type::getArrayKey(), $type]);
 
             return new Union([$parent]);
         }
