@@ -218,8 +218,8 @@ final class CommentAnalyzer
                             ),
                             $source,
                         );
-                    } catch (TypeParseTreeException) {
-                        throw new DocblockParseException($line_parts[0] . ' is not a valid type');
+                    } catch (TypeParseTreeException $e) {
+                        throw new DocblockParseException($line_parts[0] . ' is not a valid type', 0, $e);
                     }
 
                     $original_type = $line_parts[0];
@@ -265,6 +265,8 @@ final class CommentAnalyzer
                         ':' .
                         $comment->getStartLine() .
                         ')',
+                        0,
+                        $e,
                     );
                 }
 
@@ -721,7 +723,7 @@ final class CommentAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Variable $var,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $parsed_docblock = $statements_analyzer->getParsedDocblock();
 
         if (!$parsed_docblock) {
@@ -758,7 +760,7 @@ final class CommentAnalyzer
             IssueBuffer::maybeAdd(
                 new InvalidDocblock(
                     $e->getMessage(),
-                    new CodeLocation($statements_analyzer->getSource(), $var),
+                    new CodeLocation($statements_analyzer, $var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -779,7 +781,7 @@ final class CommentAnalyzer
         if (!is_string($var->name)) {
             return null;
         }
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $comment_type = null;
         $var_id = '$' . $var->name;
 
@@ -792,7 +794,7 @@ final class CommentAnalyzer
                 TypeChecker::checkDeferredIntersections(
                     $var_comment->type,
                     $statements_analyzer,
-                    new CodeLocation($statements_analyzer->getSource(), $var),
+                    new CodeLocation($statements_analyzer, $var),
                     $statements_analyzer->getSuppressedIssues(),
                     $context,
                 );
@@ -811,7 +813,7 @@ final class CommentAnalyzer
                 /** @psalm-suppress UnusedMethodCall */
                 $var_comment_type->check(
                     $statements_analyzer,
-                    new CodeLocation($statements_analyzer->getSource(), $var),
+                    new CodeLocation($statements_analyzer, $var),
                     $statements_analyzer->getSuppressedIssues(),
                 );
 

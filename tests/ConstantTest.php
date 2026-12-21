@@ -1143,6 +1143,36 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'lateStaticBoundConstantOfADocblockNamingOtherConstantsHasTheirTypes' => [
+                'code' => '<?php
+                    class Base {
+                        const string KIND_A = "a";
+                        const string KIND_B = "b";
+                        /** @var self::KIND_* */
+                        const string KIND = self::KIND_A;
+
+                        public function viaStatic(): void {
+                            $x = static::KIND;
+                            /** @psalm-check-type-exact $x = "a"|"b" */
+                            echo $x;
+                        }
+                    }
+
+                    class Child extends Base {
+                        const string KIND_A = "child";
+                    }
+
+                    function base(): Base {
+                        return new Child();
+                    }
+
+                    $kind = base()::KIND;',
+                'assertions' => [
+                    '$kind===' => "'a'|'b'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'staticConstantAsTheConditionOfAMethodASubclassInherits' => [
                 'code' => '<?php
                     /**
@@ -2208,6 +2238,172 @@ final class ConstantTest extends TestCase
                     $value = CHOICE;',
                 'assertions' => [
                     '$value===' => '1|2',
+                ],
+            ],
+            'defineIfUndefinedGivesTheConstantTheTypeOfItsValue' => [
+                'code' => '<?php
+                    if (!defined("DEBUG")) {
+                        define("DEBUG", true);
+                    }
+
+                    defined("NAME") || define("NAME", "app");
+                    !defined("RETRIES") && define("RETRIES", 3);
+
+                    function init(): void {
+                        if (!defined("VERBOSE")) {
+                            define("VERBOSE", false);
+                        }
+                    }
+
+                    init();
+
+                    $debug = DEBUG;
+                    $name = NAME;
+                    $retries = RETRIES;
+                    $verbose = VERBOSE;',
+                'assertions' => [
+                    '$debug===' => 'bool',
+                    '$name===' => 'non-falsy-string',
+                    '$retries===' => 'int',
+                    '$verbose===' => 'bool',
+                ],
+            ],
+            'defineIfUndefinedOfAStringKeepsWhetherItMayBeEmpty' => [
+                'code' => '<?php
+                    if (!defined("SEPARATOR")) {
+                        define("SEPARATOR", ",");
+                    }
+
+                    if (!defined("ZERO")) {
+                        define("ZERO", "0");
+                    }
+
+                    if (!defined("PREFIX")) {
+                        define("PREFIX", "");
+                    }
+
+                    $parts = explode(SEPARATOR, "a,b");
+                    $separator = SEPARATOR;
+                    $zero = ZERO;
+                    $prefix = PREFIX;',
+                'assertions' => [
+                    '$separator===' => 'non-falsy-string',
+                    '$zero===' => 'non-empty-string',
+                    '$prefix===' => 'string',
+                ],
+            ],
+            'defineIfUndefinedInAnElseifGivesTheConstantTheTypeOfItsValue' => [
+                'code' => '<?php
+                    if (PHP_SAPI === "cli") {
+                        echo "cli";
+                    } elseif (!defined("MODE")) {
+                        define("MODE", "web");
+                    }
+
+                    $mode = MODE;',
+                'assertions' => [
+                    '$mode===' => 'non-falsy-string',
+                ],
+            ],
+            'defineInABranchAfterADefinedCheckGivesTheConstantTheTypeOfItsValue' => [
+                'code' => '<?php
+                    if (defined("DEBUG")) {
+                        echo "set";
+                    } else {
+                        define("DEBUG", false);
+                    }
+
+                    if (defined("MODE") || defined("ENV")) {
+                        echo "set";
+                    } elseif (PHP_SAPI === "cli") {
+                        define("MODE", "cli");
+                    } else {
+                        define("MODE", "web");
+                    }
+
+                    $debug = DEBUG;
+                    $mode = MODE;',
+                'assertions' => [
+                    '$debug===' => 'bool',
+                    '$mode===' => 'non-falsy-string',
+                ],
+            ],
+            'defineIfUndefinedOfAConstantTheLoadedCodeDefinesIsNotNative' => [
+                'code' => '<?php
+                    if (!defined("PSALM_VERSION")) {
+                        define("PSALM_VERSION", "dev");
+                    }
+
+                    $version = PSALM_VERSION;',
+                'assertions' => [
+                    '$version===' => 'non-falsy-string',
+                ],
+            ],
+            'defineIfUndefinedIsNotAlwaysFalse' => [
+                'code' => '<?php
+                    if (!defined("APP_DEBUG")) {
+                        define("APP_DEBUG", false);
+                    }
+
+                    function logDebug(string $message): void {
+                        if (APP_DEBUG) {
+                            echo $message;
+                        }
+                    }',
+            ],
+            'defineIfUndefinedWithTheKeywordOperatorsIsNotAlwaysFalse' => [
+                'code' => '<?php
+                    defined("APP_DEBUG") or define("APP_DEBUG", false);
+                    !defined("APP_TRACE") and define("APP_TRACE", false);
+
+                    if (!defined("APP_A") and !defined("APP_B")) {
+                        define("APP_A", false);
+                        define("APP_B", false);
+                    }
+
+                    function logDebug(string $message): void {
+                        if (APP_DEBUG) {
+                            echo $message;
+                        }
+
+                        if (APP_TRACE) {
+                            echo $message;
+                        }
+
+                        if (APP_A || APP_B) {
+                            echo $message;
+                        }
+                    }',
+            ],
+            'defineUnderTheGuardOfAnotherConstantKeepsItsValue' => [
+                'code' => '<?php
+                    if (!defined("OTHER")) {
+                        define("LIMIT", 5);
+                    }
+
+                    $limit = LIMIT;',
+                'assertions' => [
+                    '$limit===' => '5',
+                ],
+            ],
+            'defineIfUndefinedOfANativeConstantKeepsItsValue' => [
+                'code' => '<?php
+                    if (!defined("E_DEPRECATED")) {
+                        define("E_DEPRECATED", 8192);
+                    }
+
+                    $level = E_DEPRECATED;',
+                'assertions' => [
+                    '$level===' => '8192',
+                ],
+            ],
+            'defineIfUndefinedOfAConstantOfAnExtensionPsalmHasStubsForKeepsItsValue' => [
+                'code' => '<?php
+                    defined("AMQP_AUTOACK") || define("AMQP_AUTOACK", 128);
+
+                    $flag = AMQP_AUTOACK;',
+                'assertions' => [
+                    '$flag===' => '128',
                 ],
             ],
             'classConstantFromAShiftOfANonLiteral' => [
@@ -4655,6 +4851,22 @@ final class ConstantTest extends TestCase
                         /** @return \'getFuncInMeth\' */
                         function getFuncInMeth(): string{
                             return __FUNCTION__;
+                        }
+                    }',
+            ],
+            'functionAndMethodConstantsKeepTheCaseOfAMagicMethod' => [
+                'code' => '<?php
+                    class A {
+                        /** @return "__TOSTRING" */
+                        public function __TOSTRING(): string {
+                            return __FUNCTION__;
+                        }
+                    }
+
+                    class B {
+                        /** @return "B::__ToString" */
+                        public function __ToString(): string {
+                            return __METHOD__;
                         }
                     }',
             ],

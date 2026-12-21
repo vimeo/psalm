@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Algebra;
 
-use Override;
 use PhpParser;
 use Psalm\Codebase;
 use Psalm\Context;
@@ -19,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\NullsafeReceiverState;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\TaintValidations;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanOr;
@@ -66,6 +66,7 @@ use function array_reverse;
 use function array_values;
 use function count;
 use function in_array;
+use function intdiv;
 use function is_array;
 use function is_string;
 use function reset;
@@ -81,6 +82,9 @@ use const ARRAY_FILTER_USE_KEY;
  */
 final class FormulaGenerator
 {
+    /** the cost of 8 ternaries, each in the condition of the next */
+    private const MAX_CONDITION_EXPANSION_COST = 2 ** 8 - 1;
+
      /**
      * @return list<Clause>
      */
@@ -1262,7 +1266,8 @@ final class FormulaGenerator
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if (($atomic_type instanceof TMixed && !$atomic_type instanceof TNonEmptyMixed)
-                || ($atomic_type instanceof TTemplateParam && self::canBeNull($atomic_type->as))
+                || ($atomic_type instanceof TTemplateParam
+                    && self::canEveryBoundBeNull($atomic_type))
                 || $atomic_type instanceof TConditional
             ) {
                 return true;
@@ -1270,6 +1275,28 @@ final class FormulaGenerator
         }
 
         return false;
+    }
+
+    /**
+     * Whether the template and every template it is intersected with can be null
+     *
+     * @psalm-pure
+     */
+    private static function canEveryBoundBeNull(TTemplateParam $template): bool
+    {
+        $bounds = $template->getIntersectedBounds();
+
+        if ($bounds === null) {
+            return false;
+        }
+
+        foreach ($bounds as $bound) {
+            if (!self::canBeNull($bound)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -1914,6 +1941,7 @@ final class FormulaGenerator
      * (`f() === false`, also `switch (true) { case !f(): }`)
      *
      * @return array{PhpParser\Node\Expr, bool}|null
+     * @psalm-capabilities read-props
      */
     private static function getComparedBool(PhpParser\Node\Expr $conditional, FileSource $source): ?array
     {
@@ -2013,11 +2041,90 @@ final class FormulaGenerator
             }
         }
 
+        if (self::getExpansionCost($ternary->cond, self::MAX_CONDITION_EXPANSION_COST)
+            > self::MAX_CONDITION_EXPANSION_COST
+        ) {
+            Perf\Collector::cap('formula.expanded_ternary.condition_too_costly');
+
+            return null;
+        }
+
         return new VirtualBooleanOr(
             new VirtualBooleanAnd($ternary->cond, $ternary->if, $attributes),
             new VirtualBooleanAnd($negated_cond, $ternary->else, $attributes),
             $attributes,
         );
+    }
+
+    /**
+     * The work the expansion of a condition takes. A ternary or `match (true)` there is expanded with and without its
+     * negation (`!($a ? $b : $c)` is `$a ? !$b : !$c`), so its own condition counts twice; one in a call argument or
+     * a closure is analysed on its own. The walk stops once the cost is past $max.
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getExpansionCost(PhpParser\Node\Expr $expr, int $max): int
+    {
+        if ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
+            return self::getExpansionCost($expr->expr, $max);
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalXor
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Equal
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
+        ) {
+            $cost = self::getExpansionCost($expr->left, $max);
+
+            return $cost > $max ? $cost : $cost + self::getExpansionCost($expr->right, $max - $cost);
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\Ternary) {
+            $cost = 1 + 2 * self::getExpansionCost($expr->cond, intdiv($max - 1, 2));
+
+            if ($cost <= $max && $expr->if !== null) {
+                $cost += self::getExpansionCost($expr->if, $max - $cost);
+            }
+
+            return $cost > $max ? $cost : $cost + self::getExpansionCost($expr->else, $max - $cost);
+        }
+
+        if (!$expr instanceof PhpParser\Node\Expr\Match_
+            || !$expr->cond instanceof PhpParser\Node\Expr\ConstFetch
+            || $expr->cond->name->toLowerString() !== 'true'
+        ) {
+            return 0;
+        }
+
+        // each arm with conditions is a ternary whose else is the rest of the match
+        $cost = 0;
+
+        foreach ($expr->arms as $arm) {
+            if ($arm->conds !== null) {
+                $cost++;
+
+                foreach ($arm->conds as $cond) {
+                    if ($cost > $max) {
+                        return $cost;
+                    }
+
+                    $cost += 2 * self::getExpansionCost($cond, intdiv($max - $cost, 2));
+                }
+            }
+
+            if ($cost > $max) {
+                return $cost;
+            }
+
+            $cost += self::getExpansionCost($arm->body, $max - $cost);
+        }
+
+        return $cost;
     }
 
     /**
@@ -2086,6 +2193,8 @@ final class FormulaGenerator
 
     /**
      * Whether a literal is truthy, null for any other expression
+     *
+     * @psalm-capabilities read-props
      */
     private static function getConstantResult(PhpParser\Node\Expr $expr): ?bool
     {
@@ -2520,126 +2629,145 @@ final class FormulaGenerator
         bool $with_arguments,
         ?NodeDataProvider $node_data = null,
     ): array {
-        $visitor = new class ($with_arguments, $node_data) extends PhpParser\NodeVisitorAbstract {
-            /** @var list<PhpParser\Node\Expr|string> */
-            public array $targets = [];
+        $targets = [];
 
-            public function __construct(
-                private readonly bool $with_arguments,
-                private readonly ?NodeDataProvider $node_data,
-            ) {
+        foreach ($nodes as $node) {
+            self::addWrittenExprs($node, $with_arguments, $node_data, $targets);
+        }
+
+        return $targets;
+    }
+
+    /**
+     * @param list<PhpParser\Node\Expr|string> $targets
+     * @param-out list<PhpParser\Node\Expr|string> $targets
+     */
+    private static function addWrittenExprs(
+        PhpParser\Node $node,
+        bool $with_arguments,
+        ?NodeDataProvider $node_data,
+        array &$targets,
+    ): void {
+        // most nodes: they write nothing and hold no other node
+        if (($node instanceof PhpParser\Node\Expr\Variable && is_string($node->name))
+            || $node instanceof PhpParser\Node\Name
+            || $node instanceof PhpParser\Node\Identifier
+        ) {
+            return;
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\Closure) {
+            foreach ($node->uses as $use) {
+                if ($use->byRef) {
+                    $targets[] = $use->var;
+                }
             }
 
-            /** @psalm-capabilities read-props|write-this-props|write-refs */
-            #[Override]
-            public function enterNode(PhpParser\Node $node): ?int
-            {
-                if ($node instanceof PhpParser\Node\Expr\Closure) {
-                    foreach ($node->uses as $use) {
-                        if ($use->byRef) {
-                            $this->targets[] = $use->var;
-                        }
-                    }
+            return;
+        }
 
-                    return PhpParser\NodeVisitor::DONT_TRAVERSE_CHILDREN;
-                }
+        if ($node instanceof PhpParser\Node\Expr\ArrowFunction
+            || $node instanceof PhpParser\Node\Stmt\Function_
+            || $node instanceof PhpParser\Node\Stmt\ClassLike
+        ) {
+            return;
+        }
 
-                if ($node instanceof PhpParser\Node\Expr\ArrowFunction
-                    || $node instanceof PhpParser\Node\Stmt\Function_
-                    || $node instanceof PhpParser\Node\Stmt\ClassLike
-                ) {
-                    return PhpParser\NodeVisitor::DONT_TRAVERSE_CHILDREN;
-                }
+        $callable = null;
 
-                if ($node instanceof PhpParser\Node\Arg
-                    && ($this->with_arguments || $this->node_data?->isWrittenByReference($node->value))
-                ) {
-                    $this->targets[] = $node->value;
-                }
-
-                $callable = null;
-
-                if ($node instanceof PhpParser\Node\Arg) {
-                    $callable = $node->value;
-                } elseif ($node instanceof PhpParser\Node\Expr\FuncCall
-                    && $node->name instanceof PhpParser\Node\Expr
-                ) {
-                    $callable = $node->name;
-                }
-
-                if ($callable !== null) {
-                    foreach ($this->node_data?->getVarIdsWrittenByCall($callable) ?? [] as $var_id => $_) {
-                        $this->targets[] = $var_id;
-                    }
-                }
-
-                if (ExpressionIdentifier::isVarWrite($node)) {
-                    $this->addAssigned($node->var);
-                }
-
-                if ($node instanceof PhpParser\Node\Expr\AssignRef
-                    || ($node instanceof PhpParser\Node\Expr\Assign && self::bindsItemByReference($node->var))
-                ) {
-                    $this->targets[] = $node->expr;
-                } elseif ($node instanceof PhpParser\Node\ArrayItem && $node->byRef) {
-                    $this->targets[] = $node->value;
-                } elseif ($node instanceof PhpParser\Node\Stmt\Foreach_) {
-                    $this->addAssigned($node->valueVar);
-
-                    if ($node->keyVar !== null) {
-                        $this->addAssigned($node->keyVar);
-                    }
-
-                    if ($node->byRef || self::bindsItemByReference($node->valueVar)) {
-                        $this->targets[] = $node->expr;
-                    }
-                } elseif ($node instanceof PhpParser\Node\Stmt\Unset_) {
-                    foreach ($node->vars as $var) {
-                        $this->targets[] = $var;
-                    }
-                } elseif ($node instanceof PhpParser\Node\Stmt\Catch_ && $node->var !== null) {
-                    $this->targets[] = $node->var;
-                }
-
-                return null;
+        if ($node instanceof PhpParser\Node\Arg) {
+            if ($with_arguments || $node_data?->isWrittenByReference($node->value)) {
+                $targets[] = $node->value;
             }
 
-            /** @psalm-capabilities read-props */
-            private static function bindsItemByReference(PhpParser\Node\Expr $target): bool
-            {
-                if ($target instanceof PhpParser\Node\Expr\List_ || $target instanceof PhpParser\Node\Expr\Array_) {
-                    foreach ($target->items as $item) {
-                        if ($item !== null && ($item->byRef || self::bindsItemByReference($item->value))) {
-                            return true;
-                        }
-                    }
-                }
+            $callable = $node->value;
+        } elseif ($node instanceof PhpParser\Node\Expr\FuncCall && $node->name instanceof PhpParser\Node\Expr) {
+            $callable = $node->name;
+        }
 
-                return false;
+        if ($callable !== null) {
+            foreach ($node_data?->getVarIdsWrittenByCall($callable) ?? [] as $var_id => $_) {
+                $targets[] = $var_id;
+            }
+        }
+
+        if (ExpressionIdentifier::isVarWrite($node)) {
+            self::addAssignedExprs($node->var, $targets);
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\AssignRef
+            || ($node instanceof PhpParser\Node\Expr\Assign && self::bindsItemByReference($node->var))
+        ) {
+            $targets[] = $node->expr;
+        } elseif ($node instanceof PhpParser\Node\ArrayItem && $node->byRef) {
+            $targets[] = $node->value;
+        } elseif ($node instanceof PhpParser\Node\Stmt\Foreach_) {
+            self::addAssignedExprs($node->valueVar, $targets);
+
+            if ($node->keyVar !== null) {
+                self::addAssignedExprs($node->keyVar, $targets);
             }
 
-            /** @psalm-capabilities read-props|write-this-props */
-            private function addAssigned(PhpParser\Node\Expr $var): void
-            {
-                if (!$var instanceof PhpParser\Node\Expr\List_ && !$var instanceof PhpParser\Node\Expr\Array_) {
-                    $this->targets[] = $var;
+            if ($node->byRef || self::bindsItemByReference($node->valueVar)) {
+                $targets[] = $node->expr;
+            }
+        } elseif ($node instanceof PhpParser\Node\Stmt\Unset_) {
+            foreach ($node->vars as $var) {
+                $targets[] = $var;
+            }
+        } elseif ($node instanceof PhpParser\Node\Stmt\Catch_ && $node->var !== null) {
+            $targets[] = $node->var;
+        }
 
-                    return;
-                }
+        foreach ($node->getSubNodeNames() as $name) {
+            /** @var mixed $sub_node */
+            $sub_node = $node->$name;
 
-                foreach ($var->items as $item) {
-                    if ($item !== null) {
-                        $this->addAssigned($item->value);
+            if ($sub_node instanceof PhpParser\Node) {
+                self::addWrittenExprs($sub_node, $with_arguments, $node_data, $targets);
+            } elseif (is_array($sub_node)) {
+                /** @var mixed $item */
+                foreach ($sub_node as $item) {
+                    if ($item instanceof PhpParser\Node) {
+                        self::addWrittenExprs($item, $with_arguments, $node_data, $targets);
                     }
                 }
             }
-        };
+        }
+    }
 
-        $traverser = new PhpParser\NodeTraverser();
-        $traverser->addVisitor($visitor);
-        $traverser->traverse($nodes);
+    /** @psalm-mutation-free */
+    private static function bindsItemByReference(PhpParser\Node\Expr $target): bool
+    {
+        if ($target instanceof PhpParser\Node\Expr\List_ || $target instanceof PhpParser\Node\Expr\Array_) {
+            foreach ($target->items as $item) {
+                if ($item !== null && ($item->byRef || self::bindsItemByReference($item->value))) {
+                    return true;
+                }
+            }
+        }
 
-        return $visitor->targets;
+        return false;
+    }
+
+    /**
+     * @param list<PhpParser\Node\Expr|string> $targets
+     * @param-out list<PhpParser\Node\Expr|string> $targets
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function addAssignedExprs(PhpParser\Node\Expr $var, array &$targets): void
+    {
+        if (!$var instanceof PhpParser\Node\Expr\List_ && !$var instanceof PhpParser\Node\Expr\Array_) {
+            $targets[] = $var;
+
+            return;
+        }
+
+        foreach ($var->items as $item) {
+            if ($item !== null) {
+                self::addAssignedExprs($item->value, $targets);
+            }
+        }
     }
 
     /**
@@ -2903,11 +3031,17 @@ final class FormulaGenerator
         return $expr;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function isNullLiteral(PhpParser\Node\Expr $expr): bool
     {
         return $expr instanceof PhpParser\Node\Expr\ConstFetch && $expr->name->toLowerString() === 'null';
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     public static function isFalsyLiteral(PhpParser\Node\Expr $expr): bool
     {
         return ($expr instanceof PhpParser\Node\Expr\ConstFetch

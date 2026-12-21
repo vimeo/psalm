@@ -12,8 +12,6 @@ use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
-use function count;
-
 /**
  * Denotes a simple array of the form `array<TKey, TValue>`. It expects an array with two elements, both union types.
  *
@@ -89,10 +87,6 @@ class TArray extends Atomic
             return false;
         }
 
-        if (count($this->type_params) !== count($other_type->type_params)) {
-            return false;
-        }
-
         foreach ($this->type_params as $i => $type_param) {
             if (!$type_param->equals($other_type->type_params[$i], $ensure_source_equality, false)) {
                 return false;
@@ -100,6 +94,36 @@ class TArray extends Atomic
         }
 
         return true;
+    }
+
+    /**
+     * @internal
+     */
+    #[Override]
+    public function isSameAs(Atomic $other): bool
+    {
+        if ($this === $other) {
+            return true;
+        }
+
+        if ($other::class !== static::class
+            || $this->from_docblock !== $other->from_docblock
+            || $this->from_type_variable !== $other->from_type_variable
+            || $this->value !== $other->value
+        ) {
+            return false;
+        }
+
+        if ($this instanceof TNonEmptyArray
+            && $other instanceof TNonEmptyArray
+            // the combiner drops the count: array_push($a, ...$b) combines $a and $b to add their items
+            && ($this->count !== null || $other->count !== null || $this->min_count !== $other->min_count)
+        ) {
+            return false;
+        }
+
+        return $this->type_params[0]->isSameAs($other->type_params[0])
+            && $this->type_params[1]->isSameAs($other->type_params[1]);
     }
 
     #[Override]

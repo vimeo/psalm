@@ -27,19 +27,21 @@ use function array_values;
 use function count;
 use function in_array;
 use function str_contains;
-use function str_starts_with;
 
 /**
  * @internal
  */
 final class SwitchAnalyzer
 {
+    /**
+     * @return null|false false when the analysis stopped
+     */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Switch_ $stmt,
         Context $context,
-    ): void {
-        $codebase = $statements_analyzer->getCodebase();
+    ): ?bool {
+        $codebase = $statements_analyzer->codebase;
 
         $was_inside_conditional = $context->inside_conditional;
 
@@ -48,7 +50,7 @@ final class SwitchAnalyzer
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->cond, $context) === false) {
             $context->inside_conditional = $was_inside_conditional;
 
-            return;
+            return false;
         }
 
         $context->inside_conditional = $was_inside_conditional;
@@ -158,8 +160,11 @@ final class SwitchAnalyzer
                 $i === $l - 1,
                 $switch_scope,
             ) === false
+                || $statements_analyzer->analysis_stopped
             ) {
-                return;
+                $statements_analyzer->node_data->cache_assertions = $was_caching_assertions;
+
+                return false;
             }
         }
 
@@ -237,14 +242,15 @@ final class SwitchAnalyzer
             ? []
             : StatementsAnalyzer::getMixedAssignmentOffsets($context);
 
+        $case_writes = new BranchWrites($stmt->cases, $statements_analyzer);
+
         if ($all_options_matched) {
             foreach ($switch_scope->unknown_offsets as $var_id => $_) {
                 unset($context->vars_in_scope[$var_id], $context->vars_possibly_in_scope[$var_id]);
             }
 
             self::addNewVarsInScope(
-                $statements_analyzer,
-                $stmt,
+                $case_writes,
                 $context,
                 $original_context,
                 $switch_scope,
@@ -262,7 +268,7 @@ final class SwitchAnalyzer
                     ) {
                         $context->vars_in_scope[$var_id] = self::addPossiblyRedefinedType(
                             $statements_analyzer,
-                            $stmt,
+                            $case_writes,
                             $var_id,
                             $type,
                             $context->vars_in_scope[$var_id],
@@ -286,7 +292,7 @@ final class SwitchAnalyzer
                 if (isset($context->vars_in_scope[$var_id])) {
                     $context->vars_in_scope[$var_id] = self::addPossiblyRedefinedType(
                         $statements_analyzer,
-                        $stmt,
+                        $case_writes,
                         $var_id,
                         $type,
                         $context->vars_in_scope[$var_id],
@@ -357,14 +363,15 @@ final class SwitchAnalyzer
         if ($context->has_returned && $context->case_scope && in_array('leave', $case_exit_types->toArray(), true)) {
             $context->case_scope->has_nested_switch_leaving_it = true;
         }
+
+        return null;
     }
 
     /**
      * Gives the context the variables that the cases reaching the end of the switch type
      */
     private static function addNewVarsInScope(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Stmt\Switch_ $stmt,
+        BranchWrites $case_writes,
         Context $context,
         Context $original_context,
         SwitchScope $switch_scope,
@@ -375,13 +382,7 @@ final class SwitchAnalyzer
 
         $switch_scope->new_vars_in_scope = IfAnalyzer::typesOfCheckedMixedItems(
             $switch_scope->new_vars_in_scope,
-            static fn(string $var_id): bool => IfAnalyzer::mayAssignAsAWhole(
-                $stmt->cases,
-                $var_id,
-                $statements_analyzer,
-                true,
-                true,
-            ),
+            static fn(string $var_id): bool => $case_writes->mayAssignAsAWhole($var_id, true, true),
             $original_context->vars_in_scope,
         );
 
@@ -393,7 +394,7 @@ final class SwitchAnalyzer
      */
     private static function addPossiblyRedefinedType(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Stmt\Switch_ $stmt,
+        BranchWrites $case_writes,
         string $var_id,
         Union $case_type,
         Union $type,
@@ -405,12 +406,12 @@ final class SwitchAnalyzer
         // a case that only checked the variable leaves it what it was: a narrowed `ArrayObject::class` does not
         // widen a `class-string<T>` to `ArrayObject::class|class-string<T>`. A write at an offset of a mixed variable
         // leaves it mixed, but `$a['n'] = 5` changes an `array{n: float}`
-        if ((IfAnalyzer::isNarrowedMixed($statements_analyzer->getCodebase(), $case_type, $type)
-                && !IfAnalyzer::mayAssignAsAWhole($stmt->cases, $var_id, $statements_analyzer))
+        if ((IfAnalyzer::isNarrowedMixed($statements_analyzer->codebase, $case_type, $type)
+                && !$case_writes->mayAssignAsAWhole($var_id))
             || (!$case_type->possibly_undefined
                 && !$type->possibly_undefined
-                && UnionTypeComparator::isContainedBy($statements_analyzer->getCodebase(), $case_type, $type)
-                && !IfAnalyzer::mayAssignAsAWhole($stmt->cases, $var_id, $statements_analyzer, true))
+                && UnionTypeComparator::isContainedBy($statements_analyzer->codebase, $case_type, $type)
+                && !$case_writes->mayAssignAsAWhole($var_id, true))
         ) {
             return $type->addParentNodes($case_type->parent_nodes);
         }
@@ -462,15 +463,6 @@ final class SwitchAnalyzer
             return true;
         }
 
-        foreach ($assigned_var_ids as $assigned_var_id => $_) {
-            if ($var_id === $assigned_var_id
-                || str_starts_with($var_id, $assigned_var_id . '[')
-                || str_starts_with($var_id, $assigned_var_id . '->')
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+        return isset($assigned_var_ids[$var_id]) || BranchWrites::isItemOfAny($var_id, $assigned_var_ids);
     }
 }
