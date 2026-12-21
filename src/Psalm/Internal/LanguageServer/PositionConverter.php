@@ -20,6 +20,7 @@ use function substr_count;
  * the only encoding every client supports, and the one that applies unless the server announces another.
  *
  * @internal
+ * @psalm-immutable
  */
 final class PositionConverter
 {
@@ -46,22 +47,25 @@ final class PositionConverter
             --$line_end;
         }
 
-        $line_utf16 = mb_convert_encoding(substr($contents, $line_start, $line_end - $line_start), 'UTF-16LE', 'UTF-8');
+        $line_text = substr($contents, $line_start, $line_end - $line_start);
+        $line_utf16 = (string) mb_convert_encoding($line_text, 'UTF-16LE', 'UTF-8');
         // mb_strcut() doesn't cut inside a surrogate pair
         $before = mb_strcut($line_utf16, 0, $position->character * 2, 'UTF-16LE');
 
-        return $line_start + strlen(mb_convert_encoding($before, 'UTF-8', 'UTF-16LE'));
+        return $line_start + strlen((string) mb_convert_encoding($before, 'UTF-8', 'UTF-16LE'));
     }
 
     /**
+     * The position of a byte offset. One after the end of the text, which may be shorter than when it was analyzed, is
+     * at its end.
+     *
      * @psalm-pure
      */
     public static function fromOffset(int $offset, string $contents): Position
     {
-        return new Position(
-            substr_count($contents, "\n", 0, $offset),
-            self::getCharacter(substr($contents, 0, $offset)),
-        );
+        $before = substr($contents, 0, $offset);
+
+        return new Position(substr_count($before, "\n"), self::getCharacter($before));
     }
 
     /**
@@ -94,6 +98,6 @@ final class PositionConverter
         $newline = strrpos($before, "\n");
         $line = $newline === false ? $before : substr($before, $newline + 1);
 
-        return strlen(mb_convert_encoding($line, 'UTF-16LE', 'UTF-8')) >> 1;
+        return strlen((string) mb_convert_encoding($line, 'UTF-16LE', 'UTF-8')) >> 1;
     }
 }
