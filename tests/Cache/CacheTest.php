@@ -2552,22 +2552,55 @@ final class CacheTest extends TestCase
             ],
         ];
 
-        yield 'methodOfAClassThatWasSkippedByAChangeOfAnotherMethodIsAnalysedAgain' => [
+        $class_using_a_trait = <<<'PHP'
+            <?php
+            final class A {
+                use T;
+                public function g(): void {
+                    echo strlen([]);
+                    $this->t();
+                }
+            }
+            PHP;
+        $trait = "<?php\ntrait T { public function t(): void {} }\n";
+
+        yield 'classUsingATraitThatIsRemovedThenAddedIsAnalysedEachTime' => [
+            [
+                [
+                    'files' => ['src/A.php' => $class_using_a_trait, 'src/T.php' => $trait],
+                    'issues' => ['src/A.php' => $invalid_argument],
+                ],
+                [
+                    'files' => ['src/T.php' => "<?php\nfinal class C {}\n"],
+                    'new_storage_caches' => true,
+                    'issues' => [
+                        'src/A.php' => [
+                            'UndefinedTrait: Trait T does not exist',
+                            ...$invalid_argument,
+                            'UndefinedMethod: Method A::t does not exist',
+                        ],
+                    ],
+                ],
+                [
+                    'files' => ['src/T.php' => $trait],
+                    'new_storage_caches' => true,
+                    'issues' => ['src/A.php' => $invalid_argument],
+                ],
+            ],
+        ];
+
+        yield 'methodOfAClassThatWasSkippedByAChangeOfItsParentIsAnalysedAgain' => [
             [
                 [
                     'files' => [
                         'src/B.php' => <<<'PHP'
                             <?php
-                            abstract class Par {
-                                abstract public function a(): void;
-                            }
-                            final class B extends Par {
+                            final class B extends A {
                                 public function g(): void {
                                     echo strlen([]);
                                 }
-                                #[Override]
-                                public function a(): void {}
                             }
+                            abstract class A {}
                             PHP,
                     ],
                     'issues' => ['src/B.php' => $invalid_argument],
@@ -2576,21 +2609,20 @@ final class CacheTest extends TestCase
                     'files' => [
                         'src/B.php' => <<<'PHP'
                             <?php
-                            abstract class Par {
-                                abstract public function a(): void;
-                            }
-                            final class B extends Par {
+                            final class B extends A {
                                 public function g(): void {
                                     echo strlen([]);
                                 }
                             }
+                            abstract class A extends Missing {}
                             PHP,
                     ],
                     'issues' => [
                         'src/B.php' => [
-                            'UnimplementedAbstractMethod: Method a is not defined on class B, defined abstract in Par',
-                            'UnanalyzedCode: The code from here to the end of the class is not analyzed, as it does not'
-                                . ' implement an abstract method',
+                            'MissingDependency: A depends on class or interface missing that does not exist',
+                            'UnanalyzedCode: The code from here to the end of the class is not analyzed, as a class or'
+                                . ' an interface it inherits from does not exist',
+                            'UndefinedClass: Class, interface or enum named Missing does not exist',
                         ],
                     ],
                 ],
@@ -2598,16 +2630,12 @@ final class CacheTest extends TestCase
                     'files' => [
                         'src/B.php' => <<<'PHP'
                             <?php
-                            abstract class Par {
-                                abstract public function a(): void;
-                            }
-                            final class B extends Par {
+                            final class B extends A {
                                 public function g(): void {
                                     echo strlen([]);
                                 }
-                                #[Override]
-                                public function a(): void {}
                             }
+                            abstract class A {}
                             PHP,
                     ],
                     'issues' => ['src/B.php' => $invalid_argument],

@@ -197,7 +197,7 @@ class FileFilter
                     $path_parts = preg_split('#(\/|\\\)(\*\*\/)+#', $prospective_directory_path);
                     $globs = self::recursiveGlob($path_parts, true);
 
-                    if (empty($globs)) {
+                    if ($globs === []) {
                         if ($allow_missing_files) {
                             $filter->has_missing_paths = true;
 
@@ -252,7 +252,6 @@ class FileFilter
 
                 foreach ($directory_paths as $directory_path) {
                     if ($resolve_symlinks) {
-                        /** @var RecursiveDirectoryIterator */
                         $iterator = new RecursiveIteratorIterator(
                             new RecursiveDirectoryIterator($directory_path, FilesystemIterator::SKIP_DOTS),
                             RecursiveIteratorIterator::LEAVES_ONLY,
@@ -303,7 +302,7 @@ class FileFilter
                     $path_parts = preg_split('#(\/|\\\)(\*\*\/)+#', $prospective_file_path);
                     $globs = self::recursiveGlob($path_parts, false);
 
-                    if (empty($globs)) {
+                    if ($globs === []) {
                         if ($allow_missing_files) {
                             $filter->has_missing_paths = true;
 
@@ -662,11 +661,9 @@ class FileFilter
      */
     public function allowsClass(string $fq_classlike_name): bool
     {
-        if ($this->fq_classlike_patterns) {
-            foreach ($this->fq_classlike_patterns as $pattern) {
-                if (preg_match($pattern, $fq_classlike_name)) {
-                    return true;
-                }
+        foreach ($this->fq_classlike_patterns as $pattern) {
+            if (preg_match($pattern, $fq_classlike_name)) {
+                return true;
             }
         }
 

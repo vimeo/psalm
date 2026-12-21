@@ -1333,6 +1333,97 @@ final class ArrayAssignmentTest extends TestCase
                     '$r===' => 'ArrayObject<string, int>|array{n: 2}',
                 ],
             ],
+            'nestedWriteUnderAnUnknownKeyOfAnItemThatMayAlsoBeAnArrayAccessObjectLeavesTheObject' => [
+                'code' => '<?php
+                    /** @var array{x: ArrayObject<string, int>|array{n: int}} $u */
+                    $u = ["x" => ["n" => 1]];
+                    /** @var non-empty-string $key */
+                    $key = "k";
+                    $u["x"][$key] = 2;
+                    $r = $u["x"];',
+                'assertions' => [
+                    '$r===' => 'ArrayObject<string, int>|array{n: int, ...<non-empty-string, 2>}',
+                ],
+            ],
+            'nestedWriteUnderAnUnknownKeyOfAnItemThatMayAlsoBeAnObjectWithoutArrayAccessDropsTheObject' => [
+                'code' => '<?php
+                    final class Markup {}
+                    /** @var array{x: Markup|array{n: int}} $u */
+                    $u = ["x" => ["n" => 1]];
+                    /** @var non-empty-string $key */
+                    $key = "k";
+                    $u["x"][$key] = 2;
+                    $r = $u["x"];',
+                'assertions' => [
+                    '$r===' => 'array{n: int, ...<non-empty-string, 2>}',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
+            ],
+            'nestedWriteUnderAnUnknownKeyOfAnItemThatMayAlsoBeAnyObjectDropsTheObject' => [
+                'code' => '<?php
+                    /** @var array{x: object|array{n: int}} $u */
+                    $u = ["x" => ["n" => 1]];
+                    /** @var non-empty-string $key */
+                    $key = "k";
+                    $u["x"][$key] = 2;
+                    $r = $u["x"];',
+                'assertions' => [
+                    '$r===' => 'array{n: int, ...<non-empty-string, 2>}',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
+            ],
+            'nestedWriteUnderAnUnknownKeyOfAnItemThatMayAlsoBeATemplatedObjectKeepsItOnlyIfItsBoundTakesTheWrite' => [
+                'code' => '<?php
+                    final class Markup {}
+                    /**
+                     * @template T of ArrayObject<string, int>
+                     * @template M of Markup
+                     * @param array{x: T|array{n: int}} $u
+                     * @param array{x: M|array{n: int}} $w
+                     * @param non-empty-string $key
+                     */
+                    function f(array $u, array $w, string $key): void {
+                        $u["x"][$key] = 2;
+                        $w["x"][$key] = 2;
+                        $r = $u["x"];
+                        /** @psalm-check-type-exact $r = T|array{n: int, ...<non-empty-string, 2>} */;
+                        $s = $w["x"];
+                        /** @psalm-check-type-exact $s = array{n: int, ...<non-empty-string, 2>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
+            ],
+            'nestedWriteUnderAnUnknownKeyOfAnItemThatMayAlsoBeAnObjectShapeKeepsItOnlyWithArrayAccess' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: (object{a: int}&ArrayAccess<string, int>)|array{n: int}} $u
+                     * @param array{x: object{a: int}|array{n: int}} $w
+                     * @param non-empty-string $key
+                     */
+                    function f(array $u, array $w, string $key): void {
+                        $u["x"][$key] = 2;
+                        $w["x"][$key] = 2;
+                        $r = $u["x"];
+                        /** @psalm-check-type-exact $r = (object{a: int}&ArrayAccess<string, int>)|array{n: int, ...<non-empty-string, 2>} */;
+                        $s = $w["x"];
+                        /** @psalm-check-type-exact $s = array{n: int, ...<non-empty-string, 2>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
+            ],
+            'nestedWriteUnderAnUnknownKeyOfAnItemThatMayAlsoBeAScalarLeavesOnlyTheArray' => [
+                'code' => '<?php
+                    /** @var array{x: array{n: int}|false} $f */
+                    $f = ["x" => ["n" => 1]];
+                    /** @var non-empty-string $key */
+                    $key = "k";
+                    $f["x"][$key] = 2;
+                    $r = $f["x"];',
+                'assertions' => [
+                    '$r===' => 'array{n: int, ...<non-empty-string, 2>}',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
+            ],
             'nestedWriteUnderAKeyTheListDoesNotHaveCreatesIt' => [
                 'code' => '<?php
                     $string_key = [1];

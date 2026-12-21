@@ -104,7 +104,6 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TClosure;
-use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -133,7 +132,6 @@ use function ltrim;
 use function max;
 use function mb_strpos;
 use function preg_match;
-use function reset;
 use function sort;
 use function str_ends_with;
 use function str_starts_with;
@@ -311,6 +309,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     private ?array $param_type_strings = null;
 
     /**
+     * Whether the signature return type rules out the docblock one, by the class the body is analysed in, lazily
+     * computed (see ReturnTypeAnalyzer::isDocblockReturnTypeRejected())
+     *
+     * @var array<string, bool>
+     */
+    private array $docblock_return_type_rejected = [];
+
+    /**
      * Holds param nodes for functions with func_get_args calls
      *
      * @var array<string, DataFlowNode>
@@ -381,22 +387,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         $docblock_suppressed_issues = $storage->docblock_suppressed_issues;
 
-        if ($codebase->track_unused_suppressions && $docblock_suppressed_issues !== []) {
-            if (count($docblock_suppressed_issues) === 1 // UnusedPsalmSuppress by itself should be marked as unused
-                || !$codebase->config->suppressesIssueType($docblock_suppressed_issues, 'UnusedPsalmSuppress')
-            ) {
-                foreach ($docblock_suppressed_issues as $offset => $issue_name) {
-                    IssueBuffer::addUnusedSuppression(
-                        $storage->location !== null
-                            ? $storage->location->file_path
-                            : $this->getFilePath(),
-                        $offset,
-                        $issue_name,
-                        $codebase->taint_flow_graph !== null,
-                    );
-                }
-            }
-        }
+        IssueBuffer::addUnusedDocblockSuppressions(
+            $codebase,
+            $storage->location !== null ? $storage->location->file_path : $this->getFilePath(),
+            $docblock_suppressed_issues,
+        );
 
         if ($storage->stmt_location !== null) {
             $codebase->taint_flow_graph?->addSuppressions(
@@ -831,15 +826,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if (ReturnTypeAnalyzer::checkReturnType(
+        // the body is analysed whatever is wrong with the type: it does not change the values the body works on
+        ReturnTypeAnalyzer::checkReturnType(
             $this->function,
             $project_analyzer,
             $this,
             $storage,
             $context,
-        ) === false) {
-            $check_stmts = false;
-        }
+        );
 
         // the type @psalm-self-out gives is checked like a @return type: its classes must exist, and its
         // template and purity arguments must fit their bounds
@@ -882,10 +876,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
             }
 
-            if ($asserted_types
-                && !$this->checkOutputTypeTemplates(new Union($asserted_types), $storage->location, $storage, $context)
-            ) {
-                $check_stmts = false;
+            if ($asserted_types) {
+                /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
+                $this->checkOutputTypeTemplates(
+                    (new Union($asserted_types))->setFromDocblock(),
+                    $storage->location,
+                    $storage,
+                    $context,
+                );
             }
         }
 
@@ -1048,34 +1046,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 );
             }
 
-            if ($this->function->getStmts() === null) {
-                $isVoid = $storage->return_type
-                    ? $storage->return_type->isVoid()
-                    : false;
-            } elseif ($storage->has_yield) {
-                // a generator returns the generator, whatever its own return statements return
-                $isVoid = false;
-            } else {
-                $yield_types = [];
-                $inferred_return_types = ReturnTypeCollector::getReturnTypes(
-                    $codebase,
-                    $type_provider,
-                    $function_stmts,
-                    $yield_types,
-                    collect_yields: false,
-                );
-
-                $inferred_return = $inferred_return_types
-                    ? Type::combineUnionTypeArray(
-                        $inferred_return_types,
-                        $codebase,
-                    )
-                    : Type::getVoid();
-
-                $isVoid = $inferred_return->isVoid();
-            }
-            if ($isVoid
-                && !$this->function instanceof Closure
+            if (!$this->function instanceof Closure
                 && !$this->function instanceof ArrowFunction
                 && !(
                     $storage->throw_locations
@@ -1084,19 +1055,46 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 // its effects may be those of the closures it is given
                 && $storage->purity_from_templates === []
             ) {
-                // a function that may neither read state nor have an effect (no write, no
-                // by-reference write, no IO) and returns nothing is useless: not pure by intent
-                $this->signalMutationOnlyInferred(Capabilities::MUTATION_FREE);
-
-                if (Capabilities::allowsAnyOf(Capabilities::READ_GLOBALS, $context->capabilities)) {
-                    IssueBuffer::maybeAdd(
-                        new ImpureFunctionCall(
-                            'pure functions cannot have void return type'
-                            . ' (at least one non-empty return statement or @throws annotation is required)',
-                            new CodeLocation($this, $this->function),
-                        ),
-                        $this->getSuppressedIssues(),
+                if ($this->function->getStmts() === null) {
+                    $isVoid = $storage->return_type
+                        ? $storage->return_type->isVoid()
+                        : false;
+                } elseif ($storage->has_yield) {
+                    // a generator returns the generator, whatever its own return statements return
+                    $isVoid = false;
+                } else {
+                    $yield_types = [];
+                    $inferred_return_types = ReturnTypeCollector::getReturnTypes(
+                        $codebase,
+                        $type_provider,
+                        $function_stmts,
+                        $yield_types,
+                        collect_yields: false,
                     );
+
+                    $inferred_return = $inferred_return_types
+                        ? Type::combineUnionTypeArray($inferred_return_types, $codebase)
+                        : Type::getVoid();
+
+                    // a call that may not return (`void|never`) leaves it as void as a throw does
+                    $isVoid = $inferred_return->isVoid() && !$inferred_return->explicit_never;
+                }
+
+                if ($isVoid) {
+                    // a function that may neither read state nor have an effect (no write, no
+                    // by-reference write, no IO) and returns nothing is useless: not pure by intent
+                    $this->signalMutationOnlyInferred(Capabilities::MUTATION_FREE);
+
+                    if (Capabilities::allowsAnyOf(Capabilities::READ_GLOBALS, $context->capabilities)) {
+                        IssueBuffer::maybeAdd(
+                            new ImpureFunctionCall(
+                                'pure functions cannot have void return type'
+                                . ' (at least one non-empty return statement or @throws annotation is required)',
+                                new CodeLocation($this, $this->function),
+                            ),
+                            $this->getSuppressedIssues(),
+                        );
+                    }
                 }
             }
 
@@ -2498,8 +2496,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     /**
      * Checks a type a method hands out other than as its return type (`@param-out`, a by-ref parameter, what an
      * assertion narrows to) for the contravariant templates of its class. Covariant ones were never checked there.
+     * The body is analysed whatever is wrong with the type, as for a return type.
      *
-     * @return bool whether the type has no errors, as for check()
      * @psalm-capabilities read-props
      */
     private function checkOutputTypeTemplates(
@@ -2507,7 +2505,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         CodeLocation $location,
         FunctionLikeStorage $storage,
         Context $context,
-    ): bool {
+    ): void {
         if (!$storage instanceof MethodStorage
             || $storage->defining_fqcln === null
             || !$this->function instanceof ClassMethod
@@ -2515,10 +2513,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             || $this->codebase->classlike_storage_provider->get($storage->defining_fqcln)->template_contravariants
                 === null
         ) {
-            return true;
+            return;
         }
 
-        return (new TypeChecker(
+        (new TypeChecker(
             $this,
             $location,
             $storage->suppressed_issues,
@@ -2585,33 +2583,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         Context $context,
         Union $type,
     ): Union {
-        if (!$storage instanceof MethodStorage
-            || $storage->defining_fqcln === null
-            || $storage->cased_name === null
-            || $context->self === null
-            || strtolower($storage->defining_fqcln) === strtolower($context->self)
-        ) {
+        $trait_template_params = self::collectTraitTemplateParams($codebase, $storage, $context, true);
+
+        if ($trait_template_params === null) {
             return $type;
         }
 
-        $declaring_storage = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
-
-        if (!$declaring_storage->is_trait || $declaring_storage->template_types === null) {
-            return $type;
-        }
-
-        $class_template_params = ClassTemplateParamCollector::collect(
-            $codebase,
-            $declaring_storage,
-            $codebase->classlike_storage_provider->get($context->self),
-            strtolower($storage->cased_name),
-            null,
-            true,
-        );
-
-        if ($class_template_params === null) {
-            return $type;
-        }
+        [, $class_template_params] = $trait_template_params;
 
         // only what the class binds to its own templates: under a concrete type the body stays one of the trait,
         // which may branch on its template whatever a class gives it
@@ -2634,6 +2612,45 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             new TemplateResult([], $class_template_params),
             $codebase,
         );
+    }
+
+    /**
+     * The declaring trait of the method analyzed in the class `$context->self`, and the types that class gives the
+     * templates of the trait, if the method is one of a trait with templates
+     *
+     * @return array{ClassLikeStorage, array<string, non-empty-array<string, Union>>}|null
+     */
+    private static function collectTraitTemplateParams(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        Context $context,
+        bool $self_call,
+    ): ?array {
+        if (!$storage instanceof MethodStorage
+            || $storage->defining_fqcln === null
+            || $storage->cased_name === null
+            || $context->self === null
+            || strtolower($storage->defining_fqcln) === strtolower($context->self)
+        ) {
+            return null;
+        }
+
+        $declaring_storage = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
+
+        if (!$declaring_storage->is_trait || $declaring_storage->template_types === null) {
+            return null;
+        }
+
+        $class_template_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $declaring_storage,
+            $codebase->classlike_storage_provider->get($context->self),
+            strtolower($storage->cased_name),
+            null,
+            $self_call,
+        );
+
+        return $class_template_params === null ? null : [$declaring_storage, $class_template_params];
     }
 
     /**
@@ -2673,31 +2690,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     ): Union {
         $storage = self::getStorageOfTheMethodOfAClosure($codebase, $storage, $context);
 
-        if (!$storage instanceof MethodStorage
-            || $storage->defining_fqcln === null
-            || $storage->cased_name === null
-            || $context->self === null
-            || strtolower($storage->defining_fqcln) === strtolower($context->self)
-        ) {
+        $trait_template_params = self::collectTraitTemplateParams($codebase, $storage, $context, false);
+
+        if ($trait_template_params === null) {
             return $type;
         }
 
-        $declaring_storage = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
-
-        if (!$declaring_storage->is_trait || $declaring_storage->template_types === null) {
-            return $type;
-        }
-
-        $class_template_params = ClassTemplateParamCollector::collect(
-            $codebase,
-            $declaring_storage,
-            $codebase->classlike_storage_provider->get($context->self),
-            strtolower($storage->cased_name),
-        );
-
-        if ($class_template_params === null) {
-            return $type;
-        }
+        [$declaring_storage, $class_template_params] = $trait_template_params;
 
         // a template narrowed by a check (`T as string` after `is_string($x)`) is not the type it is bound to
         $bound_atomic_types = [];
@@ -3173,21 +3172,19 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                     // the method's own `@param-out` is checked here even if the type it takes is the overridden
                     // method's, which checks only what it declares
-                    $output_type = $function_param->out_type
+                    $output_type = $function_param->out_type?->setFromDocblock()
                         ?? ($function_param->by_ref && $function_param === $own_param ? $param_type : null);
 
-                    if ($output_type !== null
-                        && $own_param !== null
-                        && !$this->checkOutputTypeTemplates(
+                    if ($output_type !== null && $own_param !== null) {
+                        /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
+                        $this->checkOutputTypeTemplates(
                             $output_type,
                             $function_param === $own_param
                                 ? $function_param->type_location
                                 : $own_param->location ?? $function_param->type_location,
                             $storage,
                             $context,
-                        )
-                    ) {
-                        $check_stmts = false;
+                        );
                     }
                 }
 
@@ -3954,6 +3951,17 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         return count($sources) === 1 && !isset($this->reassigned_params[$var_name]) ? $sources[0] : null;
     }
 
+    public function isDocblockReturnTypeRejected(FunctionLikeStorage $storage, ?string $self_class): bool
+    {
+        return $this->docblock_return_type_rejected[$self_class ?? '']
+            ??= ReturnTypeAnalyzer::isDocblockReturnTypeRejected(
+                $this->codebase,
+                $storage,
+                $self_class,
+                $this instanceof ClosureAnalyzer,
+            );
+    }
+
     /**
      * The types of a parameter as written in the docblock (every `@param`, `@psalm-param` and
      * `@phpstan-param` of it), or its native type if it has none there.
@@ -4059,14 +4067,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $this->reassigned_params[$variable->name] = true;
             }
         }
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    public function getFunctionNode(): Closure|Function_|ClassMethod|ArrowFunction
-    {
-        return $this->function;
     }
 
     /**
@@ -4329,33 +4329,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     }
                 }
             } elseif ($context->self !== null) {
-                if ($appearing_class_storage->template_types) {
-                    $template_params = [];
-
-                    foreach ($appearing_class_storage->template_types as $param_name => $template_map) {
-                        $key = array_keys($template_map)[0];
-
-                        $template_params[] = new Union([
-                            new TTemplateParam(
-                                $param_name,
-                                reset($template_map),
-                                $key,
-                            ),
-                        ]);
-                    }
-
-                    $this_object_type = new TGenericObject(
-                        $context->self,
-                        $template_params,
-                        false,
-                        !$storage->final,
-                    );
-                } else {
-                    $this_object_type = new TNamedObject(
-                        $context->self,
-                        !$storage->final,
-                    );
-                }
+                $this_object_type = ClassAnalyzer::getThisObjectType(
+                    $appearing_class_storage,
+                    $context->self,
+                    !$storage->final,
+                );
 
                 $props = [];
                 if ($storage->isMutationFree()

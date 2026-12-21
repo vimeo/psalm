@@ -232,7 +232,7 @@ final class NewAnalyzer extends CallAnalyzer
         TemplateResult $template_result,
         string $fq_class_name,
     ): void {
-        if ($storage->template_types === null || $stmt->isFirstClassCallable()) {
+        if ($storage->template_types === null) {
             return;
         }
 
@@ -538,11 +538,14 @@ final class NewAnalyzer extends CallAnalyzer
                 );
 
                 if ($codebase->classlikes->enumExists($fq_class_name, null, $context)) {
-                    IssueBuffer::maybeAdd(new UndefinedClass(
-                        'Enums cannot be instantiated',
-                        new CodeLocation($statements_analyzer, $stmt),
-                        $fq_class_name,
-                    ));
+                    IssueBuffer::maybeAdd(
+                        new UndefinedClass(
+                            'Enums cannot be instantiated',
+                            new CodeLocation($statements_analyzer, $stmt),
+                            $fq_class_name,
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
                 }
             }
         }
@@ -810,14 +813,12 @@ final class NewAnalyzer extends CallAnalyzer
 
         GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
 
-        if (!$stmt->isFirstClassCallable()) {
-            CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
-                $statements_analyzer,
-                $context,
-                $method_storage,
-                $stmt->getArgs(),
-            );
-        }
+        CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
+            $statements_analyzer,
+            $context,
+            $method_storage,
+            $stmt->getArgs(),
+        );
 
         if (!$method_storage->assertions || !$stmt->class instanceof PhpParser\Node\Name) {
             return;
@@ -1209,7 +1210,7 @@ final class NewAnalyzer extends CallAnalyzer
             self::taintUsingConstructorFlows($statements_analyzer, $stmt, $method_storage, $method_source);
         }
 
-        if ($method_storage && !$stmt->isFirstClassCallable()) {
+        if ($method_storage) {
             ConditionalTaintSinks::taintCall(
                 $statements_analyzer,
                 $statements_analyzer->taint_flow_graph,
@@ -1258,7 +1259,7 @@ final class NewAnalyzer extends CallAnalyzer
 
         // what the constructor's `@psalm-flow` annotations say the callables given to it return into the new object,
         // and what it stores and reads in keyed stores, as for the calls of other methods
-        if ($method_storage && !$stmt->isFirstClassCallable()) {
+        if ($method_storage) {
             $specialization_location = TaintFlowGraph::isCallSpecialized(
                 $statements_analyzer->taint_flow_graph,
                 $codebase,
@@ -1291,7 +1292,7 @@ final class NewAnalyzer extends CallAnalyzer
         }
 
         // what the constructor's `@psalm-flow` annotations say it sets to the properties of the new object
-        if ($method_storage && !$stmt->isFirstClassCallable()) {
+        if ($method_storage) {
             $stmt_type = ReceiverPropertyTaints::taintConstruction(
                 $statements_analyzer,
                 $statements_analyzer->taint_flow_graph,
@@ -1420,7 +1421,7 @@ final class NewAnalyzer extends CallAnalyzer
             Capabilities::NONE,
             $template_result,
             self::getConstructorClassTemplateParams($codebase, $context, $method_storage, $fq_class_name),
-            args: $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
+            args: $stmt->getArgs(),
         );
         // a trivial constructor (see FunctionLikeNodeScanner::applyTrivialConstructorCapabilities()) runs the hooks a
         // class extending its own redeclares its properties with, which may do anything
@@ -2454,13 +2455,15 @@ final class NewAnalyzer extends CallAnalyzer
         while ($pending) {
             $template_type = array_pop($pending);
 
-            if (strtolower($template_type->defining_class) === $class_lc) {
+            $defining_class_lc = strtolower($template_type->defining_class);
+
+            if ($defining_class_lc === $class_lc) {
                 unset($unconstrainable[$template_type->param_name]);
 
                 continue;
             }
 
-            $seen_key = strtolower($template_type->defining_class) . '::' . $template_type->param_name;
+            $seen_key = $defining_class_lc . '::' . $template_type->param_name;
 
             if (isset($seen[$seen_key])) {
                 continue;
@@ -2578,6 +2581,7 @@ final class NewAnalyzer extends CallAnalyzer
      * The type arguments of the new object: what the constructor arguments bound each template to, directly or
      * through a parent template, or else what the unbound template stands for.
      *
+     * @param array<string, true> $unconstrainable_templates
      * @return list<Union>
      */
     private static function getGenericParamTypes(
@@ -2587,9 +2591,9 @@ final class NewAnalyzer extends CallAnalyzer
         TemplateResult $template_result,
         string $fq_class_name,
         ?MethodStorage $method_storage,
+        array $unconstrainable_templates,
     ): array {
         $codebase = $statements_analyzer->codebase;
-        $unconstrainable_templates = self::getUnconstrainableTemplates($codebase, $storage);
 
         if ($method_storage) {
             self::addBoundsOfTemplatesGivenInsideExtendedTypes(
@@ -2765,6 +2769,7 @@ final class NewAnalyzer extends CallAnalyzer
         MethodIdentifier $method_id,
         TemplateResult $template_result,
     ): void {
+        $unconstrainable_templates = self::getUnconstrainableTemplates($statements_analyzer->codebase, $storage);
         $generic_param_types = self::getGenericParamTypes(
             $statements_analyzer,
             $stmt,
@@ -2772,6 +2777,7 @@ final class NewAnalyzer extends CallAnalyzer
             $template_result,
             $fq_class_name,
             $method_storage,
+            $unconstrainable_templates,
         );
 
         $self_out_candidate = self::getSelfOutType(
@@ -2798,6 +2804,7 @@ final class NewAnalyzer extends CallAnalyzer
                     $storage,
                     $method_storage,
                     $template_result,
+                    $unconstrainable_templates,
                 ),
             )]));
         }
@@ -2807,6 +2814,7 @@ final class NewAnalyzer extends CallAnalyzer
      * The type arguments of a new object that stay open to widening without a type variable: nothing can constrain the
      * template later, and the constructor arguments only gave values for it.
      *
+     * @param array<string, true> $unconstrainable_templates
      * @return array<int, TypeArgumentProjection>
      * @psalm-capabilities read-props
      */
@@ -2816,11 +2824,8 @@ final class NewAnalyzer extends CallAnalyzer
         ClassLikeStorage $storage,
         ?MethodStorage $method_storage,
         TemplateResult $template_result,
+        array $unconstrainable_templates,
     ): array {
-        $unconstrainable_templates = self::getUnconstrainableTemplates(
-            $statements_analyzer->codebase,
-            $storage,
-        );
         $params = $method_storage->params ?? [];
         $projections = [];
 
@@ -2892,6 +2897,7 @@ final class NewAnalyzer extends CallAnalyzer
             new TemplateResult([], []),
             $fq_class_name,
             null,
+            self::getUnconstrainableTemplates($statements_analyzer->codebase, $storage),
         );
 
         if ($type_params !== []) {

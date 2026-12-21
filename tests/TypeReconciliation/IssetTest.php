@@ -1103,6 +1103,33 @@ final class IssetTest extends TestCase
                 'ignored_issues' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
+            'variableAssignedInANestedCoalesceInsideAnIfIsPossiblyDefinedAfterIt' => [
+                'code' => '<?php
+                    /** @return array<string, string> */
+                    function map(): array {
+                        return [];
+                    }
+
+                    function name(): ?string {
+                        return null;
+                    }
+
+                    $map = map();
+                    $m = (string) name();
+                    $n = name();
+                    if ($map) {
+                        $e = $map[$m] ?? $map[$l = strtolower($m)] ?? null;
+                    }
+                    if ($m !== "") {
+                        $x = $n ?? ($u = strtolower($m));
+                    }
+                    $lower = $l ?? "a";
+                    $upper = $u ?? "a";',
+                'assertions' => [
+                    '$lower===' => 'lowercase-string',
+                    '$upper===' => 'non-empty-lowercase-string',
+                ],
+            ],
             'coalesceNestedInIssetModeKeepsTheOuterIssetModeOn' => [
                 'code' => '<?php
                     final class Obj {

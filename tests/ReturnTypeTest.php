@@ -1010,6 +1010,45 @@ final class ReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'returnAfterACallThatMayNotReturn' => [
+                'code' => '<?php
+                    /** @return int|never */
+                    function check(bool $b) {
+                        if ($b) {
+                            exit(1);
+                        }
+
+                        return 1;
+                    }
+
+                    $c = function (bool $b) {
+                        check($b);
+
+                        return "x";
+                    };
+
+                    $s = $c(false);',
+                'assertions' => [
+                    '$s===' => "'x'",
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'neverDeclaredWrappingACallThatMayNotReturn' => [
+                'code' => '<?php
+                    /** @return void|never */
+                    function stop() {
+                        if (rand(0, 10) > 5) {
+                            exit;
+                        }
+                    }
+
+                    /** @return int|never */
+                    function foo() {
+                        stop();
+
+                        return 1;
+                    }',
+            ],
             'voidNeverDeclaredWithAnExitPathAndAnExplicitReturn' => [
                 'code' => '<?php
                     /**
@@ -4082,6 +4121,55 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'MoreSpecificReturnType',
+            ],
+            'missingReturnTypeAfterACallThatMayNotReturn' => [
+                'code' => '<?php
+                    /** @return int|never */
+                    function check(bool $b) {
+                        if ($b) {
+                            exit(1);
+                        }
+
+                        return 1;
+                    }
+
+                    function foo(bool $b) {
+                        check($b);
+
+                        return "x";
+                    }',
+                'error_message' => 'MissingReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:30 - Method foo does not have a return type, expecting \'x',
+            ],
+            'missingReturnTypeOfAGeneratorYieldingAfterACallThatMayNotReturn' => [
+                'code' => '<?php
+                    /** @return void|never */
+                    function stop() {
+                        if (rand(0, 10) > 5) {
+                            exit;
+                        }
+                    }
+
+                    function gen() {
+                        stop();
+                        yield 1;
+                    }',
+                'error_message' => 'Method gen does not have a return type, expecting Generator<int, 1, mixed, null',
+            ],
+            'missingVoidReturnTypeAfterACallThatMayNotReturn' => [
+                'code' => '<?php
+                    /** @return void|never */
+                    function stop() {
+                        if (rand(0, 10) > 5) {
+                            exit;
+                        }
+                    }
+
+                    function foo() {
+                        stop();
+
+                        return;
+                    }',
+                'error_message' => 'Method foo does not have a return type, expecting void',
             ],
             'voidNeverDeclaredWithOnlyAnImplicitReturnInAMethod' => [
                 'code' => '<?php
