@@ -9,7 +9,6 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
@@ -728,16 +727,6 @@ final class ArgumentsAnalyzer
             if ($toggled_class_exists) {
                 $context->inside_class_exists = false;
             }
-        }
-
-        if ($method_id === "ReflectionClass::getattributes"
-            || $method_id === "ReflectionClassConstant::getattributes"
-            || $method_id === "ReflectionFunction::getattributes"
-            || $method_id === "ReflectionMethod::getattributes"
-            || $method_id === "ReflectionParameter::getattributes"
-            || $method_id === "ReflectionProperty::getattributes"
-        ) {
-            AttributesAnalyzer::analyzeGetAttributes($statements_analyzer, $method_id, array_values($args));
         }
 
         return null;
