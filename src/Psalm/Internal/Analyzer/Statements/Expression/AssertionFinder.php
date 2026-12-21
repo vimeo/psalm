@@ -184,7 +184,6 @@ final class AssertionFinder
 
     private const COUNT_FUNCTIONS = ['count', 'sizeof'];
     private const STRING_LENGTH_FUNCTIONS = ['strlen', 'mb_strlen'];
-    private const LENGTH_FUNCTIONS = [...self::COUNT_FUNCTIONS, ...self::STRING_LENGTH_FUNCTIONS];
 
     /** The functions whose result tells whether an extension or a native symbol is available */
     private const GUARD_FUNCTIONS = [
@@ -1240,15 +1239,8 @@ final class AssertionFinder
             $if_types = $tmp_if_types;
         } elseif (($function_id === 'is_a' || $function_id === 'is_subclass_of')
             && $source instanceof StatementsAnalyzer
-            && isset($args[0], $args[1])
         ) {
-            return self::getIsaAssertions(
-                $args,
-                $function_id === 'is_subclass_of',
-                $source,
-                $this_class_name,
-                $first_var_name,
-            );
+            return self::getIsaAssertions($args, $function_id, $source, $this_class_name, $first_var_name);
         } elseif ($function_id === 'is_callable') {
             if ($first_var_name) {
                 $if_types[$first_var_name] = [[new IsType(new TCallable())]];
@@ -1340,13 +1332,13 @@ final class AssertionFinder
                 $if_types[$first_var_name] = [[new NonEmptyCountable(true)]];
             }
         } elseif ($function_id === 'defined'
-            && isset($expr->getArgs()[0])
-            && $expr->getArgs()[0]->value instanceof PhpParser\Node\Scalar\String_
+            && $first_arg !== null
+            && $first_arg->value instanceof PhpParser\Node\Scalar\String_
         ) {
             // says nothing about the type of the constant, but puts it into the clause, so that
             // `!defined('X') || !is_string(X)` narrows X where it is false
-            if (ConstFetchAnalyzer::isConstVarId($expr->getArgs()[0]->value->value)) {
-                $if_types[$expr->getArgs()[0]->value->value] = [[new Any()]];
+            if (ConstFetchAnalyzer::isConstVarId($first_arg->value->value)) {
+                $if_types[$first_arg->value->value] = [[new Any()]];
             }
         } elseif ($source instanceof StatementsAnalyzer
             && $function_id === 'preg_match'
@@ -1366,9 +1358,7 @@ final class AssertionFinder
             return self::processCustomAssertion($expr, $this_class_name, $source);
         }
 
-        if (in_array($function_id, self::GUARD_FUNCTIONS, true)) {
-            $if_types += self::getGuardAssertions($args, $function_id, $source, $codebase, $first_var_type);
-        }
+        $if_types += self::getGuardAssertions($args, $function_id, $source, $codebase, $first_var_type);
 
         return $if_types ? [$if_types] : [];
     }
@@ -1448,6 +1438,10 @@ final class AssertionFinder
         ?Codebase $codebase,
         ?Union $first_var_type,
     ): array {
+        if (!in_array($function_id, self::GUARD_FUNCTIONS, true)) {
+            return [];
+        }
+
         $if_types = [];
 
         $native_symbol_guard = self::getNativeSymbolGuardAssertion(
@@ -2000,8 +1994,8 @@ final class AssertionFinder
      * What `str_contains($haystack, $needle)` or `strpos($haystack, $needle)` asserts of `$haystack`, with the needle
      * it contains
      *
-     * @param list<Assertion> $rules
-     * @return list<Assertion>
+     * @param non-empty-list<Assertion> $rules
+     * @return non-empty-list<Assertion>
      */
     private static function withContainedNeedle(
         array $rules,
@@ -2009,11 +2003,13 @@ final class AssertionFinder
         ?string $this_class_name,
         StatementsAnalyzer $source,
     ): array {
-        if (count($rules) !== 1
-            || !$rules[0] instanceof IsIdentical
-            || !self::isFunctionCallToOneOf($expr, $source, ['str_contains', 'strpos'])
-            || ($function_id = self::getCalledFunctionId($expr, $source)) === null
-        ) {
+        if (count($rules) !== 1 || !$rules[0] instanceof IsIdentical || $expr->isPartialFunctionApplication()) {
+            return $rules;
+        }
+
+        $function_id = self::getCalledFunctionId($expr, $source);
+
+        if ($function_id !== 'str_contains' && $function_id !== 'strpos') {
             return $rules;
         }
 
@@ -2626,15 +2622,15 @@ final class AssertionFinder
      * or if the first one is unpacked (`count(...$args)` counts the first item of $args)
      *
      * @param list<lowercase-string> $function_ids
-     * @return array{lowercase-string, non-empty-array<int, PhpParser\Node\Arg>}|null the function and the arguments
+     * @return array{lowercase-string, array{0: PhpParser\Node\Arg, ...<int, PhpParser\Node\Arg>}}|null the function
+     *         and the arguments
      */
     private static function getBuiltinCall(
         PhpParser\Node\Expr $expr,
         FileSource $source,
         array $function_ids,
     ): ?array {
-        if (!$expr instanceof PhpParser\Node\Expr\FuncCall
-            || !self::isFunctionCallToOneOf($expr, $source, $function_ids, 1)
+        if (!self::isFunctionCallToOneOf($expr, $source, $function_ids, 1)
             || ($function_id = self::getCalledFunctionId($expr, $source)) === null
         ) {
             return null;
@@ -2646,18 +2642,22 @@ final class AssertionFinder
     }
 
     /**
-     * The comparison of a count() or strlen() with an int, as if the call were on the left. `> 2` is given as `>= 3`
-     * and `<= 2` as `< 3`.
+     * The comparison of a call to one of the functions, which return a length, with an int, as if the call were on the
+     * left. `> 2` is given as `>= 3` and `<= 2` as `< 3`. A comparison any length satisfies, or none, is ignored.
      *
+     * @param list<lowercase-string> $function_ids
      * @return array{
      *     lowercase-string,
-     *     non-empty-array<int, PhpParser\Node\Arg>,
+     *     array{0: PhpParser\Node\Arg, ...<int, PhpParser\Node\Arg>},
      *     '=='|'!='|'>='|'<',
-     *     int
+     *     int<0, max>
      * }|null the function called, its arguments, the operator and the int
      */
-    private static function getLengthComparison(PhpParser\Node\Expr $conditional, FileSource $source): ?array
-    {
+    private static function getLengthComparison(
+        PhpParser\Node\Expr $conditional,
+        FileSource $source,
+        array $function_ids,
+    ): ?array {
         if (!$conditional instanceof BinaryOp) {
             return null;
         }
@@ -2665,7 +2665,7 @@ final class AssertionFinder
         foreach (self::getComparedOperands($conditional) as [$call_expr, $operator, $compared_expr]) {
             if (!$call_expr instanceof PhpParser\Node\Expr\FuncCall
                 || ($compared_length = self::getIntLiteralValue($source, $compared_expr)) === null
-                || ($call = self::getBuiltinCall($call_expr, $source, self::LENGTH_FUNCTIONS)) === null
+                || ($call = self::getBuiltinCall($call_expr, $source, $function_ids)) === null
             ) {
                 continue;
             }
@@ -2673,11 +2673,15 @@ final class AssertionFinder
             if ($operator === '>' || $operator === '<=') {
                 // no length is greater than the greatest int
                 if ($compared_length === PHP_INT_MAX) {
-                    return null;
+                    continue;
                 }
 
                 $operator = $operator === '>' ? '>=' : '<';
                 $compared_length++;
+            }
+
+            if ($compared_length < 0 || ($compared_length === 0 && ($operator === '>=' || $operator === '<'))) {
+                continue;
             }
 
             return [$call[0], $call[1], $operator, $compared_length];
@@ -2697,32 +2701,30 @@ final class AssertionFinder
         FileSource $source,
         ?Codebase $codebase,
     ): ?array {
-        $comparison = self::getLengthComparison($conditional, $source);
+        $comparison = self::getLengthComparison($conditional, $source, self::COUNT_FUNCTIONS);
 
-        if ($comparison === null || !in_array($comparison[0], self::COUNT_FUNCTIONS, true)) {
+        if ($comparison === null) {
             return null;
         }
 
         [, $args, $operator, $count] = $comparison;
 
-        $is_equality = $operator === '==' || $operator === '!=';
-
-        // no count is negative: the comparison tells nothing about the array
-        if ($count < ($is_equality ? 0 : 1)) {
-            return null;
+        if ($operator === '==' || $operator === '!=') {
+            $assertion = $count > 0 ? new HasExactCount($count) : new NotNonEmptyCountable();
+        } else {
+            $assertion = $count > 1 ? new HasAtLeastCount($count) : new NonEmptyCountable(true);
         }
 
         // whether the array has items is known from a recursive count too, but not how many
-        $only_tells_emptiness = $count === ($is_equality ? 0 : 1);
-
-        if (!$only_tells_emptiness && !self::isTopLevelCount($args, $source)) {
+        if (($assertion instanceof HasExactCount || $assertion instanceof HasAtLeastCount)
+            && !self::isTopLevelCount($args, $source)
+        ) {
             return null;
         }
 
         if ($codebase
             && $source instanceof StatementsAnalyzer
-            && $conditional instanceof BinaryOp
-            && self::isStrictComparison($conditional)
+            && ($conditional instanceof BinaryOp\Identical || $conditional instanceof BinaryOp\NotIdentical)
             && ($left_type = $source->node_data->getType($conditional->left))
             && ($right_type = $source->node_data->getType($conditional->right))
         ) {
@@ -2740,12 +2742,6 @@ final class AssertionFinder
 
         if ($var_name === null) {
             return [];
-        }
-
-        if ($is_equality) {
-            $assertion = $only_tells_emptiness ? new NotNonEmptyCountable() : new HasExactCount($count);
-        } else {
-            $assertion = $only_tells_emptiness ? new NonEmptyCountable(true) : new HasAtLeastCount($count);
         }
 
         return [[$var_name => [[self::withPolarity($assertion, $operator === '!=' || $operator === '<')]]]];
@@ -4392,16 +4388,22 @@ final class AssertionFinder
     }
 
     /**
-     * @param array{0: PhpParser\Node\Arg, 1: PhpParser\Node\Arg, ...<int, PhpParser\Node\Arg>} $args
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param 'is_a'|'is_subclass_of' $function_id
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
      */
     private static function getIsaAssertions(
         array $args,
-        bool $strict_subclass,
+        string $function_id,
         StatementsAnalyzer $source,
         ?string $this_class_name,
         ?string $first_var_name,
     ): array {
+        if (!isset($args[0], $args[1])) {
+            return [];
+        }
+
+        $strict_subclass = $function_id === 'is_subclass_of';
         $first_arg = $args[0]->value;
         $second_arg = $args[1]->value;
         $third_arg = ($args[2] ?? null)?->value;
@@ -4413,7 +4415,7 @@ final class AssertionFinder
             $first_var_name = '$this';
         }
 
-        if (!$first_var_name) {
+        if ($first_var_name === null) {
             return [];
         }
 
@@ -5738,10 +5740,10 @@ final class AssertionFinder
             $call = self::getBuiltinCall($conditional, $source, self::STRING_LENGTH_FUNCTIONS);
             $comparison = $call !== null ? [$call[0], $call[1], '!=', 0] : null;
         } else {
-            $comparison = self::getLengthComparison($conditional, $source);
+            $comparison = self::getLengthComparison($conditional, $source, self::STRING_LENGTH_FUNCTIONS);
         }
 
-        if ($comparison === null || !in_array($comparison[0], self::STRING_LENGTH_FUNCTIONS, true)) {
+        if ($comparison === null) {
             return null;
         }
 
