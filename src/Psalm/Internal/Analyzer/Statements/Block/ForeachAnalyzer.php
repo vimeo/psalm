@@ -971,6 +971,7 @@ final class ForeachAnalyzer
      * key is possibly undefined, of an unknown type, not one of the keys the items have, and not assigned in the loop.
      *
      * @param array<int|string, true>|null $written_keys the keys the loop assigns, null when it may assign any
+     * @psalm-capabilities read-props
      */
     private static function withoutKeysOfNarrowing(Union $written_type, Union $item_type, ?array $written_keys): Union
     {
