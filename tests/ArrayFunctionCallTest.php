@@ -4204,12 +4204,32 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $found = bool */;
                         $filtered = array_filter($a);
                         /** @psalm-check-type-exact $filtered = array<array-key, non-empty-mixed> */;
-                        /** @psalm-suppress MixedAssignment */
                         $key = array_rand($a);
-                        /** @psalm-check-type-exact $key = mixed */;
+                        /** @psalm-check-type-exact $key = array-key */;
+                        /** @psalm-suppress ArgumentTypeCoercion */
+                        $keys = array_rand($a, 2);
+                        /** @psalm-check-type-exact $keys = list<array-key> */;
+                        $replaced = $a;
                         $removed = array_splice($a, 0, 1);
                         /** @psalm-check-type-exact $removed = array<array-key, mixed> */;
+                        /** @psalm-check-type-exact $a = array<array-key, mixed> */;
+                        array_splice($replaced, 0, 1, [$needle]);
+                        /** @psalm-check-type-exact $replaced = array<array-key, mixed> */;
                     }',
+            ],
+            'arrayFilterCallbackTakesTheKeysOfTheTemplateInAUnionWithAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string>
+                     * @param list<int>|T $a
+                     */
+                    function f(array $a): void {
+                        array_filter($a, fn($k) => is_string($k), ARRAY_FILTER_USE_KEY);
+                        array_filter($a, fn(string $v, int|string $k) => $v . $k !== "ab", ARRAY_FILTER_USE_BOTH);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'UnusedFunctionCall'],
+                'php_version' => '8.0',
             ],
             'arrayFunctionsIgnoreWhatIsNoArrayInAUnionWithAnArray' => [
                 'code' => '<?php

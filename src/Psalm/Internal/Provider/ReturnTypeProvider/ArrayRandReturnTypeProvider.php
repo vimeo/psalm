@@ -27,6 +27,9 @@ final class ArrayRandReturnTypeProvider implements FunctionReturnTypeProviderInt
         return ['array_rand'];
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     #[Override]
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
     {
@@ -42,12 +45,7 @@ final class ArrayRandReturnTypeProvider implements FunctionReturnTypeProviderInt
         $first_arg_type = $first_arg ? $statements_source->node_data->getType($first_arg) : null;
         $first_arg_array = $first_arg_type ? ArrayType::getOnlyArray($first_arg_type) : null;
         $array = $first_arg_array ? ArrayType::infer($first_arg_array) : null;
-
-        if (!$array) {
-            return Type::getMixed();
-        }
-
-        $key_type = $array->key;
+        $key_type = $array?->key ?? Type::getArrayKey();
 
         if (!$second_arg) {
             return $key_type;
