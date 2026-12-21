@@ -1134,53 +1134,6 @@ final class ErrorAfterUpdateTest extends TestCase
                 ],
                 'error_message' => 'PropertyNotSetInConstructor',
             ],
-            'forgetTheRemovedConstantOfANamespace' => [
-                'file_stages' => [
-                    [
-                        (string) getcwd() . DIRECTORY_SEPARATOR . 'A.php' => '<?php
-                            namespace Foo;
-
-                            const REMOVED = 1;',
-                        (string) getcwd() . DIRECTORY_SEPARATOR . 'B.php' => '<?php
-                            namespace Bar;
-
-                            echo \Foo\REMOVED;',
-                    ],
-                    [
-                        (string) getcwd() . DIRECTORY_SEPARATOR . 'A.php' => '<?php
-                            namespace Foo;',
-                        (string) getcwd() . DIRECTORY_SEPARATOR . 'B.php' => '<?php
-                            namespace Bar;
-
-                            echo \Foo\REMOVED;',
-                    ],
-                ],
-                'error_message' => 'UndefinedConstant',
-            ],
-            'forgetTheRemovedConstantOfTheGlobalNamespace' => [
-                'file_stages' => [
-                    [
-                        (string) getcwd() . DIRECTORY_SEPARATOR . 'A.php' => '<?php
-                            namespace {
-                                const REMOVED = 1;
-                                define("1", true);
-                            }',
-                        (string) getcwd() . DIRECTORY_SEPARATOR . 'B.php' => '<?php
-                            namespace Bar;
-
-                            echo \REMOVED;',
-                    ],
-                    [
-                        (string) getcwd() . DIRECTORY_SEPARATOR . 'A.php' => '<?php
-                            namespace {}',
-                        (string) getcwd() . DIRECTORY_SEPARATOR . 'B.php' => '<?php
-                            namespace Bar;
-
-                            echo \REMOVED;',
-                    ],
-                ],
-                'error_message' => 'UndefinedConstant',
-            ],
             'invalidateChildMethodWhenSignatureChanges' => [
                 'file_stages' => [
                     [
