@@ -1857,6 +1857,44 @@ final class IssetTest extends TestCase
                     '$captured===' => 'int|null',
                 ],
             ],
+            'isTypeCheckOfACoalesceToADefaultThatCallsAMethodDoesNotNarrowTheProperty' => [
+                'code' => '<?php
+                    final class P {
+                        public ?int $p = null;
+                        public static ?int $s = null;
+
+                        public function init(): string {
+                            $this->p = 1;
+                            return "";
+                        }
+
+                        public static function staticInit(): string {
+                            self::$s = 1;
+                            return "";
+                        }
+
+                        public function viaThis(): int {
+                            if (is_string($this->p ?? $this->init())) {
+                                return $this->p + 1;
+                            }
+
+                            return 0;
+                        }
+                    }
+
+                    function getP(): P {
+                        return new P();
+                    }
+
+                    $q = getP();
+                    $viaMethod = is_string($q->p ?? $q->init()) ? $q->p : 0;
+                    $viaStatic = is_string(P::$s ?? P::staticInit()) ? P::$s : 0;',
+                'assertions' => [
+                    '$viaMethod===' => 'int|null',
+                    '$viaStatic===' => 'int|null',
+                ],
+                'ignored_issues' => ['PossiblyNullOperand'],
+            ],
             'coalesceOfASetNonNullVariableIsTheVariable' => [
                 'code' => '<?php
                     function f(?int $i): ?int {
@@ -6801,6 +6839,16 @@ final class IssetTest extends TestCase
                 'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'coalescedOffsetOfAnItemAssignedAMixedValueIsAMixedAccess' => [
+                'code' => '<?php
+                    function f(array $v, mixed $m): mixed {
+                        $v["ca"] = $m;
+                        return $v["ca"]["self"] ?? null;
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.1',
             ],
             'coalesceAssignmentToAnOffsetOfAMixedItemIsAMixedAssignment' => [
                 'code' => '<?php
