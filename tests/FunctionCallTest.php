@@ -7994,7 +7994,7 @@ final class FunctionCallTest extends TestCase
                 'code' => '<?php
                     $a = get_headers("https://psalm.dev", true);',
                 'assertions' => [
-                    '$a' => 'array<string, list<string>|string>|false',
+                    '$a===' => 'array{0: string, ...<int|string, list<string>|string>}|false',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -8003,10 +8003,65 @@ final class FunctionCallTest extends TestCase
                 'code' => '<?php
                     $a = get_headers("https://psalm.dev", 0);',
                 'assertions' => [
-                    '$a' => 'false|list<string>',
+                    '$a===' => 'false|non-empty-list<string>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '7.0',
+            ],
+            'getHeadersAssociativeStatusLine' => [
+                'code' => '<?php
+                    function isFound(string $url): bool
+                    {
+                        $headers = get_headers($url, true);
+                        if ($headers === false) {
+                            return false;
+                        }
+
+                        return strpos($headers[0], "200") !== false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getHeadersAssociativeStatusLineIn7x' => [
+                'code' => '<?php
+                    function isFound(string $url): bool
+                    {
+                        $headers = get_headers($url, 1);
+                        if ($headers === false) {
+                            return false;
+                        }
+
+                        return strpos($headers[0], "200") !== false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'getHeadersAssociativeRedirectStatusLineAndHeader' => [
+                'code' => '<?php
+                    $headers = get_headers("https://psalm.dev", true);
+                    assert($headers !== false);
+                    $redirected = $headers[1] ?? null;
+                    $location = $headers["Location"] ?? null;',
+                'assertions' => [
+                    '$redirected===' => 'list<string>|null|string',
+                    '$location===' => 'list<string>|null|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getHeadersStatusLineWithUnknownAssociative' => [
+                'code' => '<?php
+                    function statusLine(string $url, bool $associative): string
+                    {
+                        $headers = get_headers($url, $associative);
+
+                        return $headers === false ? "" : $headers[0];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'hashCanReturnFalseIn7x' => [
                 'code' => '<?php
