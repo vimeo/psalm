@@ -45,7 +45,7 @@ final class ArrayRandReturnTypeProvider implements FunctionReturnTypeProviderInt
         $first_arg_type = $first_arg ? $statements_source->node_data->getType($first_arg) : null;
         $first_arg_array = $first_arg_type ? ArrayType::getOnlyArray($first_arg_type) : null;
         $array = $first_arg_array ? ArrayType::infer($first_arg_array) : null;
-        $key_type = $array?->key ?? Type::getArrayKey();
+        $key_type = $array->key ?? Type::getArrayKey();
 
         if (!$second_arg) {
             return $key_type;
