@@ -3237,10 +3237,10 @@ final class AssertionFinder
     }
 
     /**
-     * The argument that isn't null where the type check is $holds: that of `is_string($a)` where it does, that of
-     * `is_null($a)` where it doesn't
+     * The nullsafe chain that isn't null where the type check of it is $holds: that of `is_string($a?->p)` where it
+     * does, that of `is_null($a?->p)` where it doesn't
      */
-    public static function getArgumentCheckedNotToBeNull(
+    public static function getNullsafeChainCheckedNotToBeNull(
         PhpParser\Node\Expr $conditional,
         bool $holds,
         FileSource $source,
@@ -3253,12 +3253,23 @@ final class AssertionFinder
             return null;
         }
 
+        $argument = $conditional->getArgs()[0]->value;
+        $chain = $argument;
+
+        while ($chain instanceof PhpParser\Node\Expr\Assign) {
+            $chain = $chain->expr;
+        }
+
+        if (self::getReceiversOfNullsafeLinks($chain) === []) {
+            return null;
+        }
+
         $function_id = self::getCalledFunctionId($conditional, $source);
 
         return $function_id !== null
             && self::getIsAssertion($function_id) !== null
             && $holds === ($function_id !== 'is_null')
-                ? $conditional->getArgs()[0]->value
+                ? $argument
                 : null;
     }
 
@@ -4777,7 +4788,7 @@ final class AssertionFinder
         StatementsAnalyzer $source,
     ): string {
         return ExpressionIdentifier::getExtendedVarId($expr, $this_class_name, $source)
-            ?? '*' . (int) $expr->getAttribute('startFilePos') . ':' . (int) $expr->getAttribute('endFilePos');
+            ?? ExpressionIdentifier::getPositionId($expr);
     }
 
     /**
