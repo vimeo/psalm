@@ -648,6 +648,28 @@ final class ArrayKeyExistsTest extends TestCase
                         }
                     }',
             ],
+            'arrayKeyExistsOfAClassStringKeepsTheNamesOfNoKnownClass' => [
+                'code' => '<?php
+                    final class Bar {}
+                    final class Foo {}
+
+                    /** @param class-string $class */
+                    function ofClassString(string $class): void {
+                        if (array_key_exists($class, ["foo" => 1, "Bar" => 2, "Unknown" => 3])) {
+                            /** @psalm-check-type-exact $class = "Bar"|"Unknown"|"foo" */
+                        }
+                    }
+
+                    /**
+                     * @template T of class-string
+                     * @param T $class
+                     */
+                    function ofTemplate(string $class): void {
+                        if (array_key_exists($class, ["foo" => 1, "Bar" => 2])) {
+                            if ($class === "foo") {}
+                        }
+                    }',
+            ],
             'arrayKeyExistsAfterAConditionThatExcludesOneOfTheKeys' => [
                 'code' => '<?php
                     /** @param "gram"|"kilo"|"pound" $unit */
@@ -1992,6 +2014,15 @@ final class ArrayKeyExistsTest extends TestCase
                 'code' => '<?php
                     foreach (["pound", "ton"] as $unit) {
                         if (!array_key_exists($unit, ["gram" => 1, "kilo" => 2])) {
+                            echo $unit;
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'arrayKeyExistsOfTheOnlyKeyTheVariableCanBeIsRedundant' => [
+                'code' => '<?php
+                    foreach (["kilo"] as $unit) {
+                        if (array_key_exists($unit, ["gram" => 1, "kilo" => 2])) {
                             echo $unit;
                         }
                     }',
