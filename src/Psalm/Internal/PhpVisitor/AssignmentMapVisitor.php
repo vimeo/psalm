@@ -102,6 +102,13 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
      */
     private array $loop_written_var_ids = [];
 
+    /**
+     * The variables the loop itself assigns or defines a value to (excluding unset())
+     *
+     * @var array<string, true>
+     */
+    private array $loop_value_written_var_ids = [];
+
     private int $function_like_depth = 0;
 
     /**
@@ -332,7 +339,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
 
                 if ($arg_var_id !== null) {
                     $this->assignment_map[$arg_var_id][$arg_var_id] = true;
-                    $this->addWrittenVarId($arg_var_id);
+                    $this->addWrittenVarId($arg_var_id, is_unset: true);
                 }
             }
         } elseif ($node instanceof PhpParser\Node\Stmt\Foreach_) {
@@ -453,6 +460,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
         $this->written_var_ids += $inner_visitor->written_var_ids;
         $this->bitwise_var_ids += $inner_visitor->bitwise_var_ids;
         $this->loop_written_var_ids += $inner_visitor->loop_written_var_ids;
+        $this->loop_value_written_var_ids += $inner_visitor->loop_value_written_var_ids;
         $this->by_ref_arg_var_ids += $inner_visitor->by_ref_arg_var_ids;
     }
 
@@ -627,6 +635,17 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     }
 
     /**
+     * The variables the loop assigns or defines a value to, not counting unset() or calls it gives them to
+     *
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    public function getValueWrittenVarIds(): array
+    {
+        return $this->loop_value_written_var_ids;
+    }
+
+    /**
      * The variables given to a call, which may take them by reference
      *
      * @return array<string, true>
@@ -668,10 +687,10 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     /**
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private function addWrittenVarId(string $var_id): void
+    private function addWrittenVarId(string $var_id, bool $is_unset = false): void
     {
         $this->written_var_ids[$var_id] = true;
-        $this->addLoopWrittenVarId($var_id);
+        $this->addLoopWrittenVarId($var_id, !$is_unset);
     }
 
     /**
@@ -680,13 +699,13 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     private function addDefinedVarId(string $var_id): void
     {
         $this->defined_var_ids[$var_id] = true;
-        $this->addLoopWrittenVarId($var_id);
+        $this->addLoopWrittenVarId($var_id, true);
     }
 
     /**
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private function addLoopWrittenVarId(string $var_id): void
+    private function addLoopWrittenVarId(string $var_id, bool $assigns_value = true): void
     {
         // a function declared in the loop has its own variables, but the objects are shared, and so is `$this` with a
         // closure; a method of a class declared in the loop has its own `$this`
@@ -695,6 +714,10 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
             || !str_starts_with($var_id, '$')
         ) {
             $this->loop_written_var_ids[$var_id] = true;
+
+            if ($assigns_value) {
+                $this->loop_value_written_var_ids[$var_id] = true;
+            }
         }
     }
 
