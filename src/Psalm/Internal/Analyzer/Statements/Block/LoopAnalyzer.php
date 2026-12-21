@@ -2712,24 +2712,12 @@ final class LoopAnalyzer
         if (!in_array(ScopeAnalyzer::ACTION_CONTINUE, $loop_scope->final_actions, true)) {
             $loop_context->vars_in_scope = $pre_outer_context->vars_in_scope;
         } else {
-            $updated_loop_vars = [];
-
-            foreach ($loop_scope->redefined_loop_vars as $var => $type) {
-                $continue_context->vars_in_scope[$var] = $type;
-                $updated_loop_vars[$var] = true;
-            }
-
             foreach ($loop_scope->possibly_redefined_loop_vars as $var => $type) {
                 if ($continue_context->hasVariable($var)) {
-                    if (!isset($updated_loop_vars[$var])) {
-                        $continue_context->vars_in_scope[$var] = Type::combineUnionTypes(
-                            $continue_context->vars_in_scope[$var],
-                            $type,
-                        );
-                    } else {
-                        $continue_context->vars_in_scope[$var] =
-                            $continue_context->vars_in_scope[$var]->addParentNodes($type->parent_nodes);
-                    }
+                    $continue_context->vars_in_scope[$var] = Type::combineUnionTypes(
+                        $continue_context->vars_in_scope[$var],
+                        $type,
+                    );
                 }
             }
 
