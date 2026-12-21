@@ -13947,6 +13947,50 @@ final class TaintTest extends TestCase
                     $container->offsetSet("b", "safe");
                     echo (string) $container->offsetGet("b");',
             ],
+            'dontTaintWhatAnOverrideIgnoringItsBuiltinParentReturns' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class SafeBag extends ArrayObject {
+                        public function offsetGet(mixed $key): mixed { return "safe"; }
+                    }
+
+                    $bag = new SafeBag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+            ],
+            'dontTaintAContainerWhoseOverrideIgnoringItsBuiltinParentKeepsNothing' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-suppress ImmutableDependency */
+                    trait KeepsEscaped {
+                        /** @var array<string, string> */
+                        private array $escaped = [];
+
+                        public function offsetSet(mixed $key, mixed $value): void {
+                            $this->escaped[(string) $key] = Html::escape((string) $value);
+                        }
+                    }
+
+                    final class Html {
+                        public static function escape(string $s): string { return htmlspecialchars($s, ENT_QUOTES); }
+                    }
+
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    class Bag extends ArrayObject {
+                        use KeepsEscaped;
+                    }
+
+                    final class SubBag extends Bag {}
+
+                    $bag = new SubBag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+            ],
             'dontTaintATaintSpecializedObjectAsTheReceiverOfCallUserFunc' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */
@@ -17058,6 +17102,52 @@ final class TaintTest extends TestCase
                     echo [$printer, "escape"]((string) $_GET["x"]);
                     echo call_user_func([$printer, "escape"], (string) $_GET["x"]);
                     call_user_func([$printer, "show"], "safe");',
+            ],
+            'dontTaintTheVariableAMethodWritesAnEscapedValueToThroughCallUserFuncArray' => [
+                'code' => '<?php
+                    final class Escaper {
+                        public function escape(string $in, string &$out, string $other): void {
+                            $out = htmlspecialchars($in, ENT_QUOTES);
+                        }
+                    }
+
+                    $escaped = "";
+                    $other = "safe";
+                    call_user_func_array([new Escaper(), "escape"], [(string) $_GET["x"], &$escaped, $other]);
+                    echo $escaped;
+                    echo $other;',
+            ],
+            'dontTaintAStaticPropertyWithWhatAnotherOfTheSameNameHolds' => [
+                'code' => '<?php
+                    class Page {
+                        public static string $title = "";
+                    }
+
+                    final class Post extends Page {
+                        public static string $title = "";
+                    }
+
+                    trait HasName {
+                        public static string $name = "";
+                    }
+
+                    class First {
+                        use HasName;
+                    }
+
+                    class Second {
+                        use HasName;
+                    }
+
+                    final class SubSecond extends Second {}
+
+                    Page::$title = (string) $_GET["title"];
+                    First::$name = (string) $_GET["name"];
+
+                    function show(): void {
+                        echo Post::$title;
+                        echo SubSecond::$name;
+                    }',
             ],
             'assignmentOfAnElementOfAMagicPropertyLeavesTheDeclaredOnes' => [
                 'code' => '<?php
@@ -20906,6 +20996,127 @@ final class TaintTest extends TestCase
 
                     $printer = new Printer();
                     call_user_func_array([$printer, "show"], [(string) $_GET["x"]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheVariableAMethodWritesByReferenceThroughCallUserFuncArray' => [
+                'code' => '<?php
+                    final class Loader {
+                        public int $count = 0;
+
+                        public function load(string $in, string &$out): void {
+                            $this->count++;
+                            $out = $in;
+                        }
+                    }
+
+                    $loaded = "";
+                    call_user_func_array([new Loader(), "load"], [(string) $_GET["x"], &$loaded]);
+                    echo $loaded;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheVariableAStaticMethodWritesByReferenceThroughACallableArray' => [
+                'code' => '<?php
+                    final class Loader {
+                        public static function load(string $in, string &$out): void {
+                            $out = $in;
+                        }
+                    }
+
+                    function show(string $loaded): void {
+                        $load = [Loader::class, "load"];
+                        $load((string) $_GET["x"], $loaded);
+                        echo $loaded;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheArrayWhoseItemAMethodWritesByReferenceThroughCallUserFuncArray' => [
+                'code' => '<?php
+                    final class Loader {
+                        public function load(string $in, string &$out): void {
+                            $out = $in;
+                        }
+                    }
+
+                    $loaded = ["a" => ""];
+                    call_user_func_array([new Loader(), "load"], [(string) $_GET["x"], &$loaded["a"]]);
+                    echo $loaded["a"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAContainerWhoseOverrideCallsItsBuiltinParent' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class Bag extends ArrayObject {
+                        public function offsetSet(mixed $key, mixed $value): void { parent::offsetSet($key, $value); }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnOverrideReadsFromItsBuiltinGrandparentReturns' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    class Bag extends ArrayObject {}
+
+                    /** @psalm-suppress ImmutableDependency */
+                    final class SubBag extends Bag {
+                        public function offsetGet(mixed $key): mixed { return ArrayObject::offsetGet($key); }
+                    }
+
+                    $bag = new SubBag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnOverrideReadsFromTheObjectItselfReturns' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class Bag extends ArrayObject {
+                        public function offsetGet(mixed $key): mixed { return $this->getArrayCopy()[$key]; }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatOverridesIgnoringTheirBuiltinParentKeepInAProperty' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class Bag extends ArrayObject {
+                        /** @var array<string, string> */
+                        private array $items = [];
+
+                        public function offsetSet(mixed $key, mixed $value): void {
+                            $this->items[(string) $key] = (string) $value;
+                        }
+
+                        public function offsetGet(mixed $key): mixed { return $this->items[(string) $key]; }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheContainerABuiltinMethodFillsThroughCallUserFunc' => [
+                'code' => '<?php
+                    $queue = new SplQueue();
+                    call_user_func([$queue, "enqueue"], (string) $_GET["x"]);
+                    echo (string) $queue->dequeue();',
                 'error_message' => 'TaintedHtml',
             ],
             'taintedVariableACallableMayLeaveAsItWasAfterCallUserFuncArrayPassesItByReference' => [
@@ -39915,6 +40126,55 @@ final class TaintTest extends TestCase
                         public static string $id = "";
                     }',
                 'error_message' => 'TaintedCustom',
+            ],
+            'taintAStaticPropertyAParentClassSetsReadThroughASubclass' => [
+                'code' => '<?php
+                    class Base {
+                        public static string $title = "";
+
+                        public function set(string $title): void { self::$title = $title; }
+                    }
+
+                    final class Sub extends Base {}
+
+                    (new Sub())->set((string) $_GET["title"]);
+                    echo Sub::$title;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAStaticPropertySetThroughASubclassReadThroughAnother' => [
+                'code' => '<?php
+                    class Base {
+                        public static string $title = "";
+                    }
+
+                    final class First extends Base {}
+                    final class Second extends Base {}
+
+                    First::$title = (string) $_GET["title"];
+
+                    function show(): void {
+                        echo Second::$title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAStaticPropertyOfATraitOfAParentClassReadThroughASubclass' => [
+                'code' => '<?php
+                    trait HasTitle {
+                        public static string $title = "";
+                    }
+
+                    class Base {
+                        use HasTitle;
+                    }
+
+                    final class Sub extends Base {}
+
+                    Base::$title = (string) $_GET["title"];
+
+                    function show(): void {
+                        echo Sub::$title;
+                    }',
+                'error_message' => 'TaintedHtml',
             ],
             'taintSourceOnAStaticPropertyReadUnderAVariableName' => [
                 'code' => '<?php

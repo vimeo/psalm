@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\MethodSignatureInheritor;
@@ -1634,6 +1635,12 @@ final class FunctionLikeNodeScanner
                 $stmt->stmts,
                 static fn(PhpParser\Node\Stmt $s): bool => $s instanceof PhpParser\Node\Stmt\Nop,
             );
+            // the taints of a body that isn't analyzed aren't followed
+            $storage->ignores_builtin_parent = $stmt->stmts !== null
+                && !$storage->stubbed
+                && $this->file_scanner->will_analyze
+                && NativeClassTaintAnalyzer::isObjectFlowMethod($method_name_lc)
+                && !self::mayUseBuiltinParent($stmt->stmts);
 
             if ($stmt->isPrivate() && $stmt->isFinal() && $method_name_lc !== '__construct') {
                 $this->file_storage->scan_issues[] = new PrivateFinalMethod(
@@ -1873,5 +1880,38 @@ final class FunctionLikeNodeScanner
         foreach ($this->storage->params as $offset => $param) {
             $param->sinks |= InternalCallMapHandler::getParamTaintSinks($function_id, $offset);
         }
+    }
+
+    /**
+     * Whether the body of a method may use what a builtin parent class keeps in the object: it uses `$this` other than
+     * to read or write a property of it, or calls a method of a parent class
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     */
+    private static function mayUseBuiltinParent(array $stmts): bool
+    {
+        $property_objects = [];
+
+        return (new PhpParser\NodeFinder())->findFirst(
+            $stmts,
+            static function (PhpParser\Node $node) use (&$property_objects): bool {
+                if ($node instanceof PhpParser\Node\Expr\PropertyFetch) {
+                    $property_objects[spl_object_id($node->var)] = true;
+
+                    return false;
+                }
+
+                if ($node instanceof PhpParser\Node\Expr\StaticCall) {
+                    return !$node->class instanceof PhpParser\Node\Name
+                        || $node->class->isSpecialClassName()
+                        || !$node->name instanceof PhpParser\Node\Identifier
+                        || NativeClassTaintAnalyzer::isObjectFlowMethod($node->name->toLowerString());
+                }
+
+                return $node instanceof PhpParser\Node\Expr\Variable
+                    && $node->name === 'this'
+                    && !isset($property_objects[spl_object_id($node)]);
+            },
+        ) !== null;
     }
 }

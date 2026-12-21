@@ -37,6 +37,12 @@ final class MethodStorage extends FunctionLikeStorage
      */
     public bool $has_empty_body = false;
 
+    /**
+     * Whether the body, which is analyzed, never uses what a builtin parent class keeps in the object. Only set for the
+     * methods named as one of dictionaries/InternalTaintObjectFlowMap.php.
+     */
+    public bool $ignores_builtin_parent = false;
+
     public bool $overridden_downstream = false;
 
     public bool $overridden_somewhere = false;
