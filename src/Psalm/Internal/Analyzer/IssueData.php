@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer;
 
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 
+use function get_object_vars;
 use function str_pad;
 
 use const STR_PAD_LEFT;
@@ -82,5 +83,26 @@ final class IssueData
             $shortcode > 0 => 'https://psalm.dev/' . str_pad((string) $shortcode, 3, "0", STR_PAD_LEFT),
             default => '',
         };
+    }
+
+    /**
+     * The fields the JSON and XML reports show
+     *
+     * @internal
+     * @return array<string, mixed>
+     * @psalm-mutation-free
+     */
+    public function toReportArray(): array
+    {
+        $fields = get_object_vars($this);
+        unset(
+            $fields['dupe_key'],
+            $fields['group_key'],
+            $fields['is_fixable'],
+            $fields['headline'],
+            $fields['headline_outline'],
+        );
+
+        return $fields;
     }
 }
