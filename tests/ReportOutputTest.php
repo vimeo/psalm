@@ -1528,7 +1528,9 @@ final class ReportOutputTest extends TestCase
         $expected = IssueBuffer::getOutput($issues_data, $report_options);
         $this->assertGreaterThan(2 * 65_536, strlen($expected));
 
-        $this->project_analyzer->stdout_report_options->show_info = false;
+        $stdout_report_options = $this->project_analyzer->stdout_report_options;
+        assert($stdout_report_options !== null);
+        $stdout_report_options->show_info = false;
         IssueBuffer::addIssues($issues_data);
 
         ob_start();
