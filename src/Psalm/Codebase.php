@@ -472,8 +472,6 @@ final class Codebase
             $progress,
         );
 
-        $this->loadAnalyzer();
-
         $this->functions = new Functions($providers->file_storage_provider, $reflection);
 
         $this->classlikes = new ClassLikes(
@@ -764,6 +762,10 @@ final class Codebase
             return $this->reportTaintRegistrationError('"none" is not a taint: it means no taint', $location);
         }
 
+        if (str_starts_with($taint_type, '(')) {
+            return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
+        }
+
         // When scanning runs in forked worker processes, register new taints in the parent's single
         // authoritative registry so that every worker resolves a given taint name to the same bit. Workers
         // assign bits from independent counters, so without this two brand-new taints first seen by
@@ -771,10 +773,6 @@ final class Codebase
         // corrupting the merged storage and the taint findings built from it.
         if ($this->taint_registration_channel !== null) {
             return $this->registerTaintViaParent($this->taint_registration_channel, $taint_type, $location);
-        }
-
-        if (str_starts_with($taint_type, '(')) {
-            return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
         }
 
         if ($this->project_cache_provider === null) {
@@ -892,10 +890,6 @@ final class Codebase
      */
     private function registerTaintViaParent(Channel $channel, string $taint_type, ?CodeLocation $location): ?int
     {
-        if (str_starts_with($taint_type, '(')) {
-            return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
-        }
-
         $channel->send($taint_type);
         $response = $channel->receive();
         $this->taint_count = $response['count'];
