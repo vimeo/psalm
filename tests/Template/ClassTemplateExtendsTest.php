@@ -2304,6 +2304,83 @@ final class ClassTemplateExtendsTest extends TestCase
                         return $child->take($object);
                     }',
             ],
+            'extendedIntersectionWithATemplateKeepsItsMembers' => [
+                'code' => '<?php
+                    interface Marked {
+                        public function mark(): int;
+                    }
+
+                    interface Named {
+                        public function name(): string;
+                    }
+
+                    class A {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @var (Countable&T)|null */
+                        public $property = null;
+
+                        /** @param T $x */
+                        abstract public function take($x): int;
+                    }
+
+                    /**
+                     * @template U of object
+                     * @template W of object
+                     * @extends Base<U&Marked&W>
+                     */
+                    abstract class Middle extends Base {}
+
+                    /**
+                     * @template V of object
+                     * @extends Middle<V, Named>
+                     */
+                    class Child extends Middle {
+                        public $property = null;
+
+                        public function take($x): int {
+                            return $x->mark() + strlen($x->name()) + ($this->property ? $this->property->mark() : 0);
+                        }
+                    }
+
+                    /** @extends Middle<A, Named> */
+                    class ConcreteChild extends Middle {
+                        public function take($x): int {
+                            /** @psalm-check-type-exact $x = A&Marked&Named */
+                            return $x->mark() + strlen($x->name());
+                        }
+                    }',
+            ],
+            'extendedIntersectionWithATemplateHoldingTheTemplate' => [
+                'code' => '<?php
+                    class A {}
+
+                    /** @template TValue */
+                    interface Box {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @param T $x */
+                        abstract public function take($x): void;
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Base<U&Box<U>>
+                     */
+                    abstract class Middle extends Base {}
+
+                    /** @extends Middle<A> */
+                    class Child extends Middle {
+                        public function take($x): void {}
+                    }
+
+                    /** @param A&Box<A> $x */
+                    function test(Child $child, A $x): void {
+                        $child->take($x);
+                    }',
+            ],
             'inheritedIntersectionWithATemplateGivenATemplate' => [
                 'code' => '<?php
                     /** @template T of object */

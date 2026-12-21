@@ -1726,7 +1726,11 @@ final class Populator
                 if ($referenced_type) {
                     foreach ($referenced_type->getAtomicTypes() as $atomic_referenced_type) {
                         if (!$atomic_referenced_type instanceof TTemplateParam) {
-                            $extended_types[] = $atomic_referenced_type;
+                            $extended_types[] = Methods::intersectWithMembersOf(
+                                $atomic_type,
+                                $atomic_referenced_type,
+                                $storage->template_extended_params ?? [],
+                            );
                         } else {
                             $extended_types[] = $atomic_type;
                         }
