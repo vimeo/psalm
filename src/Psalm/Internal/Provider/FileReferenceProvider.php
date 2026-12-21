@@ -12,6 +12,7 @@ use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use UnexpectedValueException;
 
+use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
@@ -20,6 +21,7 @@ use function array_keys;
 use function array_merge;
 use function array_unique;
 use function array_values;
+use function explode;
 use function strtolower;
 
 use const ARRAY_FILTER_USE_KEY;
@@ -230,6 +232,11 @@ final class FileReferenceProvider
                     );
                 }
 
+                $changed_classlikes += array_fill_keys(
+                    array_keys(array_diff_key($classlikes, $file_previous_classlikes)),
+                    true,
+                );
+
                 foreach (array_diff_key($file_previous_classlikes, $classlikes) as $fq_class_name_lc => $_) {
                     $changed_classlikes[$fq_class_name_lc] = true;
                 }
@@ -254,12 +261,48 @@ final class FileReferenceProvider
             }
         }
 
+        return $nodes + $this->getNodesReferencingChangedClassLikes($codebase, $changed_classlikes);
+    }
+
+    /**
+     * The code that references any of the class-likes, or a class-like that inherits from one of them or whose
+     * class-level code references one of them, and the methods of all these class-likes
+     *
+     * @param array<lowercase-string, true> $changed_classlikes
+     * @return array<string, true> node ids of the code use graph
+     * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|write-refs|io|time
+     */
+    public function getNodesReferencingChangedClassLikes(Codebase $codebase, array $changed_classlikes): array
+    {
+        $nodes = [];
         $done = [];
 
         while ($changed_classlikes) {
             $fq_class_name_lc = array_key_first($changed_classlikes);
             unset($changed_classlikes[$fq_class_name_lc]);
             $done[$fq_class_name_lc] = true;
+
+            if ($codebase->classlike_storage_provider->has($fq_class_name_lc)) {
+                $storage = $codebase->classlike_storage_provider->get($fq_class_name_lc);
+
+                // those of the traits it uses are analysed as its own, those of its parents are not
+                foreach ($storage->appearing_method_ids as $appearing_method_id) {
+                    if (strtolower($appearing_method_id->fq_class_name) === $fq_class_name_lc) {
+                        $nodes[CodeUseGraph::functionLikeNode(strtolower((string) $appearing_method_id))] = true;
+                    }
+                }
+            }
+
+            // the graph has no class-level code of a file that was not analysed
+            foreach (self::$files_inheriting_classes[$fq_class_name_lc] ?? [] as $file => $_) {
+                if ($codebase->file_storage_provider->has($file)) {
+                    $inheriting_classlikes = $codebase->file_storage_provider->get($file)->classlikes_in_file;
+                    $changed_classlikes += array_fill_keys(
+                        array_keys(array_diff_key($inheriting_classlikes, $done)),
+                        true,
+                    );
+                }
+            }
 
             foreach ($this->code_use_graph->getNodesReferencingClass($fq_class_name_lc) as $node_id => $_) {
                 $nodes[$node_id] = true;
@@ -439,6 +482,22 @@ final class FileReferenceProvider
     public function forgetReferencesFromFile(string $file): void
     {
         $this->code_use_graph->removeReferencesFromFile($file);
+
+        if (self::$deleted_files !== null) {
+            self::$deleted_files = array_diff(self::$deleted_files, [$file]);
+        }
+    }
+
+    /**
+     * Forgets every analysed method, and looks for the deleted files again. The references stay: they tell which code
+     * a later change affects.
+     *
+     * @psalm-capabilities write-globals
+     */
+    public function forgetAnalysis(): void
+    {
+        self::$analyzed_methods = [];
+        self::$deleted_files = null;
     }
 
     /**
@@ -450,6 +509,28 @@ final class FileReferenceProvider
     {
         foreach ($files as $file) {
             unset(self::$analyzed_methods[$file]);
+        }
+    }
+
+    /**
+     * Forgets the analysis of the methods and functions among the nodes of the code use graph.
+     *
+     * @param array<string, true> $nodes
+     */
+    public function forgetAnalysisOfNodes(array $nodes): void
+    {
+        if ($nodes === []) {
+            return;
+        }
+
+        foreach (self::$analyzed_methods as $file => $methods) {
+            foreach ($methods as $trait_safe_method_id => $_) {
+                $method_id = strtolower(explode('&', $trait_safe_method_id)[0]);
+
+                if (isset($nodes[CodeUseGraph::functionLikeNode($method_id)])) {
+                    unset(self::$analyzed_methods[$file][$trait_safe_method_id]);
+                }
+            }
         }
     }
 
@@ -785,6 +866,14 @@ final class FileReferenceProvider
     public function setTypeCoverage(array $mixed_counts): void
     {
         self::$mixed_counts = [...self::$mixed_counts, ...$mixed_counts];
+    }
+
+    /**
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public function clearTypeCoverageForFile(string $file_path): void
+    {
+        unset(self::$mixed_counts[$file_path]);
     }
 
     /**

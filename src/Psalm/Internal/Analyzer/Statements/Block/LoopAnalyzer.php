@@ -143,6 +143,9 @@ final class LoopAnalyzer
         $loop_scope->assigned_root_var_ids = ($loop_parent_context->loop_scope->assigned_root_var_ids ?? [])
             + $assignment_mapper->getAssignedVarIds();
 
+        $loop_scope->written_root_var_ids = ($loop_parent_context->loop_scope->written_root_var_ids ?? [])
+            + $assignment_mapper->getValueWrittenVarIds();
+
         $assignment_depth = 0;
 
         $always_assigned_before_loop_body_vars = [];
@@ -4128,7 +4131,12 @@ final class LoopAnalyzer
         foreach ($written_var_ids as $var_id => $_) {
             if (isset($context->vars_in_scope[$var_id])) {
                 $context->removeDescendents($var_id, $context->vars_in_scope[$var_id]);
-                $context->vars_in_scope[$var_id] = Type::getMixed();
+
+                // $this can't be reassigned: what is written is what it holds (`$this[$k] = $v`,
+                // `foreach ($this as &$v)`)
+                if ($var_id !== '$this') {
+                    $context->vars_in_scope[$var_id] = Type::getMixed();
+                }
             } elseif ($var_id !== '$this' && self::isLoopVar($var_id)) {
                 $context->vars_in_scope[$var_id] = Type::getMixed()->setPossiblyUndefined(true);
                 $context->vars_possibly_in_scope[$var_id] = true;
