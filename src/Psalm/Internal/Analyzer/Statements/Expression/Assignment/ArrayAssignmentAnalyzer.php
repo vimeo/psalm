@@ -2006,9 +2006,7 @@ final class ArrayAssignmentAnalyzer
             }
 
             // what the array held under the key assigned, if only one, is replaced
-            $copy_path_type = count($key_values) === 1 && !$stmt_type->by_ref
-                ? self::getOverwritePathType($stmt_type, $key_values[0])
-                : '=';
+            $copy_path_type = self::getCopyPathType($stmt_type, $key_values);
 
             $stmt_type = $stmt_type->setParentNodes([$parent_node->id => $parent_node]);
 
@@ -2288,6 +2286,55 @@ final class ArrayAssignmentAnalyzer
         foreach ($key_type->parent_nodes as $parent_node) {
             $graph->addPath($parent_node, $key_node, 'arraykey-assignment', 0, $removed_taints);
         }
+    }
+
+    /**
+     * The type of the path from an array to the array it becomes once it is written to under one of $key_values
+     *
+     * @param list<TLiteralInt|TLiteralString> $key_values
+     * @psalm-pure
+     */
+    private static function getCopyPathType(Union $array_type, array $key_values): string
+    {
+        return count($key_values) === 1 && !$array_type->by_ref
+            ? self::getOverwritePathType($array_type, $key_values[0])
+            : '=';
+    }
+
+    /**
+     * The type of $item, which a nested write writes to, with the node of its fetch from the array holding it: where
+     * the write replaces what the array held under the key of $item, what $item keeps only flows through it
+     */
+    private static function fetchItemOfAnOverwrittenKey(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $item,
+        ?string $item_var_id,
+        Union $item_type,
+        Context $context,
+    ): Union {
+        $array_type = $statements_analyzer->node_data->getType($item->var);
+        $key_values = self::getDimKeyValues($statements_analyzer, $item->dim);
+
+        if ($array_type === null
+            || !$statements_analyzer->getDataFlowGraphWithSuppressed()
+            || self::getCopyPathType($array_type, $key_values) === '='
+        ) {
+            return $item_type;
+        }
+
+        $fetched_type = $item_type;
+        $key_type = new Union($key_values);
+
+        ArrayFetchAnalyzer::taintArrayFetch(
+            $statements_analyzer,
+            $item->var,
+            $item_var_id,
+            $fetched_type,
+            $key_type,
+            $context,
+        );
+
+        return $item_type->addParentNodes($fetched_type->parent_nodes);
     }
 
     /**
@@ -2765,6 +2812,16 @@ final class ArrayAssignmentAnalyzer
             if ($parent_var_id && !$previous_dim_is_append && isset($context->vars_in_scope[$parent_var_id])) {
                 $array_type = $context->vars_in_scope[$parent_var_id];
                 $statements_analyzer->node_data->setType($child_stmt->var, $array_type);
+            }
+
+            if ($child_stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                $array_type = self::fetchItemOfAnOverwrittenKey(
+                    $statements_analyzer,
+                    $child_stmt->var,
+                    $parent_var_id,
+                    $array_type,
+                    $context,
+                );
             }
 
             // a string's negative offset counts from its end; an ArrayAccess is taken to key its items as an array does
