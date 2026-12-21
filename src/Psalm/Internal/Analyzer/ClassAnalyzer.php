@@ -758,16 +758,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             [],
         );
 
-        if ($codebase->config->eventDispatcher->dispatchAfterClassLikeAnalysis($event) === false) {
-            return;
-        }
-        $file_manipulations = $event->getFileReplacements();
-        if ($file_manipulations) {
-            FileManipulationBuffer::add(
-                $this->getFilePath(),
-                $file_manipulations,
-            );
-        }
+        $codebase->config->eventDispatcher->dispatchAfterClassLikeAnalysis($event);
+        FileManipulationBuffer::add($this->getFilePath(), $event->getFileReplacements());
     }
 
     private static function checkOverrideAttributeOfProperty(

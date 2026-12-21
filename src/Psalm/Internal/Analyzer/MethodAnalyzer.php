@@ -21,7 +21,6 @@ use Psalm\Issue\NonStaticSelfCall;
 use Psalm\Issue\UndefinedMagicMethod;
 use Psalm\Issue\UndefinedMethod;
 use Psalm\IssueBuffer;
-use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
@@ -301,16 +300,16 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
     public static function isMethodVisible(
         MethodIdentifier $method_id,
         Context $context,
-        StatementsSource $source,
+        StatementsAnalyzer $statements_analyzer,
     ): bool {
-        $codebase = $source->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $fq_classlike_name = $method_id->fq_class_name;
         $method_name = $method_id->method_name;
 
         if ($codebase->methods->visibility_provider->has($fq_classlike_name)) {
             $method_visible = $codebase->methods->visibility_provider->isMethodVisible(
-                $source,
+                $statements_analyzer,
                 $fq_classlike_name,
                 $method_name,
                 $context,
@@ -333,7 +332,7 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
             $method_id,
             $declaring_method_id,
             $context,
-            $source,
+            $statements_analyzer,
             false,
         ) === null;
     }

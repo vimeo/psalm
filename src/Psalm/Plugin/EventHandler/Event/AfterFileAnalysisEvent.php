@@ -17,8 +17,6 @@ use Psalm\Storage\FileStorage;
 final class AfterFileAnalysisEvent
 {
     /**
-     * Called after a file has been checked
-     *
      * @param array<Stmt> $stmts
      * @internal
      * @psalm-mutation-free
