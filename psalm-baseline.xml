@@ -1367,16 +1367,6 @@
       <code><![CDATA[$output]]></code>
     </PossiblyUndefinedIntArrayOffset>
   </file>
-  <file src="src/Psalm/Internal/LanguageServer/Client/Progress/LegacyProgress.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[empty($message)]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/LanguageServer/Client/Progress/ProgressInterface.php">
-    <MissingInterfaceImmutableAnnotation>
-      <code><![CDATA[ProgressInterface]]></code>
-    </MissingInterfaceImmutableAnnotation>
-  </file>
   <file src="src/Psalm/Internal/LanguageServer/EmitterInterface.php">
     <MissingInterfaceImmutableAnnotation>
       <code><![CDATA[EmitterInterface]]></code>
@@ -1391,16 +1381,6 @@
     <MixedAssignment>
       <code><![CDATA[$result]]></code>
     </MixedAssignment>
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$clientConfiguration->TCPServerAddress]]></code>
-      <code><![CDATA[$clientConfiguration->TCPServerAddress]]></code>
-      <code><![CDATA[empty($additional_info)]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/LanguageServer/Message.php">
-    <ImpureMethodCall>
-      <code><![CDATA[$this->body]]></code>
-    </ImpureMethodCall>
   </file>
   <file src="src/Psalm/Internal/LanguageServer/ProtocolWriter.php">
     <MissingInterfaceImmutableAnnotation>
