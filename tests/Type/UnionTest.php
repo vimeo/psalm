@@ -397,7 +397,7 @@ final class UnionTest extends TestCase
     }
 
     /**
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function makeList(Union $first, Union $rest): Union
     {

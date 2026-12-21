@@ -656,6 +656,10 @@ final class ArrayAssignmentAnalyzer
      */
     private static function keepPossiblyEmpty(Union $type, Union $written_type, Codebase $codebase): Union
     {
+        if ($type->getRecursiveParts() !== null || $written_type->getRecursiveParts() !== null) {
+            return $written_type;
+        }
+
         $array = $type->getAtomicTypes()['array'] ?? null;
         $written_array = $written_type->getAtomicTypes()['array'] ?? null;
 

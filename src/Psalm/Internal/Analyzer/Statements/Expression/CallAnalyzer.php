@@ -1879,6 +1879,8 @@ abstract class CallAnalyzer
 
     /**
      * `self` written in the assertions of a method of a trait, at any depth of the types, is the class using the trait
+     *
+     * @psalm-capabilities read-props
      */
     public static function resolveTraitSelf(Possibilities $possibilities, string $self_class): Possibilities
     {

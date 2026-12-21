@@ -14448,6 +14448,61 @@ final class TaintTest extends TestCase
                     $tainted = (string) $_GET["x"];
                     mySink(safe: $tainted, dangerous: "ok");',
             ],
+            'dontTaintTheOtherItemsOfARecursiveTypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Tree = array{name: string, label: string, child?: Tree} */
+                    final class Trees {
+                        /** @return Tree */
+                        public static function make(): array {
+                            return [
+                                'name' => (string) $_GET['name'],
+                                'label' => 'a',
+                                'child' => ['name' => (string) $_GET['child'], 'label' => 'b'],
+                            ];
+                        }
+                    }
+                    echo Trees::make()['child']['label'] ?? '';
+                    PHP,
+            ],
+            'untaintedValuesOfARecursiveTypeAliasPutInAnArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Input = array<string, int|Input> */
+                    final class Request {
+                        /** @param Input $input */
+                        public static function add(array $input): void {
+                            /** @var Input $copy */
+                            $copy = ['a' => 1];
+                            $all = [...$input, ...$copy, 'b' => 2];
+                            echo (string) json_encode($all);
+                        }
+                    }
+                    Request::add(['a' => ['b' => 1]]);
+                    PHP,
+                'php_version' => '8.1',
+            ],
+            'recursiveTypeAliasOfCallablesPassedToAnUntypedArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Handlers = array<string, callable-string|Handlers> */
+                    final class Runner {
+                        /** @return Handlers */
+                        public static function get(): array {
+                            return ['a' => 'trim', 'b' => ['c' => 'strrev']];
+                        }
+
+                        public static function run(array $handlers, string $value): void {
+                            foreach ($handlers as $handler) {
+                                if (is_callable($handler)) {
+                                    $handler($value);
+                                }
+                            }
+                        }
+                    }
+                    Runner::run(Runner::get(), (string) $_GET['a']);
+                    PHP,
+            ],
             'untaintedRecursiveFunction' => [
                 'code' => '<?php
                     function f(string $s, int $depth): string {
@@ -23928,6 +23983,78 @@ final class TaintTest extends TestCase
                         show($link);
                         $link = new Link((string) $_GET["a"]);
                     }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedRecursiveTypeAliasReadByARecursiveMethod' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Input = array<string, string|Input> */
+                    final class Printer {
+                        /** @param Input $input */
+                        public static function show(array $input): void {
+                            foreach ($input as $value) {
+                                if (is_array($value)) {
+                                    self::show($value);
+                                } else {
+                                    echo $value;
+                                }
+                            }
+                        }
+                    }
+                    Printer::show(['a' => ['b' => (string) $_GET['b']]]);
+                    PHP,
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedItemDeepInARecursiveTypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Tree = array{name: string, label: string, child?: Tree} */
+                    final class Trees {
+                        /** @return Tree */
+                        public static function make(): array {
+                            return [
+                                'name' => 'a',
+                                'label' => 'a',
+                                'child' => ['name' => (string) $_GET['child'], 'label' => 'b'],
+                            ];
+                        }
+                    }
+                    echo Trees::make()['child']['name'] ?? '';
+                    PHP,
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedRecursiveTypeAliasSpreadInAnArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Input = array<string, string|Input> */
+                    final class Request {
+                        /** @param Input $input */
+                        public static function show(array $input): void {
+                            $all = [...$input, 'b' => 'c'];
+                            $value = $all['a'] ?? '';
+                            echo is_string($value) ? $value : '';
+                        }
+                    }
+                    Request::show(['a' => (string) $_GET['a']]);
+                    PHP,
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintedRecursiveTypeAliasReadInALoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Node = array{value: string, next: Node|null} */
+                    final class Chain {
+                        /** @param Node|null $node */
+                        public static function show(?array $node): void {
+                            while ($node !== null) {
+                                echo $node['value'];
+                                $node = $node['next'];
+                            }
+                        }
+                    }
+                    Chain::show(['value' => 'a', 'next' => ['value' => (string) $_GET['b'], 'next' => null]]);
+                    PHP,
                 'error_message' => 'TaintedHtml',
             ],
             'taintAnImmutableObjectBuiltFromInputGivenToAParameterThroughARecursiveCall' => [

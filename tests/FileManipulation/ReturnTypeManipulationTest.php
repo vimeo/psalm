@@ -528,6 +528,33 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['LessSpecificReturnType'],
                 'safe_types' => true,
             ],
+            'addMissingReturnTypeHoldingARecursiveTypeAlias' => [
+                'input' => '<?php
+                    /** @psalm-type Input = array<string, string|Input> */
+                    final class Query {
+                        /** @param Input $input */
+                        public function get(array $input) {
+                            return $input;
+                        }
+                    }',
+                'output' => '<?php
+                    /** @psalm-type Input = array<string, string|Input> */
+                    final class Query {
+                        /**
+                         * @param Input $input
+                         *
+                         * @return mixed[]
+                         *
+                         * @psalm-return array<string, mixed>
+                         */
+                        public function get(array $input): array {
+                            return $input;
+                        }
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
             'dontFixLessSpecificReturnTypeSuppressedByTheConfig' => [
                 'input' => '<?php
                     namespace A\B {

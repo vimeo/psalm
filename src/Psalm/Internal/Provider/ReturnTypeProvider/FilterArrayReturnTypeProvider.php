@@ -140,7 +140,7 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
     /**
      * The type of the value under $key, null if there is none
      *
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function getValueType(Union $values, string $key): ?Union
     {

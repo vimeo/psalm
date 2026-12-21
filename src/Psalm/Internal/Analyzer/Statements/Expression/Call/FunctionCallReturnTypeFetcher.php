@@ -1442,10 +1442,15 @@ final class FunctionCallReturnTypeFetcher
      * The ids of the callables $atomic is, or holds as an array of them, given to a parameter of type $param_type:
      * callable strings and arrays and invokable objects (closures and typed callables have theirs)
      *
+     * @param array<string, true> $seen the recursive types already read, by their id
      * @return list<non-empty-lowercase-string>
      */
-    private static function getCallableIds(Codebase $codebase, Atomic $atomic, ?Union $param_type): array
-    {
+    private static function getCallableIds(
+        Codebase $codebase,
+        Atomic $atomic,
+        ?Union $param_type,
+        array &$seen = [],
+    ): array {
         if ($atomic instanceof TArray || $atomic instanceof TKeyedArray) {
             $callable_method_id = $atomic instanceof TKeyedArray
                 ? CallableTypeComparator::getCallableMethodIdFromTKeyedArray($atomic, $codebase)
@@ -1463,6 +1468,16 @@ final class FunctionCallReturnTypeFetcher
                 return [];
             }
 
+            if ($value_type->getRecursiveParts() !== null) {
+                $id = $value_type->getId() . ' ' . ($param_value_type?->getId() ?? '');
+
+                if (isset($seen[$id])) {
+                    return [];
+                }
+
+                $seen[$id] = true;
+            }
+
             $callable_ids = [];
             foreach ($value_type->getAtomicTypes() as $value_atomic) {
                 if ($value_atomic instanceof TClosure || $value_atomic instanceof TCallable) {
@@ -1472,7 +1487,7 @@ final class FunctionCallReturnTypeFetcher
                 } else {
                     $callable_ids = [
                         ...$callable_ids,
-                        ...self::getCallableIds($codebase, $value_atomic, $param_value_type),
+                        ...self::getCallableIds($codebase, $value_atomic, $param_value_type, $seen),
                     ];
                 }
             }
