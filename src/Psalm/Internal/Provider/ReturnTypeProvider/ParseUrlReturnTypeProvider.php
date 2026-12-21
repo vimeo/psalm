@@ -151,6 +151,9 @@ final class ParseUrlReturnTypeProvider implements FunctionReturnTypeProviderInte
         return self::getAllComponentsType($statements_source);
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function getAllComponentsType(StatementsAnalyzer $statements_source): Union
     {
         $component_types = array_fill_keys(

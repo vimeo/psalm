@@ -15,8 +15,10 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
@@ -93,15 +95,17 @@ final class ArrayFirstLastReturnTypeProvider implements FunctionReturnTypeProvid
      * The type of the first or last value of an array of the given type, also used for array_shift()/array_pop().
      * Returns null when it can't be inferred.
      *
-     * Without $ordered, any value of a list may come first or last. With $false_when_empty, an empty array gives false
-     * instead of null.
+     * Without $ordered, any value of a list may come first or last. The functions that move the array pointer
+     * give false for an empty array instead of null, and also read the properties of an object.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public static function getElementType(
         Codebase $codebase,
         Union $array_type,
         bool $is_first,
         bool $ordered = true,
-        bool $false_when_empty = false,
+        bool $is_pointer_function = false,
     ): ?Union {
         $atomic_types = $array_type->getAtomicTypes();
         $value_type = null;
@@ -128,7 +132,9 @@ final class ArrayFirstLastReturnTypeProvider implements FunctionReturnTypeProvid
                 }
 
                 $possibly_empty = $possibly_empty || !$atomic_type->isNonEmpty();
-            } elseif (AtomicKind::isNeverArray($atomic_type)) {
+            } elseif (AtomicKind::isNeverArray($atomic_type)
+                && !($is_pointer_function && ($atomic_type instanceof TNamedObject || $atomic_type instanceof TObject))
+            ) {
                 // not an array: throws a TypeError, reported by the callmap signature
                 continue;
             } else {
@@ -144,14 +150,16 @@ final class ArrayFirstLastReturnTypeProvider implements FunctionReturnTypeProvid
         }
 
         if ($value_type->isNever()) {
-            return $false_when_empty ? Type::getFalse() : Type::getNull();
+            return $is_pointer_function ? Type::getFalse() : Type::getNull();
         }
 
-        return $possibly_empty ? self::addEmptyValue($codebase, $value_type, $false_when_empty) : $value_type;
+        return $possibly_empty ? self::addEmptyValue($codebase, $value_type, $is_pointer_function) : $value_type;
     }
 
     /**
      * Adds the null, or the false, that a function returns for an empty array
+     *
+     * @psalm-capabilities read-props
      */
     public static function addEmptyValue(Codebase $codebase, Union $value_type, bool $false): Union
     {

@@ -1885,11 +1885,29 @@ final class FunctionCallTest extends TestCase
             ],
             'filterVarWithANonLiteralBound' => [
                 'code' => '<?php
-                    function f(int $min, float $max): void {
+                    function f(int $min): void {
                         $int = filter_var("3", FILTER_VALIDATE_INT, ["options" => ["min_range" => $min, "max_range" => 10]]);
+                        /** @psalm-check-type-exact $int = false|int<min, 10> */
+                    }',
+            ],
+            'filterVarFloatWithANonLiteralBound' => [
+                'code' => '<?php
+                    function f(float $max): void {
                         $float = filter_var(3.5, FILTER_VALIDATE_FLOAT, ["options" => ["min_range" => 1, "max_range" => $max]]);
-                        /** @psalm-check-type-exact $int = false|int */
                         /** @psalm-check-type-exact $float = false|float */
+                    }',
+            ],
+            'filterVarWithANonLiteralBoundKeepsTheOtherOne' => [
+                'code' => '<?php
+                    function f(string $raw, int $bound): void {
+                        $min = filter_var($raw, FILTER_VALIDATE_INT, ["options" => ["min_range" => 1, "max_range" => $bound]]);
+                        $default = filter_var($raw, FILTER_VALIDATE_INT, ["options" => ["default" => 1, "min_range" => 1, "max_range" => $bound]]);
+                        $out = filter_var("20", FILTER_VALIDATE_INT, ["options" => ["min_range" => $bound, "max_range" => 10]]);
+                        $float_out = filter_var(0.5, FILTER_VALIDATE_FLOAT, ["options" => ["min_range" => 1, "max_range" => $bound]]);
+                        /** @psalm-check-type-exact $min = false|int<1, max> */
+                        /** @psalm-check-type-exact $default = int<1, max> */
+                        /** @psalm-check-type-exact $out = false */
+                        /** @psalm-check-type-exact $float_out = false */
                     }',
             ],
             'filterVarOnALiteralUsesTheFlagsOfTheCall' => [
