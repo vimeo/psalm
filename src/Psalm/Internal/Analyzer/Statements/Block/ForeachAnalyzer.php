@@ -373,41 +373,7 @@ final class ForeachAnalyzer
             $statements_analyzer->node_data->unmarkEvaluated([$stmt->expr]);
         }
 
-        if ($stmt->byRef
-            && $stmt->valueVar instanceof PhpParser\Node\Expr\Variable
-            && is_string($stmt->valueVar->name)
-        ) {
-            // TODO support references with destructuring
-            $iterated_var_id = ExpressionIdentifier::getExtendedVarId(
-                $stmt->expr,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-
-            $foreach_context->references_to_external_scope['$' . $stmt->valueVar->name]
-                = AssignmentAnalyzer::isItemExternal($statements_analyzer, $stmt->expr, $context)
-                // an item of the local array is bound to an external reference
-                || ($iterated_var_id !== null && array_any(
-                    $context->references_to_external_scope,
-                    static fn(bool $is_external, string $reference_id): bool => $is_external
-                        && str_starts_with($reference_id, $iterated_var_id . '['),
-                ));
-            $foreach_context->forgetReferencesPossiblyBound('$' . $stmt->valueVar->name);
-
-            // what is written to the value is written to an item of the property
-            $item_type = $iterated_var_id !== null
-                ? AssignmentAnalyzer::getReferencedPropertyItemType($statements_analyzer, $stmt->expr, $foreach_context)
-                : null;
-
-            if ($item_type !== null && !$item_type->hasMixed()) {
-                $foreach_context->byref_constraints['$' . $stmt->valueVar->name] = new ReferenceConstraint(
-                    $item_type,
-                    false,
-                    ['an item of ' . $iterated_var_id],
-                    $item_type,
-                );
-            }
-        }
+        self::bindValueToItem($statements_analyzer, $stmt, $context, $foreach_context);
 
         // PHP evaluates the iterated expression once, before it assigns the value and then a key of the same name
         if ($stmt->keyVar) {
@@ -794,6 +760,54 @@ final class ForeachAnalyzer
             if (!isset(self::ISSUES_OF_A_NEVER_ITEM[$recorded_issue::class])) {
                 IssueBuffer::bubbleUp($recorded_issue);
             }
+        }
+    }
+
+    /**
+     * What the value variable of a foreach by reference is bound to: an item of the iterated array
+     */
+    private static function bindValueToItem(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+        Context $context,
+        Context $foreach_context,
+    ): void {
+        // TODO support references with destructuring
+        if (!$stmt->byRef
+            || !$stmt->valueVar instanceof PhpParser\Node\Expr\Variable
+            || !is_string($stmt->valueVar->name)
+        ) {
+            return;
+        }
+
+        $iterated_var_id = ExpressionIdentifier::getExtendedVarId(
+            $stmt->expr,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        $foreach_context->references_to_external_scope['$' . $stmt->valueVar->name]
+            = AssignmentAnalyzer::isItemExternal($statements_analyzer, $stmt->expr, $context)
+            // an item of the local array is bound to an external reference
+            || ($iterated_var_id !== null && array_any(
+                $context->references_to_external_scope,
+                static fn(bool $is_external, string $reference_id): bool => $is_external
+                    && str_starts_with($reference_id, $iterated_var_id . '['),
+            ));
+        $foreach_context->forgetReferencesPossiblyBound('$' . $stmt->valueVar->name);
+
+        // what is written to the value is written to an item of the property
+        $item_type = $iterated_var_id !== null
+            ? AssignmentAnalyzer::getReferencedPropertyItemType($statements_analyzer, $stmt->expr, $foreach_context)
+            : null;
+
+        if ($item_type !== null && !$item_type->hasMixed()) {
+            $foreach_context->byref_constraints['$' . $stmt->valueVar->name] = new ReferenceConstraint(
+                $item_type,
+                false,
+                ['an item of ' . $iterated_var_id],
+                $item_type,
+            );
         }
     }
 
