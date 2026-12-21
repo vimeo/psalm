@@ -788,7 +788,7 @@ final class FileReferenceProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public function clearTypeCoverageForFile(string $file_path): void
     {

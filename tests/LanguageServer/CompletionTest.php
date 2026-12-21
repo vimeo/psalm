@@ -870,8 +870,6 @@ final class CompletionTest extends TestCase
     {
         $this->codebase->config->throw_exception = false;
 
-        [$before, $after] = explode('|', $code);
-        $code = $before . $after;
         $this->addFile('somefile.php', $code);
 
         $this->codebase->file_provider->openFile('somefile.php');

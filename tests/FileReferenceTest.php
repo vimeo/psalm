@@ -115,6 +115,42 @@ final class FileReferenceTest extends TestCase
         }
     }
 
+    public function testInaccessibleAndMissingConstantsUsedOutsideMethodsAreReferenced(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+
+        $this->addFile($file_path, '<?php
+            class A { private const C = 1; }
+            echo A::C;
+            echo A::MISSING;');
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertCount(1, $codebase->findReferencesToSymbol('A::C'));
+        $this->assertArrayHasKey(
+            CodeUseGraph::fileNode($file_path),
+            $codebase->code_use_graph->getReferencingNodes(CodeUseGraph::missingClassConstantNode('a', 'MISSING')),
+        );
+    }
+
+    public function testTheConstantOfATraitIsReferencedThroughTheClassUsingItAndItsAlias(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+
+        $expected = ['2:81:self::C', '5:22:A::C', '6:22:AliasOfA::C'];
+
+        $this->testReferenceLocationsThroughInheritingClasses(
+            '<?php
+                trait T { public const C = 1; public function m(): int { return self::C; } }
+                class A { use T; }
+                class_alias(A::class, "AliasOfA");
+                echo A::C;
+                echo AliasOfA::C;',
+            ['T::C' => $expected, 'A::C' => $expected, 'AliasOfA::C' => $expected],
+        );
+    }
+
     public function testReferenceLocationsAreRemovedWithTheirSourceNode(): void
     {
         $file_path = self::$src_dir_path . 'somefile.php';
@@ -1159,7 +1195,7 @@ final class FileReferenceTest extends TestCase
                 [
                     'I::K' => ['9:26:B::K'],
                     'A::C' => ['6:26:A::C', '7:26:B::C'],
-                    'B::C' => ['7:26:B::C'],
+                    'B::C' => ['6:26:A::C', '7:26:B::C'],
                     'D::C' => ['8:26:D::C'],
                 ],
             ],
