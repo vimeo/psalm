@@ -153,17 +153,15 @@ final class FunctionDocblockManipulator extends DocblockManipulator
             }
         }
 
-        $last_arg_position = $stmt->params
-            ? (int) $stmt->params[count($stmt->params) - 1]->getAttribute('endFilePos') + 1
-            : null;
-
         if ($stmt instanceof Closure && $stmt->uses) {
-            $last_arg_position = (int) $stmt->uses[count($stmt->uses) - 1]->getAttribute('endFilePos') + 1;
+            $last_arg_end = (int) $stmt->uses[count($stmt->uses) - 1]->getAttribute('endFilePos') + 1;
+        } elseif ($stmt->params) {
+            $last_arg_end = (int) $stmt->params[count($stmt->params) - 1]->getAttribute('endFilePos') + 1;
+        } else {
+            $last_arg_end = (int) strpos($file_contents, '(', $function_start) + 1;
         }
 
-        $end_bracket_position = (int) strpos($file_contents, ')', $last_arg_position ?: $function_start);
-
-        $this->return_typehint_area_start = $end_bracket_position + 1;
+        $this->return_typehint_area_start = self::skipComments($file_contents, $last_arg_end) + 1;
 
         $return_type = $stmt->getReturnType();
 
@@ -171,15 +169,23 @@ final class FunctionDocblockManipulator extends DocblockManipulator
             $this->return_typehint_start = (int) $return_type->getAttribute('startFilePos');
             $this->return_typehint_end = (int) $return_type->getAttribute('endFilePos') + 1;
 
-            preg_match(
-                '~\G(?:\s+|/\*.*?\*/|(?://|\#)[^\n]*)*+~s',
+            $this->return_typehint_colon_start = self::skipComments(
                 $file_contents,
-                $matches,
-                0,
                 $this->return_typehint_area_start,
             );
-            $this->return_typehint_colon_start = $this->return_typehint_area_start + strlen($matches[0] ?? '');
         }
+    }
+
+    /**
+     * The position of the first character that is not whitespace, a comma or a part of a comment
+     *
+     * @psalm-pure
+     */
+    private static function skipComments(string $file_contents, int $offset): int
+    {
+        preg_match('~\G(?:[\s,]+|/\*.*?\*/|(?://|\#)[^\n]*)*+~s', $file_contents, $matches, 0, $offset);
+
+        return $offset + strlen($matches[0] ?? '');
     }
 
     /**
@@ -435,7 +441,11 @@ final class FunctionDocblockManipulator extends DocblockManipulator
             && $this->new_phpdoc_return_type !== $this->new_psalm_return_type
             && $this->new_psalm_return_type !== $old_psalm_return_type
             // the native type is enough for a function without a docblock
-            && ($docblock || !$this->new_php_return_type || !$this->return_type_is_php_compatible)
+            && ($docblock
+                || $modified_docblock
+                || $this->new_php_return_type === null
+                || $this->new_php_return_type === ''
+                || !$this->return_type_is_php_compatible)
         ) {
             $modified_docblock = true;
             $parsed_docblock->tags['psalm-return'] = [$this->new_psalm_return_type];

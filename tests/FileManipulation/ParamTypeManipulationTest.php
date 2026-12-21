@@ -883,6 +883,8 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                     final class C {
                         /**
                          * @psalm-param \'hello\' $bar
+                         *
+                         * @psalm-return 5
                          */
                         public function foo(string $bar): int {
                             return 5;
