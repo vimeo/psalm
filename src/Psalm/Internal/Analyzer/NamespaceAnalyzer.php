@@ -15,11 +15,8 @@ use Psalm\Type;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
-use function array_pop;
 use function assert;
 use function count;
-use function explode;
-use function implode;
 use function preg_replace;
 use function strpos;
 use function strtolower;
@@ -210,20 +207,6 @@ final class NamespaceAnalyzer extends SourceAnalyzer
         }
 
         return self::$public_namespace_constants[$namespace_name];
-    }
-
-    /**
-     * @param list<string> $const_names with their namespaces in lowercase
-     * @psalm-external-mutation-free
-     */
-    public static function forgetConstants(array $const_names): void
-    {
-        foreach ($const_names as $const_name) {
-            // the name is an int if the array it comes from had it as a numeric key: define('1', true)
-            $const_name_parts = explode('\\', "$const_name");
-            $short_const_name = array_pop($const_name_parts);
-            unset(self::$public_namespace_constants[implode('\\', $const_name_parts)][$short_const_name]);
-        }
     }
 
     /**

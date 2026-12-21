@@ -2240,7 +2240,6 @@ final class Codebase
         }
 
         $this->forgetClassLikesOfFile($file_storage);
-        NamespaceAnalyzer::forgetConstants(array_keys($file_storage->declared_constants));
 
         foreach ($file_storage->classlike_aliases as $alias_name => $fq_classlike_name) {
             $this->classlikes->removeClassAlias($fq_classlike_name, $alias_name);
