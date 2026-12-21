@@ -15,6 +15,7 @@ use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
@@ -85,12 +86,12 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         }
 
         if (count($arg_lists) === 1) {
-            return self::getReturnTypeForArgs($arg_lists[0], $function_id, $codebase);
+            return self::getReturnTypeForArgList($arg_lists[0], $function_id, $codebase);
         }
 
         $return_types = [];
         foreach ($arg_lists as $arg_list) {
-            $return_type = self::getReturnTypeForArgs($arg_list, $function_id, $codebase);
+            $return_type = self::getReturnTypeForArgList($arg_list, $function_id, $codebase);
             if ($return_type === null) {
                 return null;
             }
@@ -206,35 +207,177 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
     }
 
     /**
-     * @param list<array{Union, bool}> $args the type of each argument, and whether it is unpacked
+     * The values under a key several arrays have, merged as array_merge_recursive() merges them: one that isn't an
+     * array is put into a list first. The int keys of the first value are kept and the others appended after them,
+     * which equals merging only if they are surely 0, 1, 2..., as in a list
+     *
+     * @param non-empty-list<Union> $values
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function getReturnTypeForArgs(array $args, string $function_id, Codebase $codebase): ?Union
+    private static function mergeSharedValues(array $values, Codebase $codebase): ?Union
     {
-        $is_replace = $function_id === 'array_replace';
+        $args = [];
 
-        // merging recursively only equals merging for arrays that share no key: their keys are known
-        if ($function_id === 'array_merge_recursive') {
-            $seen_keys = [];
+        foreach ($values as $i => $value) {
+            // merging what a recursive alias names may merge the same types again
+            if ($value->possibly_undefined || $value->getRecursiveParts() !== null) {
+                return null;
+            }
 
-            foreach ($args as [$call_arg_type, $unpack]) {
-                $keyed_array = !$unpack && $call_arg_type->isSingleAtomic()
-                    ? $call_arg_type->getSingleAtomic()
-                    : null;
+            $array = $value->isSingleAtomic() ? $value->getSingleAtomic() : null;
 
-                if (!$keyed_array instanceof TKeyedArray || $keyed_array->fallback_params !== null) {
-                    return null;
-                }
+            if ($array instanceof TArray && $array->isEmptyArray()) {
+                $args[] = [$value, false];
 
-                foreach ($keyed_array->properties as $key => $_) {
-                    if (!is_string($key) || isset($seen_keys[$key])) {
+                continue;
+            }
+
+            if ($array instanceof TKeyedArray) {
+                if ($i === 0 && !$array->is_list) {
+                    if ($array->fallback_params !== null) {
                         return null;
                     }
 
-                    $seen_keys[$key] = true;
+                    $next_int_key = 0;
+
+                    foreach ($array->properties as $key => $item) {
+                        if (!is_int($key)) {
+                            continue;
+                        }
+
+                        if ($key !== $next_int_key || $item->possibly_undefined) {
+                            return null;
+                        }
+
+                        $next_int_key++;
+                    }
+                }
+
+                $args[] = [$value, false];
+
+                continue;
+            }
+
+            foreach ($value->getAtomicTypes() as $atomic) {
+                if (!$atomic instanceof Scalar && !$atomic instanceof TNull) {
+                    return null;
+                }
+            }
+
+            $args[] = [new Union([TKeyedArray::make([$value], is_list: true)]), false];
+        }
+
+        return self::getReturnTypeForArgList($args, 'array_merge_recursive', $codebase);
+    }
+
+    /**
+     * array_merge_recursive() merges the values of a string key that several arrays have, where the first of them has
+     * the key: a value that isn't an array goes into a list. Merging then equals merging the arrays with that merged
+     * value instead. Null when an array may have string keys not known, or when a value under a shared key may be
+     * missing, an object or an array of unknown keys, or holds an array or not. The int keys not known are appended.
+     *
+     * @param list<array{Union, bool}> $args
+     * @return list<array{Union, bool}>|null
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function mergeValuesOfSharedKeys(array $args, Codebase $codebase): ?array
+    {
+        $keyed_arrays = [];
+        $values_by_key = [];
+
+        foreach ($args as [$call_arg_type, $unpack]) {
+            $keyed_array = !$unpack && $call_arg_type->isSingleAtomic() ? $call_arg_type->getSingleAtomic() : null;
+
+            if ($keyed_array instanceof TArray && $keyed_array->isEmptyArray()) {
+                $keyed_arrays[] = null;
+
+                continue;
+            }
+
+            if (!$keyed_array instanceof TKeyedArray
+                || ($keyed_array->fallback_params !== null && !$keyed_array->fallback_params[0]->isInt())
+            ) {
+                return null;
+            }
+
+            $keyed_arrays[] = $keyed_array;
+
+            foreach ($keyed_array->properties as $key => $value) {
+                if (is_string($key)) {
+                    $values_by_key[$key][] = $value;
                 }
             }
         }
+
+        $merged_args = [];
+        $merged_keys = [];
+
+        foreach ($keyed_arrays as $keyed_array) {
+            if ($keyed_array === null) {
+                $merged_args[] = [Type::getEmptyArray(), false];
+
+                continue;
+            }
+
+            $properties = $keyed_array->properties;
+
+            foreach ($properties as $key => $_) {
+                if (!is_string($key) || count($values_by_key[$key]) === 1) {
+                    continue;
+                }
+
+                if (isset($merged_keys[$key])) {
+                    unset($properties[$key]);
+
+                    continue;
+                }
+
+                $merged_value = self::mergeSharedValues($values_by_key[$key], $codebase);
+
+                if ($merged_value === null) {
+                    return null;
+                }
+
+                $properties[$key] = $merged_value;
+                $merged_keys[$key] = true;
+            }
+
+            if ($properties) {
+                $merged_args[] = [new Union([$keyed_array->setProperties($properties)]), false];
+            } elseif ($keyed_array->fallback_params !== null) {
+                $merged_args[] = [new Union([new TArray($keyed_array->fallback_params)]), false];
+            } else {
+                $merged_args[] = [Type::getEmptyArray(), false];
+            }
+        }
+
+        return $merged_args;
+    }
+
+    /**
+     * @param list<array{Union, bool}> $args the type of each argument, and whether it is unpacked
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getReturnTypeForArgList(array $args, string $function_id, Codebase $codebase): ?Union
+    {
+        if ($function_id === 'array_merge_recursive') {
+            $args = self::mergeValuesOfSharedKeys($args, $codebase);
+
+            if ($args === null) {
+                return null;
+            }
+        }
+
+        return self::getReturnTypeForArgs($args, $function_id, $codebase);
+    }
+
+    /**
+     * @param list<array{Union, bool}> $args the type of each argument, and whether it is unpacked
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getReturnTypeForArgs(array $args, string $function_id, Codebase $codebase): Union
+    {
+        $is_replace = $function_id === 'array_replace';
 
         $inner_value_types = [];
         $inner_key_types = [];
@@ -286,23 +429,14 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                             count($unpacked_type_part->properties),
                         );
 
-                        // the unknown keys of the shape may be any key merged before it that the shape does not
-                        // list; array_merge() appends int keys, so only array_replace() replaces them
                         if ($unpacked_type_part->fallback_params !== null) {
-                            [$fallback_key_type, $fallback_value_type] = $unpacked_type_part->fallback_params;
-
-                            foreach ($generic_properties as $key => $known_type) {
-                                if (($is_replace || is_string($key))
-                                    && !isset($unpacked_type_part->properties[$key])
-                                    && self::canHoldKey($fallback_key_type, $key)
-                                ) {
-                                    $generic_properties[$key] = Type::combineUnionTypes(
-                                        $known_type,
-                                        $fallback_value_type,
-                                        $codebase,
-                                    );
-                                }
-                            }
+                            $generic_properties = self::addFallbackToKnownKeys(
+                                $generic_properties,
+                                $unpacked_type_part,
+                                $unpacked_type_part->fallback_params,
+                                $is_replace,
+                                $codebase,
+                            );
                         }
 
                         // a shape that is not a list does not order its int keys: only a single one has a known offset
@@ -325,10 +459,9 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                                     || $shape_offsets_unknown
                                 ) {
                                     $added_inner_values = true;
-                                    $inner_value_types = array_merge(
-                                        $inner_value_types,
-                                        array_values($type->getAtomicTypes()),
-                                    );
+                                    foreach ($type->getAtomicTypes() as $atomic_type) {
+                                        $inner_value_types[] = $atomic_type;
+                                    }
                                 } else {
                                     $generic_properties[] = $type;
                                     $appends_items = true;
@@ -410,13 +543,12 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                             continue;
                         }
 
-                        foreach ($generic_properties as $key => $keyed_type) {
-                            $generic_properties[$key] = Type::combineUnionTypes(
-                                $keyed_type,
-                                $unpacked_type_part->type_params[1],
-                                $codebase,
-                            );
-                        }
+                        // an array of unknown keys may hold any key merged before it
+                        $generic_properties = self::addValueToKnownKeys(
+                            $generic_properties,
+                            $unpacked_type_part->type_params[1],
+                            $codebase,
+                        );
 
                         $generic_sources[] = $unpacked_type_part->type_params;
                         $all_keyed_arrays = false;
@@ -454,6 +586,93 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
             }
         }
 
+        return self::createReturnType(
+            $generic_properties,
+            $class_strings,
+            $inner_key_types,
+            $inner_value_types,
+            $max_keyed_array_size,
+            $appends_items,
+            $all_keyed_arrays,
+            $all_nonempty_lists,
+            $all_int_offsets,
+            $any_nonempty,
+            $all_empty,
+            $codebase,
+        );
+    }
+
+    /**
+     * The unknown keys of a shape may be any key merged before it that the shape does not list. array_merge() appends
+     * int keys, so only array_replace() replaces them
+     *
+     * @param array<array-key, Union> $generic_properties
+     * @param array{Union, Union} $fallback_params
+     * @return array<array-key, Union>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function addFallbackToKnownKeys(
+        array $generic_properties,
+        TKeyedArray $keyed_array,
+        array $fallback_params,
+        bool $is_replace,
+        Codebase $codebase,
+    ): array {
+        [$fallback_key_type, $fallback_value_type] = $fallback_params;
+
+        foreach ($generic_properties as $key => $known_type) {
+            if (($is_replace || is_string($key))
+                && !isset($keyed_array->properties[$key])
+                && self::canHoldKey($fallback_key_type, $key)
+            ) {
+                $generic_properties[$key] = Type::combineUnionTypes(
+                    $known_type,
+                    $fallback_value_type,
+                    $codebase,
+                );
+            }
+        }
+
+        return $generic_properties;
+    }
+
+    /**
+     * @param array<array-key, Union> $generic_properties
+     * @return array<array-key, Union>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function addValueToKnownKeys(array $generic_properties, Union $value_type, Codebase $codebase): array
+    {
+        foreach ($generic_properties as $key => $known_type) {
+            $generic_properties[$key] = Type::combineUnionTypes($known_type, $value_type, $codebase);
+        }
+
+        return $generic_properties;
+    }
+
+    /**
+     * The type of the merged array, from the keys and values collected from the arguments
+     *
+     * @param array<array-key, Union> $generic_properties
+     * @param array<string, true> $class_strings
+     * @param list<Atomic> $inner_key_types
+     * @param list<Atomic> $inner_value_types
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function createReturnType(
+        array $generic_properties,
+        array $class_strings,
+        array $inner_key_types,
+        array $inner_value_types,
+        int $max_keyed_array_size,
+        bool $appends_items,
+        bool $all_keyed_arrays,
+        bool $all_nonempty_lists,
+        bool $all_int_offsets,
+        bool $any_nonempty,
+        bool $all_empty,
+        Codebase $codebase,
+    ): Union {
         $inner_key_type = null;
         $inner_value_type = null;
 

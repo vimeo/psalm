@@ -115,6 +115,58 @@ final class FileReferenceTest extends TestCase
         }
     }
 
+    public function testInaccessibleAndMissingConstantsUsedOutsideMethodsAreReferenced(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+
+        $this->addFile($file_path, '<?php
+            class A { private const C = 1; }
+            echo A::C;
+            echo A::MISSING;');
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertCount(1, $codebase->findReferencesToSymbol('A::C'));
+        $this->assertArrayHasKey(
+            CodeUseGraph::fileNode($file_path),
+            $codebase->code_use_graph->getReferencingNodes(CodeUseGraph::missingClassConstantNode('a', 'MISSING')),
+        );
+    }
+
+    public function testTheConstantOfATraitIsReferencedThroughTheClassUsingItAndItsAlias(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+
+        $expected = ['2:81:self::C', '5:22:A::C', '6:22:AliasOfA::C'];
+
+        $this->testReferenceLocationsThroughInheritingClasses(
+            '<?php
+                trait T { public const C = 1; public function m(): int { return self::C; } }
+                class A { use T; }
+                class_alias(A::class, "AliasOfA");
+                echo A::C;
+                echo AliasOfA::C;',
+            ['T::C' => $expected, 'A::C' => $expected, 'AliasOfA::C' => $expected],
+        );
+    }
+
+    public function testAnEnumCaseIsReferencedThroughTheAliasOfItsEnum(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $expected = ['4:22:Suit::Hearts', '5:22:SuitAlias::Hearts'];
+
+        $this->testReferenceLocationsThroughInheritingClasses(
+            '<?php
+                enum Suit { case Hearts; }
+                class_alias(Suit::class, "SuitAlias");
+                $a = Suit::Hearts;
+                $b = SuitAlias::Hearts;',
+            ['Suit::Hearts' => $expected, 'SuitAlias::Hearts' => $expected],
+        );
+    }
+
     public function testReferenceLocationsAreRemovedWithTheirSourceNode(): void
     {
         $file_path = self::$src_dir_path . 'somefile.php';
@@ -516,6 +568,25 @@ final class FileReferenceTest extends TestCase
 
         self::assertSame([], $provider->getFilesInheritingFromFile($file_path));
         self::assertSame([], $provider->getFilesReferencingFile($file_path));
+    }
+
+    public function testCacheMissingAnItemIsNotPartlyLoaded(): void
+    {
+        $cache = $this->getMockBuilder(FileReferenceCacheProvider::class)
+            ->setConstructorArgs([new TestConfig(), '', CacheMode::Memory])
+            ->onlyMethods(['getCachedIssues'])
+            ->getMock();
+        $cache->expects(self::atLeastOnce())->method('getCachedIssues')->willReturn(null);
+
+        $file_path = $this->scanFileWithReferenceCache($cache);
+        $this->project_analyzer->getCodebase()->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        self::assertArrayHasKey('b::foo', $cache->getAnalyzedMethodCache()[$file_path] ?? []);
+
+        FileReferenceProvider::clearCache();
+        $provider = new FileReferenceProvider($this->file_provider, $cache);
+
+        self::assertFalse($provider->loadReferenceCache());
+        self::assertSame([], $provider->getAnalyzedMethods());
     }
 
     public function testAnalysisWritesTheReferenceCacheOnce(): void
@@ -1109,6 +1180,76 @@ final class FileReferenceTest extends TestCase
                     'TA::shared' => ['6:38:sharedA', '7:43:sharedA'],
                     'TB::shared' => [],
                     'AlChild::sharedA' => ['7:43:sharedA'],
+                ],
+            ],
+            'propertyOfAParentClass' => [
+                '<?php
+                    class A { public int $p = 1; public static int $s = 1; }
+                    class B extends A {}
+                    class C { public int $p = 1; }
+                    echo (new B())->p;
+                    echo (new A())->p;
+                    echo B::$s;
+                    echo (new C())->p;',
+                [
+                    'A::$p' => ['5:26:(new B())->p', '6:26:(new A())->p'],
+                    'B::$p' => ['5:26:(new B())->p', '6:26:(new A())->p'],
+                    'B::$s' => ['7:26:B::$s'],
+                    'C::$p' => ['8:26:(new C())->p'],
+                ],
+            ],
+            'constantOfAParentClassAndInterface' => [
+                '<?php
+                    interface I { const K = 1; }
+                    class A implements I { /** @var int */ const C = 1; }
+                    class B extends A {}
+                    class D extends B { /** @var int */ const C = 2; }
+                    echo A::C;
+                    echo B::C;
+                    echo D::C;
+                    echo B::K;',
+                [
+                    'I::K' => ['9:26:B::K'],
+                    'A::C' => ['6:26:A::C', '7:26:B::C'],
+                    'B::C' => ['6:26:A::C', '7:26:B::C'],
+                    'D::C' => ['8:26:D::C'],
+                ],
+            ],
+            'constantOfANativeInterface' => [
+                '<?php
+                    class A extends DateTime {}
+                    echo DateTimeInterface::ATOM;
+                    echo DateTime::ATOM;
+                    echo A::ATOM;',
+                [
+                    'DateTimeInterface::ATOM' => [
+                        '3:26:DateTimeInterface::ATOM',
+                        '4:26:DateTime::ATOM',
+                        '5:26:A::ATOM',
+                    ],
+                    'DateTime::ATOM' => ['4:26:DateTime::ATOM', '5:26:A::ATOM'],
+                ],
+            ],
+            'constantUsedOutsideMethods' => [
+                '<?php
+                    class A { const C = 1; }
+                    class B {
+                        const D = A::C;
+                        public int $p = A::C;
+                        public function m(int $i = A::C): int { return A::C; }
+                    }
+                    function f(int $i = A::C): int { return A::C; }
+                    echo A::C;',
+                [
+                    'A::C' => [
+                        '4:35:A::C',
+                        '5:41:A::C',
+                        '6:52:A::C',
+                        '6:72:A::C',
+                        '8:41:A::C',
+                        '8:61:A::C',
+                        '9:26:A::C',
+                    ],
                 ],
             ],
             'throughAnAliasOfANestedTraitMethod' => [

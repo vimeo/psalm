@@ -201,7 +201,7 @@ final class UnaryPlusMinusAnalyzer
             );
 
             if ($stmt_value_type && $stmt_value_type->parent_nodes) {
-                $input_taints = $statements_analyzer->getCodebase()->getInputTaints();
+                $input_taints = $statements_analyzer->codebase->getInputTaints();
                 // the result is a number (or a number object, which is no different as a string) whatever the operand
                 // is, as any other operand throws: it carries what a number can carry
                 // (see BinaryOpAnalyzer::addDataFlow())

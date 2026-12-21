@@ -5,13 +5,23 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\CodeLocation\Raw;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\ContainsParentNodesVisitor;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+use Psalm\Type;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTypeAlias;
+use Psalm\Type\Union;
 
 use function array_map;
+use function array_values;
 use function getcwd;
 
 use const DIRECTORY_SEPARATOR;
@@ -145,6 +155,107 @@ final class TypeAnnotationTest extends TestCase
         );
     }
 
+    public function testObjectNextToARecursiveTypeAliasIsFound(): void
+    {
+        $this->addFile('somefile.php', <<<'PHP'
+            <?php
+            /**
+             * @psalm-type Chain = array{item: stdClass|null, next: Chain|null}
+             * @psalm-type Box = array{chain: Chain|null, box: Box|null}
+             * @psalm-type Names = array{name: string|null, next: Names|null}
+             */
+            final class Chains {
+                /**
+                 * @param Box $box
+                 * @param Names $names
+                 */
+                public static function show(array $box, array $names): void {}
+            }
+            PHP);
+        $this->analyzeFile('somefile.php', new Context());
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $holds_no_object = [];
+        foreach ($codebase->classlike_storage_provider->get('Chains')->methods['show']->params as $param) {
+            $this->assertNotNull($param->type);
+            $type = TypeExpander::expandUnion($codebase, $param->type, 'Chains', 'Chains', null);
+            $holds_no_object[$param->name] = $type->holdsNoObject();
+        }
+
+        $this->assertSame(['box' => false, 'names' => true], $holds_no_object);
+    }
+
+    public function testTypeAliasOfItselfWithoutATypeAroundIsReportedOnce(): void
+    {
+        $this->project_analyzer->getCodebase()->config->throw_exception = false;
+
+        $this->addFile('somefile.php', <<<'PHP'
+            <?php
+            /** @psalm-type Number = int|Number */
+            final class Wrong {}
+            PHP);
+        $this->analyzeFile('somefile.php', new Context(), false);
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesData() as $file_issues) {
+            foreach ($file_issues as $issue) {
+                $issues[] = $issue->type . ':' . $issue->line_from;
+            }
+        }
+
+        $this->assertSame(['InvalidDocblock:3'], $issues);
+    }
+
+    public function testDataFlowNextToARecursiveTypeAliasIsKept(): void
+    {
+        $this->addFile('somefile.php', <<<'PHP'
+            <?php
+            /** @psalm-type Input = array<string, int|Input> */
+            final class Request {}
+            PHP);
+        $this->analyzeFile('somefile.php', new Context());
+
+        $node = DataFlowNode::getForAssignment('input', new Raw("", "somefile.php", "somefile.php", 0, 0));
+        $alias = new TTypeAlias('Request', 'Input');
+        $clean = Union::makeRecursive([
+            $alias,
+            TKeyedArray::make(['name' => new Union([new TString()])]),
+        ]);
+        $tainted = Union::makeRecursive([
+            $alias,
+            TKeyedArray::make(['name' => new Union([new TString()], ['parent_nodes' => [$node->id => $node]])]),
+        ]);
+
+        $this->assertSame($clean->getId(), $tainted->getId());
+        $this->assertFalse(ContainsParentNodesVisitor::anyMatches(array_values($clean->getAtomicTypes())));
+        $this->assertTrue(ContainsParentNodesVisitor::anyMatches(array_values($tainted->getAtomicTypes())));
+        $this->assertFalse(ContainsParentNodesVisitor::anyMatches(array_values($clean->getAtomicTypes())));
+    }
+
+    public function testDataFlowInARecursiveTypeAliasIsKeptWhenCombined(): void
+    {
+        $this->addFile('somefile.php', <<<'PHP'
+            <?php
+            /** @psalm-type Input = array<string, int|Input> */
+            final class Request {}
+            PHP);
+        $this->analyzeFile('somefile.php', new Context());
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $node = DataFlowNode::getForAssignment('input', new Raw("", "somefile.php", "somefile.php", 0, 0));
+        $alias = new TTypeAlias('Request', 'Input');
+        $in_array = static fn(Union $name): Union => new Union([TKeyedArray::make([
+            'value' => Union::makeRecursive([$alias, TKeyedArray::make(['name' => $name])]),
+        ])]);
+        $clean = $in_array(new Union([new TString()]));
+        $tainted = $in_array(new Union([new TString()], ['parent_nodes' => [$node->id => $node]]));
+
+        foreach ([[$clean, $tainted], [$tainted, $clean]] as [$first, $second]) {
+            $combined = Type::combineUnionTypes($first, $second, $codebase);
+            $this->assertTrue(ContainsParentNodesVisitor::anyMatches(array_values($combined->getAtomicTypes())));
+        }
+    }
+
     /**
      * @psalm-pure
      */
@@ -204,6 +315,90 @@ final class TypeAnnotationTest extends TestCase
                         /** @return X */
                         public function x(): array {
                             return ["a" => 1];
+                        }
+                    }
+
+                    $x = (new A())->x();',
+                'assertions' => [
+                    '$x===' => 'array{a: int}',
+                ],
+            ],
+            'importedTypeAliasIntersectedWithStaticIsNotStaticElsewhere' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @psalm-type Alias = Foo */
+                    class Types {}
+
+                    /** @psalm-import-type Alias from Types */
+                    class Bar extends Foo {
+                        /**
+                         * @param Alias&static $static
+                         * @param Alias $foo
+                         */
+                        public function f($static, $foo): void {
+                            /** @psalm-check-type-exact $static = Bar&static */;
+                            /** @psalm-check-type-exact $foo = Foo */;
+                        }
+                    }',
+            ],
+            'typeImportOfAnAliasDeclaredInADocblockBeforeAnotherOne' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type X = array{a: int}
+                     */
+
+                    /**
+                     * @psalm-type Y = array{b: string}
+                     */
+                    final class Other {}
+
+                    /**
+                     * @psalm-import-type X from Other
+                     * @psalm-import-type Y from Other
+                     */
+                    final class A {
+                        /** @return X */
+                        public function x(): array {
+                            return ["a" => 1];
+                        }
+
+                        /** @return Y */
+                        public function y(): array {
+                            return ["b" => "1"];
+                        }
+                    }
+
+                    $x = (new A())->x();
+                    $y = (new A())->y();',
+                'assertions' => [
+                    '$x===' => 'array{a: int}',
+                    '$y===' => 'array{b: string}',
+                ],
+            ],
+            'importOfAnAliasDeclaredTwiceIsTheOneTheClassUses' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type X = array{a: int}
+                     */
+
+                    /**
+                     * @psalm-type X = array{b: string}
+                     */
+                    final class Other {
+                        /** @return X */
+                        public function x(): array {
+                            return ["a" => 1];
+                        }
+                    }
+
+                    /**
+                     * @psalm-import-type X from Other
+                     */
+                    final class A {
+                        /** @return X */
+                        public function x(): array {
+                            return (new Other())->x();
                         }
                     }
 
@@ -767,6 +962,164 @@ final class TypeAnnotationTest extends TestCase
                      */
                     class C implements A {}
                 ',
+            ],
+            'classesImportingTypeAliasesFromEachOtherWithoutACycle' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-import-type Leaf from B
+                     * @psalm-type Root = array{first: Leaf, second: Leaf}
+                     */
+                    final class A {}
+
+                    /**
+                     * @psalm-import-type Root from A
+                     * @psalm-type Leaf = array{id: int}
+                     * @psalm-type Tree = array{root: Root, leaf: Leaf}
+                     */
+                    final class B {
+                        /** @param Tree $tree */
+                        public function getId(array $tree): int {
+                            return $tree["root"]["first"]["id"] + $tree["root"]["second"]["id"];
+                        }
+                    }',
+            ],
+            'typeAliasesImportedInACycle' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-import-type Child from Node
+                     * @psalm-type Tree = array{child: Child}|null
+                     */
+                    final class Root {}
+
+                    /**
+                     * @psalm-import-type Tree from Root
+                     * @psalm-type Child = array{tree: Tree}|null
+                     */
+                    final class Node {
+                        /** @param Child $child */
+                        public function show(?array $child): void {
+                            $deep = $child["tree"]["child"]["tree"]["child"] ?? null;
+                            /** @psalm-check-type-exact $deep = array{tree: array{child: Child}|null}|null */
+                            echo $deep === null ? "a" : "b";
+                        }
+                    }',
+            ],
+            'typeAliasesImportedInACycleOfThreeClasses' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-import-type TB from B
+                     * @psalm-type TA = list<TB>
+                     */
+                    final class A {}
+
+                    /**
+                     * @psalm-import-type TC from C
+                     * @psalm-type TB = array<string, TC>
+                     */
+                    final class B {}
+
+                    /**
+                     * @psalm-import-type TA from A as Other
+                     * @psalm-type TC = array{a?: Other}
+                     */
+                    final class C {
+                        /**
+                         * @param TC $c
+                         * @return TC
+                         */
+                        public function get(array $c): array {
+                            return $c;
+                        }
+                    }',
+            ],
+            'typeAliasLeadingToACycleItIsNotPartOf' => [
+                'code' => '<?php
+                    /** @psalm-import-type Pair from Pairs */
+                    final class User {
+                        /** @param Pair $pair */
+                        public function show(array $pair): void {}
+                    }
+
+                    /**
+                     * @psalm-import-type Child from Node
+                     * @psalm-type Pair = array{first: Child, second: Child}
+                     */
+                    final class Pairs {}
+
+                    /**
+                     * @psalm-import-type Child from Node
+                     * @psalm-type Tree = array{child: Child}|null
+                     */
+                    final class Root {}
+
+                    /**
+                     * @psalm-import-type Tree from Root
+                     * @psalm-type Child = array{tree: Tree}|null
+                     */
+                    final class Node {}',
+            ],
+            'typeAliasesImportedInACycleThroughAClassAlias' => [
+                'code' => '<?php
+                    class_alias(B::class, "AliasOfB");
+
+                    /**
+                     * @psalm-import-type TB from AliasOfB
+                     * @psalm-type TA = array{b?: TB}
+                     */
+                    final class A {}
+
+                    /**
+                     * @psalm-import-type TA from A
+                     * @psalm-type TB = array{a?: TA}
+                     */
+                    final class B {
+                        /** @param TB $b */
+                        public function show(array $b): void {}
+                    }',
+            ],
+            'typeAliasImportedFromItsOwnClass' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-import-type T from A as Same
+                     * @psalm-type T = array{a?: Same}
+                     */
+                    final class A {
+                        /** @param T $t */
+                        public function show(array $t): void {}
+                    }',
+            ],
+            'importedTypeAliasAsDefaultOfATemplateOfTheClassItNames' => [
+                'code' => '<?php
+                    /** @psalm-type IntNode = Node<int> */
+                    final class Types {}
+
+                    /**
+                     * @psalm-import-type IntNode from Types
+                     * @template T
+                     * @template TNext of Node = IntNode
+                     */
+                    final class Node {
+                        /** @var TNext|null */
+                        public ?Node $next = null;
+
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @psalm-import-type IntNode from Types */
+                    final class Reader {
+                        /** @return IntNode */
+                        public function read(): Node {
+                            return new Node(1);
+                        }
+                    }
+
+                    $node = (new Reader())->read();',
+                'assertions' => [
+                    '$node===' => 'Node<int, Node<int>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'importedTypeAliasAsBoundOfAUsedOrExtendedTemplate' => [
                 'code' => '<?php
@@ -1380,6 +1733,627 @@ final class TypeAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'recursiveTypeAliasIsReadAtAnyDepth' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Input = array<string, string|Input> */
+                    final class Request {
+                        /** @param Input $input */
+                        public static function first(array $input): string {
+                            foreach ($input as $value) {
+                                return is_array($value) ? self::first($value) : $value;
+                            }
+                            return '';
+                        }
+
+                        /** @return Input */
+                        public static function all(): array {
+                            return ['a' => ['b' => ['c' => ['d' => 'e']]]];
+                        }
+                    }
+                    $all = Request::all();
+                    $deep = $all['a']['b']['c'] ?? null;
+                    PHP,
+                'assertions' => [
+                    '$all===' => 'array<string, Request::Input|string>',
+                    '$deep===' => 'array<string, Request::Input|string>|null|string',
+                ],
+            ],
+            'phpstanRecursiveTypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @phpstan-type Tree array{value: int, children: list<Tree>} */
+                    final class Forest {
+                        /** @param Tree $tree */
+                        public static function sum(array $tree): int {
+                            $sum = $tree['value'];
+                            foreach ($tree['children'] as $child) {
+                                $sum += self::sum($child);
+                            }
+                            return $sum;
+                        }
+                    }
+                    echo Forest::sum(['value' => 1, 'children' => [['value' => 2, 'children' => []]]]);
+                    PHP,
+            ],
+            'recursiveTypeAliasesNamingEachOther' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type A = array{b: B|null}
+                     * @psalm-type B = array{a: A|null}
+                     */
+                    final class Pair {
+                        /** @return A */
+                        public static function get(): array {
+                            return ['b' => ['a' => ['b' => null]]];
+                        }
+                    }
+                    $next = Pair::get()['b']['a']['b'] ?? null;
+                    PHP,
+                'assertions' => [
+                    '$next===' => 'array{a: Pair::A|null}|null',
+                ],
+            ],
+            'recursiveTypeAliasUnfoldedByHandIsTheSameType' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type T = int|list<T>
+                     * @psalm-type U = int|list<int|list<U>>
+                     */
+                    final class Same {
+                        /** @param T $value */
+                        public static function t(int|array $value): void { self::u($value); }
+                        /** @param U $value */
+                        public static function u(int|array $value): void { if (is_int($value)) { self::t($value); } }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'combineRecursiveTypeAliasesWithClosuresInTheirShapes' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type T = array{a: int|null|Closure(T): T, b?: T}
+                     * @psalm-type V = array{a: int|null|Closure(V): V, b?: array{a: int|null|Closure(V): V, b?: V}}
+                     */
+                    final class Shapes {
+                        /**
+                         * @param T $t
+                         * @param V $v
+                         * @return T|V
+                         */
+                        public static function pick(bool $first, array $t, array $v): array {
+                            $picked = $first ? $t : $v;
+                            return $picked['b'] ?? $picked;
+                        }
+                    }
+                    PHP,
+            ],
+            'compareRecursiveTypeAliases' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type A = non-empty-array<string, int|A>
+                     * @psalm-type B = non-empty-array<string, string|B>
+                     */
+                    final class Values {
+                        /**
+                         * @param A $a
+                         * @param B $b
+                         */
+                        public static function same(array $a, array $b): bool {
+                            return $a === $b || $a == $b || in_array($a, [$b], true);
+                        }
+                    }
+                    PHP,
+            ],
+            'assertRecursiveTypeAliasOnAnother' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type A = array<string, int|string|A>
+                     * @psalm-type B = array<string, int|null|B>
+                     */
+                    final class Values {
+                        /** @psalm-assert B $value */
+                        public static function assertB(mixed $value): void {
+                            if (!is_array($value)) {
+                                throw new Exception();
+                            }
+                        }
+
+                        /** @param A $a */
+                        public static function narrow(array $a): void {
+                            self::assertB($a);
+                            /** @psalm-check-type-exact $a = array<string, int|B> */
+                            self::takeB($a);
+                        }
+
+                        /** @param B $b */
+                        public static function takeB(array $b): void {
+                            echo count($b);
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'compareRecursiveTypeAliasWithAnother' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type A = array<string, int|string|A>
+                     * @psalm-type B = array<string, int|null|B>
+                     */
+                    final class Values {
+                        /**
+                         * @param A $a
+                         * @param B $b
+                         */
+                        public static function compare(array $a, array $b): void {
+                            if ($a === $b) {
+                                self::takeA($a);
+                            }
+                        }
+
+                        /** @param A $a */
+                        public static function takeA(array $a): void {
+                            echo count($a);
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'filterRecursiveTypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Input = array<string, string|Input> */
+                    final class Query {
+                        /** @return Input */
+                        public static function get(): array { return ['a' => ['b' => '1']]; }
+                    }
+                    $ints = filter_var(Query::get(), FILTER_VALIDATE_INT, FILTER_FORCE_ARRAY);
+                    PHP,
+                'assertions' => [
+                    '$ints===' => 'array<0|string, array<string, array<string, mixed>|false|int>|false|int>',
+                ],
+            ],
+            'freshObjectOrRecursiveTypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Counter { public int $n = 0; }
+                    /** @psalm-type Input = array<string, string|Input> */
+                    final class Query {
+                        /**
+                         * @param Input $input
+                         * @psalm-pure
+                         */
+                        public static function count(bool $new, array $input): int {
+                            $value = $new ? new Counter() : $input;
+                            if ($value instanceof Counter) {
+                                $value->n = 1;
+                                return $value->n;
+                            }
+                            return 0;
+                        }
+                    }
+                    PHP,
+            ],
+            'replaceATemplateNextToARecursiveTypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Input = array<string, string|Input> */
+                    final class Query {
+                        /** @param Input $input */
+                        public static function count(array $input, string $key): int {
+                            /**
+                             * @template T
+                             * @param T $value
+                             */
+                            $with = static function (mixed $value) use ($input, $key) {
+                                $input[$key] = $value;
+                                return $input;
+                            };
+                            $with_int = $with(1);
+                            /** @psalm-check-type-exact $with_int = non-empty-array<string, 1|string|Input> */
+                            $with_mixed = $with(json_decode('1'));
+                            /** @psalm-check-type-exact $with_mixed = non-empty-array<string, mixed> */
+                            return count($with_int) + count($with_mixed);
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType'],
+                'php_version' => '8.0',
+            ],
+            'recursiveTypeAliasInArrayFunctions' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Input = array<string, string|Input> */
+                    final class Request {
+                        /** @return Input */
+                        public static function all(): array { return []; }
+                    }
+                    $all = Request::all();
+                    $merged = array_merge($all, Request::all());
+                    $replaced = array_replace_recursive($all, Request::all());
+                    $sizes = array_map(static fn($v): int => is_array($v) ? count($v) : strlen($v), $all);
+                    array_walk_recursive($all, static function (string $value): void { echo $value; });
+                    PHP,
+                'assertions' => [
+                    '$merged===' => 'array<string, array<string, Request::Input|string>|string>',
+                    '$replaced===' => 'array<string, array<string, Request::Input|string>|string>',
+                    '$sizes===' => 'array<string, int<0, max>>',
+                ],
+            ],
+            'mergeRecursiveTypeAliasContainingItselfUnderARequiredKey' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Node = array{value: int, next: Node} */
+                    abstract class Chain {
+                        /** @return Node */
+                        abstract public static function get(): array;
+                    }
+                    /** @param class-string<Chain> $chain */
+                    function merge(string $chain): array {
+                        $merged = array_merge_recursive($chain::get(), $chain::get());
+                        /** @psalm-check-type $merged = array<'next'|'value', int|non-empty-array<array-key, mixed>> */
+                        return $merged;
+                    }
+                    PHP,
+            ],
+            'combineARecursiveTypeAliasWithEmptyAndOtherArrays' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type Input = array<string, string|Input>
+                     * @psalm-type Numbers = array{value: int, next: Numbers|null}
+                     */
+                    final class Request {
+                        /**
+                         * @param Input $input
+                         * @return Input
+                         */
+                        public static function reset(array $input): array {
+                            foreach ($input as $key => $value) {
+                                if (is_string($value)) {
+                                    $input[$key] = [];
+                                }
+                            }
+                            $deep = $input['a']['b'] ?? null;
+                            /** @psalm-check-type-exact $deep = array<string, Input|string>|string|null */
+                            echo is_string($deep) ? $deep : '';
+                            return $input;
+                        }
+
+                        /**
+                         * @param Input $input
+                         * @param Numbers $numbers
+                         */
+                        public static function replace(array $input, array $numbers): void {
+                            $replaced = array_replace_recursive($input, $numbers);
+                            $next = $replaced['next'] ?? null;
+                            echo is_array($next) ? count($next) : 'none';
+                        }
+                    }
+                    PHP,
+            ],
+            'typesComputedFromARecursiveTypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type Node = array{id: int, children: list<Node>}
+                     * @psalm-type Document = array{nodes: Node['children'], previous?: Document}
+                     * @psalm-type Values = array<string, int|Values>
+                     * @psalm-type Row = array{value: value-of<Values>, next?: Row}
+                     * @psalm-type Named = Node&array{name: string, parent?: Named}
+                     */
+                    final class Types {
+                        /** @return Document */
+                        public static function document(): array { return ['nodes' => []]; }
+                        /** @return Row */
+                        public static function row(): array { return ['value' => 1]; }
+                        /** @return Named */
+                        public static function named(): array { return ['id' => 1, 'children' => [], 'name' => 'a']; }
+                    }
+                    $nodes = Types::document()['previous']['nodes'] ?? null;
+                    $value = Types::row()['next']['value'] ?? null;
+                    $name = Types::named()['parent']['name'] ?? null;
+                    PHP,
+                'assertions' => [
+                    '$nodes===' => 'list<Types::Node>|null',
+                    '$value===' => 'array<string, Types::Values|int>|int|null',
+                    '$name===' => 'null|string',
+                ],
+            ],
+            'templateDefaultInARecursiveTypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @template D = T
+                     */
+                    interface Box {
+                        /** @return D */
+                        public function get(): mixed;
+                    }
+                    /**
+                     * @psalm-type Leaf = array{value: int, leaf?: Leaf}
+                     * @psalm-type Tree = Box<Tree|null>|array<string, Box<Leaf>>
+                     */
+                    final class Boxes {
+                        /** @param Tree $tree */
+                        public static function show(Box|array $tree): void {
+                            if (is_array($tree)) {
+                                foreach ($tree as $box) { echo $box->get()['value']; }
+                            } else {
+                                $inner = $tree->get();
+                                if ($inner !== null) { self::show($inner); }
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInARecursiveTypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Link = array{item: self, next?: Link} */
+                    class Item {
+                        public string $name = 'a';
+
+                        /** @param Link $link */
+                        public function add(array $link): void {
+                            $item = $link['next']['next']['item'] ?? null;
+                            echo $item === null ? '' : $item->name;
+                        }
+                    }
+                    final class Special extends Item {}
+                    (new Item())->add(['item' => new Special(), 'next' => ['item' => new Item()]]);
+                    PHP,
+            ],
+            'recursiveTypeAliasRefusedForStaticIsMixed' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Chain = array{item: static, next?: Chain} */
+                    abstract class Link {
+                        /** @param Chain $chain */
+                        public function set(array $chain): void {}
+                    }
+                    final class Last extends Link {}
+                    (new Last())->set(['item' => new Last()]);
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['InvalidDocblock'],
+            ],
+            'typeAliasRefusedForItselfWithoutATypeAroundIsMixed' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type Loop = Loop|int
+                     * @psalm-type Keys = array<key-of<Keys>, int>
+                     * @psalm-import-type There from Second
+                     * @psalm-type Here = There|int
+                     */
+                    final class First {
+                        /** @return Loop */
+                        public static function loop() { return 1; }
+                        /** @return Keys */
+                        public static function keys() { return []; }
+                        /** @return There */
+                        public static function there() { return 1; }
+                        /** @return list<Loop> */
+                        public static function loops(): array { return []; }
+                    }
+                    /**
+                     * @psalm-import-type Here from First
+                     * @psalm-type There = Here|string
+                     */
+                    final class Second {}
+                    $loop = First::loop();
+                    $keys = First::keys();
+                    $there = First::there();
+                    $loops = First::loops();
+                    PHP,
+                'assertions' => [
+                    '$loop===' => 'mixed',
+                    '$keys===' => 'mixed',
+                    '$there===' => 'mixed',
+                    '$loops===' => 'list<mixed>',
+                ],
+                'ignored_issues' => ['InvalidDocblock', 'InvalidTypeImport', 'MixedAssignment'],
+            ],
+            'recursiveTypeAliasInAnEarlierDocblock' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Tree = array{value: int, children: list<Tree>} */
+                    /** @psalm-type Name = string */
+                    final class Forest {
+                        /**
+                         * @param Tree $tree
+                         * @param Name $name
+                         */
+                        public static function first(array $tree, string $name): int {
+                            echo $name;
+                            return $tree['children'][0]['children'][0]['value'] ?? 0;
+                        }
+                    }
+                    $first = Forest::first(['value' => 1, 'children' => [['value' => 2, 'children' => []]]], 'a');
+                    PHP,
+                'assertions' => [
+                    '$first===' => 'int',
+                ],
+            ],
+            'parentInARecursiveTypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Node {}
+                    /** @psalm-type Chain = array{item: parent, next?: Chain} */
+                    class Link extends Node {}
+                    /** @psalm-import-type Chain from Link */
+                    final class Reader extends Link {
+                        /** @param Chain $chain */
+                        public static function read(array $chain): void {
+                            echo count($chain);
+                        }
+
+                        public static function run(): void {
+                            self::read(['item' => new Node(), 'next' => ['item' => new Node()]]);
+                        }
+                    }
+                    PHP,
+            ],
+            'staticNextToARecursiveTypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Thunk = int|Closure(Thunk): Thunk */
+                    final class Builder {
+                        /** @param (Closure(static): void)|Thunk $column */
+                        public function where(int|Closure $column): void {}
+
+                        public function extra(): void {}
+
+                        public function run(): void {
+                            $this->where(function ($query): void {
+                                if ($query instanceof self) {
+                                    $query->extra();
+                                }
+                            });
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertTypeAliasNestedInAnotherRecursiveOne' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template-covariant T */
+                    final class Box {}
+                    /**
+                     * @psalm-type T0 = string|array<string, int|string|T0|list<int>>|Closure(null|T2): (int|null|T1|array<string, int|null|T0>)
+                     * @psalm-type T1 = int|string|Box<int|null|T1>|Box<T1|Closure(int): (T2)>
+                     * @psalm-type T2 = array<string, T0>
+                     * @psalm-type V0 = string|array<string, int|string|array<string, int|string|V0|array<array-key, int>>|Closure(null|V2): (int|null|V1|array<array-key, int|null|V0>|string)|list<int>>|Closure(null|array<string, V0>): (int|null|V1|array<array-key, int|null|V0>)
+                     * @psalm-type V1 = int|string|Box<int|null|string|Box<int|null|V1>|Box<V1|Closure(int): (V2|string)|string>>|Box<int|string|Box<int|null|V1>|Box<V1|Closure(int): (V2)|string>|Closure(int): (array<string, V0|string>)>
+                     * @psalm-type V2 = array<string, V0>
+                     */
+                    final class Values {
+                        /** @psalm-assert T1 $value */
+                        public static function assertT1(mixed $value): void {}
+
+                        /** @param V1 $value */
+                        public static function narrow($value): void {
+                            self::assertT1($value);
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateIntersectedWithAShapeOfARecursiveTypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type Tree = array{value: int, name?: string, child?: Tree}
+                     * @psalm-type Input = array<string, int|Input>
+                     */
+                    final class Values {
+                        /**
+                         * @template T of array
+                         * @param T $data
+                         */
+                        public static function any(array $data): int {
+                            /** @var T&array{id: Tree} $data */
+                            return $data['id']['value'];
+                        }
+
+                        /**
+                         * @template T of Input
+                         * @param T $data
+                         */
+                        public static function input(array $data): int {
+                            /** @var T&array{id: Tree} $data */
+                            return $data['id']['value'];
+                        }
+                    }
+                    PHP,
+            ],
+            'recursiveTypeAliasBoundingAStarProjectedTemplate' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type Item = array{children: Items|null}
+                     * @psalm-type Items = non-empty-array<int, Item|string>
+                     */
+                    final class Tree {}
+                    /**
+                     * @psalm-import-type Items from Tree
+                     * @template TFirst of Items
+                     * @template TSecond of Items
+                     */
+                    final class Pair {
+                        /** @param TFirst $value */
+                        public function setFirst(array $value): void {}
+                    }
+                    /** @param Pair<list{'a'}, *> $pair */
+                    function fill(Pair $pair): void {
+                        $pair->setFirst(['a']);
+                    }
+                    PHP,
+            ],
+            'replaceAnyArrayRecursivelyWithARecursiveTypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Lists = list<Lists|string> */
+                    final class Merge {
+                        /** @param Lists $lists */
+                        public static function into(array $any, array $lists): void {
+                            $merged = array_replace_recursive($any, $lists);
+                            echo count($merged);
+                        }
+                    }
+                    PHP,
+            ],
+            'recursiveTypeAliasOfObjectsAndClosures' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+                    /**
+                     * @psalm-type Nested = null|Box<Nested>
+                     * @psalm-type Thunk = int|Closure(): Thunk
+                     */
+                    final class Run {
+                        /** @param Nested $box */
+                        public static function open(?Box $box): void {
+                            while ($box !== null) { $box = $box->value; }
+                        }
+                        /** @param Thunk $thunk */
+                        public static function call(int|Closure $thunk): int {
+                            while ($thunk instanceof Closure) { $thunk = $thunk(); }
+                            return $thunk;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'typeAliasResolvesForwardReferenceWithinSameDocblock' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1844,6 +2818,25 @@ final class TypeAnnotationTest extends TestCase
                     class User {}',
                 'error_message' => 'InvalidTypeImport',
             ],
+            'typeAliasesThatAreEachOther' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-import-type TB from B
+                     * @psalm-type TA = TB
+                     */
+                    final class A {}
+
+                    /**
+                     * @psalm-import-type TA from A
+                     * @psalm-type TB = TA
+                     */
+                    final class B {
+                        /** @param TB $b */
+                        public function show($b): void {}
+                    }',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:43 - Type alias TB imported from B is circular',
+            ],
             'classTypeAliasFromInvalidClass' => [
                 'code' => '<?php
                     namespace Barrr;
@@ -1991,6 +2984,86 @@ final class TypeAnnotationTest extends TestCase
                      */
                     function test(array $input):void {}',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'recursiveTypeAliasesThatAreNeverIdentical' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type Ints = array{value: int, next: Ints|null}
+                     * @psalm-type Strings = array{value: string, next: Strings|null}
+                     */
+                    final class Chains {
+                        /**
+                         * @param Ints $ints
+                         * @param Strings $strings
+                         */
+                        public static function same(array $ints, array $strings): bool {
+                            return $ints === $strings;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'recursiveTypeAliasDeepMismatch' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Input = array<string, string|Input> */
+                    final class Request {
+                        /** @param Input $input */
+                        public static function send(array $input): void { echo count($input); }
+                    }
+                    Request::send(['a' => ['b' => ['c' => ['d' => 1.5]]]]);
+                    PHP,
+                'error_message' => 'Argument 1 of Request::send expects array<string, Request::Input|string>, but',
+            ],
+            'staticInARecursiveTypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Link = array{item: static, next?: Link} */
+                    abstract class Item {}
+                    PHP,
+                'error_message' => 'Invalid type alias Link provided: it refers to itself, so it can\'t use static',
+            ],
+            'staticInATypeAliasNamedByARecursiveOne' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Same = class-string<static> */
+                    abstract class Item {}
+
+                    /**
+                     * @psalm-import-type Same from Item
+                     * @psalm-type Link = array{item: Same, next?: Link}
+                     */
+                    final class Links {}
+                    PHP,
+                'error_message' => 'Invalid type alias Link provided: it refers to itself, so it can\'t use static',
+            ],
+            'recursiveTypeAliasComputedFromItselfThroughAnother' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type Outer = array{inner?: value-of<Inner>}
+                     * @psalm-type Inner = array<string, Outer>
+                     */
+                    final class Types {}
+                    PHP,
+                'error_message' => 'Invalid type alias Outer provided: it is computed from itself',
+            ],
+            'typeAliasOfItselfWithoutATypeAround' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type A = int|A */
+                    final class Circular {}
+                    PHP,
+                'error_message' => 'Invalid type alias A provided: it can only refer to itself inside another type',
+            ],
+            'typeAliasComputedFromItself' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type A = array<key-of<A>, int> */
+                    final class Circular {}
+                    PHP,
+                'error_message' => 'Invalid type alias A provided: it can only refer to itself inside another type',
             ],
             'invalidTypeAliasReportsOriginalParseError' => [
                 'code' => '<?php

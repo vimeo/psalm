@@ -1334,6 +1334,8 @@ final class UnusedCodeTest extends TestCase
                 'MissingDependency',
                 'PossiblyUnusedMethod',
                 'PossiblyUnusedMethod',
+                'UnanalyzedCode',
+                'UnanalyzedCode',
                 'UndefinedClass',
                 'UndefinedClass',
                 'UndefinedClass',
@@ -1511,6 +1513,15 @@ final class UnusedCodeTest extends TestCase
 
                     iterator_to_array(load());',
                 'ignored_issues' => [],
+            ],
+            'unusedDocblockParamSuppressedOnTheFunction' => [
+                'code' => '<?php
+                    /**
+                     * @param string $param
+                     * @psalm-suppress UnusedDocblockParam
+                     */
+                    function f(): void {}
+                    f();',
             ],
             'globalBoundBeforeACallThatWritesItIsUsedByTheReadAfterTheCall' => [
                 'code' => '<?php
@@ -3282,6 +3293,22 @@ final class UnusedCodeTest extends TestCase
                         return $f;
                     }',
             ],
+            'unusedNamedByReferenceVariadicFunctionCall' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function bar(string &...$strings): int
+                    {
+                        return count($strings);
+                    }
+
+                    function baz(): string
+                    {
+                        $f = "foo";
+                        bar(str: $f);
+
+                        return $f;
+                    }',
+            ],
             'functionCallUsedInThrow' => [
                 'code' => '<?php
                     /**
@@ -4475,6 +4502,18 @@ final class UnusedCodeTest extends TestCase
                 'error_message' => 'UnusedProperty',
                 'php_version' => '8.0',
             ],
+            'privatePropertyReadByVariableNameHasPotentialReferences' => [
+                'code' => '<?php
+                    final class A {
+                        private int $foo = 1;
+
+                        public function get(string $name): mixed { return $this->$name; }
+                    }
+
+                    echo (string) (new A)->get("foo");',
+                'error_message' => 'Cannot find explicit references to private property A::$foo (but did find some potential references',
+                'php_version' => '8.0',
+            ],
             'protectedPropertyOfAChildReadAsAColumnFromASiblingScopeIsUnused' => [
                 'code' => '<?php
                     class Row {
@@ -4694,6 +4733,26 @@ final class UnusedCodeTest extends TestCase
                         return $a;
                     }',
                 'error_message' => 'UnusedPsalmSuppress',
+            ],
+            'unusedMethodCallAfterArraySplice' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-mutation-free */
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param list<int> $list */
+                    function f(array $list, A $a): array {
+                        array_splice($list, 1);
+                        $a->get();
+
+                        return $list;
+                    }
+
+                    f([1], new A());',
+                'error_message' => 'UnusedMethodCall',
             ],
             'unusedResultOfAPureStaticMethodCall' => [
                 'code' => '<?php

@@ -54,6 +54,7 @@ use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\TaintedCall;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\LanguageServer\PHPMarkdownContent;
+use Psalm\Internal\LanguageServer\PositionConverter;
 use Psalm\Internal\LanguageServer\Reference;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
@@ -129,10 +130,8 @@ use function str_replace;
 use function str_starts_with;
 use function strlen;
 use function strpos;
-use function strrpos;
 use function strtolower;
 use function substr;
-use function substr_count;
 use function uasort;
 
 use const PHP_INT_SIZE;
@@ -455,6 +454,9 @@ final class Codebase
         $this->file_reference_provider = $providers->file_reference_provider;
         $this->statements_provider = $providers->statements_provider;
         $this->code_use_graph = $providers->file_reference_provider->code_use_graph;
+        $this->all_functions_global = $config->all_functions_global;
+        $this->all_constants_global = $config->all_constants_global;
+        $this->literal_array_key_check = $config->literal_array_key_check;
 
         self::$stubbed_constants = [];
         self::$unresolved_stubbed_constants = [];
@@ -471,8 +473,6 @@ final class Codebase
             $providers->file_reference_provider,
             $progress,
         );
-
-        $this->loadAnalyzer();
 
         $this->functions = new Functions($providers->file_storage_provider, $reflection);
 
@@ -764,6 +764,10 @@ final class Codebase
             return $this->reportTaintRegistrationError('"none" is not a taint: it means no taint', $location);
         }
 
+        if (str_starts_with($taint_type, '(')) {
+            return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
+        }
+
         // When scanning runs in forked worker processes, register new taints in the parent's single
         // authoritative registry so that every worker resolves a given taint name to the same bit. Workers
         // assign bits from independent counters, so without this two brand-new taints first seen by
@@ -771,10 +775,6 @@ final class Codebase
         // corrupting the merged storage and the taint findings built from it.
         if ($this->taint_registration_channel !== null) {
             return $this->registerTaintViaParent($this->taint_registration_channel, $taint_type, $location);
-        }
-
-        if (str_starts_with($taint_type, '(')) {
-            return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
         }
 
         if ($this->project_cache_provider === null) {
@@ -892,10 +892,6 @@ final class Codebase
      */
     private function registerTaintViaParent(Channel $channel, string $taint_type, ?CodeLocation $location): ?int
     {
-        if (str_starts_with($taint_type, '(')) {
-            return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
-        }
-
         $channel->send($taint_type);
         $response = $channel->receive();
         $this->taint_count = $response['count'];
@@ -1134,7 +1130,7 @@ final class Codebase
         $this->loadAnalyzer();
 
         if ($force) {
-            FileReferenceProvider::clearCache();
+            $this->file_reference_provider->forgetAnalysis();
         }
 
         $this->file_reference_provider->loadReferenceCache(false);
@@ -1153,10 +1149,13 @@ final class Codebase
             $parser_cache_provider = $this->statements_provider->parser_cache_provider;
 
             foreach ($candidate_files as $candidate_file_path) {
-                if ($parser_cache_provider->hasChanged(
-                    $candidate_file_path,
-                    $this->file_provider->getContents($candidate_file_path),
-                )) {
+                // a new file has nothing to compare its contents with
+                if (!$this->file_storage_provider->has($candidate_file_path)
+                    || $parser_cache_provider->hasChanged(
+                        $candidate_file_path,
+                        $this->file_provider->getContents($candidate_file_path),
+                    )
+                ) {
                     $diff_files[] = $candidate_file_path;
                 }
             }
@@ -1165,7 +1164,10 @@ final class Codebase
         // a deleted file that is created again has nothing left to compare its contents with
         $created_again_files = [];
         foreach ($candidate_files as $candidate_file_path) {
-            if (isset($this->deleted_files[$candidate_file_path])) {
+            // the editor may still have a deleted file open
+            if (isset($this->deleted_files[$candidate_file_path])
+                && $this->file_provider->fileExists($candidate_file_path)
+            ) {
                 unset($this->deleted_files[$candidate_file_path]);
                 $created_again_files[] = $candidate_file_path;
             }
@@ -1183,6 +1185,11 @@ final class Codebase
         // the files inheriting from a file deleted since the last reload are scanned again too
         $deleted_files = array_keys($this->deleted_files, true, true);
         $this->deleted_files = array_fill_keys(array_keys($this->deleted_files), false);
+
+        // read before the scan replaces them
+        $previous_classlikes = $this->file_reference_provider->getClassLikesOfFiles(
+            [...$diff_files, ...$deleted_files],
+        );
 
         $referenced_files = $project_analyzer->getReferencedFilesFromDiff([...$diff_files, ...$deleted_files], false);
 
@@ -1280,6 +1287,9 @@ final class Codebase
         // the classes scanned again may make other `new`
         $this->constructor_argument_starts = null;
         $this->populator->populateCodebase();
+        $this->file_reference_provider->forgetAnalysisOfNodes(
+            $this->file_reference_provider->getNodesReferencingRedeclaredClassLikes($this, $previous_classlikes),
+        );
         // the files scanned again may declare other constants
         $this->global_constant_types_by_wildcard = [];
         $this->global_constant_names = null;
@@ -1610,7 +1620,7 @@ final class Codebase
 
     /**
      * @return array<string, CodeLocation>
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function findReferencesToSymbol(string $symbol): array
     {
@@ -1642,16 +1652,10 @@ final class Codebase
         $method_id_lc = strtolower($method_id);
 
         // calls whose return value is used are recorded on the return node
-        $locations = $this->code_use_graph->getReferenceLocations(CodeUseGraph::functionLikeNode($method_id_lc))
-            + $this->code_use_graph->getReferenceLocations(CodeUseGraph::functionLikeReturnNode($method_id_lc));
-
-        uasort(
-            $locations,
-            static fn(CodeLocation $a, CodeLocation $b): int
-                => [$a->file_path, $a->raw_file_start] <=> [$b->file_path, $b->raw_file_start],
+        return self::sortLocations(
+            $this->code_use_graph->getReferenceLocations(CodeUseGraph::functionLikeNode($method_id_lc))
+                + $this->code_use_graph->getReferenceLocations(CodeUseGraph::functionLikeReturnNode($method_id_lc)),
         );
-
-        return $locations;
     }
 
     /**
@@ -1662,9 +1666,14 @@ final class Codebase
     {
         /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
         [$fq_class_name, $property_name] = explode('::', $property_id);
+        $property_name = ltrim($property_name, '$');
+
+        // the uses of an inherited property are recorded on the class declaring it
+        $declaring_class = $this->classlikes->getStorageFor($fq_class_name)->declaring_property_ids[$property_name]
+            ?? $fq_class_name;
 
         return $this->code_use_graph->getReferenceLocations(
-            CodeUseGraph::propertyNode(strtolower($fq_class_name), ltrim($property_name, '$')),
+            CodeUseGraph::propertyNode(strtolower($declaring_class), $property_name),
         );
     }
 
@@ -1685,16 +1694,53 @@ final class Codebase
 
     /**
      * @return array<string, CodeLocation>
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function findReferencesToClassConstant(string $const_id): array
     {
         /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
         [$fq_class_name, $const_name] = explode('::', $const_id);
 
-        return $this->code_use_graph->getReferenceLocations(
-            CodeUseGraph::classConstantNode(strtolower($fq_class_name), $const_name),
+        $class_storage = $this->classlikes->getStorageFor($fq_class_name);
+        $class_name_lc = strtolower($class_storage->name ?? $fq_class_name);
+        // null for a constant of a native class
+        $declaration = ($class_storage->constants[$const_name] ?? null)?->location;
+
+        $locations = $this->code_use_graph->getReferenceLocations(
+            CodeUseGraph::classConstantNode($class_name_lc, $const_name),
         );
+
+        // a use is recorded on the class it names, which may only inherit the constant
+        foreach ($this->classlike_storage_provider->getAll() as $storage) {
+            if (isset($storage->constants[$const_name])
+                && $storage->constants[$const_name]->location === $declaration
+                && ($declaration !== null
+                    || isset($storage->parent_classes[$class_name_lc])
+                    || isset($storage->class_implements[$class_name_lc]))
+            ) {
+                $locations += $this->code_use_graph->getReferenceLocations(
+                    CodeUseGraph::classConstantNode(strtolower($storage->name), $const_name),
+                );
+            }
+        }
+
+        return self::sortLocations($locations);
+    }
+
+    /**
+     * @param array<string, CodeLocation> $locations
+     * @return array<string, CodeLocation>
+     * @psalm-pure
+     */
+    private static function sortLocations(array $locations): array
+    {
+        uasort(
+            $locations,
+            static fn(CodeLocation $a, CodeLocation $b): int
+                => [$a->file_path, $a->raw_file_start] <=> [$b->file_path, $b->raw_file_start],
+        );
+
+        return $locations;
     }
 
     /**
@@ -2150,6 +2196,7 @@ final class Codebase
     public function invalidateInformationForFile(string $file_path): void
     {
         $this->removeInformationForFile($file_path);
+        $this->file_reference_provider->clearTypeCoverageForFile($file_path);
         $this->deleted_files[$file_path] = true;
     }
 
@@ -2592,7 +2639,7 @@ final class Codebase
 
         $file_contents = $this->getFileContents($file_path);
 
-        $offset = $position->toOffset($file_contents);
+        $offset = PositionConverter::toOffset($position, $file_contents);
 
         $reference_maps = $this->analyzer->getMapsForFile($file_path);
 
@@ -2629,8 +2676,8 @@ final class Codebase
         }
 
         $range = new Range(
-            self::getPositionFromOffset($reference_start_pos, $file_contents),
-            self::getPositionFromOffset($reference_end_pos, $file_contents),
+            PositionConverter::fromOffset($reference_start_pos, $file_contents),
+            PositionConverter::fromOffset($reference_end_pos, $file_contents),
         );
 
         return new Reference($file_path, $symbol, $range);
@@ -2649,42 +2696,47 @@ final class Codebase
 
         $file_contents = $this->getFileContents($file_path);
 
-        $offset = $position->toOffset($file_contents);
+        $offset = PositionConverter::toOffset($position, $file_contents);
 
         [, , $argument_map] = $this->analyzer->getMapsForFile($file_path);
 
-        $reference = null;
-        $argument_number = null;
+        $argument = self::getInnermostArgument($argument_map, $offset);
 
-        if (!$argument_map) {
+        if ($argument === null) {
             return null;
         }
 
-        ksort($argument_map);
-
-        foreach ($argument_map as $start_pos => [$end_pos, $possible_reference, $possible_argument_number]) {
-            if ($offset < $start_pos) {
-                break;
-            }
-
-            if ($offset > $end_pos) {
-                continue;
-            }
-
-            $reference = $possible_reference;
-            $argument_number = $possible_argument_number;
-        }
-
-        if ($reference === null || $argument_number === null) {
-            return null;
-        }
+        [$start_pos, $end_pos, $reference, $argument_number] = $argument;
 
         $range = new Range(
-            self::getPositionFromOffset($start_pos, $file_contents),
-            self::getPositionFromOffset($end_pos, $file_contents),
+            PositionConverter::fromOffset($start_pos, $file_contents),
+            PositionConverter::fromOffset($end_pos, $file_contents),
         );
 
         return [$reference, $argument_number, $range];
+    }
+
+    /**
+     * The argument at an offset, that of the inner call in `foo(bar(|))`
+     *
+     * @param array<int, array{0: int, 1: non-empty-string, 2: int}> $argument_map
+     * @return array{int, int, non-empty-string, int}|null its start, its end, the function and the argument number
+     * @psalm-pure
+     */
+    private static function getInnermostArgument(array $argument_map, int $offset): ?array
+    {
+        $argument = null;
+
+        foreach ($argument_map as $start_pos => [$end_pos, $reference, $argument_number]) {
+            if ($offset >= $start_pos
+                && $offset <= $end_pos
+                && ($argument === null || $start_pos > $argument[0])
+            ) {
+                $argument = [$start_pos, $end_pos, $reference, $argument_number];
+            }
+        }
+
+        return $argument;
     }
 
     /**
@@ -2782,7 +2834,7 @@ final class Codebase
 
         $file_contents = $this->getFileContents($file_path);
 
-        $offset = $position->toOffset($file_contents);
+        $offset = PositionConverter::toOffset($position, $file_contents);
 
         $literal_part = $this->getBeginedLiteralPart($file_path, $position);
         $begin_literal_offset = $offset - strlen($literal_part);
@@ -2875,7 +2927,7 @@ final class Codebase
 
         $file_contents = $this->getFileContents($file_path);
 
-        $offset = $position->toOffset($file_contents);
+        $offset = PositionConverter::toOffset($position, $file_contents);
 
         preg_match('/\$?\w+$/', substr($file_contents, 0, $offset), $matches);
 
@@ -2885,26 +2937,24 @@ final class Codebase
     public function getTypeContextAtPosition(string $file_path, Position $position): ?Union
     {
         $file_contents = $this->getFileContents($file_path);
-        $offset = $position->toOffset($file_contents);
+        $offset = PositionConverter::toOffset($position, $file_contents);
 
         [$reference_map, $type_map, $argument_map] = $this->analyzer->getMapsForFile($file_path);
         if (!$reference_map && !$type_map && !$argument_map) {
             return null;
         }
-        foreach ($argument_map as $start_pos => [$end_pos, $function, $argument_num]) {
-            if ($offset < $start_pos || $offset > $end_pos) {
-                continue;
-            }
-            // First parameter to a function-like
-            $function_storage = $this->getFunctionStorageForSymbol($file_path, $function . '()');
-            if (!$function_storage || !$function_storage->params || !isset($function_storage->params[$argument_num])) {
-                return null;
-            }
 
-            return $function_storage->params[$argument_num]->type;
+        $argument = self::getInnermostArgument($argument_map, $offset);
+
+        if ($argument === null) {
+            return null;
         }
 
-        return null;
+        [, , $function, $argument_number] = $argument;
+
+        $function_storage = $this->getFunctionStorageForSymbol($file_path, $function . '()');
+
+        return ($function_storage->params[$argument_number] ?? null)?->type;
     }
 
     /**
@@ -3154,39 +3204,7 @@ final class Codebase
 
         $file_storage = $this->file_storage_provider->get($file_path);
 
-        $aliases = null;
-
-        foreach ($file_storage->classlikes_in_file as $fq_class_name => $_) {
-            try {
-                $class_storage = $this->classlike_storage_provider->get($fq_class_name);
-            } catch (Exception) {
-                continue;
-            }
-
-            if (!$class_storage->stmt_location) {
-                continue;
-            }
-
-            if ($offset > $class_storage->stmt_location->raw_file_start
-                && $offset < $class_storage->stmt_location->raw_file_end
-            ) {
-                $aliases = $class_storage->aliases;
-                break;
-            }
-        }
-
-        if (!$aliases) {
-            foreach ($file_storage->namespace_aliases as $namespace_start => $namespace_aliases) {
-                if ($namespace_start < $offset) {
-                    $aliases = $namespace_aliases;
-                    break;
-                }
-            }
-
-            if (!$aliases) {
-                $aliases = $file_storage->aliases;
-            }
-        }
+        $aliases = Functions::getNamespaceAliases($file_storage, $offset) ?? $file_storage->aliases;
 
         foreach ($matching_classlike_names as $fq_class_name) {
             $extra_edits = [];
@@ -3209,7 +3227,7 @@ final class Codebase
                 $class_name = (string) preg_replace('/^.*\\\/', '', $fq_class_name, 1);
 
                 if ($aliases->uses_end) {
-                    $position = self::getPositionFromOffset($aliases->uses_end, $file_contents);
+                    $position = PositionConverter::fromOffset($aliases->uses_end, $file_contents);
                     $extra_edits[] = new TextEdit(
                         new Range(
                             $position,
@@ -3218,7 +3236,7 @@ final class Codebase
                         "\n" . 'use ' . $fq_class_name . ';',
                     );
                 } else {
-                    $position = self::getPositionFromOffset($aliases->namespace_first_stmt_start, $file_contents);
+                    $position = PositionConverter::fromOffset($aliases->namespace_first_stmt_start, $file_contents);
                     $extra_edits[] = new TextEdit(
                         new Range(
                             $position,
@@ -3257,7 +3275,7 @@ final class Codebase
         if ($aliases) {
             $namespace_map += $aliases->uses_flipped;
             if ($aliases->namespace) {
-                $namespace_map[$aliases->namespace] = '';
+                $namespace_map[strtolower($aliases->namespace)] = '';
             }
         }
 
@@ -3275,8 +3293,22 @@ final class Codebase
             $in_namespace_map = false;
             foreach ($namespace_map as $namespace_name => $namespace_alias) {
                 if (str_starts_with($function_lowercase, $namespace_name . '\\')) {
-                    $function_name = $namespace_alias . '\\' . substr($function_name, strlen($namespace_name) + 1);
+                    $relative_name = substr($function_name, strlen($namespace_name) + 1);
+
+                    if ($aliases !== null && $namespace_alias === '') {
+                        $first_part = strtolower(explode('\\', $relative_name)[0]);
+
+                        // an import takes the name from the current namespace
+                        if (isset(
+                            (str_contains($relative_name, '\\') ? $aliases->uses : $aliases->functions)[$first_part],
+                        )) {
+                            break;
+                        }
+                    }
+
+                    $function_name = ($namespace_alias === '' ? '' : $namespace_alias . '\\') . $relative_name;
                     $in_namespace_map = true;
+                    break;
                 }
             }
             // If the function is not use'd, and it's not a global function
@@ -3386,28 +3418,6 @@ final class Codebase
             }
         }
         return $completion_items;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function getPositionFromOffset(int $offset, string $file_contents): Position
-    {
-        $file_contents = substr($file_contents, 0, $offset);
-
-        $offsetLength = $offset - strlen($file_contents);
-
-        //PHP 8.0: Argument #3 ($offset) must be contained in argument #1 ($haystack)
-        if (($textlen = strlen($file_contents)) < $offsetLength) {
-            $offsetLength = $textlen;
-        }
-
-        $before_newline_count = strrpos($file_contents, "\n", $offsetLength);
-
-        return new Position(
-            substr_count($file_contents, "\n"),
-            $offset - (int)$before_newline_count - 1,
-        );
     }
 
     /**

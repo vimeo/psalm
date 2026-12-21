@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Block;
 
 use Closure;
-use Override;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
@@ -44,10 +43,10 @@ use function array_values;
 use function count;
 use function explode;
 use function in_array;
+use function is_array;
 use function is_string;
-use function preg_match;
-use function preg_quote;
 use function spl_object_id;
+use function str_starts_with;
 
 /**
  * @internal
@@ -85,7 +84,7 @@ final class IfConditionalAnalyzer
                     [],
                     $outer_context->inside_loop,
                     new CodeLocation(
-                        $statements_analyzer->getSource(),
+                        $statements_analyzer,
                         $cond instanceof PhpParser\Node\Expr\BooleanNot
                             ? $cond->expr
                             : $cond,
@@ -299,7 +298,7 @@ final class IfConditionalAnalyzer
             if (isset($true_states['earlier']) || isset($false_states['earlier'])) {
                 $post_if_context->vars_in_scope[$assigned_var_id] = Type::combineUnionTypeArray(
                     [$post_if_context->vars_in_scope[$assigned_var_id], ...array_values($assigned_types)],
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                 );
                 $outer_context->vars_in_scope[$assigned_var_id] = $post_if_context->vars_in_scope[$assigned_var_id];
             }
@@ -318,7 +317,7 @@ final class IfConditionalAnalyzer
             if ($body_type !== null
                 && isset($if_context->vars_in_scope[$assigned_var_id])
                 && UnionTypeComparator::isContainedBy(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                     $body_type,
                     $if_context->vars_in_scope[$assigned_var_id],
                 )
@@ -390,7 +389,7 @@ final class IfConditionalAnalyzer
         $assigned_in_conditional_var_ids = $if_conditional_scope->assigned_in_conditional_var_ids;
         $cond_object_id = spl_object_id($cond);
 
-        [$if_clauses, $get_negated_clauses] = self::getConditionClauses(
+        [$if_clauses, $get_negated_clauses, $simplified_if_clauses] = self::getConditionClauses(
             $statements_analyzer,
             $cond,
             $cond_object_id,
@@ -443,7 +442,10 @@ final class IfConditionalAnalyzer
 
                 foreach ($c->possibilities as $key => $_value) {
                     foreach ($assigned_in_conditional_var_ids as $conditional_assigned_var_id => $_) {
-                        if (preg_match('/^' . preg_quote($conditional_assigned_var_id, '/') . '(\[|-|$)/', $key)) {
+                        if ($key === $conditional_assigned_var_id
+                            || str_starts_with($key, $conditional_assigned_var_id . '[')
+                            || str_starts_with($key, $conditional_assigned_var_id . '-')
+                        ) {
                             $c = new Clause([], $cond_object_id, $cond_object_id, true);
                             break 2;
                         }
@@ -476,11 +478,9 @@ final class IfConditionalAnalyzer
 
         $context->removeClausesOfVarsChangedSince($pre_cond_remove_vars);
 
-        $if_clauses = Algebra::simplifyCNF($if_clauses);
-
         $if_context->clauses = $body_entry_clauses
-            ? Algebra::simplifyCNF([...$body_entry_clauses, ...$if_clauses])
-            : $if_clauses;
+            ? Algebra::simplifyCNF([...$body_entry_clauses, ...$simplified_if_clauses])
+            : $simplified_if_clauses;
 
         if ($if_context->reconciled_expression_clauses) {
             $reconciled_expression_clauses = $if_context->reconciled_expression_clauses;
@@ -521,10 +521,10 @@ final class IfConditionalAnalyzer
 
     /**
      * The clauses of the condition, where a clause on an offset or a property of a variable that is mixed in the body
-     * is unknown, and a function returning those of its negation
+     * is unknown, a function returning those of its negation, and the clauses simplified
      *
      * @param array<string, Union> $pre_condition_vars_in_scope
-     * @return array{list<Clause>, Closure(): list<Clause>}
+     * @return array{list<Clause>, Closure(): list<Clause>, list<Clause>}
      */
     public static function getConditionClauses(
         StatementsAnalyzer $statements_analyzer,
@@ -571,9 +571,11 @@ final class IfConditionalAnalyzer
             $if_clauses[] = $clause->forgetItemsOfMixedVars($mixed_vars, $cond_object_id, $tracked_var_ids);
         }
 
+        $simplified_if_clauses = Algebra::simplifyCNF($if_clauses);
+
         $get_negated_clauses = static fn(): array => [
             ...FormulaGenerator::getNegatedFormula(
-                Algebra::simplifyCNF($if_clauses),
+                $simplified_if_clauses,
                 $cond,
                 $cond_object_id,
                 $context->self,
@@ -592,7 +594,7 @@ final class IfConditionalAnalyzer
             ),
         ];
 
-        return [$if_clauses, $get_negated_clauses];
+        return [$if_clauses, $get_negated_clauses, $simplified_if_clauses];
     }
 
     /**
@@ -875,7 +877,7 @@ final class IfConditionalAnalyzer
             }
         }
 
-        return $types === [] ? null : Type::combineUnionTypeArray($types, $statements_analyzer->getCodebase());
+        return $types === [] ? null : Type::combineUnionTypeArray($types, $statements_analyzer->codebase);
     }
 
     /**
@@ -1063,57 +1065,66 @@ final class IfConditionalAnalyzer
         PhpParser\Node\Expr $cond,
         bool $only_unconditional = false,
     ): array {
-        $visitor = new class ($only_unconditional) extends PhpParser\NodeVisitorAbstract {
-            /** @var list<PhpParser\Node\Expr\Assign|PhpParser\Node\Expr\AssignOp\Coalesce> */
-            public array $assignments = [];
+        $assignments = [];
+        self::addAssignmentsInCondition($cond, $only_unconditional, $assignments);
 
-            public function __construct(private readonly bool $only_unconditional)
-            {
+        return $assignments;
+    }
+
+    /**
+     * @param list<PhpParser\Node\Expr\Assign|PhpParser\Node\Expr\AssignOp\Coalesce> $assignments
+     * @param-out list<PhpParser\Node\Expr\Assign|PhpParser\Node\Expr\AssignOp\Coalesce> $assignments
+     */
+    private static function addAssignmentsInCondition(
+        PhpParser\Node $node,
+        bool $only_unconditional,
+        array &$assignments,
+    ): void {
+        if ($node instanceof PhpParser\Node\Expr\Closure
+            || $node instanceof PhpParser\Node\Expr\ArrowFunction
+            || $node instanceof PhpParser\Node\Stmt\ClassLike
+        ) {
+            return;
+        }
+
+        // `$a ??= $b` always gives `$a` its value, but its right operand may not run
+        if ($node instanceof PhpParser\Node\Expr\AssignOp\Coalesce) {
+            $assignments[] = $node;
+        }
+
+        if ($only_unconditional
+            && ($node instanceof PhpParser\Node\Expr\Ternary
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+                || $node instanceof PhpParser\Node\Expr\AssignOp\Coalesce
+                || $node instanceof PhpParser\Node\Expr\Match_
+                || $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall)
+        ) {
+            return;
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\Assign) {
+            $assignments[] = $node;
+        }
+
+        foreach ($node->getSubNodeNames() as $name) {
+            /** @var mixed $sub_node */
+            $sub_node = $node->$name;
+
+            if ($sub_node instanceof PhpParser\Node) {
+                self::addAssignmentsInCondition($sub_node, $only_unconditional, $assignments);
+            } elseif (is_array($sub_node)) {
+                /** @var mixed $item */
+                foreach ($sub_node as $item) {
+                    if ($item instanceof PhpParser\Node) {
+                        self::addAssignmentsInCondition($item, $only_unconditional, $assignments);
+                    }
+                }
             }
-
-            /** @psalm-capabilities read-props|write-this-props|write-refs */
-            #[Override]
-            public function enterNode(PhpParser\Node $node): ?int
-            {
-                if ($node instanceof PhpParser\Node\Expr\Closure
-                    || $node instanceof PhpParser\Node\Expr\ArrowFunction
-                    || $node instanceof PhpParser\Node\Stmt\ClassLike
-                ) {
-                    return PhpParser\NodeVisitor::DONT_TRAVERSE_CHILDREN;
-                }
-
-                // `$a ??= $b` always gives `$a` its value, but its right operand may not run
-                if ($node instanceof PhpParser\Node\Expr\AssignOp\Coalesce) {
-                    $this->assignments[] = $node;
-                }
-
-                if ($this->only_unconditional
-                    && ($node instanceof PhpParser\Node\Expr\Ternary
-                        || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
-                        || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                        || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
-                        || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
-                        || $node instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
-                        || $node instanceof PhpParser\Node\Expr\AssignOp\Coalesce
-                        || $node instanceof PhpParser\Node\Expr\Match_
-                        || $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch
-                        || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall)
-                ) {
-                    return PhpParser\NodeVisitor::DONT_TRAVERSE_CHILDREN;
-                }
-
-                if ($node instanceof PhpParser\Node\Expr\Assign) {
-                    $this->assignments[] = $node;
-                }
-
-                return null;
-            }
-        };
-
-        $traverser = new PhpParser\NodeTraverser();
-        $traverser->addVisitor($visitor);
-        $traverser->traverse([$cond]);
-
-        return $visitor->assignments;
+        }
     }
 }

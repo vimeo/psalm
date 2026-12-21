@@ -860,6 +860,63 @@ final class ArgTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'objectWithPropertiesAcceptsAGenericObjectWithTheTypeOfItsSecondTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    final class Pair {
+                        /** @var K */
+                        public $k;
+                        /** @var V */
+                        public $v;
+
+                        /**
+                         * @param K $k
+                         * @param V $v
+                         */
+                        public function __construct($k, $v) {
+                            $this->k = $k;
+                            $this->v = $v;
+                        }
+                    }
+
+                    /** @param object{k: int, v: string} $o */
+                    function takesObject(object $o): void {}
+
+                    /** @param Pair<int, string> $p */
+                    function f(Pair $p): void {
+                        takesObject($p);
+                    }',
+            ],
+            'objectWithPropertiesAcceptsAGenericObjectWithTheTypeOfItsThirdTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     * @template C
+                     */
+                    final class Triple {
+                        /**
+                         * @param A $a
+                         * @param B $b
+                         * @param C $c
+                         */
+                        public function __construct(public $a, public $b, public $c) {}
+                    }
+
+                    /** @param object{a: int, b: string, c: float} $o */
+                    function takesObject(object $o): void {}
+
+                    /** @param Triple<int, string, float> $t */
+                    function f(Triple $t): void {
+                        takesObject($t);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'unpackArrayOrTemplateBoundToTraversable' => [
                 'code' => '<?php
                     function foo(int $a, int $b): void {}
@@ -1066,6 +1123,19 @@ final class ArgTest extends TestCase
                         return $c;
                     }',
             ],
+            'defaultOfATemplatedParamGivenByName' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(T): void $c
+                     * @param T $d
+                     */
+                    function f(callable $c, int $x = 0, mixed $d = "a"): void {}
+                    f(function (int $i): void {}, d: 5);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'unpackByRefArg' => [
                 'code' => '<?php
                     function example (int &...$x): void {}
@@ -1077,6 +1147,128 @@ final class ArgTest extends TestCase
                     '$y' => 'int',
                     '$z' => 'array<int, int>',
                 ],
+            ],
+            'unpackShapesIntoByRefParams' => [
+                'code' => '<?php
+                    /** @param-out float $b */
+                    function g(int &$a, string &$b, string $c): void {
+                        $a = strlen($c);
+                        $b = 1.5;
+                    }
+
+                    $list = [1, "b", "c"];
+                    g(...$list);
+
+                    $after = ["b", "c"];
+                    $first = 1;
+                    g($first, ...$after);
+
+                    $named = ["c" => "c", "b" => "b", "a" => 1];
+                    g(...$named);',
+                'assertions' => [
+                    '$list===' => "list{int, float, 'c'}",
+                    '$after===' => "list{float, 'c'}",
+                    '$named===' => "array{a: int, b: float, c: 'c'}",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackIntoAByRefParamThenAByRefVariadic' => [
+                'code' => '<?php
+                    /**
+                     * @param-out float $a
+                     * @param-out bool $r
+                     */
+                    function f(int &$a, int|string &...$r): void {}
+
+                    $list = [1, "x", "y"];
+                    f(...$list);
+
+                    $named = ["a" => 1, "x" => "x"];
+                    f(...$named);',
+                'assertions' => [
+                    '$list===' => 'list{float, bool, bool}',
+                    '$named===' => 'array{a: float, x: bool}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackArraysOfUnknownLengthIntoByRefParams' => [
+                'code' => '<?php
+                    /** @param-out float $a */
+                    function f(int &$a, int $b = 0): void {
+                        $a = 1.5;
+                    }
+
+                    /**
+                     * @param list<int> $list
+                     * @param array<string, int> $map
+                     * @return array{list<int|float>, array<string, int|float>}
+                     */
+                    function g(array $list, array $map): array {
+                        f(...$list);
+                        f(...$map);
+
+                        return [$list, $map];
+                    }
+
+                    /** @param-out float $a */
+                    function v(int &...$a): void {}
+                    $z = [0];
+                    v(...$z);',
+                'assertions' => [
+                    '$z===' => 'array<int, float>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackTemplateBoundToAShapeIntoAByRefParam' => [
+                'code' => '<?php
+                    /** @param-out string $x */
+                    function change(int &$x): void {
+                        $x = "a";
+                    }
+
+                    /**
+                     * @template T of list{int}
+                     * @param T $args
+                     * @return list{string}
+                     */
+                    function f(array $args): array {
+                        change(...$args);
+
+                        return $args;
+                    }',
+            ],
+            'unpackTemplatedByRefArg' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $a
+                     * @param-out list<T> $a
+                     */
+                    function wrap(mixed &$a): void {
+                        $a = [$a];
+                    }
+
+                    $x = ["a"];
+                    wrap(...$x);',
+                'assertions' => [
+                    '$x===' => "list{list<'a'>}",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackValuesThatAreNoVariablesIntoByRefParams' => [
+                'code' => '<?php
+                    function f(int &$a, string &$b): void {}
+                    function v(int &...$a): void {}
+                    /** @return array{int, string} */
+                    function pair(): array { return [1, "a"]; }
+
+                    f(...[1, "a"]);
+                    f(...pair());
+                    v(...[1, 2]);',
             ],
             'callMapClassOptionalArg' => [
                 'code' => '<?php
@@ -2376,6 +2568,25 @@ final class ArgTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'unpackedLiteralOfTheWrongTypeIntoByRefParam' => [
+                'code' => '<?php
+                    function f(int &$a): void {}
+                    f(...["a"]);',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'defaultOfAnOmittedTemplatedParamBeforeANamedArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(T): void $c
+                     * @param T $d
+                     */
+                    function f(callable $c, mixed $d = "a", int $x = 0): void {}
+                    f(function (int $i): void {}, x: 5);',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'namedKeyOfUnpackedArrayOfTheWrongType' => [
                 'code' => '<?php
                     function foo(int $a, string $b, float $c): void {
@@ -2492,6 +2703,37 @@ final class ArgTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'objectWithPropertiesRejectsAGenericObjectWhoseSecondTemplateHasAnotherType' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    final class Pair {
+                        /** @var K */
+                        public $k;
+                        /** @var V */
+                        public $v;
+
+                        /**
+                         * @param K $k
+                         * @param V $v
+                         */
+                        public function __construct($k, $v) {
+                            $this->k = $k;
+                            $this->v = $v;
+                        }
+                    }
+
+                    /** @param object{v: int} $o */
+                    function takesObject(object $o): void {}
+
+                    /** @param Pair<int, string> $p */
+                    function f(Pair $p): void {
+                        takesObject($p);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'objectWithPropertiesRejectsAMissingPseudoProperty' => [
                 'code' => '<?php

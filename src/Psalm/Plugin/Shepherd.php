@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Plugin;
 
-use BadMethodCallException;
 use Override;
 use Psalm\Codebase;
 use Psalm\Config;
@@ -18,12 +17,9 @@ use Psalm\Progress\DebugProgress;
 use Psalm\Progress\Progress;
 use stdClass;
 
-use function array_filter;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
-use function array_merge;
-use function array_values;
 use function assert;
 use function curl_error;
 use function curl_exec;
@@ -34,8 +30,6 @@ use function error_get_last;
 use function explode;
 use function file_put_contents;
 use function function_exists;
-use function in_array;
-use function is_array;
 use function is_string;
 use function json_encode;
 use function ksort;
@@ -63,6 +57,7 @@ use const CURLOPT_RETURNTRANSFER;
 use const CURLOPT_TIMEOUT;
 use const CURLPROTO_HTTP;
 use const CURLPROTO_HTTPS;
+use const JSON_INVALID_UTF8_SUBSTITUTE;
 use const JSON_THROW_ON_ERROR;
 use const PHP_EOL;
 use const PHP_URL_HOST;
@@ -99,9 +94,9 @@ final class Shepherd implements AfterAnalysisInterface
     ): void {
         $progress = $event->getCodebase()->progress;
         $endpoint = $event->getCodebase()->config->shepherd_endpoint;
-        $writes_a_file = strtolower((string) parse_url($endpoint, PHP_URL_SCHEME)) === 'file';
+        $scheme = strtolower((string) parse_url($endpoint, PHP_URL_SCHEME));
 
-        if (!$writes_a_file && !function_exists('curl_init')) {
+        if ($scheme !== 'file' && !function_exists('curl_init')) {
             $progress->warning('Results not sent to Shepherd: ext-curl is missing');
 
             return;
@@ -117,13 +112,14 @@ final class Shepherd implements AfterAnalysisInterface
             return;
         }
 
-        if ($writes_a_file) {
+        if ($scheme === 'file') {
             self::writePayload($endpoint, $rawPayload, $progress);
-
-            return;
+        } elseif ($scheme === 'http' || $scheme === 'https') {
+            self::sendPayload($endpoint, $rawPayload, $progress);
+        } else {
+            // curl also reads other schemes, e.g. ftp://
+            $progress->warning('Results not sent to Shepherd: the URL must use http or https');
         }
-
-        self::sendPayload($endpoint, $rawPayload, $progress);
     }
 
     /**
@@ -142,45 +138,33 @@ final class Shepherd implements AfterAnalysisInterface
             return null;
         }
 
-        $source_control_info = $event->getSourceControlInfo();
-        $source_control_data = $source_control_info ? $source_control_info->toArray() : [];
-
-        if ($source_control_data === [] && isset($build_info['git']) && is_array($build_info['git'])) {
-            $source_control_data = $build_info['git'];
-        }
-
-        // A pull request is checked out as a merge commit that is not part of it: its review is made on its head
-        /** @var array{head?: array{id?: string|null}}|null $event_git */
-        $event_git = $build_info['git'] ?? null;
-        $pull_request_head = $event_git['head']['id'] ?? null;
-        if (isset($build_info['CI_PR_NUMBER'])
-            && $pull_request_head !== null
-            && isset($source_control_data['head'])
-            && is_array($source_control_data['head'])
-        ) {
-            $source_control_data['head']['id'] = $pull_request_head;
-        }
-
+        /** @var array{head: array{id: string|null, ...<string, mixed>}, ...<string, mixed>}|null $build_git */
+        $build_git = $build_info['git'] ?? null;
         unset($build_info['git']);
 
-        $issues_grouped_by_filename = $event->getIssues();
-        $normalized_data = $issues_grouped_by_filename === [] ? [] : array_values(array_filter(
-            array_merge(...array_values($issues_grouped_by_filename)), // flatten an array
-            static fn(IssueData $i): bool => $i->severity === IssueData::SEVERITY_ERROR,
-        ));
+        /** @var array{head?: array{id: string|null, ...<string, mixed>}, ...<string, mixed>} $git */
+        $git = $event->getSourceControlInfo()?->toArray() ?? $build_git ?? [];
 
-        $codebase = $event->getCodebase();
+        // A pull request is checked out as a merge commit that is not part of it: its review is made on its head
+        if (isset($build_info['CI_PR_NUMBER'], $build_git['head']['id'])) {
+            $git['head']['id'] = $build_git['head']['id'];
+        }
 
-        $baselined_issue_counts = IssueBuffer::getBaselinedIssueCounts();
-
+        $errors = [];
         $info_issue_counts = [];
-        foreach ($issues_grouped_by_filename as $file_issues) {
+        foreach ($event->getIssues() as $file_issues) {
             foreach ($file_issues as $issue) {
-                if ($issue->severity === IssueData::SEVERITY_INFO) {
+                if ($issue->severity === IssueData::SEVERITY_ERROR) {
+                    $errors[] = $issue;
+                } else {
                     $info_issue_counts[$issue->type] = ($info_issue_counts[$issue->type] ?? 0) + 1;
                 }
             }
         }
+
+        $codebase = $event->getCodebase();
+
+        $baselined_issue_counts = IssueBuffer::getBaselinedIssueCounts();
 
         // exact, as every issue the baseline covers reaches the event with severity info
         foreach ($baselined_issue_counts as $type => $count) {
@@ -196,8 +180,8 @@ final class Shepherd implements AfterAnalysisInterface
 
         return [
             'build' => $build_info,
-            'git' => $source_control_data,
-            'issues' => $normalized_data,
+            'git' => $git,
+            'issues' => $errors,
             'issue_counts' => ['baselined' => $baselined_issue_counts, 'info' => $info_issue_counts],
             'analysis' => [
                 'full' => ProjectAnalyzer::getInstance()->full_run,
@@ -255,7 +239,7 @@ final class Shepherd implements AfterAnalysisInterface
             $rawPayload['issue_counts'],
         );
 
-        return json_encode($rawPayload, JSON_THROW_ON_ERROR);
+        return json_encode($rawPayload, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
     }
 
     /**
@@ -264,13 +248,6 @@ final class Shepherd implements AfterAnalysisInterface
     private static function sendPayload(string $endpoint, array $rawPayload, Progress $progress): void
     {
         $payload = self::encodePayload($rawPayload);
-
-        // curl also reads local files (file://) and would show them as the response
-        if (!in_array(strtolower((string) parse_url($endpoint, PHP_URL_SCHEME)), ['http', 'https'], true)) {
-            $progress->warning('Results not sent to Shepherd: the URL must use http or https');
-
-            return;
-        }
 
         // Prepare new cURL resource
         $ch = curl_init($endpoint);
@@ -293,7 +270,7 @@ final class Shepherd implements AfterAnalysisInterface
         // Submit the POST request
         $curl_result = curl_exec($ch);
 
-        /** @var array{http_code: int, ssl_verify_result: int, ...<string, mixed>} $curl_info */
+        /** @var array{http_code: int, ...<string, mixed>} $curl_info */
         $curl_info = curl_getinfo($ch);
 
         // The endpoint may hold a secret (e.g. a token in its query): only its host is shown
@@ -305,14 +282,12 @@ final class Shepherd implements AfterAnalysisInterface
             return;
         }
 
-        if ($curl_info['ssl_verify_result'] > 1) {
-            $problem = 'SSL error: ' . self::getCurlSslErrorMessage($curl_info['ssl_verify_result']);
-        } elseif ($response_status_code === 0) {
-            $problem = curl_error($ch) ?: 'no response';
-        } elseif ($response_status_code >= 300 && $response_status_code < 400) {
-            $problem = "HTTP $response_status_code redirect";
-        } else {
+        if ($response_status_code >= 400) {
             $problem = "HTTP $response_status_code";
+        } elseif ($curl_result === false) {
+            $problem = curl_error($ch) ?: 'no response';
+        } else {
+            $problem = "HTTP $response_status_code redirect";
         }
 
         $progress->warning("Results not sent to Shepherd ($shepherd_host): $problem"
@@ -382,82 +357,5 @@ final class Shepherd implements AfterAnalysisInterface
         usort($secrets, static fn(string $a, string $b): int => strlen($b) <=> strlen($a));
 
         return $secrets;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function getCurlSslErrorMessage(int $ssl_verify_result): string
-    {
-        switch ($ssl_verify_result) {
-            case 1:
-                throw new BadMethodCallException('code 1 means a successful SSL response, there is no error to parse');
-            case 2:
-                return 'unable to get issuer certificate';
-            case 3:
-                return 'unable to get certificate CRL';
-            case 4:
-                return 'unable to decrypt certificate’s signature';
-            case 5:
-                return 'unable to decrypt CRL’s signature';
-            case 6:
-                return 'unable to decode issuer public key';
-            case 7:
-                return 'certificate signature failure';
-            case 8:
-                return 'CRL signature failure';
-            case 9:
-                return 'certificate is not yet valid';
-            case 10:
-                return 'certificate has expired';
-            case 11:
-                return 'CRL is not yet valid';
-            case 12:
-                return 'CRL has expired';
-            case 13:
-                return 'format error in certificate’s notBefore field';
-            case 14:
-                return 'format error in certificate’s notAfter field';
-            case 15:
-                return 'format error in CRL’s lastUpdate field';
-            case 16:
-                return 'format error in CRL’s nextUpdate field';
-            case 17:
-                return 'out of memory';
-            case 18:
-                return 'self signed certificate';
-            case 19:
-                return 'self signed certificate in certificate chain';
-            case 20:
-                return 'unable to get local issuer certificate';
-            case 21:
-                return 'unable to verify the first certificate';
-            case 22:
-                return 'certificate chain too long';
-            case 23:
-                return 'certificate revoked';
-            case 24:
-                return 'invalid CA certificate';
-            case 25:
-                return 'path length constraint exceeded';
-            case 26:
-                return 'unsupported certificate purpose';
-            case 27:
-                return 'certificate not trusted';
-            case 28:
-                return 'certificate rejected';
-            case 29:
-                return 'subject issuer mismatch';
-            case 30:
-                return 'authority and subject key identifier mismatch';
-            case 31:
-                return 'authority and issuer serial number mismatch';
-            case 32:
-                return 'key usage does not include certificate signing';
-            case 50:
-                return 'application verification failure';
-            default:
-                return "unknown cURL SSL error $ssl_verify_result";
-        }
     }
 }

@@ -436,6 +436,35 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],
+            'addMissingDocblockTypeBeforeTheCommentAfterTheDocblock' => [
+                'input' => '<?php
+                    class A {
+                        /** The number */
+                        // phpcs:ignore
+                        public $u;
+
+                        public function __construct(int $i) {
+                            $this->u = $i;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /**
+                         * The number
+                         *
+                         * @var int
+                         */
+                        // phpcs:ignore
+                        public $u;
+
+                        public function __construct(int $i) {
+                            $this->u = $i;
+                        }
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
             'addMissingTypehintsSpacedProperly' => [
                 'input' => '<?php
                     class A {

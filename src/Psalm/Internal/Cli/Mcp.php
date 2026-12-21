@@ -50,6 +50,20 @@ require_once __DIR__ . '/../Mcp/ProcessGroup.php';
  */
 final class Mcp
 {
+    public const LONG_OPTIONS = [
+        'config:',
+        'help',
+        'ignore-baseline',
+        'php-version:',
+        'root:',
+        'threads:',
+        'use-baseline:',
+        'use-ini-defaults',
+        'version',
+        // the process that keeps the codebase, see WorkerTools
+        'worker',
+    ];
+
     /**
      * @param array<int,string> $argv
      */
@@ -62,25 +76,11 @@ final class Mcp
 
         $valid_short_options = ['h', 'v', 'c:', 'r:'];
 
-        $valid_long_options = [
-            'config:',
-            'help',
-            'ignore-baseline',
-            'php-version:',
-            'root:',
-            'threads:',
-            'use-baseline:',
-            'use-ini-defaults',
-            'version',
-            // the process that keeps the codebase, see WorkerTools
-            'worker',
-        ];
-
         $args = array_slice($argv, 1);
 
-        CliUtils::rejectUnrecognisedOptions($args, $valid_short_options, $valid_long_options, ['--mcp']);
+        CliUtils::rejectUnrecognisedOptions($args, $valid_short_options, self::LONG_OPTIONS, ['--mcp']);
 
-        $options = CliUtils::getOptions($args, $valid_short_options, $valid_long_options);
+        $options = CliUtils::getOptions($args, $valid_short_options, self::LONG_OPTIONS);
 
         // stdout carries the protocol, so PHP's own errors go to stderr
         CliUtils::setMemoryLimit($options);
@@ -233,7 +233,7 @@ final class Mcp
      */
     public static function getSetupFiles(Config $config, string $current_dir, string $vendor_dir): array
     {
-        $composer_dir = $current_dir . DIRECTORY_SEPARATOR . $vendor_dir . DIRECTORY_SEPARATOR . 'composer'
+        $composer_dir = CliUtils::makeAbsolute($vendor_dir, $current_dir) . DIRECTORY_SEPARATOR . 'composer'
             . DIRECTORY_SEPARATOR;
 
         $files = [

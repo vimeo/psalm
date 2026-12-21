@@ -142,7 +142,7 @@ final class ObjectHandOffAnalyzer
             return FunctionCallReturnTypeFetcher::getClosureStorage($statements_analyzer, $callable_id);
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($callable_id === '') {
             return null;
@@ -265,7 +265,7 @@ final class ObjectHandOffAnalyzer
     ): void {
         FunctionCallAnalyzer::forgetWhatCallablesMayWrite(
             $context,
-            $statements_analyzer->getCodebase()->config,
+            $statements_analyzer->codebase->config,
             Capabilities::ALL,
             [],
         );
