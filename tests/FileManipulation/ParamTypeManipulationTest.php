@@ -763,7 +763,7 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                         /**
                          * @param object|stdClass $a
                          *
-                         * @psalm-param object{a:1}|stdClass $a
+                         * @psalm-param object{a:1}&stdClass|stdClass $a
                          */
                         public function fooFoo(object $a): void {}
                     }
