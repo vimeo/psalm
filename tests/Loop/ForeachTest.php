@@ -2451,7 +2451,7 @@ final class ForeachTest extends TestCase
                     '$counts===' => "array<string, 'many'|int>",
                 ],
             ],
-            'foreachByReferenceWritesWhatTheValueVariableHoldsWhereABreakOutOfAnEnclosingLoopLeavesIt' => [
+            'foreachByReferenceWritesWhatTheValueVariableHoldsWhereAJumpToAnEnclosingLoopLeavesIt' => [
                 'code' => '<?php
                     /** @param list<int> $twoLoops */
                     function twoLoops(array $twoLoops): void {
@@ -2496,6 +2496,20 @@ final class ForeachTest extends TestCase
                             unset($item);
                         }
                         /** @psalm-check-type-exact $loopAroundTheOneWithTheBreak = list<"x"|int> */;
+                    }
+
+                    /** @param list<int> $continueTwo */
+                    function continueTwo(array $continueTwo): void {
+                        foreach ([1, 2] as $_) {
+                            foreach ($continueTwo as &$item) {
+                                if (rand(0, 1)) {
+                                    $item = "x";
+                                    continue 2;
+                                }
+                            }
+                            unset($item);
+                        }
+                        /** @psalm-check-type-exact $continueTwo = list<"x"|int> */;
                     }',
             ],
             'foreachByReferenceDoesNotWriteWhatTheValueVariableHeldBefore' => [

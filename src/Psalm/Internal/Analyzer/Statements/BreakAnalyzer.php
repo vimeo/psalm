@@ -14,6 +14,7 @@ use Psalm\Internal\Scope\LoopScope;
 use Psalm\Issue\ContinueOutsideLoop;
 use Psalm\IssueBuffer;
 
+use function array_diff_key;
 use function array_filter;
 use function array_slice;
 use function count;
@@ -40,11 +41,7 @@ final class BreakAnalyzer
                 : ScopeAnalyzer::ACTION_BREAK;
         }
 
-        // `break 2` or more also leaves the loops around the innermost one, up to the one it targets
-        for ($i = 0, $passed_scope = $loop_scope; $i < $loops_between && $passed_scope; $i++) {
-            $passed_scope->addPassingBreak($context);
-            $passed_scope = $passed_scope->loop_parent_context->loop_scope;
-        }
+        $loop_scope?->addPassingJump($context, $loops_between);
 
         if ($targets_switch) {
             // the case of the switch the break leaves, which a `break 2` or more reaches past the inner switches
@@ -58,7 +55,7 @@ final class BreakAnalyzer
 
             if ($case_scope) {
                 $case_scope->addBreak($context);
-                self::addVarsToFinallyLeft($statements_analyzer, $context, $case_scope->finally_scope);
+                self::addVarsToFinally($statements_analyzer, $context, $case_scope->finally_scope);
             }
         } else {
             // a break with more levels than there are is taken as one out of the innermost loop
@@ -70,7 +67,7 @@ final class BreakAnalyzer
                 }
 
                 $target_scope->addBreak($context);
-                self::addVarsToFinallyLeft(
+                self::addVarsToFinally(
                     $statements_analyzer,
                     $context,
                     $target_scope->loop_parent_context->finally_scope,
@@ -82,18 +79,24 @@ final class BreakAnalyzer
     }
 
     /**
-     * A finally the jump leaves sees what the variables hold there; the one the target is in too doesn't run on the way
+     * A finally the jump leaves sees what the variables hold there. One that the target is in too doesn't run on the
+     * way, but the code after the target may throw, where the variables the try defines are not all known
      *
      * @param ?FinallyScope $finally_scope_of_target the finally the loop or switch the jump targets is in
      */
-    public static function addVarsToFinallyLeft(
+    public static function addVarsToFinally(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         ?FinallyScope $finally_scope_of_target,
     ): void {
-        if ($context->finally_scope !== $finally_scope_of_target) {
-            $context->finally_scope?->addVarsAtExit($context->vars_in_scope, $statements_analyzer->codebase);
-        }
+        $finally_scope = $context->finally_scope;
+
+        $finally_scope?->addVarsAtExit(
+            $finally_scope === $finally_scope_of_target
+                ? array_diff_key($context->vars_in_scope, $finally_scope->vars_before_try)
+                : $context->vars_in_scope,
+            $statements_analyzer->codebase,
+        );
     }
 
     /**
