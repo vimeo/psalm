@@ -1026,6 +1026,31 @@ final class ListTest extends TestCase
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
             ],
+            'destructuringAMixedPositionOfAShapeIntoAPropertyIsAMixedAssignment' => [
+                'code' => '<?php
+                    class A {
+                        private string $s = "";
+
+                        /** @param array{mixed} $shape */
+                        public function set(array $shape): void {
+                            [$this->s] = $shape;
+                        }
+                    }',
+                'error_message' => 'MixedAssignment',
+            ],
+            'keyedDestructuringOfANullValueIntoAPropertyWithAVar' => [
+                'code' => '<?php
+                    class A {
+                        private string $s = "";
+
+                        /** @param array{a: string}|null $row */
+                        public function set(?array $row): void {
+                            /** @var string $this->s */
+                            ["a" => $this->s] = $row;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyAssignmentValue',
+            ],
             'keyedDestructuringIntoThis' => [
                 'code' => '<?php
                     final class A {
