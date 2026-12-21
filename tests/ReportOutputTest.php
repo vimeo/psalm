@@ -15,15 +15,18 @@ use Psalm\Internal\Provider\Providers;
 use Psalm\Issue\PluginIssue;
 use Psalm\IssueBuffer;
 use Psalm\Report;
+use Psalm\Report\ByIssueLevelAndTypeReport;
 use Psalm\Report\CheckstyleReport;
 use Psalm\Report\ConsoleReport;
 use Psalm\Report\JsonReport;
+use Psalm\Report\PhpStormReport;
 use Psalm\Report\ReportOptions;
 use Psalm\Report\SarifReport;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use UnexpectedValueException;
 
 use function array_column;
+use function array_map;
 use function array_merge;
 use function array_values;
 use function assert;
@@ -38,6 +41,7 @@ use function ob_end_clean;
 use function ob_start;
 use function preg_replace;
 use function str_repeat;
+use function strlen;
 use function unlink;
 
 use const JSON_THROW_ON_ERROR;
@@ -392,6 +396,40 @@ final class ReportOutputTest extends TestCase
         );
     }
 
+    public function testSonarqubeReportLeavesOutTheRangeOfAnIssueWithoutALine(): void
+    {
+        $sonarqube_report_options = ProjectAnalyzer::getFileReportOptions([__DIR__ . '/test-sonarqube.json'])[0];
+        $sonarqube_report_options->format = 'sonarqube';
+
+        $this->assertSame(
+            [
+                'issues' => [
+                    [
+                        'engineId' => 'Psalm',
+                        'ruleId' => 'UnusedBaselineEntry',
+                        'primaryLocation' => [
+                            'message' => 'Baseline for issue "MissingReturnType" has 1 extra entry.',
+                            'filePath' => 'somefile.php',
+                        ],
+                        'type' => 'CODE_SMELL',
+                        'severity' => 'CRITICAL',
+                    ],
+                ],
+            ],
+            json_decode(
+                IssueBuffer::getOutput(
+                    IssueBuffer::getUnusedBaselineEntries([
+                        'somefile.php' => ['MissingReturnType' => ['o' => 1, 's' => []]],
+                    ]),
+                    $sonarqube_report_options,
+                ),
+                true,
+                512,
+                JSON_THROW_ON_ERROR,
+            ),
+        );
+    }
+
     public function testEmacsReport(): void
     {
         $this->analyzeFileForReport();
@@ -481,7 +519,7 @@ final class ReportOutputTest extends TestCase
     }
 
     /**
-     * The console and JSON reports come one issue at a time, the others in one part: together they make
+     * The console-style and JSON reports come one issue at a time, the others in one part: together they make
      * create()
      */
     public function testReportPartsMakeUpWhatItCreates(): void
@@ -496,6 +534,9 @@ final class ReportOutputTest extends TestCase
 
         foreach ([
             [new ConsoleReport($issues_data, [], $report_options), count($issues_data)],
+            [new PhpStormReport($issues_data, [], $report_options), count($issues_data)],
+            // the heading comes before the issues
+            [new ByIssueLevelAndTypeReport($issues_data, [], $report_options), count($issues_data) + 1],
             // the opening bracket goes with the first issue, the closing one with the line break
             [new JsonReport($issues_data, [], $report_options), count($issues_data) + 1],
             [new JsonReport($issues_data, [], $pretty_options), count($issues_data) + 1],
@@ -1448,6 +1489,81 @@ final class ReportOutputTest extends TestCase
         $this->assertSame(
             $expected_output,
             IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $report_options),
+        );
+    }
+
+    public function testCountReportsSortByCountThenByType(): void
+    {
+        $issues_data = [
+            'a.php' => array_map(
+                self::createInfoIssue(...),
+                ['UnusedClass', 'MixedAssignment', 'UnusedClass', 'InvalidCast', 'MixedAssignment', 'TypeDoesNotContainType'],
+            ),
+        ];
+
+        $report_options = new ReportOptions();
+        $report_options->format = Report::TYPE_COUNT;
+        $this->assertSame(
+            "InvalidCast: 1\nTypeDoesNotContainType: 1\nMixedAssignment: 2\nUnusedClass: 2\n",
+            IssueBuffer::getOutput($issues_data, $report_options),
+        );
+
+        // the summary keeps the order of the issues
+        $report_options->format = Report::TYPE_JSON_SUMMARY;
+        $this->assertSame(
+            '{"issue_counts":{"UnusedClass":2,"MixedAssignment":2,"InvalidCast":1,"TypeDoesNotContainType":1},'
+                . '"mixed_expression_count":3,"total_expression_count":10}' . "\n",
+            IssueBuffer::getOutput($issues_data, $report_options, [3, 7]),
+        );
+    }
+
+    public function testAReportFileOfManyChunksHasEveryIssueOnce(): void
+    {
+        $issues_data = ['a.php' => []];
+        for ($i = 0; $i < 600; $i++) {
+            $issues_data['a.php'][] = self::createInfoIssue('MixedAssignment', $i + 1);
+        }
+
+        $report_options = $this->project_analyzer->generated_report_options[0];
+        $expected = IssueBuffer::getOutput($issues_data, $report_options);
+        $this->assertGreaterThan(2 * 65_536, strlen($expected));
+
+        $stdout_report_options = $this->project_analyzer->stdout_report_options;
+        assert($stdout_report_options !== null);
+        $stdout_report_options->show_info = false;
+        IssueBuffer::addIssues($issues_data);
+
+        ob_start();
+        IssueBuffer::finish($this->project_analyzer, true, 0);
+        ob_end_clean();
+
+        $written = file_get_contents(__DIR__ . '/test-report.json');
+        unlink(__DIR__ . '/test-report.json');
+
+        $this->assertSame($expected, $written);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function createInfoIssue(string $type, int $line = 1): IssueData
+    {
+        return new IssueData(
+            IssueData::SEVERITY_INFO,
+            $line,
+            $line,
+            $type,
+            'message',
+            'a.php',
+            '/a.php',
+            '',
+            '',
+            0,
+            0,
+            0,
+            0,
+            1,
+            1,
         );
     }
 
