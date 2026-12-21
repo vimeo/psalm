@@ -7,10 +7,14 @@ namespace Psalm\Internal\Diff;
 use PhpParser;
 use Psalm\Internal\Codebase\CodeUseGraph;
 
+use function array_diff_assoc;
 use function array_unique;
 use function array_values;
+use function explode;
+use function implode;
 use function max;
 use function preg_match;
+use function preg_quote;
 use function spl_object_id;
 use function strtolower;
 use function substr;
@@ -21,6 +25,9 @@ use function substr;
 final class FileStatementsDiffer extends AstDiffer
 {
     public const CHANGED_CONSTANT_PREFIX = 'const:';
+
+    /** A class-like whose docblock, attributes, modifiers or parents changed */
+    public const CHANGED_CLASS_PREFIX = 'class:';
 
     /**
      * Calculate diff (edit script) from $a to $b.
@@ -46,6 +53,16 @@ final class FileStatementsDiffer extends AstDiffer
         // `declare(strict_types=1)` changes the analysis of every body of the file
         $declares_changed = $declares_changed
             || self::getDeclaresCode($a, $a_code) !== self::getDeclaresCode($b, $b_code);
+
+        $changed_imports_regex = self::getChangedImportsRegex($a, $b);
+        $changed_classlikes = self::getClassLikesWithChangedHeader(
+            $a,
+            $b,
+            $a_code,
+            $b_code,
+            $namespace,
+            $changed_imports_regex,
+        );
 
         $diff_map = [];
         $a_declarations = self::getDeclarationStatementMap($a);
@@ -156,18 +173,17 @@ final class FileStatementsDiffer extends AstDiffer
                     || ($diff_elem->old instanceof PhpParser\Node\Stmt\Trait_
                         && $diff_elem->new instanceof PhpParser\Node\Stmt\Trait_)
                 ) {
+                    $class_name = ($namespace !== '' ? $namespace . '\\' : '') . (string) $diff_elem->old->name;
                     $class_keep = ClassStatementsDiffer::diff(
-                        ($namespace !== '' ? $namespace . '\\' : '') . (string) $diff_elem->old->name,
+                        $class_name,
                         $diff_elem->old->stmts,
                         $diff_elem->new->stmts,
                         $a_code,
                         $b_code,
+                        $changed_imports_regex,
                     );
 
-                    if (!$declares_changed
-                        && self::getClassHeader($diff_elem->old, $a_code)
-                            === self::getClassHeader($diff_elem->new, $b_code)
-                    ) {
+                    if (!$declares_changed && !isset($changed_classlikes[strtolower($class_name)])) {
                         $keep = [...$keep, ...$class_keep[0]];
                         $keep_signature = [...$keep_signature, ...$class_keep[1]];
                     } else {
@@ -177,13 +193,21 @@ final class FileStatementsDiffer extends AstDiffer
                     $diff_map = [...$diff_map, ...$class_keep[3]];
                     $deletion_ranges = [...$deletion_ranges, ...$class_keep[4]];
                 } elseif ($diff_elem->old instanceof PhpParser\Node\Stmt\Function_) {
-                    $keep[] = self::getFunctionId($diff_elem->old, $namespace);
+                    if (self::signatureMatches($diff_elem->old, $a_code, $changed_imports_regex)) {
+                        $add_or_delete[] = self::getFunctionId($diff_elem->old, $namespace);
+                    } else {
+                        $keep[] = self::getFunctionId($diff_elem->old, $namespace);
+                    }
                 }
             } elseif ($diff_elem->type === DiffElem::TYPE_KEEP_SIGNATURE) {
                 if ($diff_elem->old instanceof PhpParser\Node\Stmt\Function_
                     && $diff_elem->new instanceof PhpParser\Node\Stmt\Function_
                 ) {
-                    $keep_signature[] = self::getFunctionId($diff_elem->old, $namespace);
+                    if (self::signatureMatches($diff_elem->old, $a_code, $changed_imports_regex)) {
+                        $add_or_delete[] = self::getFunctionId($diff_elem->old, $namespace);
+                    } else {
+                        $keep_signature[] = self::getFunctionId($diff_elem->old, $namespace);
+                    }
 
                     // the body may declare constants, functions and classes
                     foreach ([
@@ -221,7 +245,119 @@ final class FileStatementsDiffer extends AstDiffer
             }
         }
 
+        foreach ($changed_classlikes as $class_name_lc => $_) {
+            $add_or_delete[] = self::CHANGED_CLASS_PREFIX . $class_name_lc;
+        }
+
         return [$keep, $keep_signature, $add_or_delete, $diff_map, $deletion_ranges];
+    }
+
+    /**
+     * A regex matching the code that uses a name whose import was added, removed or changed
+     *
+     * @param array<int, PhpParser\Node\Stmt> $a
+     * @param array<int, PhpParser\Node\Stmt> $b
+     */
+    private static function getChangedImportsRegex(array $a, array $b): ?string
+    {
+        $a_imports = self::getImports($a);
+        $b_imports = self::getImports($b);
+        $aliases = [];
+
+        foreach (array_diff_assoc($a_imports, $b_imports) + array_diff_assoc($b_imports, $a_imports) as $key => $_) {
+            $aliases[] = preg_quote(explode(' ', $key)[1], '/');
+        }
+
+        // not a variable, a member or a part of a qualified name
+        return $aliases === []
+            ? null
+            : '/(?<![\\\\$\w\x80-\xff])(?:' . implode('|', $aliases) . ')(?![\w\x80-\xff])/i';
+    }
+
+    /**
+     * @param array<int, PhpParser\Node\Stmt> $statements
+     * @return array<string, string> the kind of the import and its alias => the name it imports
+     */
+    private static function getImports(array $statements): array
+    {
+        $imports = [];
+
+        foreach ($statements as $statement) {
+            if ($statement instanceof PhpParser\Node\Stmt\Use_) {
+                $prefix = '';
+            } elseif ($statement instanceof PhpParser\Node\Stmt\GroupUse) {
+                $prefix = $statement->prefix . '\\';
+            } else {
+                continue;
+            }
+
+            foreach ($statement->uses as $use) {
+                // the type is on the statement or on the item, the other one is TYPE_UNKNOWN (0)
+                $imports[($statement->type | $use->type) . ' ' . $use->getAlias()->name] = $prefix . $use->name;
+            }
+        }
+
+        return $imports;
+    }
+
+    /**
+     * The class-likes in both $a and $b whose header changed or uses a name whose import changed
+     *
+     * @param array<int, PhpParser\Node\Stmt> $a
+     * @param array<int, PhpParser\Node\Stmt> $b
+     * @return array<lowercase-string, true>
+     */
+    private static function getClassLikesWithChangedHeader(
+        array $a,
+        array $b,
+        string $a_code,
+        string $b_code,
+        string $namespace,
+        ?string $changed_imports_regex,
+    ): array {
+        $a_headers = self::getClassHeaders($a, $a_code, $namespace);
+        $changed = [];
+
+        foreach (self::getClassHeaders($b, $b_code, $namespace) as $class_name_lc => $header) {
+            if (isset($a_headers[$class_name_lc])
+                && ($a_headers[$class_name_lc] !== $header
+                    || ($changed_imports_regex !== null && preg_match($changed_imports_regex, $header) === 1))
+            ) {
+                $changed[$class_name_lc] = true;
+            }
+        }
+
+        return $changed;
+    }
+
+    /**
+     * @param array<int, PhpParser\Node\Stmt> $statements
+     * @return array<lowercase-string, string>
+     */
+    private static function getClassHeaders(array $statements, string $code, string $namespace): array
+    {
+        $headers = [];
+
+        foreach ($statements as $statement) {
+            if ($statement instanceof PhpParser\Node\Stmt\Namespace_) {
+                continue;
+            }
+
+            $class_likes = $statement instanceof PhpParser\Node\Stmt\ClassLike
+                ? [$statement]
+                : (new PhpParser\NodeFinder())->findInstanceOf($statement, PhpParser\Node\Stmt\ClassLike::class);
+
+            foreach ($class_likes as $class_like) {
+                if ($class_like->name !== null) {
+                    $class_name_lc = strtolower(($namespace !== '' ? $namespace . '\\' : '') . $class_like->name);
+                    // a class can be declared in each branch of a condition
+                    $headers[$class_name_lc] = ($headers[$class_name_lc] ?? '')
+                        . self::getClassHeader($class_like, $code);
+                }
+            }
+        }
+
+        return $headers;
     }
 
     /**
@@ -420,6 +556,8 @@ final class FileStatementsDiffer extends AstDiffer
             $parents = [$node->extends, ...$node->implements];
         } elseif ($node instanceof PhpParser\Node\Stmt\Interface_) {
             $parents = $node->extends;
+        } elseif ($node instanceof PhpParser\Node\Stmt\Enum_) {
+            $parents = [$node->scalarType, ...$node->implements];
         } else {
             $parents = [];
         }

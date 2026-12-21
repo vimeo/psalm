@@ -32,8 +32,14 @@ final class ClassStatementsDiffer extends AstDiffer
      *      4: list<array{int, int}>
      * }
      */
-    public static function diff(string $name, array $a, array $b, string $a_code, string $b_code): array
-    {
+    public static function diff(
+        string $name,
+        array $a,
+        array $b,
+        string $a_code,
+        string $b_code,
+        ?string $changed_imports_regex = null,
+    ): array {
         $diff_map = [];
 
         [$trace, $x, $y, $bc] = self::calculateTrace(
@@ -63,12 +69,18 @@ final class ClassStatementsDiffer extends AstDiffer
             /** @var PhpParser\Node\Stmt */
             $stmt = $diff_elem->old ?? $diff_elem->new;
 
-            if ($diff_elem->type === DiffElem::TYPE_KEEP) {
-                array_push($keep, ...self::getMemberIds($name, [$stmt]));
-            } elseif ($diff_elem->type === DiffElem::TYPE_KEEP_SIGNATURE) {
-                array_push($keep_signature, ...self::getMemberIds($name, [$stmt]));
+            if ($diff_elem->type === DiffElem::TYPE_KEEP || $diff_elem->type === DiffElem::TYPE_KEEP_SIGNATURE) {
+                if (self::signatureMatches($stmt, $a_code, $changed_imports_regex)) {
+                    array_push($add_or_delete, ...self::getMemberIds($name, [$stmt]));
+                } elseif ($diff_elem->type === DiffElem::TYPE_KEEP) {
+                    array_push($keep, ...self::getMemberIds($name, [$stmt]));
+                } else {
+                    array_push($keep_signature, ...self::getMemberIds($name, [$stmt]));
+                }
 
-                if ($stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
+                if ($diff_elem->type === DiffElem::TYPE_KEEP_SIGNATURE
+                    && $stmt instanceof PhpParser\Node\Stmt\ClassMethod
+                ) {
                     // the body is analysed again, and what the old one reported is not in the range of the new one
                     // if the body got shorter
                     $deletion_ranges[] = self::getRange($stmt);
