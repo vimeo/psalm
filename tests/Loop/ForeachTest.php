@@ -2004,6 +2004,47 @@ final class ForeachTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.1',
             ],
+            'aKeyTestedInAnItemThatANestedForeachByReferenceIteratesIsNotAddedToIt' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array{label: string}> $rows
+                     * @return list<array{label: string}>
+                     */
+                    function trimAll(array $rows): array {
+                        foreach ($rows as &$row) {
+                            /** @psalm-suppress InvalidArrayOffset */
+                            if (isset($row["extra"])) {
+                                continue;
+                            }
+                            foreach ($row as &$cell) {
+                                $cell = trim($cell);
+                            }
+                            unset($cell);
+                        }
+
+                        unset($row);
+
+                        return $rows;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
+            ],
+            'aKeyDestructuredIntoCountsAsWrittenInAForeachByReference' => [
+                'code' => '<?php
+                    /** @param list<array{label: string}> $rows */
+                    function f(array $rows): void {
+                        foreach ($rows as &$row) {
+                            if (rand(0, 1)) {
+                                [$row["extra"]] = [1];
+                            }
+                        }
+
+                        unset($row);
+
+                        /** @psalm-check-type-exact $rows = list<array{extra?: 1, label: string}> */
+                        echo count($rows);
+                    }',
+            ],
             'issetOfAKeyTheItemsDoNotHaveInAForeachByReferenceDoesNotAddItToThem' => [
                 'code' => '<?php
                     /** @param list<string> $labels */
@@ -4260,6 +4301,119 @@ final class ForeachTest extends TestCase
                     '$a===' => 'list<\'x\'|int>',
                 ],
             ],
+            'foreachByReferenceKeepsTheItemTypesWhenANestedForeachAssignsTheArray' => [
+                'code' => '<?php
+                    $a = [1, 2];
+                    foreach ($a as &$v) {
+                        $v = "x";
+                        foreach ([[1, 2]] as $a) {
+                        }
+                    }
+
+                    unset($v);',
+                'assertions' => [
+                    '$a===' => "list{'x'|1, 'x'|2}",
+                ],
+            ],
+            'foreachByReferenceKeepsTheItemTypesWhenTheBodyBindsTheArrayToAReference' => [
+                'code' => '<?php
+                    $a = [1, 2];
+                    foreach ($a as &$v) {
+                        $v = "x";
+                        $b = &$a;
+                        $b[0] = 1;
+                    }
+
+                    unset($v);',
+                'assertions' => [
+                    '$a===' => "list{'x'|1, 'x'|2}",
+                ],
+            ],
+            'foreachByReferenceKeepsTheItemTypesWhenTheBodyDestructuresTheArrayByReference' => [
+                'code' => '<?php
+                    $a = [1, 2];
+                    foreach ($a as &$v) {
+                        $v = "x";
+                        [&$b] = $a;
+                        $b = 1;
+                    }
+
+                    unset($v);',
+                'assertions' => [
+                    '$a===' => "list{'x'|1, 'x'|2}",
+                ],
+            ],
+            'foreachByReferenceKeepsTheItemTypesWhenTheBodyBindsAnItemToAnArrayByReference' => [
+                'code' => '<?php
+                    $a = [1, 2];
+                    foreach ($a as &$v) {
+                        $v = "x";
+                        $b = [&$a[0]];
+                        $b[0] = 1;
+                    }
+
+                    unset($v);',
+                'assertions' => [
+                    '$a===' => "list{'x'|1, 'x'|2}",
+                ],
+            ],
+            'foreachByReferenceKeepsTheItemTypesWhenTheBodyEvaluatesCode' => [
+                'code' => '<?php
+                    $a = [1, 2];
+                    foreach ($a as &$v) {
+                        $v = "x";
+                        eval("\$a[0] = 1;");
+                    }
+
+                    unset($v);',
+                'assertions' => [
+                    '$a===' => "list{'x'|1, 'x'|2}",
+                ],
+            ],
+            'foreachByReferenceReplacesTheItemTypesWhenTheBodyPassesTheArrayByValueToAMethod' => [
+                'code' => '<?php
+                    $a = [1, 2];
+                    $o = new ArrayObject();
+                    foreach ($a as &$v) {
+                        $v = "x";
+                        $o->offsetSet(0, $a);
+                    }
+
+                    unset($v);',
+                'assertions' => [
+                    '$a===' => "list{'x', 'x'}",
+                ],
+            ],
+            'foreachByReferenceReplacesTheItemTypesWhenTheBodyIteratesALiteralByReference' => [
+                'code' => '<?php
+                    $a = [1, 2];
+                    foreach ($a as &$v) {
+                        $v = "x";
+                        foreach ([3, 4] as &$n) {
+                            $n++;
+                        }
+                    }
+
+                    unset($v);',
+                'assertions' => [
+                    '$a===' => "list{'x', 'x'}",
+                ],
+            ],
+            'foreachByReferenceReplacesTheItemTypesWhenTheBodyPassesTheArrayToAnyCallable' => [
+                'code' => '<?php
+                    /** @var callable */
+                    $f = "count";
+                    $a = [1, 2];
+                    foreach ($a as &$v) {
+                        $v = "x";
+                        $f($a);
+                    }
+
+                    unset($v);',
+                'assertions' => [
+                    '$a===' => "list{'x', 'x'}",
+                ],
+            ],
             'foreachByReferenceOverAPropertyKeepsTheItemTypesWhenTheBodyCallsAMethod' => [
                 'code' => '<?php
                     final class Bag {
@@ -5437,6 +5591,20 @@ final class ForeachTest extends TestCase
                         };
                         foreach (["A", "B"] as $key) {
                             $setKey();
+                            if (!isset($payload[$key])) {
+                                throw new Exception();
+                            }
+                        }
+                        echo $payload["A"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'offsetAssertedInALoopThatEvaluatesCodeIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    /** @param array{A?: string, B?: string} $payload */
+                    function f(array $payload, string $code): void {
+                        foreach (["A", "B"] as $key) {
+                            eval($code);
                             if (!isset($payload[$key])) {
                                 throw new Exception();
                             }
