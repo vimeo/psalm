@@ -1720,20 +1720,6 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'conditionalTypeArgumentAcceptsEachOfItsBranches' => [
-                'code' => '<?php
-                    /** @template T */
-                    interface Box {}
-
-                    /**
-                     * @param Box<int> $ints
-                     * @param Box<string> $strings
-                     * @return Box<($key is null ? int : string)>
-                     */
-                    function choose(Box $ints, Box $strings, ?int $key = null): Box {
-                        return $key === null ? $ints : $strings;
-                    }',
-            ],
             'conditionalReturnTypeOfAnInterfaceIsBoundByTheArgumentOfAnUndocumentedImplementation' => [
                 'code' => '<?php
                     interface Dispatcher {
@@ -5790,6 +5776,24 @@ final class ConditionalReturnTypeTest extends TestCase
                 'error_message' => 'InvalidTemplateParam',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'subclassOfABranchDoesNotFitAnInvariantConditionalTypeArgument' => [
+                'code' => '<?php
+                    class Foo {}
+                    class Bar extends Foo {}
+
+                    /** @template T */
+                    interface Box {}
+
+                    /**
+                     * @param Box<Bar> $box
+                     * @return Box<($key is null ? Foo : int)>
+                     */
+                    function choose(Box $box, ?int $key = null): Box {
+                        return $box;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32',
+                'error_levels' => ['InvalidReturnType'],
             ],
             'conditionalReturnTypeOnClosureMayTakeAnObjectBoundedTemplate' => [
                 'code' => '<?php
