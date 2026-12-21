@@ -296,6 +296,36 @@ final class ConfigFileTest extends DeferredAnalyzerTestCase
     }
 
     #[Test]
+    public function removeKeepsThePluginsGivenByFileName(): void
+    {
+        file_put_contents(
+            $this->file_path,
+            '<?xml version="1.0"?>
+<psalm>
+    <plugins>
+        <plugin filename="plugin.php"/>
+        <pluginClass class="a\b\c"/>
+    </plugins>
+</psalm>
+',
+        );
+
+        $config_file = new ConfigFile((string)getcwd(), $this->file_path);
+        $config_file->removePlugin('a\b\c');
+
+        $this->assertSame(
+            '<?xml version="1.0"?>
+<psalm>
+    <plugins>
+        <plugin filename="plugin.php"/>
+    </plugins>
+</psalm>
+',
+            file_get_contents($this->file_path),
+        );
+    }
+
+    #[Test]
     public function addAndRemoveGiveBackTheConfig(): void
     {
         $config = '<?xml version="1.0"?>

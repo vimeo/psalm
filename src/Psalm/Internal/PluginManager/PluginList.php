@@ -38,7 +38,7 @@ final class PluginList
      */
     public function getEnabled(): array
     {
-        if (!$this->enabled_plugins) {
+        if ($this->enabled_plugins === null) {
             $this->enabled_plugins = [];
             if ($this->config_file) {
                 foreach ($this->config_file->getConfig()->getPluginClasses() as $plugin_entry) {
@@ -109,14 +109,23 @@ final class PluginList
         }
 
         $this->config_file->addPlugin($class);
+        $this->enabled_plugins = null;
     }
 
-    public function disable(string $class): void
+    /**
+     * Removes the plugin from the config file
+     *
+     * @return bool whether the plugin is still enabled: by loadLibraryPlugins, or by a file the config includes
+     */
+    public function disable(string $class): bool
     {
         if (!$this->config_file) {
             throw new RuntimeException('Cannot find Psalm config');
         }
 
         $this->config_file->removePlugin($class);
+        $this->enabled_plugins = null;
+
+        return $this->isEnabled($class);
     }
 }
