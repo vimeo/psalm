@@ -8110,6 +8110,24 @@ final class ArrayAssignmentTest extends TestCase
                     '$with_finally===' => 'non-empty-array<string, array{t: 1, y: 2}>',
                 ],
             ],
+            'writeAfterATryToAnItemOnlyTheCatchWroteKeepsTheWrittenKeyDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var string $k */
+                    $k = 'a';
+
+                    $only_catch = [];
+                    try {
+                        echo "try";
+                    } catch (Exception $_) {
+                        $only_catch[$k]["u"] = 1;
+                    }
+                    $only_catch[$k]["y"] = 2;
+                PHP,
+                'assertions' => [
+                    '$only_catch===' => 'non-empty-array<string, array{u: 1, y: 2}>',
+                ],
+            ],
             'writeAfterATryToAnItemTheCatchReplacedKeepsTheWrittenKeyOptional' => [
                 'code' => <<<'PHP'
                     <?php
