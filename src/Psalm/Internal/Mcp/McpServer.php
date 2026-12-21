@@ -459,7 +459,7 @@ final class McpServer
                 'description' => 'Runs Psalm and returns the issues it reports, each with its location, issue type,'
                     . ' message and code snippet. Give the files or directories you changed for a fast check'
                     . ' (incremental, in memory). Without paths it checks the whole project, like CI does,'
-                    . ' which also finds unused code and taint paths between files: do that before you finish.',
+                    . ' which also finds unused code and taint issues: do that before you finish.',
                 'inputSchema' => [
                     'type' => 'object',
                     'properties' => [
