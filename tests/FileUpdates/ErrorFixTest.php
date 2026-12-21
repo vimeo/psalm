@@ -21,6 +21,7 @@ use Psalm\Tests\TestConfig;
 use function array_keys;
 use function count;
 use function getcwd;
+use function str_repeat;
 use function str_replace;
 
 use const DIRECTORY_SEPARATOR;
@@ -63,7 +64,9 @@ final class ErrorFixTest extends TestCase
         array $files,
         array $error_counts,
         array $ignored_issues = [],
+        string $php_version = '7.4',
     ): void {
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
         $this->project_analyzer->getCodebase()->diff_methods = true;
 
         $codebase = $this->project_analyzer->getCodebase();
@@ -212,7 +215,7 @@ final class ErrorFixTest extends TestCase
     }
 
     /**
-     * @return array<string,array{files: array<int, array<string,string>>,error_counts:array<int,int>,ignored_issues?:array<string,string>}>
+     * @return array<string,array{files: array<int, array<string,string>>,error_counts:array<int,int>,ignored_issues?:array<string,string>,php_version?:string}>
      */
     public static function providerTestErrorFix(): array
     {
@@ -882,6 +885,304 @@ final class ErrorFixTest extends TestCase
                     ],
                 ],
                 'error_counts' => [0, 1],
+            ],
+            'breakMethodOfEnum' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            enum A {
+                                case X;
+
+                                public function foo(): int {
+                                    return 1;
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            enum A {
+                                case X;
+
+                                public function foo(): int {
+                                    return "a";
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 2],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'keepErrorOfUnchangedEnum' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            enum A {
+                                case X;
+
+                                public function foo(): int {
+                                    return "a";
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            $a = 1;
+
+                            enum A {
+                                case X;
+
+                                public function foo(): int {
+                                    return "a";
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [2, 2],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'changeBackingTypeOfEnum' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            enum A: int {
+                                case X = 1;
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            final class B {
+                                public function bar(): int {
+                                    return A::X->value;
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            enum A: string {
+                                case X = "a";
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            final class B {
+                                public function bar(): int {
+                                    return A::X->value;
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 2],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'keepErrorsOfReorderedClasses' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            final class A {
+                                public function foo(): int {
+                                    return "a";
+                                }
+                            }
+
+                            final class C {
+                                public function foo(): int {
+                                    return "a";
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            final class C {
+                                public function foo(): int {
+                                    return "a";
+                                }
+                            }
+
+                            final class A {
+                                public function foo(): int {
+                                    return "a";
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [4, 4],
+            ],
+            'breakMethodOfAnonymousClass' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            return new class {
+                                public function foo(): int {
+                                    return 1;
+                                }
+                            };',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            return new class {
+                                public function foo(): int {
+                                    return "a";
+                                }
+                            };',
+                    ],
+                ],
+                'error_counts' => [0, 2],
+            ],
+            'keepErrorsOfUnchangedConditionalClass' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            if (!class_exists("A")) {
+                                final class A {
+                                    public function foo(): int {
+                                        return "a";
+                                    }
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            $a = 1;
+
+                            if (!class_exists("A")) {
+                                final class A {
+                                    public function foo(): int {
+                                        return "a";
+                                    }
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [2, 2],
+            ],
+            'addStrictTypes' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            final class A {
+                                public function foo(int $i): int {
+                                    return strlen($i);
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            declare(strict_types=1);
+
+                            final class A {
+                                public function foo(int $i): int {
+                                    return strlen($i);
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 1],
+                'ignored_issues' => ['InvalidScalarArgument' => Config::REPORT_SUPPRESS],
+            ],
+            'changeClassDocblockAndMethodBody' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            /** @psalm-type R = int */
+                            final class A {
+                                /** @return R */
+                                public function foo() {
+                                    return 1;
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            final class B {
+                                public function bar(): int {
+                                    return (new A)->foo();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            /** @psalm-type R = string */
+                            final class A {
+                                /** @return R */
+                                public function foo() {
+                                    return "a";
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            final class B {
+                                public function bar(): int {
+                                    return (new A)->foo();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 2],
+            ],
+            'changeTypeOfSetHook' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            final class A {
+                                public string $x = "" {
+                                    set(string|int $value) {
+                                        $this->x = (string) $value;
+                                    }
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            final class B {
+                                public function bar(): int {
+                                    $a = new A;
+                                    $a->x = 1;
+                                    return 1;
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            final class A {
+                                public string $x = "" {
+                                    set(string $value) {
+                                        $this->x = $value;
+                                    }
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            final class B {
+                                public function bar(): int {
+                                    $a = new A;
+                                    $a->x = 1;
+                                    return 1;
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 1],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'fixPropertyMovedToWhereAnUnchangedMethodIs' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            final class A {
+                                public function bar(): string {
+                                    return "' . str_repeat('a', 300) . '";
+                                }
+                                public int $p = "a";
+                                public function foo(): string {
+                                    return "' . str_repeat('a', 300) . '";
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            final class A {
+                                public int $p = 1;
+                                public function foo(): string {
+                                    return "' . str_repeat('a', 300) . '";
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [1, 0],
             ],
             'changeParentOfNamespacedClass' => [
                 'files' => [

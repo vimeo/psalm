@@ -3133,7 +3133,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $trait_safe_method_id .= '&' . $actual_method_id_str;
         }
 
-        $method_already_analyzed = $codebase->analyzer->isMethodAlreadyAnalyzed(
+        // an anonymous class is only reached when the code around it is analysed again, which deleted its issues
+        $method_already_analyzed = $this->class->name !== null && $codebase->analyzer->isMethodAlreadyAnalyzed(
             $included_file_path,
             $trait_safe_method_id,
         );
