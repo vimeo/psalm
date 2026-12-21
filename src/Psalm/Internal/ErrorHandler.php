@@ -8,14 +8,24 @@ use Psalm\Internal\Crash\CrashReport;
 use RuntimeException;
 use Throwable;
 
+use function end;
+use function error_get_last;
 use function error_reporting;
 use function fwrite;
+use function get_included_files;
 use function implode;
+use function in_array;
 use function ini_set;
+use function register_shutdown_function;
 use function set_error_handler;
 use function set_exception_handler;
 
 use const E_ALL;
+use const E_COMPILE_ERROR;
+use const E_CORE_ERROR;
+use const E_ERROR;
+use const E_PARSE;
+use const E_USER_ERROR;
 use const PHP_EOL;
 use const STDERR;
 
@@ -27,6 +37,11 @@ final class ErrorHandler
     private static bool $exceptions_enabled = true;
 
     private static string $args = '';
+
+    /** What the code of the project that is running does, to name it if it ends the process */
+    private static ?string $project_code = null;
+
+    private static bool $shutdown_function_registered = false;
 
     /**
      * @param array<int,string> $argv
@@ -52,6 +67,60 @@ final class ErrorHandler
         } finally {
             self::$exceptions_enabled = true;
         }
+    }
+
+    /**
+     * Runs code of the project, which may end the process with an `exit` or a fatal error: Psalm then says so and
+     * fails, as a run that stops there has analysed nothing
+     *
+     * @template T
+     * @param string $description What the code does, as in "Psalm stopped while <description>"
+     * @param callable():T $f
+     * @return T
+     */
+    public static function runProjectCode(string $description, callable $f)
+    {
+        if (!self::$shutdown_function_registered) {
+            self::$shutdown_function_registered = true;
+            register_shutdown_function(self::reportProjectCodeThatEndedTheProcess(...));
+        }
+
+        $outer_project_code = self::$project_code;
+        self::$project_code = $description;
+
+        try {
+            return $f();
+        } finally {
+            // not run by an exit or a fatal error
+            self::$project_code = $outer_project_code;
+        }
+    }
+
+    /**
+     * Uses no class: loading one could run the autoloader that ended the process again
+     */
+    private static function reportProjectCodeThatEndedTheProcess(): void
+    {
+        if (self::$project_code === null) {
+            return;
+        }
+
+        $message = 'Psalm stopped while ' . self::$project_code . ': ';
+
+        $error = error_get_last();
+        if ($error !== null
+            && in_array($error['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true)
+        ) {
+            $message .= $error['message'] . ' in ' . $error['file'] . ':' . $error['line'];
+        } else {
+            $included_files = get_included_files();
+            $message .= 'the code of the project called exit() or die(). The last file it included is '
+                . end($included_files);
+        }
+
+        fwrite(STDERR, PHP_EOL . $message . PHP_EOL);
+
+        exit(1);
     }
 
     /**
