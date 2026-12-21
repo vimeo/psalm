@@ -72,7 +72,7 @@ When an analysis would cost too much, Psalm cuts it short and knows less. Each `
 |`callmap.unpacked_length_variants`|unpacked lists whose last items may be missing give more than 16 argument lists to match against the signatures of a builtin function: only the whole lists are matched|
 |`array_assignment.key_values`, `property_names.literals`|an assignment has more than 8 possible keys, or a fetch more than 8 property names|
 |`variable_use_graph.depth`|a variable's uses are more than 200 assignments away|
-|`taint.*`|the taint resolution merges flows it would otherwise tell apart (`MAX_*` and `CONVERGENCE_LEVELS` in `TaintFlowResolution`)|
+|`taint.*`|the taint resolution merges flows it would otherwise tell apart (`MAX_*` and `CONVERGENCE_LEVELS` in `TaintFlowResolution`, `MAX_CONTEXTS` in `ClosureCallSearch`)|
 |`parser.partial_reparse_size`, `parser.partial_reparse_changes`|the language server sees a changed file with an edit of 5,000 characters or more, 10 or more changes, or more than 500 lines removed or added: the file is reparsed whole|
 
 ### Work

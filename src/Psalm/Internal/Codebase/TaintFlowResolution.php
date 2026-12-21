@@ -4627,7 +4627,7 @@ final class TaintFlowResolution
      * @return non-empty-list<string>
      * @psalm-pure
      */
-    private static function getFetchedKeys(string $fetched_key): array
+    public static function getFetchedKeys(string $fetched_key): array
     {
         if (!str_starts_with($fetched_key, "'") || !str_contains($fetched_key, "'|'")) {
             return [$fetched_key];
