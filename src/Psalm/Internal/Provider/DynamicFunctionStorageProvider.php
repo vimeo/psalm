@@ -56,9 +56,7 @@ final class DynamicFunctionStorageProvider
      */
     public function registerClosure(string $fq_function_name, Closure $c): void
     {
-        self::$handlers[strtolower($fq_function_name)][] = Perf\Collector::$enabled
-            ? Perf\Collector::wrap($c, 'DynamicFunctionStorage')
-            : $c;
+        self::$handlers[strtolower($fq_function_name)][] = Perf\Collector::wrap($c, 'DynamicFunctionStorage');
     }
 
     /**

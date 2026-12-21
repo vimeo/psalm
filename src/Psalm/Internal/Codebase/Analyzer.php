@@ -2090,12 +2090,7 @@ final class Analyzer
         $has_info = false;
 
         if ($perf_start !== null) {
-            Perf\Collector::analysisEnd(
-                $file_path,
-                $file_name,
-                $perf_start,
-                count(IssueBuffer::getIssuesDataForFile($file_path)),
-            );
+            Perf\Collector::analysisEnd($perf_start, count(IssueBuffer::getIssuesDataForFile($file_path)));
         }
 
         foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
