@@ -5452,6 +5452,47 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         );
     }
 
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, string, string}>
+     */
+    public static function providerInvalidReferencedMethodsAndFunctions(): iterable
+    {
+        return [
+            'invalid regex for a method' => ['UndefinedMethod', 'referencedMethod', '/^Foo::(get/'],
+            'invalid regex for a method of a function issue' => [
+                'TooManyArguments',
+                'referencedFunction',
+                '/^Foo::(get/',
+            ],
+            'wildcards for a function' => ['TooManyArguments', 'referencedFunction', '*foo*'],
+        ];
+    }
+
+    #[DataProvider('providerInvalidReferencedMethodsAndFunctions')]
+    public function testInvalidReferencedMethodsAndFunctionsAreRejected(
+        string $issue_type,
+        string $element_name,
+        string $selector,
+    ): void {
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage('Invalid ' . $element_name . ' ' . $selector);
+
+        Config::loadFromXML(
+            (string) getcwd(),
+            '<?xml version="1.0"?>
+            <psalm>
+                <issueHandlers>
+                    <' . $issue_type . '>
+                        <errorLevel type="suppress">
+                            <' . $element_name . ' name="' . $selector . '" />
+                        </errorLevel>
+                    </' . $issue_type . '>
+                </issueHandlers>
+            </psalm>',
+        );
+    }
+
     public function testReferencedMethodRegexKeepsTheCaseOfItsEscapes(): void
     {
         $config = Config::loadFromXML(
