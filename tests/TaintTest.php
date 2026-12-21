@@ -14462,6 +14462,27 @@ final class TaintTest extends TestCase
                         mysleep($true);
                     }',
             ],
+            'sleepSinkNotTaintedByAnIntTheCodeCapped' => [
+                'code' => '<?php
+                    sleep(min((int) $_GET["a"], 5));
+                    sleep(max(0, min(5, (int) $_GET["a"])));
+                    usleep(min((int) $_GET["a"], 5));
+
+                    $n = (int) $_GET["a"];
+                    if ($n < 5) {
+                        sleep($n);
+                    }',
+            ],
+            'sleepSinkOfAFunctionNotTaintedByAnIntCappedBeforeTheCall' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-sink sleep $seconds
+                     * @psalm-impure
+                     */
+                    function wait(int $seconds): void {}
+
+                    wait(min((int) $_GET["a"], 5));',
+            ],
             'htmlSinkNotTaintedThroughNumericParam' => [
                 'code' => '<?php
                     /** @psalm-taint-sink html $s */
@@ -44220,6 +44241,63 @@ final class TaintTest extends TestCase
                     /** @psalm-taint-sink sleep $s */
                     function mysleep($s): void {}
                     mysleep((float) $_GET["seconds"]);',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepInAFunctionKeepsTheTaintOfAnIntCappedBeforeTheCall' => [
+                'code' => '<?php
+                    /** @psalm-impure */
+                    function wait(int $seconds): void {
+                        sleep($seconds * 1000);
+                    }
+
+                    wait(min((int) $_GET["a"], 5));',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepSurvivesAnIntCappedOnlyFromBelow' => [
+                'code' => '<?php
+                    sleep(max(0, (int) $_GET["a"]));',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepSurvivesAnIntNarrowedFromBelow' => [
+                'code' => '<?php
+                    $n = (int) $_GET["a"];
+                    if ($n > 5) {
+                        sleep($n);
+                    }',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepSurvivesAnIntCappedAboveAReasonableDelay' => [
+                'code' => '<?php
+                    sleep(min((int) $_GET["a"], 100000));',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepSurvivesAnIntMaskedByArithmetic' => [
+                'code' => '<?php
+                    sleep((int) $_GET["a"] & 0xFFFF);',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepSurvivesAnIntReducedByAModulo' => [
+                'code' => '<?php
+                    sleep((int) $_GET["a"] % 1000000);',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepSurvivesAnIntBelowAHugeBound' => [
+                'code' => '<?php
+                    $n = (int) $_GET["a"];
+                    if ($n < 1000000000) {
+                        sleep($n);
+                    }',
+                'error_message' => 'TaintedSleep',
+            ],
+            'curlSpeedLimitSurvivesAnIntCappedFromAbove' => [
+                'code' => '<?php // --taint-analysis
+                    curl_setopt(curl_init(), CURLOPT_MAX_RECV_SPEED_LARGE, min((int) $_GET["speed"], 100000));',
+                'error_message' => 'TaintedSleep',
+            ],
+            'curlSpeedLimitSurvivesAnIntCappedToAFewBytes' => [
+                'code' => '<?php // --taint-analysis
+                    $speed = min((int) $_GET["speed"], 50);
+                    curl_setopt(curl_init(), CURLOPT_MAX_SEND_SPEED_LARGE, $speed);',
                 'error_message' => 'TaintedSleep',
             ],
             'sleepSurvivesIntval' => [
