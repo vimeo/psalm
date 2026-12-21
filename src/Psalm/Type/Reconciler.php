@@ -4652,7 +4652,7 @@ class Reconciler
      * The taints a value can't hold once the checks of $new_type_parts passed, whatever it was before
      *
      * @param array<array<Assertion>> $new_type_parts
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function getTaintsRemovedByChecks(array $new_type_parts, int $input_taints): int
     {
