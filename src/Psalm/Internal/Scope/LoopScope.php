@@ -317,9 +317,9 @@ final class LoopScope
      */
     public function addPassingJump(Context $context, int $loops_left): void
     {
-        if ($loops_left > 0) {
-            $this->vars_at_passing_jumps = self::addVarsAtJump($this->vars_at_passing_jumps, $context->vars_in_scope);
-            $this->loop_parent_context->loop_scope?->addPassingJump($context, $loops_left - 1);
+        for ($scope = $this; $scope && $loops_left > 0; --$loops_left) {
+            $scope->vars_at_passing_jumps = self::addVarsAtJump($scope->vars_at_passing_jumps, $context->vars_in_scope);
+            $scope = $scope->loop_parent_context->loop_scope;
         }
     }
 
