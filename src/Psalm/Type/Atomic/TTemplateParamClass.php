@@ -10,7 +10,6 @@ use Psalm\Type;
 use Psalm\Type\Union;
 
 use function array_map;
-use function count;
 use function implode;
 
 /**
@@ -127,14 +126,18 @@ final class TTemplateParamClass extends TClassString
             return $this->getKind() . '<' . $this->param_name . '>';
         }
 
+        // one an assertion narrowed to some of the classes of the bound (`is`) is not the one that may name any of
+        // them, which is named after the first (`as`)
+        if ($this->template_bound === null && $this->narrowed_bounds !== null) {
+            return $this->getKind() . '<' . $this->param_name . ':' . $this->defining_class . ' is '
+                . implode('|', array_map(
+                    static fn(TNamedObject $bound): string => $bound->getId($exact),
+                    $this->narrowed_bounds,
+                )) . '>';
+        }
+
         return $this->getKind() . '<' . $this->param_name . ':' . $this->defining_class
             . ' as ' . ($this->template_bound?->getId($exact)
-                ?? ($this->narrowed_bounds !== null && count($this->narrowed_bounds) > 1
-                    ? implode('|', array_map(
-                        static fn(TNamedObject $bound): string => $bound->getId($exact),
-                        $this->narrowed_bounds,
-                    ))
-                    : null)
                 ?? ($this->as_type ? $this->as_type->getId($exact) : $this->as)) . '>';
     }
 
