@@ -136,6 +136,8 @@ abstract class AstDiffer
     /**
      * Whether the code of a statement matches a regex: the docblock and the signature of a method or a function, and
      * the whole code of another statement
+     *
+     * @param non-empty-string|null $regex
      */
     protected static function signatureMatches(Node\Stmt $node, string $code, ?string $regex): bool
     {
@@ -145,8 +147,10 @@ abstract class AstDiffer
 
         [$start, $end] = self::getRange($node);
 
-        if ($node instanceof Node\FunctionLike && ($node->getStmts() ?? []) !== []) {
-            $end = self::getRange($node->getStmts()[0])[0] - 1;
+        $first_stmt = $node instanceof Node\FunctionLike ? $node->getStmts()[0] ?? null : null;
+
+        if ($first_stmt !== null) {
+            $end = self::getRange($first_stmt)[0] - 1;
         }
 
         return preg_match($regex, substr($code, $start, $end - $start + 1)) === 1;

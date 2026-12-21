@@ -266,11 +266,11 @@ final class FileReferenceProvider
 
     /**
      * The code that references any of the class-likes, or a class-like that inherits from one of them or whose
-     * class-level code references one of them
+     * class-level code references one of them, and the methods of all these class-likes
      *
      * @param array<lowercase-string, true> $changed_classlikes
      * @return array<string, true> node ids of the code use graph
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|write-refs|io|time
      */
     public function getNodesReferencingChangedClassLikes(Codebase $codebase, array $changed_classlikes): array
     {
@@ -281,6 +281,15 @@ final class FileReferenceProvider
             $fq_class_name_lc = array_key_first($changed_classlikes);
             unset($changed_classlikes[$fq_class_name_lc]);
             $done[$fq_class_name_lc] = true;
+
+            if ($codebase->classlike_storage_provider->has($fq_class_name_lc)) {
+                $storage = $codebase->classlike_storage_provider->get($fq_class_name_lc);
+
+                // those of the traits it uses are analysed as its own
+                foreach ($storage->appearing_method_ids as $appearing_method_id) {
+                    $nodes[CodeUseGraph::functionLikeNode(strtolower((string) $appearing_method_id))] = true;
+                }
+            }
 
             // the graph has no class-level code of a file that was not analysed
             foreach (self::$files_inheriting_classes[$fq_class_name_lc] ?? [] as $file => $_) {
