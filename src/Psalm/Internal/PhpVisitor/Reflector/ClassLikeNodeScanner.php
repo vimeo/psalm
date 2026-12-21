@@ -28,6 +28,7 @@ use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\PropertyMap;
 use Psalm\Internal\MethodIdentifier;
@@ -1387,6 +1388,11 @@ final class ClassLikeNodeScanner
                     $this->type_aliases,
                     true,
                 );
+
+                // the values PHP gives are of these types, no docblock of the analysed code claims it
+                if ($fq_classlike_name === VariableFetchAnalyzer::RECURSIVE_TYPES) {
+                    $union = $union->setFromDocblock(false);
+                }
 
                 $converted_aliases[$key] = new ClassTypeAlias(
                     array_values($union->getAtomicTypes()),

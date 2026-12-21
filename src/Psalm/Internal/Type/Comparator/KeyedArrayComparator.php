@@ -915,7 +915,7 @@ final class KeyedArrayComparator
 
                 if (UnionTypeComparator::isContainedBy(
                     $codebase,
-                    $container_part,
+                    $container_part->setPossiblyUndefined(false),
                     $input_part,
                     false,
                     false,

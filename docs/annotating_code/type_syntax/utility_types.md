@@ -402,7 +402,7 @@ class Step extends Node {} // no issue: `parent` is Node, also where another cla
 abstract class Item {} // InvalidDocblock: an alias that refers to itself can't use static, so Link is mixed
 ```
 
-Psalm declares the recursive types of PHP itself on `Psalm\RecursiveTypes`, an interface that only exists for Psalm. `RequestInput` is a value of `$_GET`, `$_POST`, `$_COOKIE` and `$_REQUEST`:
+Psalm declares the recursive types of PHP itself on `Psalm\RecursiveTypes`, a class that only exists for Psalm. `RequestInput` is a value of `$_GET`, `$_POST`, `$_COOKIE` and `$_REQUEST`:
 
 ```php
 <?php

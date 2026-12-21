@@ -143,7 +143,7 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isDefaultFilter(?Union $options): bool
     {
