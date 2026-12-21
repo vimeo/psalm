@@ -149,7 +149,6 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer,
         );
         $stmt_var_name = NullsafeAnalyzer::getDisplayName($stmt_var_id, $statements_analyzer->getFilePath());
-        $name_in_message = $name_in_messages ?? ExpressionIdentifier::getNameForMessage($stmt_var_name, $stmt->var);
         $var_id_in_message = $name_in_messages ?? $stmt_var_name;
 
         if ($stmt->name instanceof PhpParser\Node\Identifier) {
@@ -202,7 +201,8 @@ final class InstancePropertyFetchAnalyzer
         if ($stmt_var_type->isNull() && $other_parts_are_valid) {
             IssueBuffer::maybeAdd(
                 new PossiblyNullPropertyFetch(
-                    'Cannot get property on possibly null variable ' . $name_in_message . ' of type null',
+                    'Cannot get property on possibly null variable '
+                        . ExpressionIdentifier::getNameForMessage($var_id_in_message, $stmt->var) . ' of type null',
                     new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -216,7 +216,8 @@ final class InstancePropertyFetchAnalyzer
         if ($stmt_var_type->isNull()) {
             IssueBuffer::maybeAdd(
                 new NullPropertyFetch(
-                    'Cannot get property on null variable ' . $name_in_message,
+                    'Cannot get property on null variable '
+                        . ExpressionIdentifier::getNameForMessage($var_id_in_message, $stmt->var),
                     new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -288,8 +289,9 @@ final class InstancePropertyFetchAnalyzer
         ) {
             IssueBuffer::maybeAdd(
                 new PossiblyNullPropertyFetch(
-                    'Cannot get property on possibly null variable ' . $name_in_message
-                    . ' of type ' . $stmt_var_type,
+                    'Cannot get property on possibly null variable '
+                        . ExpressionIdentifier::getNameForMessage($var_id_in_message, $stmt->var)
+                        . ' of type ' . $stmt_var_type,
                     new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -753,8 +755,7 @@ final class InstancePropertyFetchAnalyzer
                     // writing an offset creates an uninitialized property that accepts an array, unless it is readonly
                     || ($in_assignment
                         && ($stmt_type->hasArray() || $stmt_type->hasIterable())
-                        && $codebase->properties->hasStorage($property_id)
-                        && !$codebase->properties->getStorage($property_id)->native_readonly
+                        && $codebase->properties->findStorage($property_id)?->native_readonly === false
                     )
                     || ($context->inside_assignment
                         && isset($context->vars_in_scope[$var_id])

@@ -2114,7 +2114,7 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UnimplementedAbstractMethod 2', 'InvalidArgument 5'],
             ],
-            'classWithAMissingTraitIsNotAnalysedAfterIt' => [
+            'classWithAMissingTraitIsAnalysedAfterIt' => [
                 '<?php
                     final class A {
                         public function f(): void {
@@ -2125,9 +2125,9 @@ final class AnalysisStopTest extends TestCase
                             echo strlen([]);
                         }
                     }',
-                ['InvalidArgument 4', 'UndefinedTrait 6', 'UnanalyzedCode 7'],
+                ['InvalidArgument 4', 'UndefinedTrait 6', 'InvalidArgument 8'],
             ],
-            'classWithAMissingTraitThatIsSuppressedIsNotAnalysed' => [
+            'classWithAMissingTraitThatIsSuppressedIsAnalysed' => [
                 '<?php
                     /** @psalm-suppress UndefinedTrait */
                     final class A {
@@ -2136,7 +2136,7 @@ final class AnalysisStopTest extends TestCase
                             echo strlen([]);
                         }
                     }',
-                ['UnanalyzedCode 5'],
+                ['InvalidArgument 6'],
             ],
             'classWithAMissingParentAndNoMemberHasNothingToReport' => [
                 '<?php
@@ -2199,22 +2199,22 @@ final class AnalysisStopTest extends TestCase
                     echo get_class($a);',
                 ['UndefinedClass 2', 'UnanalyzedCode 3', 'MissingDependency 2', 'UnanalyzedCode 7'],
             ],
-            'propertyBeforeAMissingTraitIsNotAnalysed' => [
+            'propertyBeforeAMissingTraitIsAnalysed' => [
                 '<?php
                     final class A {
                         public int $a = "a";
                         use Missing;
                     }',
-                ['UndefinedTrait 4', 'UnanalyzedCode 3'],
+                ['UndefinedTrait 4', 'InvalidPropertyAssignmentValue 3'],
             ],
-            'propertyBeforeAMissingTraitAndAMethodIsNotAnalysed' => [
+            'propertyBeforeAMissingTraitAndAMethodIsAnalysed' => [
                 '<?php
                     final class A {
                         public int $a = "a";
                         use Missing;
                         public function g(): void {}
                     }',
-                ['UndefinedTrait 4', 'UnanalyzedCode 3'],
+                ['UndefinedTrait 4', 'InvalidPropertyAssignmentValue 3'],
             ],
             'traitUsedBeforeAMissingTraitIsAnalysed' => [
                 '<?php
@@ -2228,7 +2228,7 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['InvalidArgument 4', 'UndefinedTrait 8'],
             ],
-            'hookOfATraitUsedBeforeAMissingTraitIsNotAnalysed' => [
+            'hookOfATraitUsedBeforeAMissingTraitIsAnalysed' => [
                 '<?php
                     trait T {
                         public int $h { get => strlen([]); }
@@ -2236,7 +2236,7 @@ final class AnalysisStopTest extends TestCase
                     final class A {
                         use T, Missing;
                     }',
-                ['UndefinedTrait 6', 'UnanalyzedCode 6'],
+                ['UndefinedTrait 6', 'InvalidArgument 3'],
                 '8.4',
             ],
             'traitWithAMissingTraitAtItsEndIsAnalysed' => [
@@ -2252,7 +2252,7 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['InvalidArgument 4', 'UndefinedTrait 6'],
             ],
-            'traitUsedWithAMissingTraitIsNotAnalysed' => [
+            'traitUsedAfterAMissingTraitIsAnalysed' => [
                 '<?php
                     trait T {
                         public function g(): void {
@@ -2262,9 +2262,9 @@ final class AnalysisStopTest extends TestCase
                     final class A {
                         use Missing, T;
                     }',
-                ['UndefinedTrait 8', 'UnanalyzedCode 8'],
+                ['UndefinedTrait 8', 'InvalidArgument 4'],
             ],
-            'traitWithAMissingTraitIsNotAnalysedAfterIt' => [
+            'traitWithAMissingTraitIsAnalysedAfterIt' => [
                 '<?php
                     trait T {
                         use Missing;
@@ -2275,9 +2275,9 @@ final class AnalysisStopTest extends TestCase
                     final class A {
                         use T;
                     }',
-                ['UndefinedTrait 3', 'UnanalyzedCode 9'],
+                ['UndefinedTrait 3', 'InvalidArgument 5'],
             ],
-            'classWithATraitOfAnotherCasingIsNotAnalysedAfterIt' => [
+            'classWithATraitOfAnotherCasingIsAnalysedAfterIt' => [
                 '<?php
                     trait T {}
                     final class A {
@@ -2286,7 +2286,135 @@ final class AnalysisStopTest extends TestCase
                             echo strlen([]);
                         }
                     }',
-                ['UndefinedTrait 4', 'UnanalyzedCode 5'],
+                ['UndefinedTrait 4', 'InvalidArgument 6'],
+            ],
+            'traitUsedInAnotherStatementThanAMissingTraitIsAnalysed' => [
+                '<?php
+                    trait T {
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }
+                    final class A {
+                        use Missing;
+                        use T;
+                        public const C = self::UNKNOWN;
+                    }',
+                ['UndefinedTrait 8', 'InvalidArgument 4', 'UndefinedConstant 10'],
+            ],
+            'hookAfterAMissingTraitIsAnalysed' => [
+                '<?php
+                    final class A {
+                        use Missing;
+                        public int $h { get => strlen([]); }
+                    }',
+                ['UndefinedTrait 3', 'InvalidArgument 4'],
+                '8.4',
+            ],
+            'hookOfATraitUsedAfterAMissingTraitIsAnalysed' => [
+                '<?php
+                    trait T {
+                        public int $h { get => strlen([]); }
+                    }
+                    final class A {
+                        use Missing, T;
+                    }',
+                ['UndefinedTrait 6', 'InvalidArgument 3'],
+                '8.4',
+            ],
+            'classUsedAsATraitDoesNotStop' => [
+                '<?php
+                    class T {}
+                    final class A {
+                        use T;
+                        public function g(): void {
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedTrait 3', 'UndefinedTrait 4', 'InvalidArgument 6'],
+            ],
+            'missingTraitMayHaveTheConstructor' => [
+                '<?php
+                    trait T {
+                        use Missing;
+                    }
+                    final class A {
+                        use Missing;
+                        private int $a;
+                        public function g(): int {
+                            return $this->a;
+                        }
+                    }
+                    final class B {
+                        use T;
+                        private int $a;
+                        public function g(): int {
+                            return $this->a;
+                        }
+                    }',
+                ['UndefinedTrait 6', 'UndefinedTrait 3'],
+            ],
+            'traitOfAnotherCasingIsAnalysed' => [
+                '<?php
+                    trait T {
+                        private int $a;
+                        public function __construct() {
+                            $this->a = 1;
+                        }
+                        public function g(): int {
+                            echo strlen([]);
+                            return $this->a;
+                        }
+                    }
+                    final class A {
+                        use t;
+                    }',
+                ['UndefinedTrait 13', 'InvalidArgument 8'],
+            ],
+            'traitOfAnotherCasingHasAMethodTheConstructorCalls' => [
+                '<?php
+                    trait T {
+                        private function init(): void {
+                            $this->a = 1;
+                        }
+                    }
+                    trait Outer {
+                        use t;
+                    }
+                    final class A {
+                        use t;
+                        private int $a;
+                        public function __construct() {
+                            $this->init();
+                        }
+                        public function g(): int {
+                            return $this->a;
+                        }
+                    }
+                    final class B {
+                        use Outer;
+                        private int $a;
+                        public function __construct() {
+                            $this->init();
+                        }
+                        public function g(): int {
+                            return $this->a;
+                        }
+                    }',
+                ['UndefinedTrait 11', 'UndefinedTrait 8'],
+            ],
+            'propertyOfATraitOfAnotherCasingIsReportedOnce' => [
+                '<?php
+                    trait T {
+                        public $untyped;
+                    }
+                    final class A {
+                        use T;
+                    }
+                    final class B {
+                        use t;
+                    }',
+                ['MissingPropertyType 3', 'UndefinedTrait 9'],
             ],
             'suppressionsOfCodeThatIsNotAnalysedAreNotUnused' => [
                 '<?php
@@ -2316,6 +2444,152 @@ final class AnalysisStopTest extends TestCase
                         echo strlen([]);
                     }',
                 ['UndefinedDocblockClass 2', 'UnanalyzedCode 4'],
+            ],
+            'functionWithAMissingClassInItsReturnTypeIsAnalysed' => [
+                '<?php
+                    /** @return list<Missing> */
+                    function ofADocblock(): array {
+                        echo strlen([]);
+                        return [];
+                    }
+                    /** @return Missing|null */
+                    function ofBoth(): ?Missing2 {
+                        echo strlen([]);
+                        return null;
+                    }
+                    /** @return list<Missing> */
+                    function withoutNativeType() {
+                        echo strlen([]);
+                        return [];
+                    }',
+                [
+                    'UndefinedDocblockClass 2', 'InvalidArgument 4',
+                    'UndefinedClass 8', 'InvalidArgument 9',
+                    'UndefinedDocblockClass 12', 'InvalidArgument 14',
+                ],
+            ],
+            'returnsOfAFunctionWithAMissingClassInItsReturnTypeAreCheckedAsWithoutANativeType' => [
+                '<?php
+                    /** @return list<Missing> */
+                    function native(array $rows, bool $b): array {
+                        if ($b) { return [1]; }
+                        return $rows;
+                    }
+                    /** @return list<Missing> */
+                    function docblock(array $rows, bool $b) {
+                        if ($b) { return [1]; }
+                        return $rows;
+                    }',
+                [
+                    'UndefinedDocblockClass 2',
+                    'InvalidReturnStatement 4', 'LessSpecificReturnStatement 5', 'MoreSpecificReturnType 2',
+                    'UndefinedDocblockClass 7',
+                    'InvalidReturnStatement 9', 'LessSpecificReturnStatement 10', 'MoreSpecificReturnType 7',
+                ],
+            ],
+            'returnsOfAFunctionWhoseMissingClassIsRuledOutByItsNativeTypeAreCheckedAgainstTheNativeType' => [
+                '<?php
+                    /** @return Missing */
+                    function valid(): stdClass {
+                        return new stdClass();
+                    }
+                    /** @return Missing */
+                    function invalid(): stdClass {
+                        return new ArrayObject();
+                    }',
+                [
+                    'UndefinedDocblockClass 2',
+                    'UndefinedDocblockClass 6', 'InvalidReturnStatement 8', 'InvalidReturnType 6',
+                ],
+            ],
+            'methodInheritingAReturnTypeWithAMissingClassIsAnalysed' => [
+                '<?php
+                    class A {
+                        /** @return list<Missing> */
+                        public function m(): array { return []; }
+                    }
+                    final class B extends A {
+                        public function m(): array {
+                            echo strlen([]);
+                            return [];
+                        }
+                    }',
+                ['UndefinedDocblockClass 3', 'InvalidArgument 8'],
+            ],
+            'generatorWithAMissingClassInItsReturnTypeIsAnalysed' => [
+                '<?php
+                    /** @return Generator<int, Missing> */
+                    function f(array $rows): Generator {
+                        echo strlen([]);
+                        yield 1 => $rows;
+                    }',
+                ['UndefinedDocblockClass 2', 'InvalidArgument 4', 'InvalidReturnType 2'],
+            ],
+            'closuresWithAMissingClassInTheirReturnTypeAreAnalysed' => [
+                '<?php
+                    $f =
+                        /** @return Missing|null */
+                        function (): ?Missing {
+                            echo strlen([]);
+                            return null;
+                        };
+                    $g =
+                        /** @return Missing|int */
+                        fn(): Missing|int => strlen([]);
+                    $f();
+                    $g();',
+                ['UndefinedClass 4', 'InvalidArgument 5', 'UndefinedClass 10', 'InvalidArgument 10'],
+            ],
+            'functionWithAnUndefinedConstantInItsReturnTypeIsAnalysed' => [
+                '<?php
+                    /** @return array{a: MISSING_*} */
+                    function f(): array {
+                        echo strlen([]);
+                        throw new Exception();
+                    }',
+                ['UndefinedConstant 2', 'InvalidArgument 4'],
+            ],
+            'functionWithAMissingClassInItsReturnTypeAndInAParameterIsNotAnalysed' => [
+                '<?php
+                    /** @return list<Missing> */
+                    function f(Missing $m): array {
+                        echo strlen([]);
+                        return [];
+                    }',
+                ['UndefinedClass 3', 'UndefinedDocblockClass 2', 'UnanalyzedCode 4'],
+            ],
+            'methodOfAClassWithAContravariantTemplateAssertingAMissingClassIsAnalysed' => [
+                '<?php
+                    /** @template-contravariant T */
+                    final class A {
+                        /** @psalm-assert Missing $o */
+                        public function check(object $o): void {
+                            echo strlen([]);
+                        }
+                    }',
+                ['UndefinedDocblockClass 5', 'InvalidArgument 6'],
+            ],
+            'methodOfAClassWithAContravariantTemplateGivingOutAMissingClassIsAnalysed' => [
+                '<?php
+                    /** @template-contravariant T */
+                    final class A {
+                        /** @param-out list<Missing> $o */
+                        public function out(mixed &$o): void {
+                            echo strlen([]);
+                            $o = [];
+                        }
+                    }',
+                ['UndefinedDocblockClass 5', 'InvalidArgument 6'],
+            ],
+            'methodReturningTheParentOfAClassWithoutParentIsAnalysed' => [
+                '<?php
+                    final class A {
+                        public function f(): parent {
+                            echo strlen([]);
+                            throw new Exception();
+                        }
+                    }',
+                ['InvalidParent 3', 'InvalidArgument 4'],
             ],
             'functionWithAMissingClassThatIsSuppressedIsAnalysed' => [
                 '<?php
@@ -2878,6 +3152,30 @@ final class AnalysisStopTest extends TestCase
             }'));
     }
 
+    public function testTypeOfAPropertyAMissingTraitMayAssignIsNotSuggested(): void
+    {
+        $this->getIssues('<?php
+            final class A {
+                use Missing;
+                public $a;
+                public function __construct() {}
+                public function f(): void {
+                    $this->a = 1;
+                }
+            }');
+
+        self::assertSame(
+            ['Property A::$a does not have a declared type'],
+            array_values(array_map(
+                static fn(IssueData $issue): string => $issue->message,
+                array_filter(
+                    IssueBuffer::getIssuesDataForFile(self::$src_dir_path . 'somefile.php'),
+                    static fn(IssueData $issue): bool => $issue->type === 'MissingPropertyType',
+                ),
+            )),
+        );
+    }
+
     public function testWhatSkippedClassesAndFunctionsUseIsNotUnused(): void
     {
         $this->project_analyzer->getCodebase()->reportUnusedCode();
@@ -2885,20 +3183,15 @@ final class AnalysisStopTest extends TestCase
         $this->getIssues('<?php
             final class A {
                 public function ofClass(): void {}
-                public function ofTrait(): void {}
                 public function ofFunction(): void {}
                 public function unused(): void {}
             }
             final class B extends Missing {
                 public function f(A $a): void { $a->ofClass(); }
             }
-            final class C {
-                use Missing;
-                public function f(A $a): void { $a->ofTrait(); }
-            }
             function f(Missing $m, A $a): void { $a->ofFunction(); }
             f(new B(), new A());
-            echo B::class . C::class;
+            echo B::class;
             final class D extends Missing {
                 private int $read = 1;
                 public function f(): void { $this->called(); echo $this->read; }
@@ -2916,11 +3209,10 @@ final class AnalysisStopTest extends TestCase
         );
         self::assertSame(
             [
-                'PossiblyUnusedMethod 6',
-                'PossiblyUnusedMethod 9',
-                'PossiblyUnusedMethod 13',
-                'PossiblyUnusedMethod 20',
-                'UnusedMethod 22',
+                'PossiblyUnusedMethod 5',
+                'PossiblyUnusedMethod 8',
+                'PossiblyUnusedMethod 15',
+                'UnusedMethod 17',
             ],
             array_values($unused_methods),
         );

@@ -369,7 +369,12 @@ final class Union implements TypeNode
         if ($types === $this->types) {
             return $this;
         }
-        return $this->getBuilder()->setTypes($types)->freeze();
+
+        // the constructor computes it from the new types
+        $properties = $this->getNonDefaultProperties();
+        unset($properties['from_docblock']);
+
+        return new self($types, $properties);
     }
 
     /**
