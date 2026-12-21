@@ -531,6 +531,15 @@ final class ExpressionIdentifier
     }
 
     /**
+     * What stands for the value of an expression without an id, or for a call known by its name: a key starting with
+     * `*` is no variable
+     */
+    public static function getPositionId(PhpParser\Node $node): string
+    {
+        return '*' . (int) $node->getAttribute('startFilePos') . ':' . (int) $node->getAttribute('endFilePos');
+    }
+
+    /**
      * Whether $key names $var_id in an offset, a property name or the arguments of a remembered call (`$a[$v]`,
      * `$o->{$v}`, `f($v)`), or is an item or property of it (`$v[0]`, `$v->p`): what is known about $key is stale
      * once $var_id is assigned

@@ -2797,19 +2797,12 @@ final class ClassLikes
                                 continue;
                             }
 
-                            if ($method_storage->params[$offset]->default_type) {
-                                if ($method_storage->params[$offset]->default_type instanceof Union) {
-                                    $default_type = $method_storage->params[$offset]->default_type;
-                                } else {
-                                    $default_type_atomic = ConstantTypeResolver::resolve(
-                                        $codebase->classlikes,
-                                        $method_storage->params[$offset]->default_type,
-                                        null,
-                                    );
+                            $default_type = $method_storage->params[$offset]->resolveDefaultType(
+                                $codebase->classlikes,
+                                null,
+                            );
 
-                                    $default_type = new Union([$default_type_atomic]);
-                                }
-
+                            if ($default_type !== null) {
                                 $possible_type = Type::combineUnionTypes(
                                     $possible_type,
                                     $default_type,
