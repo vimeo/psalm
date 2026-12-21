@@ -33,6 +33,9 @@ final class TemplateResultTest extends TestCase
         self::assertSame('T:A as mixed', $result->lower_bounds['T']['A'][0]->type->getId());
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function getTemplate(string $name, string $class): Union
     {
         return new Union([new TTemplateParam($name, Type::getMixed(), $class)]);
