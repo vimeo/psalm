@@ -8,7 +8,6 @@ use Override;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\FromTypeVariableMarker;
-use Psalm\Storage\ImmutableNonCloneableTrait;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -61,7 +60,6 @@ use function ksort;
  */
 class Union implements TypeNode
 {
-    use ImmutableNonCloneableTrait;
     use UnionTrait;
     use UnserializeMemoryUsageSuppressionTrait;
 
@@ -121,6 +119,13 @@ class Union implements TypeNode
     public function setRecursiveParts(array $parts): self
     {
         return self::makeRecursive($parts, $this->getNonDefaultProperties());
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    protected function __clone()
+    {
     }
 
     /**
