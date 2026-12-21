@@ -435,9 +435,13 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         );
     }
 
+    /**
+     * @param array<array-key, string> $suppressed_issues
+     */
     public static function checkMethodSignatureMustOmitReturnType(
         MethodStorage $method_storage,
         CodeLocation $code_location,
+        array $suppressed_issues,
         ?int $analysis_php_version_id = null,
     ): void {
         if ($method_storage->signature_return_type === null) {
@@ -470,6 +474,7 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
                 'Method ' . $method_storage->cased_name . ' must not declare a return type',
                 $code_location,
             ),
+            $suppressed_issues,
         );
     }
 
@@ -486,10 +491,14 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         );
     }
 
+    /**
+     * @param array<array-key, string> $suppressed_issues
+     */
     public static function checkForbiddenEnumMethod(
         MethodStorage $method_storage,
         ClassLikeStorage $enum_storage,
         int $analysis_php_version_id,
+        array $suppressed_issues,
     ): void {
         if ($method_storage->cased_name === null || $method_storage->location === null) {
             return;
@@ -499,27 +508,36 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         if (in_array($method_name_lc, self::FORBIDDEN_ENUM_METHODS, true)
             && !($method_name_lc === '__debuginfo' && $analysis_php_version_id >= 8_06_00)
         ) {
-            IssueBuffer::maybeAdd(new InvalidEnumMethod(
-                'Enums cannot define ' . $method_storage->cased_name,
-                $method_storage->location,
-                $method_storage->defining_fqcln . '::' . $method_storage->cased_name,
-            ));
+            IssueBuffer::maybeAdd(
+                new InvalidEnumMethod(
+                    'Enums cannot define ' . $method_storage->cased_name,
+                    $method_storage->location,
+                    $method_storage->defining_fqcln . '::' . $method_storage->cased_name,
+                ),
+                $suppressed_issues,
+            );
         }
 
         if ($method_name_lc === 'cases') {
-            IssueBuffer::maybeAdd(new InvalidEnumMethod(
-                'Enums cannot define ' . $method_storage->cased_name,
-                $method_storage->location,
-                $method_storage->defining_fqcln . '::' . $method_storage->cased_name,
-            ));
+            IssueBuffer::maybeAdd(
+                new InvalidEnumMethod(
+                    'Enums cannot define ' . $method_storage->cased_name,
+                    $method_storage->location,
+                    $method_storage->defining_fqcln . '::' . $method_storage->cased_name,
+                ),
+                $suppressed_issues,
+            );
         }
 
         if ($enum_storage->enum_type && ($method_name_lc === 'from' || $method_name_lc === 'tryfrom')) {
-            IssueBuffer::maybeAdd(new InvalidEnumMethod(
-                'Enums cannot define ' . $method_storage->cased_name,
-                $method_storage->location,
-                $method_storage->defining_fqcln . '::' . $method_storage->cased_name,
-            ));
+            IssueBuffer::maybeAdd(
+                new InvalidEnumMethod(
+                    'Enums cannot define ' . $method_storage->cased_name,
+                    $method_storage->location,
+                    $method_storage->defining_fqcln . '::' . $method_storage->cased_name,
+                ),
+                $suppressed_issues,
+            );
         }
     }
 }
