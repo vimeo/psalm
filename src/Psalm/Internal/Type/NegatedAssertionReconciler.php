@@ -279,7 +279,7 @@ final class NegatedAssertionReconciler extends Reconciler
             // an object of a final class is of exactly that class: one whose class isn't that one is not of it. A trait
             // is analysed for each class using it, so that class being final says nothing of the code of the trait
             $codebase = $statements_analyzer->codebase;
-            $trait_analyzer = $statements_analyzer->getSource()->getSource();
+            $trait_analyzer = $statements_analyzer->getClassLikeAnalyzer();
 
             if ($codebase->classlike_storage_provider->has($assertion->type)
                 && $codebase->classlike_storage_provider->get($assertion->type)->final
