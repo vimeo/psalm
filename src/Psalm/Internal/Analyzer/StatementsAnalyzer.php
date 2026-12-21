@@ -221,6 +221,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     private int $depth = 0;
 
+    /** The file scope the outermost statements are analysed in, which the blocks nested in them are analysed in too */
+    private ?Context $global_context = null;
+
     /** Whether the analysis stopped at a statement: the ones after it, in the blocks around it too, aren't analysed */
     public bool $analysis_stopped = false;
 
@@ -483,6 +486,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         if ($this->depth === 0) {
+            $this->global_context = $global_context;
             $this->outermost_statements = $stmts;
             $this->unanalyzed_code = [];
             $this->read_variables = null;
@@ -490,6 +494,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $this->resumeAnalysis();
         } elseif ($this->analysis_stopped) {
             return false;
+        } else {
+            $global_context ??= $this->global_context;
         }
 
         $this->depth++;
@@ -575,6 +581,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $this->block_start = $outer_block_start;
 
             if ($this->depth === 0) {
+                $this->global_context = null;
                 $this->outer_mixed_assignments = [];
 
                 if ($this->analysis_stopped && !$this->unanalyzed_code_is_reported) {

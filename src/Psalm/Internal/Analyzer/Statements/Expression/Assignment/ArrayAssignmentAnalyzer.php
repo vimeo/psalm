@@ -656,6 +656,10 @@ final class ArrayAssignmentAnalyzer
      */
     private static function keepPossiblyEmpty(Union $type, Union $written_type, Codebase $codebase): Union
     {
+        if ($type->getRecursiveParts() !== null || $written_type->getRecursiveParts() !== null) {
+            return $written_type;
+        }
+
         $array = $type->getAtomicTypes()['array'] ?? null;
         $written_array = $written_type->getAtomicTypes()['array'] ?? null;
 
@@ -3495,7 +3499,9 @@ final class ArrayAssignmentAnalyzer
 
         $key_atomic_type = $key_type->getSingleAtomic();
 
-        return $key_atomic_type instanceof TIntRange && $key_atomic_type->dependent_list_key === $list_var_id;
+        return $key_atomic_type instanceof TIntRange
+            && $key_atomic_type->dependent_list_key === $list_var_id
+            && $key_atomic_type->isPositiveOrZero();
     }
 
     /**

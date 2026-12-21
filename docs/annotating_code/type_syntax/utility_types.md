@@ -361,6 +361,71 @@ final class Contact {
 }
 ```
 
+An alias can refer to itself inside another type, directly or through other aliases, to describe data nested at any depth:
+
+```php
+<?php
+/**
+ * @psalm-type Input = array<string, string|Input>
+ */
+final class Query {
+    /** @param Input $input */
+    public static function show(array $input): void {
+        foreach ($input as $value) {
+            if (is_array($value)) {
+                self::show($value); // no issue
+            } else {
+                echo $value; // string
+            }
+        }
+    }
+}
+
+Query::show(['a' => 'x', 'b' => ['c' => ['d' => 'y']]]); // no issue
+Query::show(['a' => ['b' => ['c' => 1]]]); // InvalidArgument
+
+/**
+ * @psalm-type Number = int|Number
+ */
+final class Wrong {} // InvalidDocblock: an alias needs another type, like an array, around itself
+
+class Node {}
+
+/**
+ * @psalm-type Chain = array{item: parent, next?: Chain}
+ */
+class Step extends Node {} // no issue: `parent` is Node, also where another class imports Chain
+
+/**
+ * @psalm-type Link = array{item: static, next?: Link}
+ */
+abstract class Item {} // InvalidDocblock: an alias that refers to itself can't use static, so Link is mixed
+```
+
+Psalm declares the recursive types of PHP itself on `Psalm\RecursiveTypes`, a class that only exists for Psalm. `RequestInput` is a value of `$_GET`, `$_POST`, `$_COOKIE` and `$_REQUEST`:
+
+```php
+<?php
+/**
+ * @psalm-import-type RequestInput from Psalm\RecursiveTypes
+ */
+final class Search {
+    /** @param RequestInput $value */
+    public static function first(string|array $value): string {
+        if (is_string($value)) {
+            return $value;
+        }
+
+        $first = reset($value); // RequestInput|false: PHP may give an empty array
+
+        return $first === false ? '' : self::first($first); // no issue
+    }
+}
+
+echo Search::first($_GET['q'] ?? ''); // no issue
+echo trim($_GET['q'] ?? ''); // PossiblyInvalidArgument: `?q[]=a` gives an array
+```
+
 ## Variable templates
 
 In a conditional return type, a parameter name stands for the type of the argument passed for it:

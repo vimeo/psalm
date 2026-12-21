@@ -3112,7 +3112,7 @@ final class ArgumentAnalyzer
             $callable_param_method_id = $cased_body_method_id ?? $cased_method_id;
             $callable_param_storage = $declaring_storage ?? $function_storage;
 
-            $callable_param_offset = DataFlowNode::getParameterOffset(
+            $callable_param_offset = DataFlowNode::getCallableParameterOffset(
                 $callable_param_storage,
                 $function_param,
                 $argument_offset,

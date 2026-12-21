@@ -33,6 +33,7 @@ use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\InaccessibleProperty;
 use Psalm\Issue\InternalClass;
 use Psalm\Issue\InvalidClass;
+use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\InvalidTemplateParam;
 use Psalm\Issue\MissingDependency;
 use Psalm\Issue\MissingTemplateParam;
@@ -1222,6 +1223,19 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     ): void {
         foreach ($storage->docblock_issues as $docblock_issue) {
             IssueBuffer::maybeAdd($docblock_issue, $suppressed_issues);
+        }
+
+        $location = $storage->location;
+
+        foreach ($storage->type_aliases as $alias_name => $_) {
+            $error = TypeExpander::getRecursiveAliasError($source->getCodebase(), $storage->name, $alias_name);
+
+            if ($error !== null && $location !== null) {
+                IssueBuffer::maybeAdd(
+                    new InvalidDocblock('Invalid type alias ' . $alias_name . ' provided: ' . $error, $location),
+                    $suppressed_issues,
+                );
+            }
         }
 
         TemplateDefaults::checkBounds(
