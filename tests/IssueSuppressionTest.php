@@ -956,6 +956,18 @@ final class IssueSuppressionTest extends TestCase
                         use T;
 
                         public function h(): array { return []; }
+                    }
+
+                    trait U {
+                        /** @return array< */
+                        abstract public function h(): array;
+                    }
+
+                    /** @psalm-suppress InvalidDocblock */
+                    final class C {
+                        use U;
+
+                        public function h(): array { return []; }
                     }',
             ],
             'invalidOverrideAtMethodAndClassLevel' => [
@@ -991,10 +1003,15 @@ final class IssueSuppressionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'constantNamedClassAtClassLevel' => [
+            'constantNamedClassAtClassAndConstantLevel' => [
                 'code' => '<?php
                     /** @psalm-suppress ReservedWord */
                     final class A {
+                        public const CLASS = 1;
+                    }
+
+                    final class B {
+                        /** @psalm-suppress ReservedWord */
                         public const CLASS = 1;
                     }',
             ],
@@ -1038,6 +1055,12 @@ final class IssueSuppressionTest extends TestCase
                     /** @psalm-suppress NoEnumProperties */
                     enum WithProperty {
                         case A;
+                        public int $a = 1;
+                    }
+
+                    enum WithSuppressedProperty {
+                        case A;
+                        /** @psalm-suppress NoEnumProperties */
                         public int $a = 1;
                     }',
                 'assertions' => [],

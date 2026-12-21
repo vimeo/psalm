@@ -561,7 +561,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                 new CodeLocation($this, $prop),
                                 $fq_class_name,
                             ),
-                            $storage->suppressed_issues + $this->getSuppressedIssues(),
+                            ($storage->properties[$prop->name->name]->suppressed_issues ?? [])
+                                + $storage->suppressed_issues
+                                + $this->getSuppressedIssues(),
                         );
                         continue;
                     }
@@ -628,7 +630,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                 new CodeLocation($this, $this->class),
                                 $this->fq_class_name,
                             ),
-                            $storage->suppressed_issues + $this->getSuppressedIssues(),
+                            ($storage->constants[$const->name->name]->suppressed_issues ?? [])
+                                + $storage->suppressed_issues
+                                + $this->getSuppressedIssues(),
                         );
                     }
 
@@ -3101,7 +3105,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     && strtolower($declaring_method_id->fq_class_name) === strtolower($class_context->self)
                 ) {
                     foreach ($declaring_method_storage->docblock_issues as $docblock_issue) {
-                        IssueBuffer::maybeAdd($docblock_issue, $declaring_method_storage->suppressed_issues);
+                        IssueBuffer::maybeAdd(
+                            $docblock_issue,
+                            $declaring_method_storage->suppressed_issues
+                                + $class_storage->suppressed_issues
+                                + $this->getSuppressedIssues(),
+                        );
                     }
                 }
 

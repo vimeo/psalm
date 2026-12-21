@@ -3160,8 +3160,25 @@ final class CapabilitiesTest extends TestCase
                      */
                     function remove(array $a): array {
                         unset($a["k"]["l"], $a["m"]);
+                        foreach ($a as &$item) {
+                            unset($item["n"]);
+                        }
+                        unset($item);
 
                         return $a;
+                    }',
+            ],
+            'unsettingAnElementOfNullWritesNothing' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|null $a
+                     * @psalm-pure
+                     */
+                    function remove(?array &$a): int {
+                        if ($a === null) {
+                            unset($a["k"]);
+                        }
+                        return 1;
                     }',
             ],
             'unsettingAnOffsetOfAnObjectDoesNotWriteTheVariableHoldingIt' => [
@@ -3182,8 +3199,8 @@ final class CapabilitiesTest extends TestCase
                      * @param array<string, Vec> $all
                      * @psalm-capabilities write-props
                      */
-                    function drop(Vec &$v, array &$all): int {
-                        unset($v[0]);
+                    function drop(Vec &$v, ?Vec &$nullable, array &$all): int {
+                        unset($v[0], $nullable[0]);
                         if (isset($all["k"])) {
                             unset($all["k"][0]);
                         }

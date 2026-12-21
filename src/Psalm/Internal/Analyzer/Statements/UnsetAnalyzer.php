@@ -32,8 +32,10 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyMixed;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_key_first;
 use function array_shift;
 use function array_unshift;
@@ -255,18 +257,40 @@ final class UnsetAnalyzer
         while ($root instanceof PhpParser\Node\Expr\ArrayDimFetch) {
             $root = $root->var;
 
-            // its offsetUnset() or offsetGet() is charged instead: what holds the object is not written
-            if ($statements_analyzer->node_data->getType($root)?->isObjectType() === true) {
+            $container_type = $statements_analyzer->node_data->getType($root);
+
+            // its offsetUnset() or offsetGet() is charged instead: what holds the object is not written. Nothing is
+            // removed from null
+            if ($container_type !== null
+                && array_all(
+                    $container_type->getAtomicTypes(),
+                    static fn(Atomic $type): bool => $type instanceof TNull || $type->isObjectType(),
+                )
+            ) {
                 return;
             }
         }
 
-        if ($root instanceof PhpParser\Node\Expr\Variable
-            && is_string($root->name)
-            && ($root !== $var || VariableFetchAnalyzer::isSuperGlobal('$' . $root->name))
-        ) {
-            AssignmentAnalyzer::chargeRootWrite($statements_analyzer, $context, $root, $root->name, $root !== $var);
+        if (!$root instanceof PhpParser\Node\Expr\Variable || !is_string($root->name)) {
+            return;
         }
+
+        $root_var_id = '$' . $root->name;
+        $root_type = $context->vars_in_scope[$root_var_id] ?? null;
+
+        if ($root === $var
+            ? !VariableFetchAnalyzer::isSuperGlobal($root_var_id)
+            // `foreach ($array as &$root)` and `$root = &$array['k']` count as external even when $array is local
+            : isset($context->references_to_external_scope[$root_var_id])
+                && !isset($context->captured_by_ref[$root_var_id])
+                && !isset($context->referenced_globals[$root_var_id])
+                && $root_type?->by_ref !== true
+                && $root_type?->from_global_state !== true
+        ) {
+            return;
+        }
+
+        AssignmentAnalyzer::chargeRootWrite($statements_analyzer, $context, $root, $root->name, $root !== $var);
     }
 
     /**

@@ -2408,7 +2408,7 @@ final class NewAnalyzer extends CallAnalyzer
      * parent class, interface or trait the class passes them to (not a template of a method, whatever its name)
      *
      * @param array<string, true> $unconstrainable
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props|write-refs
      */
     private static function removeConstrainableTemplates(
         array &$unconstrainable,
