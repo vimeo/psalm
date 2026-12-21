@@ -15,6 +15,13 @@ use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNever;
+use Psalm\Type\Atomic\TTypeAlias;
+
+use function array_keys;
+use function array_values;
+use function implode;
+use function ksort;
 
 /**
  * @psalm-immutable
@@ -49,13 +56,82 @@ use Psalm\Type\Atomic\TMixed;
  *      parent_nodes?: array<string, DataFlowNode>,
  *      propagate_parent_nodes?: bool
  * }
+ * @psalm-inheritors RecursiveUnion
  * @api
  */
-final class Union implements TypeNode
+class Union implements TypeNode
 {
     use ImmutableNonCloneableTrait;
     use UnionTrait;
     use UnserializeMemoryUsageSuppressionTrait;
+
+    /**
+     * A union of recursive aliases, and possibly other types, that is unfolded when its atomic types are read. With a
+     * mixed part, or only never ones, it is the union of that part, so a recursive union is neither.
+     *
+     * @internal
+     * @param non-empty-list<Atomic> $parts
+     * @param TProperties $properties
+     * @psalm-pure
+     */
+    public static function makeRecursive(array $parts, array $properties = []): self
+    {
+        $parts_by_id = [];
+
+        foreach ($parts as $part) {
+            if ($part instanceof TMixed) {
+                return new self([$part], $properties);
+            }
+
+            if ($part instanceof TNever) {
+                continue;
+            }
+
+            $id = $part instanceof TTypeAlias
+                ? $part->declaring_fq_classlike_name . '::' . $part->alias_name
+                : $part->getId();
+            $parts_by_id[$id] = $part;
+        }
+
+        if ($parts_by_id === []) {
+            return new self($parts, $properties);
+        }
+
+        ksort($parts_by_id);
+
+        $union = new RecursiveUnion(array_values($parts_by_id), $properties);
+        $union->id = $union->exact_id = implode('|', array_keys($parts_by_id));
+        // RecursiveUnion::__get() gives them
+        unset(
+            $union->types,
+            $union->literal_string_types,
+            $union->typed_class_strings,
+            $union->literal_int_types,
+            $union->literal_float_types,
+        );
+
+        return $union;
+    }
+
+    /**
+     * @internal
+     * @param non-empty-list<Atomic> $parts
+     * @psalm-mutation-free
+     */
+    public function setRecursiveParts(array $parts): self
+    {
+        return self::makeRecursive($parts, $this->getNonDefaultProperties());
+    }
+
+    /**
+     * A property RecursiveUnion can't read, as it is private
+     *
+     * @psalm-pure
+     */
+    protected static function readProperty(self $union, string $name): mixed
+    {
+        return $union->$name;
+    }
 
     /**
      * @psalm-readonly
@@ -422,6 +498,7 @@ final class Union implements TypeNode
     }
 
     /**
+     * @param-out self $node
      * @phpcsSuppress SlevomatCodingStandard.TypeHints.ParameterTypeHint.MissingAnyTypeHint
      */
     #[Override]

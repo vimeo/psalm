@@ -3444,6 +3444,11 @@ final class LoopAnalyzer
         ?array $bounds,
         TypeVariableTracker $type_variable_tracker,
     ): Union {
+        // what is below a recursive alias is written in it: no pass makes it grow
+        if ($start_type->getRecursiveParts() !== null || $end_type->getRecursiveParts() !== null) {
+            return $end_type;
+        }
+
         $end_type = self::widenArrayValueIntRanges($start_type, $end_type, $bounds, $type_variable_tracker);
 
         $start_bounds = self::getIntBounds($start_type);

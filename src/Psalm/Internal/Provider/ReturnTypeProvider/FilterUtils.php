@@ -1020,6 +1020,11 @@ final class FilterUtils
             return $input_type;
         }
 
+        // filtering what is below a recursive alias gives another recursive type, which no alias names
+        if ($in_array_recursion && $input_type->getRecursiveParts() !== null) {
+            return Type::getMixed();
+        }
+
         $has_the_wrong_shape = $in_array_recursion ? null : self::hasTheWrongShape($flags_int_used, $input_type);
         $input_type = self::getFilteredInputType($input_type, $codebase);
 

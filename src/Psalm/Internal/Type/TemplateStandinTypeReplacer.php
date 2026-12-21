@@ -423,6 +423,10 @@ final class TemplateStandinTypeReplacer
         ?string $bound_equality_classlike = null,
         int $depth = 1,
     ): Union {
+        if ($union_type->getRecursiveParts() !== null) {
+            return $union_type;
+        }
+
         if (LeafTypes::isLeafUnion($union_type)) {
             return $union_type;
         }
@@ -3305,6 +3309,11 @@ final class TemplateStandinTypeReplacer
                 $codebase,
             );
 
+            // an alias can't hold a template
+            if ($mapped_type->getRecursiveParts() !== null) {
+                return $mapped_type;
+            }
+
             $mapped_type_atomic_types = array_values($mapped_type->getAtomicTypes());
 
             if (count($mapped_type_atomic_types) > 1
@@ -3665,6 +3674,11 @@ final class TemplateStandinTypeReplacer
      */
     private static function replaceStatic(Union $type, TNamedObject $object): Union
     {
+        // a recursive alias has no `static`
+        if ($type->getRecursiveParts() !== null) {
+            return $type;
+        }
+
         $atomic_types = [];
         $changed = false;
 
