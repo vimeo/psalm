@@ -1679,6 +1679,30 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringNotContainsString('Gone.php', (string) file_get_contents(self::$tmpDir . '/baseline.xml'));
     }
 
+    public function testUpdateBaselineCountsTheFixedIssuesOfTheConfiguredBaselineWhenAnotherOneIsSet(): void
+    {
+        $baseline = '<?xml version="1.0" encoding="UTF-8"?>' . PHP_EOL . '<files><file src="src/Gone.php">'
+            . '<UndefinedClass><code><![CDATA[Gone]]></code></UndefinedClass></file></files>';
+        $this->runPsalmInit(1);
+        file_put_contents(self::$tmpDir . '/configured.xml', $baseline);
+
+        $args = ['--no-cache', '--use-baseline=configured.xml', '--set-baseline=new.xml', '--update-baseline'];
+        $process = $this->runPsalmInTheProject($args);
+
+        $this->assertStringContainsString('Baseline updated: 1 fixed issue removed', $process->getErrorOutput());
+
+        // new.xml exists now, but not the baseline to update
+        unlink(self::$tmpDir . '/configured.xml');
+        $process = $this->runPsalmInTheProject($args);
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertStringContainsString(
+            'Could not update the baseline: configured.xml does not exist or is not readable',
+            $process->getErrorOutput(),
+        );
+        $this->assertStringNotContainsString('Uncaught', $process->getErrorOutput());
+    }
+
     public function testARunOfSomeFilesLeavesTheBaselineEntriesOfIssuesOnlyAFullRunReports(): void
     {
         $this->runPsalmInit(1);
