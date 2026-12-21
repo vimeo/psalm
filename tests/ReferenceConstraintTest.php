@@ -1647,6 +1647,21 @@ final class ReferenceConstraintTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'staticVariableNextToACallOfAFunctionNamedParseStrHasTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function parse_str(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(): int {
+                        static $value = 1;
+                        \App\parse_str("x");
+
+                        return $value;
+                    }',
+            ],
             'staticVariableKeepsItsConstraint' => [
                 'code' => '<?php
                     function counter(): int {
@@ -2213,6 +2228,23 @@ final class ReferenceConstraintTest extends TestCase
                 'error_message' => 'MixedReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.3',
+            ],
+            'staticVariableThatParseStrMayWriteIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(string $query): int {
+                        static $value = 1;
+
+                        if (rand(0, 1)) {
+                            return $value;
+                        }
+
+                        parse_str($query);
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '7.4',
             ],
             'staticVariableThatIsBoundToAReferenceIsNotOfTheTypeOfItsInitializer' => [
                 'code' => '<?php

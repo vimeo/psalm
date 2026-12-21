@@ -90,7 +90,6 @@ use function str_contains;
 use function str_starts_with;
 use function strcspn;
 use function strrpos;
-use function strtolower;
 use function substr;
 
 use const ARRAY_FILTER_USE_KEY;
@@ -4098,7 +4097,7 @@ final class LoopAnalyzer
 
         $node_finder = new PhpParser\NodeFinder();
 
-        if ($node_finder->findFirst($nodes, self::mayWriteAnyVariable(...)) !== null) {
+        if ($node_finder->findFirst($nodes, ExpressionIdentifier::mayWriteAnyVariable(...)) !== null) {
             $written_var_ids += array_filter(
                 $context->vars_in_scope,
                 static fn(string $var_id): bool => $var_id !== '$this',
@@ -4174,18 +4173,5 @@ final class LoopAnalyzer
         preg_match_all('/\$\w+/', $issue->code_location->getSelectedText(), $matches);
 
         return array_intersect_key($var_ids, array_flip($matches[0] ?? [])) !== [];
-    }
-
-    /**
-     * @psalm-capabilities read-props
-     */
-    private static function mayWriteAnyVariable(PhpParser\Node $node): bool
-    {
-        return $node instanceof PhpParser\Node\Expr\Include_
-            || $node instanceof PhpParser\Node\Expr\Eval_
-            || ($node instanceof PhpParser\Node\Expr\FuncCall
-                && $node->name instanceof PhpParser\Node\Name
-                && strtolower($node->name->name) === 'extract')
-            || ($node instanceof PhpParser\Node\Expr\Variable && !is_string($node->name));
     }
 }

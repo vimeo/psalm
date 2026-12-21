@@ -35,6 +35,7 @@ use Psalm\Issue\ClassConstantIssue;
 use Psalm\Issue\ClassIssue;
 use Psalm\Issue\FunctionIssue;
 use Psalm\Issue\MethodIssue;
+use Psalm\Issue\NullArrayAccess;
 use Psalm\Issue\PossiblyNullReference;
 use Psalm\Issue\PropertyIssue;
 use Psalm\Issue\TooManyArguments;
@@ -5925,6 +5926,98 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 new PossiblyNullReference(
                     'Cannot call method on possibly null value',
                     new Raw('aaa', 'aaa.php', 'aaa.php', 1, 2),
+                ),
+            ),
+        );
+    }
+
+    public function testIssueKeepsItsDefaultLevelWhenItsParentHasALowerOne(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm errorLevel="7">
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Counter {
+                    public int $count;
+
+                    public function __construct() {
+                        echo $this->count; // UninitializedProperty
+                        $this->count = 1;
+                    }
+                }
+
+                function f(): void {
+                    $items = null;
+                    echo $items[0]; // NullArrayAccess
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $levels = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $levels[$issue->type] = $issue->severity;
+        }
+
+        $this->assertSame(IssueData::SEVERITY_ERROR, $levels['UninitializedProperty'] ?? null);
+        $this->assertSame(IssueData::SEVERITY_ERROR, $levels['NullArrayAccess'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{int, string, Config::REPORT_*}>
+     * @psalm-pure
+     */
+    public static function providerHandlersOfTheIssueOrItsParent(): iterable
+    {
+        yield 'suppress' => [7, '<InvalidArrayAccess errorLevel="suppress" />', Config::REPORT_SUPPRESS];
+        yield 'info' => [1, '<InvalidArrayAccess errorLevel="info" />', Config::REPORT_INFO];
+        yield 'error' => [7, '<InvalidArrayAccess errorLevel="error" />', Config::REPORT_ERROR];
+        yield 'suppress in the file' => [
+            7,
+            '<InvalidArrayAccess><errorLevel type="suppress"><file name="src/Psalm/Type.php" /></errorLevel></InvalidArrayAccess>',
+            Config::REPORT_SUPPRESS,
+        ];
+        yield 'error on the issue itself' => [7, '<NullArrayAccess errorLevel="error" />', Config::REPORT_ERROR];
+        yield 'suppress in another file' => [
+            7,
+            '<InvalidArrayAccess><errorLevel type="suppress"><file name="src/Psalm/Config.php" /></errorLevel></InvalidArrayAccess>',
+            Config::REPORT_ERROR,
+        ];
+    }
+
+    /**
+     * @param Config::REPORT_* $expected
+     */
+    #[DataProvider('providerHandlersOfTheIssueOrItsParent')]
+    public function testHandlerOfTheIssueOrItsParentApplies(int $level, string $handler, string $expected): void
+    {
+        $config = Config::loadFromXML(
+            dirname(__DIR__, 2),
+            '<?xml version="1.0"?>
+            <psalm errorLevel="' . $level . '"><issueHandlers>' . $handler . '</issueHandlers></psalm>',
+        );
+        $file_path = (string) realpath(dirname(__DIR__, 2) . '/src/Psalm/Type.php');
+
+        $this->assertSame(
+            $expected,
+            $config->getReportingLevelForIssue(
+                new NullArrayAccess(
+                    'Cannot access array value on null variable $items',
+                    new Raw('aaa', $file_path, 'src/Psalm/Type.php', 1, 2),
                 ),
             ),
         );
