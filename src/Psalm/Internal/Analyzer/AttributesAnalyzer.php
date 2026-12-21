@@ -9,11 +9,14 @@ use Generator;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Attribute;
 use PhpParser\Node\AttributeGroup;
+use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\New_;
+use PhpParser\Node\Identifier;
 use PhpParser\Node\Name\FullyQualified;
 use PhpParser\Node\Stmt\Expression;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalysisResult;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\PartialApplicationVisitor;
@@ -29,11 +32,8 @@ use Psalm\Storage\HasAttributesInterface;
 use Psalm\Type\Union;
 
 use function array_key_first;
-use function array_map;
-use function array_shift;
 use function count;
 use function implode;
-use function in_array;
 use function strtolower;
 
 /**
@@ -397,22 +397,25 @@ final class AttributesAnalyzer
     }
 
     /**
-     * Analyzes a `getAttributes()` call once, for all the methods it can run: the attribute only has to fit the
-     * targets of one of them. A method that is not a known reflector's may accept any attribute.
-     *
-     * @param array<string, bool> $existent_method_ids
-     * @param list<string> $called_method_names the methods called: `$r->$name()` can call several
-     * @param list<Arg> $args
+     * Analyzes a `getAttributes()` call once, for all the methods it can run (`$r->$name()` can run several): the
+     * attribute only has to fit the targets of one of them. A method that is not a known reflector's may accept any
+     * attribute.
      */
     public static function analyzeGetAttributesCall(
         StatementsAnalyzer $statements_analyzer,
-        array $existent_method_ids,
-        array $called_method_names,
-        array $args,
+        AtomicMethodCallAnalysisResult $result,
+        MethodCall $stmt,
     ): void {
-        if (!in_array('getattributes', array_map(strtolower(...), $called_method_names), true)) {
+        if (!$result->existent_method_ids
+            || $result->has_mixed_method_call
+            || ($stmt->name instanceof Identifier && $stmt->name->toLowerString() !== 'getattributes')
+            || $stmt->isPartialFunctionApplication()
+        ) {
             return;
         }
+
+        $existent_method_ids = $result->existent_method_ids;
+        $args = $stmt->getArgs();
 
         $codebase = $statements_analyzer->getCodebase();
         $target = 0;
@@ -472,12 +475,9 @@ final class AttributesAnalyzer
         }
 
         $arg = $args[0];
-        if ($arg->name !== null) {
-            for (; !empty($args) && ($arg->name->name ?? null) !== "name"; $arg = array_shift($args));
-            if ($arg->name->name ?? null !== "name") {
-                // No named argument for "name" parameter
-                return;
-            }
+        if ($arg->name !== null && $arg->name->name !== 'name') {
+            // a lone named argument for another parameter, such as flags:
+            return;
         }
 
         $arg_type = $statements_analyzer->getNodeTypeProvider()->getType($arg->value);
@@ -487,7 +487,7 @@ final class AttributesAnalyzer
 
         $class_string = $arg_type->getSingleStringLiteral();
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$codebase->classExists($class_string->value)) {
             return;

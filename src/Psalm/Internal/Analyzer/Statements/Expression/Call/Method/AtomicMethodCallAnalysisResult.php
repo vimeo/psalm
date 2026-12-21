@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call\Method;
 
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Union;
 
 /**
@@ -17,7 +18,10 @@ final class AtomicMethodCallAnalysisResult
 
     public bool $returns_by_ref = false;
 
-    public bool $has_mock = false;
+    /**
+     * Whether a method of a receiver of the call returns by value: the call returns a reference only if none does
+     */
+    public bool $returns_by_value = false;
 
     /** Whether a receiver is of a class that is missing, which is reported */
     public bool $has_missing_class = false;
@@ -106,8 +110,9 @@ final class AtomicMethodCallAnalysisResult
 
     /**
      * The types of the receiver the purity of the call was analysed for, with their template types
+     * and the generic receiver, if any
      *
-     * @var list<array{ClassLikeStorage, array<string, array<string, Union>>}>
+     * @var list<array{ClassLikeStorage, array<string, array<string, Union>>, ?TGenericObject}>
      */
     public array $analysed_receiver_classes = [];
 

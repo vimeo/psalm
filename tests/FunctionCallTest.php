@@ -8833,6 +8833,49 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'isAWithAStringSuppressedInTheDocblock' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-suppress RedundantFunctionCall */
+                    function f(string $name): bool {
+                        return is_a($name, Exception::class);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+            ],
+            'isAWithADocblockStringSuppressedInTheDocblock' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param string $name
+                     * @psalm-suppress RedundantFunctionCallGivenDocblockType
+                     */
+                    function f($name): bool {
+                        return is_a($name, Exception::class);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+            ],
+            'propertyPassedToAnUnknownCallableKeepsItsDeclaredType' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?int $n = null;
+                    }
+
+                    function getCallable(): callable {
+                        return "strlen";
+                    }
+
+                    $c = getCallable();
+                    $o = new Box();
+                    $c($o->n);
+                    $w = $o->n;',
+                'assertions' => [
+                    '$w===' => 'int|null',
+                ],
+            ],
         ];
     }
 
@@ -9516,6 +9559,16 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21 - '
                     . '@psalm-overload (string $a: int is not a valid overload: Unterminated method '
                     . 'in docblock for pick',
+            ],
+            'psalmOverloadWithAnInvalidParamType' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-overload (list<int, string, bool> $a): int
+                     */
+                    function pick(array $a): int {
+                        return 0;
+                    }',
+                'error_message' => 'is not a valid overload: Too many template parameters for list',
             ],
             'fileTestFunctionOnAnEmptyStringIsAlwaysFalse' => [
                 'code' => '<?php
@@ -10831,6 +10884,27 @@ final class FunctionCallTest extends TestCase
                     $a = rand(0, 1) ? function(): void {} : 23515;
                     $a();',
                 'error_message' => 'PossiblyInvalidFunctionCall',
+            ],
+            'possiblyInvalidFunctionCallOnAnInvokableObjectOrInt' => [
+                'code' => '<?php
+                    final class Invokable {
+                        public function __invoke(): void {}
+                    }
+
+                    function f(Invokable|int $f): void {
+                        $f();
+                    }',
+                'error_message' => 'PossiblyInvalidFunctionCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyPassedToAnUnknownCallableDoesNotDefineAVariableNamedAfterIt' => [
+                'code' => '<?php
+                    function f(callable $c, stdClass $o): void {
+                        $c($o->foo);
+                        echo $foo;
+                    }',
+                'error_message' => 'UndefinedVariable',
             ],
             'assignmentOfVoidOrNeverReturn' => [
                 'code' => '<?php

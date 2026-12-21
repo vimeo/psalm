@@ -101,6 +101,7 @@ use function str_starts_with;
 use function substr;
 use function symlink;
 use function sys_get_temp_dir;
+use function tempnam;
 use function uniqid;
 use function unlink;
 
@@ -387,6 +388,22 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         ErrorHandler::install();
 
         Config::loadFromXMLFile(__DIR__, __DIR__);
+    }
+
+    public function testLoadFromXMLFileKeepsTheParseError(): void
+    {
+        $file_path = (string) tempnam(sys_get_temp_dir(), 'psalm-config-');
+        file_put_contents($file_path, '<psalm><unknownElement /></psalm>');
+        ErrorHandler::install();
+
+        try {
+            Config::loadFromXMLFile($file_path, __DIR__);
+            $this->fail('Expected a ConfigException');
+        } catch (ConfigException $e) {
+            $this->assertInstanceOf(ConfigException::class, $e->getPrevious());
+        } finally {
+            unlink($file_path);
+        }
     }
 
     public function testIgnoreProjectDirectory(): void
@@ -3544,11 +3561,11 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             'PDO::query' => ['PDO $pdo', '$pdo->query($input)', 'TaintedSql'],
             'PDO::exec' => ['PDO $pdo', '$pdo->exec($input)', 'TaintedSql'],
             'PDO::prepare' => ['PDO $pdo', '$pdo->prepare($input)', 'TaintedSql'],
-            'PDOStatement::fetchObject' => ['PDOStatement $s', '$s->fetchObject($input)', 'TaintedCallable'],
+            'PDOStatement::fetchObject' => ['PDOStatement<*> $s', '$s->fetchObject($input)', 'TaintedCallable'],
             'mysqli::execute_query' => ['mysqli $db', '$db->execute_query($input)', 'TaintedSql'],
             'mysqli_execute_query' => ['mysqli $db', 'mysqli_execute_query($db, $input)', 'TaintedSql'],
-            'mysqli_result::fetch_object' => ['mysqli_result $r', '$r->fetch_object($input)', 'TaintedCallable'],
-            'mysqli_fetch_object' => ['mysqli_result $r', 'mysqli_fetch_object($r, $input)', 'TaintedCallable'],
+            'mysqli_result::fetch_object' => ['mysqli_result<*> $r', '$r->fetch_object($input)', 'TaintedCallable'],
+            'mysqli_fetch_object' => ['mysqli_result<*> $r', 'mysqli_fetch_object($r, $input)', 'TaintedCallable'],
             // a value in a string literal of the query keeps the taint of what can end it
             'DOMXPath::query in a string literal'
                 => ['DOMXPath $x', '$x->query("//u[@id=\'" . $input . "\']")', 'TaintedXpath'],
@@ -3585,8 +3602,11 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->addFile(
             $file_path,
             '<?php
-                /** @psalm-suppress ArgumentTypeCoercion, MixedArgument, PossiblyUnusedReturnValue, UnusedFunctionCall */
-                function run(' . $param . '): void {
+                /**
+                 * ' . ($param === '' ? '' : '@param ' . $param) . '
+                 * @psalm-suppress ArgumentTypeCoercion, MixedArgument, PossiblyUnusedReturnValue, UnusedFunctionCall
+                 */
+                function run(' . str_replace('<*>', '', $param) . '): void {
                     $input = $_GET["input"] ?? "";
                     if (!is_string($input)) {
                         return;

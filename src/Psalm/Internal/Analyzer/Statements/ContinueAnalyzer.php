@@ -14,9 +14,6 @@ use Psalm\Issue\ContinueTargetingSwitch;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 
-use function count;
-use function end;
-
 /**
  * @internal
  */
@@ -27,22 +24,11 @@ final class ContinueAnalyzer
         PhpParser\Node\Stmt\Continue_ $stmt,
         Context $context,
     ): void {
-        $count = $stmt->num instanceof PhpParser\Node\Scalar\Int_? $stmt->num->value : 1;
-
-        if ($context->break_types && $count > count($context->break_types)) {
-            IssueBuffer::maybeAdd(
-                new ContinueOutsideLoop(
-                    'Cannot \'continue\' ' . $count . ' levels, only ' . count($context->break_types)
-                        . ' enclosing loop or switch structure(s)',
-                    new CodeLocation($statements_analyzer, $stmt),
-                ),
-                $statements_analyzer->getSource()->getSuppressedIssues(),
-            );
-        }
-
+        $count = BreakAnalyzer::getJumpDepth($statements_analyzer, $stmt, $context);
         [$target_index, , $target_scope] = BreakAnalyzer::getJumpTarget($context, $count);
+        $targets_switch = $target_index >= 0 && $context->break_types[$target_index] === 'switch';
 
-        if ($target_index >= 0 && $context->break_types[$target_index] === 'switch') {
+        if ($targets_switch) {
             // the same warning as PHP, which suggests one more level only when something encloses the switch
             $levels = $count > 1 ? ' ' . $count : '';
             IssueBuffer::maybeAdd(
@@ -53,17 +39,17 @@ final class ContinueAnalyzer
                 ),
                 $statements_analyzer->getSource()->getSuppressedIssues(),
             );
-        }
 
-        // `continue N` that targets a switch leaves it like `break N`
-        if ($count > 1 && $target_index >= 0 && $context->break_types[$target_index] === 'switch') {
-            BreakAnalyzer::analyze(
-                $statements_analyzer,
-                new PhpParser\Node\Stmt\Break_($stmt->num, $stmt->getAttributes()),
-                $context,
-            );
+            // `continue N` that targets a switch leaves it like `break N`
+            if ($count > 1) {
+                BreakAnalyzer::analyze(
+                    $statements_analyzer,
+                    new PhpParser\Node\Stmt\Break_($stmt->num, $stmt->getAttributes()),
+                    $context,
+                );
 
-            return;
+                return;
+            }
         }
 
         $loop_scope = $target_scope ?? $context->loop_scope;
@@ -81,10 +67,7 @@ final class ContinueAnalyzer
                 }
             }
         } else {
-            if ($context->break_types
-                && end($context->break_types) === 'switch'
-                && $count < 2
-            ) {
+            if ($targets_switch) {
                 $loop_scope->final_actions[] = ScopeAnalyzer::ACTION_LEAVE_SWITCH;
                 // `continue` leaves a switch like `break`
                 $context->case_scope?->addBreak($context);
@@ -128,11 +111,7 @@ final class ContinueAnalyzer
                 }
             }
 
-            if ($context->finally_scope) {
-                foreach ($context->vars_in_scope as $var_id => $type) {
-                    $context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->getCodebase());
-                }
-            }
+            $context->finally_scope?->addVarsAtExit($context->vars_in_scope, $statements_analyzer->codebase);
         }
 
         $context->has_returned = true;

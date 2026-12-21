@@ -1,6 +1,6 @@
 # UnanalyzedCode
 
-Emitted when Psalm stops the analysis of a function, because what follows may depend on the value of a class that doesn't exist
+Emitted when Psalm stops the analysis of a function, because what follows may depend on the value of a class that doesn't exist, or when it skips a class or the body of a function
 
 ```php
 <?php
@@ -23,6 +23,40 @@ function foo(): void {
 }
 ```
 
+When no statement follows, the rest of the statement is reported:
+
+```php
+<?php
+
+function foo(string $a): string {
+    return Missing::create() . $a; // UndefinedClass, then UnanalyzedCode on $a
+}
+```
+
+A class isn't analyzed if its parent or an interface doesn't exist, even if the issue about it is suppressed. The body of a
+function isn't analyzed if the type of a parameter has a class that doesn't exist, but it is if only the return type has one:
+
+```php
+<?php
+
+/** @psalm-suppress UndefinedClass */
+class A extends Missing {
+    public function foo(): void { // UnanalyzedCode
+        echo strlen([]); // not analyzed
+    }
+}
+
+function bar(Missing $a): void { // UndefinedClass
+    echo strlen([]); // UnanalyzedCode
+}
+
+/** @return list<Missing> */ // UndefinedDocblockClass
+function baz(): array {
+    echo strlen([]); // InvalidArgument
+    return [];
+}
+```
+
 ## How to fix
 
-Fix the issue reported just before: the class often comes from a dependency that isn't installed, or that Psalm doesn't load.
+Fix the issue reported just before, or the one suppressed on the class: the missing class often comes from a dependency that isn't installed, or that Psalm doesn't load.

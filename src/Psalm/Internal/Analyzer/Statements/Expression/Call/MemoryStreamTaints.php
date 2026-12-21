@@ -59,11 +59,12 @@ final class MemoryStreamTaints
             return $stmt_type;
         }
 
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
-
         if (!isset(self::WRITERS[$function_id])) {
             if ($function_id === 'tmpfile' || self::opensMemory($statements_analyzer, $args[0] ?? null)) {
-                $stream_node = DataFlowNode::getForAssignment('memory stream', $location);
+                $stream_node = DataFlowNode::getForAssignment(
+                    'memory stream',
+                    new CodeLocation($statements_analyzer, $stmt),
+                );
                 $graph->addNode($stream_node);
                 $graph->addMemoryStream($stream_node);
 
@@ -95,18 +96,20 @@ final class MemoryStreamTaints
             return $stmt_type;
         }
 
-        $written_node = DataFlowNode::getForAssignment('written to ' . $var_id, $location);
-        $has_taints = false;
+        $written_node = null;
 
         foreach (array_slice($args, $written_offset, $written_count) as $arg) {
             foreach ($statements_analyzer->node_data->getType($arg->value)->parent_nodes ?? [] as $parent_node) {
-                $has_taints = true;
+                $written_node ??= DataFlowNode::getForAssignment(
+                    'written to ' . $var_id,
+                    new CodeLocation($statements_analyzer, $stmt),
+                );
                 $graph->addNode($written_node);
                 $graph->addPath($parent_node, $written_node, '=');
             }
         }
 
-        if ($has_taints) {
+        if ($written_node !== null) {
             $context->vars_in_scope[$var_id]
                 = $context->vars_in_scope[$var_id]->addParentNodes([$written_node->id => $written_node]);
 
@@ -131,7 +134,7 @@ final class MemoryStreamTaints
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($statements_analyzer->node_data->getType($stream->var)?->getAtomicTypes() ?? [] as $atomic) {
             if (!$atomic instanceof TNamedObject) {

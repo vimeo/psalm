@@ -69,7 +69,7 @@ final class SimpleTypeInferer
         ?Context $context,
     ): ?Union {
         $type = self::infer(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             $statements_analyzer->node_data,
             $stmt,
             $statements_analyzer->getAliases(),
@@ -448,14 +448,6 @@ final class SimpleTypeInferer
                 && $class_name !== 'parent'
                 && ($class_name !== 'self' || $fq_classlike_name !== null)
             ) {
-                if (isset($existing_class_constants[$stmt->name->name])
-                    && $existing_class_constants[$stmt->name->name]->type
-                ) {
-                    if ($class_name === 'self') {
-                        return $existing_class_constants[$stmt->name->name]->type;
-                    }
-                }
-
                 if ($class_name === 'self') {
                     $const_fq_class_name = $fq_classlike_name;
                 } else {
