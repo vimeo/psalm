@@ -138,11 +138,17 @@ abstract class Type
             $class_parts = explode('\\', $class);
             $first_namespace = array_shift($class_parts);
 
-            if (isset($imported_namespaces[strtolower($first_namespace)])) {
-                return $imported_namespaces[strtolower($first_namespace)] . '\\' . implode('\\', $class_parts);
+            $first_namespace_lc = strtolower($first_namespace);
+
+            if (isset($imported_namespaces[$first_namespace_lc])) {
+                return $imported_namespaces[$first_namespace_lc] . '\\' . implode('\\', $class_parts);
             }
-        } elseif (isset($imported_namespaces[strtolower($class)])) {
-            return $imported_namespaces[strtolower($class)];
+        } else {
+            $class_lc = strtolower($class);
+
+            if (isset($imported_namespaces[$class_lc])) {
+                return $imported_namespaces[$class_lc];
+            }
         }
 
         $namespace = $aliases->namespace;
@@ -741,6 +747,8 @@ abstract class Type
         ?bool $possibly_undefined,
         bool $overwrite_array_values,
     ): Union {
+        Perf\Collector::work('type.union_combinations');
+
         if ($type_2 === null && $type_1 === null) {
             throw new UnexpectedValueException('At least one type must be provided to combine');
         }

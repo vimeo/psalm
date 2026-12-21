@@ -333,6 +333,12 @@ final class TaintFlowResolution
      */
     private array $sink_taints = [];
 
+    /** The taints of user input (Codebase::getInputTaints()) */
+    private readonly int $input_taints;
+
+    /** The taints of user input with their shadows (see TaintShadows) */
+    private readonly int $input_taints_and_shadows;
+
     /** @var array<string, int> */
     private array $path_type_ids = [];
 
@@ -1169,6 +1175,9 @@ final class TaintFlowResolution
         foreach ($sinks as $id => $row) {
             $this->sink_taints[$id] = $table->getTaints($row) & ~TaintShadows::INTERNAL;
         }
+
+        $this->input_taints = $codebase->getInputTaints();
+        $this->input_taints_and_shadows = $this->input_taints | TaintShadows::of($this->input_taints);
     }
 
     public function resolve(Progress $progress): void
@@ -3011,7 +3020,8 @@ final class TaintFlowResolution
         $kept = $this->state_kept[$state];
         $added = $this->state_added[$state];
 
-        $input_taints = $this->codebase->getInputTaints();
+        $input_taints = $this->input_taints;
+        $not_input_added = ~($this->input_taints_and_shadows | TaintKind::ENCODED_INPUT);
 
         $destinations = $this->walk_edges[$from_id];
 
@@ -3025,7 +3035,7 @@ final class TaintFlowResolution
             // A path adds the input taints (a decoder giving back what escapes removed) to a flow of input only: a
             // flow of secrets doesn't become user input. A source of input a plugin adds is a source of its own.
             if ((($kept | $added) & $input_taints) === 0) {
-                $path_added &= ~($input_taints | TaintShadows::of($input_taints) | TaintKind::ENCODED_INPUT);
+                $path_added &= $not_input_added;
             }
 
             $next_kept = $kept;
@@ -3940,7 +3950,6 @@ final class TaintFlowResolution
      */
     private function getCallerStates(int $entry): array
     {
-        /** @var array<int, int> $states */
         $states = unpack('V*', $this->entry_caller_states[$entry]);
 
         return $states;
@@ -4809,8 +4818,7 @@ final class TaintFlowResolution
      */
     private function getTaintsAddedTo(int $taints, int $added): int
     {
-        $input_taints = $this->codebase->getInputTaints();
-        $input_taints |= TaintShadows::of($input_taints);
+        $input_taints = $this->input_taints_and_shadows;
 
         // a walk decoding hexadecimal digits adds ENCODED_INPUT with what they decode to
         if (($taints & $added & TaintKind::ENCODED_INPUT) !== 0) {
@@ -5144,7 +5152,6 @@ final class TaintFlowResolution
 
         // so do the flows of its walk entering other convergences
         if ($this->entry_taint_dependents[$convergence] !== '') {
-            /** @var array<int, int> $dependents */
             $dependents = unpack('V*', $this->entry_taint_dependents[$convergence]);
 
             for ($i = 1, $count = count($dependents); $i < $count; $i += 2) {
@@ -6044,7 +6051,6 @@ final class TaintFlowResolution
     private function findTaintCaller(int $entry, int $taint, int $time): ?int
     {
         // each taint of an entry is given by one of them
-        /** @var array<int, int> $taint_callers */
         $taint_callers = unpack('q*', $this->entry_taint_callers[$entry]);
 
         for ($i = 1, $count = count($taint_callers); $i < $count; $i += 3) {

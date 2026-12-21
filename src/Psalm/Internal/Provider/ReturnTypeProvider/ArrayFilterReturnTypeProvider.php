@@ -598,7 +598,6 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
         } elseif ($function_call_arg->value instanceof PhpParser\Node\Expr\Closure
             || $function_call_arg->value instanceof PhpParser\Node\Expr\ArrowFunction
         ) {
-            /** @var list<PhpParser\Node\Stmt> */
             $function_call_stmts = $function_call_arg->value->getStmts();
             $param = $function_call_arg->value->params[$param_offset] ?? null;
             $stmt = $function_call_stmts[0] ?? null;

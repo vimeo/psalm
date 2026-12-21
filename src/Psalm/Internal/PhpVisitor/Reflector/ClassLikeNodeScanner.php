@@ -10,10 +10,7 @@ use LogicException;
 use PhpParser;
 use PhpParser\Node\Expr\BinaryOp\Concat;
 use PhpParser\Node\Identifier;
-use PhpParser\Node\IntersectionType;
 use PhpParser\Node\Name;
-use PhpParser\Node\NullableType;
-use PhpParser\Node\UnionType;
 use PhpParser\NodeFinder;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
@@ -354,7 +351,7 @@ final class ClassLikeNodeScanner
                 $parent_fqcln_lc = strtolower($parent_fqcln);
                 $storage->parent_class = $parent_fqcln;
                 $storage->parent_classes[$parent_fqcln_lc] = $parent_fqcln;
-                $this->file_storage->required_classes[strtolower($parent_fqcln)] = $parent_fqcln;
+                $this->file_storage->required_classes[$parent_fqcln_lc] = $parent_fqcln;
             }
         } elseif ($node instanceof PhpParser\Node\Stmt\Interface_) {
             $storage->is_interface = true;
@@ -933,47 +930,45 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            if ($docblock_info->properties) {
-                foreach ($docblock_info->properties as $property) {
-                    try {
-                        $pseudo_property_type_tokens = TypeTokenizer::getFullyQualifiedTokens(
-                            $property['type'],
-                            $this->aliases,
-                            $this->class_template_types,
-                            $this->type_aliases,
-                            $fq_classlike_name,
-                            $storage->parent_class,
-                        );
+            foreach ($docblock_info->properties as $property) {
+                try {
+                    $pseudo_property_type_tokens = TypeTokenizer::getFullyQualifiedTokens(
+                        $property['type'],
+                        $this->aliases,
+                        $this->class_template_types,
+                        $this->type_aliases,
+                        $fq_classlike_name,
+                        $storage->parent_class,
+                    );
 
-                        $pseudo_property_type = TypeParser::parseTokens(
-                            $pseudo_property_type_tokens,
-                            null,
-                            $this->class_template_types,
-                            $this->type_aliases,
-                            true,
-                        );
-                        /** @psalm-suppress UnusedMethodCall */
-                        $pseudo_property_type->queueClassLikesForScanning(
-                            $this->codebase,
-                            $this->file_storage,
-                            $storage->template_types ?: [],
-                        );
+                    $pseudo_property_type = TypeParser::parseTokens(
+                        $pseudo_property_type_tokens,
+                        null,
+                        $this->class_template_types,
+                        $this->type_aliases,
+                        true,
+                    );
+                    /** @psalm-suppress UnusedMethodCall */
+                    $pseudo_property_type->queueClassLikesForScanning(
+                        $this->codebase,
+                        $this->file_storage,
+                        $storage->template_types ?: [],
+                    );
 
-                        if ($property['tag'] !== 'property-read' && $property['tag'] !== 'psalm-property-read') {
-                            $storage->pseudo_property_set_types[$property['name']] = $pseudo_property_type;
-                            $storage->declared_pseudo_property_set_names[$property['name']] = true;
-                        }
-
-                        if ($property['tag'] !== 'property-write' && $property['tag'] !== 'psalm-property-write') {
-                            $storage->pseudo_property_get_types[$property['name']] = $pseudo_property_type;
-                            $storage->declared_pseudo_property_get_names[$property['name']] = true;
-                        }
-                    } catch (TypeParseTreeException $e) {
-                        $storage->docblock_issues[] = new InvalidDocblock(
-                            $e->getMessage() . ' in docblock for ' . $fq_classlike_name,
-                            $name_location ?? $class_location,
-                        );
+                    if ($property['tag'] !== 'property-read' && $property['tag'] !== 'psalm-property-read') {
+                        $storage->pseudo_property_set_types[$property['name']] = $pseudo_property_type;
+                        $storage->declared_pseudo_property_set_names[$property['name']] = true;
                     }
+
+                    if ($property['tag'] !== 'property-write' && $property['tag'] !== 'psalm-property-write') {
+                        $storage->pseudo_property_get_types[$property['name']] = $pseudo_property_type;
+                        $storage->declared_pseudo_property_get_names[$property['name']] = true;
+                    }
+                } catch (TypeParseTreeException $e) {
+                    $storage->docblock_issues[] = new InvalidDocblock(
+                        $e->getMessage() . ' in docblock for ' . $fq_classlike_name,
+                        $name_location ?? $class_location,
+                    );
                 }
             }
 
@@ -1630,7 +1625,7 @@ final class ClassLikeNodeScanner
             if ($atomic_type instanceof TNamedObject
                 && !isset($related_classes[strtolower($atomic_type->value)])
                 && !isset($related_classes[
-                    strtolower($this->codebase->classlikes->getUnAliasedName($atomic_type->value))
+                    $this->codebase->classlikes->getUnAliasedNameLc($atomic_type->value)
                 ])
             ) {
                 $storage->docblock_issues[] = new InvalidDocblock(
@@ -1899,7 +1894,6 @@ final class ClassLikeNodeScanner
                 $fq_classlike_name,
             );
 
-            /** @var Identifier|IntersectionType|Name|NullableType|UnionType|null $parser_const_type */
             $parser_const_type = $stmt->type;
             $signature_type = $parser_const_type === null ? null : TypeHintResolver::resolve(
                 $parser_const_type,
@@ -2350,7 +2344,6 @@ final class ClassLikeNodeScanner
 
         if ($stmt->type) {
             $parser_property_type = $stmt->type;
-            /** @var Identifier|IntersectionType|Name|NullableType|UnionType $parser_property_type */
 
             $signature_type_location = new CodeLocation(
                 $this->file_scanner,
@@ -2612,13 +2605,7 @@ final class ClassLikeNodeScanner
                     // Hook docblocks are not part of the external write contract yet.
                     $param_type = null;
                     $hook_param_type = $hook->params[0]->type ?? null;
-                    if ($hook_name === 'set'
-                        && ($hook_param_type instanceof PhpParser\Node\Identifier
-                            || $hook_param_type instanceof PhpParser\Node\Name
-                            || $hook_param_type instanceof PhpParser\Node\NullableType
-                            || $hook_param_type instanceof PhpParser\Node\UnionType
-                            || $hook_param_type instanceof PhpParser\Node\IntersectionType)
-                    ) {
+                    if ($hook_name === 'set' && $hook_param_type !== null) {
                         $param_type = TypeHintResolver::resolve(
                             $hook_param_type,
                             new CodeLocation($this->file_scanner, $hook_param_type),
@@ -2640,6 +2627,7 @@ final class ClassLikeNodeScanner
                             true,
                         ),
                         $param_type,
+                        $hook->body === null,
                     );
                     if ($hook_storage->is_get) {
                         $property_storage->hook_get = $hook_storage;
@@ -2970,7 +2958,7 @@ final class ClassLikeNodeScanner
                     $self_fqcln,
                 );
             } catch (TypeParseTreeException $e) {
-                throw new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage());
+                throw new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage(), 0, $e);
             }
 
             // the template a class-string-map binds (class-string-map<T as object, T>) is its own inside its brackets
@@ -3067,7 +3055,7 @@ final class ClassLikeNodeScanner
         try {
             $type_string = CommentAnalyzer::splitDocLine($type_string)[0];
         } catch (DocblockParseException $e) {
-            throw new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage());
+            throw new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage(), 0, $e);
         }
 
         return [$type_alias, CommentAnalyzer::sanitizeDocblockType($type_string)];

@@ -160,7 +160,7 @@ final class StaticPropertyAssignmentAnalyzer
             }
 
             $declaring_property_class = (string) $codebase->properties->getDeclaringClassForProperty(
-                $fq_class_name . '::$' . $prop_name->name,
+                $property_id,
                 false,
             );
 

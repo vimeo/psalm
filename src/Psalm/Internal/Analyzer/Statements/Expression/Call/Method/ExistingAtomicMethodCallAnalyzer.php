@@ -189,39 +189,29 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
         $parent_source = $statements_analyzer->getSource();
 
-        $class_template_params = ClassTemplateParamCollector::collect(
-            $codebase,
-            $codebase->methods->getClassLikeStorageForMethod($method_id),
-            $class_storage,
-            $method_name_lc,
-            $lhs_type_part,
-            $lhs_var_id === '$this',
-        );
+        // `$this->m()` in a trait declaring `m` takes the templates of the trait
+        $template_method_id = $method_id;
 
         if ($lhs_var_id === '$this' && $parent_source instanceof FunctionLikeAnalyzer) {
             $grandparent_source = $parent_source->getSource();
 
             if ($grandparent_source instanceof TraitAnalyzer) {
-                $fq_trait_name = $grandparent_source->getFQCLN();
-
-                $fq_trait_name_lc = strtolower($fq_trait_name);
-
-                $trait_storage = $codebase->classlike_storage_provider->get($fq_trait_name_lc);
+                $trait_storage = $codebase->classlike_storage_provider->get($grandparent_source->getFQCLN());
 
                 if (isset($trait_storage->methods[$method_name_lc])) {
-                    $trait_method_id = new MethodIdentifier($trait_storage->name, $method_name_lc);
-
-                    $class_template_params = ClassTemplateParamCollector::collect(
-                        $codebase,
-                        $codebase->methods->getClassLikeStorageForMethod($trait_method_id),
-                        $class_storage,
-                        $method_name_lc,
-                        $lhs_type_part,
-                        true,
-                    );
+                    $template_method_id = new MethodIdentifier($trait_storage->name, $method_name_lc);
                 }
             }
         }
+
+        $class_template_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $codebase->methods->getClassLikeStorageForMethod($template_method_id),
+            $class_storage,
+            $method_name_lc,
+            $lhs_type_part,
+            $lhs_var_id === '$this',
+        );
 
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
@@ -520,19 +510,21 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $purity_method_storage = $method_storage;
             $purity_class_storage = $class_storage;
             $purity_class_template_params = $class_template_params ?? [];
+            $purity_receiver_type = $lhs_type_part instanceof TGenericObject ? $lhs_type_part : null;
 
             if ($magic_method_id !== null && $mixin_user_class !== null) {
                 $purity_method_storage = clone $codebase->methods->getStorage($magic_method_id);
                 $purity_method_storage->setParams($method_storage->params);
                 $purity_method_storage->purity_from_templates = $method_storage->purity_from_templates;
                 $purity_class_storage = $codebase->classlike_storage_provider->get($mixin_user_class);
+                $purity_receiver_type = $mixin_user_type_params !== null
+                    ? new TGenericObject($purity_class_storage->name, $mixin_user_type_params)
+                    : null;
                 $purity_class_template_params = ClassTemplateParamCollector::addMagicCallParams(
                     $codebase,
                     $purity_class_template_params,
                     $purity_class_storage,
-                    $mixin_user_type_params !== null
-                        ? new TGenericObject($purity_class_storage->name, $mixin_user_type_params)
-                        : new TNamedObject($purity_class_storage->name),
+                    $purity_receiver_type ?? new TNamedObject($purity_class_storage->name),
                     $lhs_var_id === '$this',
                 );
             }
@@ -568,6 +560,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     $template_result,
                     $purity_class_template_params,
                     $runs_on_mixin,
+                    $purity_receiver_type,
                 );
             }
 
@@ -634,21 +627,21 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         if ($codebase->methods_to_rename && !$stmt_name instanceof VirtualNode) {
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
-            foreach ($codebase->methods_to_rename as $original_method_id => $new_method_name) {
-                if ($declaring_method_id && (strtolower((string) $declaring_method_id)) === $original_method_id) {
-                    $file_manipulations = [
+            $new_method_name = $declaring_method_id
+                ? $codebase->methods_to_rename[strtolower((string) $declaring_method_id)] ?? null
+                : null;
+
+            if ($new_method_name !== null) {
+                FileManipulationBuffer::add(
+                    $statements_analyzer->getFilePath(),
+                    [
                         new FileManipulation(
                             (int) $stmt_name->getAttribute('startFilePos'),
                             (int) $stmt_name->getAttribute('endFilePos') + 1,
                             $new_method_name,
                         ),
-                    ];
-
-                    FileManipulationBuffer::add(
-                        $statements_analyzer->getFilePath(),
-                        $file_manipulations,
-                    );
-                }
+                    ],
+                );
             }
         }
 

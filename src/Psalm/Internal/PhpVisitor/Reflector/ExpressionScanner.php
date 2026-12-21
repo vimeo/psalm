@@ -154,6 +154,7 @@ final class ExpressionScanner
      * The constants $cond is only true for when they aren't defined
      *
      * @return list<string>
+     * @psalm-capabilities read-props
      */
     private static function getUndefinedConstantNames(PhpParser\Node\Expr $cond): array
     {
@@ -193,6 +194,7 @@ final class ExpressionScanner
      * The constants that are not defined where $cond is false: `defined('X')`, `defined('X') || defined('Y')`
      *
      * @return list<string>
+     * @psalm-capabilities read-props
      */
     private static function getConstantNamesUndefinedWhenFalse(PhpParser\Node\Expr $cond): array
     {
@@ -212,6 +214,8 @@ final class ExpressionScanner
 
     /**
      * The constant $expr checks is defined with defined('X')
+     *
+     * @psalm-capabilities read-props
      */
     private static function getDefinedConstantName(PhpParser\Node\Expr $expr): ?string
     {
@@ -273,7 +277,9 @@ final class ExpressionScanner
         ) {
             $fq_classlike_name = ClassLikeAnalyzer::getFQCLNFromNameObject($node->class, $aliases);
 
-            if (!in_array(strtolower($fq_classlike_name), ['self', 'static', 'parent'], true)) {
+            $fq_classlike_name_lc = strtolower($fq_classlike_name);
+
+            if (!in_array($fq_classlike_name_lc, ['self', 'static', 'parent'], true)) {
                 $codebase->scanner->queueClassLikeForScanning(
                     $fq_classlike_name,
                     false,
@@ -281,7 +287,7 @@ final class ExpressionScanner
                         || !($node->name instanceof PhpParser\Node\Identifier)
                         || strtolower($node->name->name) !== 'class',
                 );
-                $file_storage->referenced_classlikes[strtolower($fq_classlike_name)] = $fq_classlike_name;
+                $file_storage->referenced_classlikes[$fq_classlike_name_lc] = $fq_classlike_name;
             }
         } elseif ($node instanceof PhpParser\Node\Expr\FuncCall && $node->name instanceof PhpParser\Node\Name) {
             $function_id = $node->name->toString();
@@ -839,7 +845,7 @@ final class ExpressionScanner
         $written_class = $node->class->isUnqualified()
             && in_array(strtolower($class_name), ['self', 'static', 'parent'], true)
             ? strtolower($class_name)
-            : strtolower((string) ($node->class->getAttribute('resolvedName') ?? $class_name));
+            : strtolower($node->class->getAttribute('resolvedName') ?? $class_name);
 
         return $written_class . '::$' . $node->name->name;
     }
@@ -1152,7 +1158,6 @@ final class ExpressionScanner
                 && $first_arg->name instanceof PhpParser\Node\Identifier
                 && strtolower($first_arg->name->name) === 'class'
             ) {
-                /** @var string */
                 $first_arg_value = $first_arg->class->getAttribute('resolvedName');
             } else {
                 $first_arg_value = null;
@@ -1165,7 +1170,6 @@ final class ExpressionScanner
                 && $second_arg->name instanceof PhpParser\Node\Identifier
                 && strtolower($second_arg->name->name) === 'class'
             ) {
-                /** @var string */
                 $second_arg_value = $second_arg->class->getAttribute('resolvedName');
             } else {
                 $second_arg_value = null;
