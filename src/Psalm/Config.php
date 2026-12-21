@@ -1631,7 +1631,7 @@ final class Config
 
             if (!file_exists($autoloader_path)) {
                 // in here for legacy reasons where people put absolute paths but psalm resolved it relative
-                if (str_starts_with($autoloader, '/')) {
+                if (Path::isAbsolute($autoloader)) {
                     $autoloader_path = $autoloader;
                 }
 
@@ -2030,7 +2030,8 @@ final class Config
         }
 
         if ($config->load_library_plugins) {
-            $vendor_dir = (string) ($composer_json['config']['vendor-dir'] ?? 'vendor');
+            $vendor_dir = Composer::getVendorDirFromEnvironment()
+                ?? (string) ($composer_json['config']['vendor-dir'] ?? 'vendor');
             $library_plugin_classes = [...self::getLibraryPluginClasses(
                 Path::isAbsolute($vendor_dir) ? $vendor_dir : $config->base_dir . DIRECTORY_SEPARATOR . $vendor_dir,
             )];
@@ -4199,9 +4200,9 @@ final class Config
      */
     private function getProjectVendorDir(): string
     {
-        $vendor_dir = CliUtils::chosenByOperator(getenv('COMPOSER_VENDOR_DIR'));
+        $vendor_dir = Composer::getVendorDirFromEnvironment();
 
-        return is_string($vendor_dir) && $vendor_dir !== ''
+        return $vendor_dir !== null
             ? Path::makeAbsolute($vendor_dir, $this->getProjectRoot())
             : self::getVendorDir($this->readProjectComposerJson(), $this->getProjectRoot());
     }

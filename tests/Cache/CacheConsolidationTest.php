@@ -6,6 +6,7 @@ namespace Psalm\Tests\Cache;
 
 use Amp\Serialization\SerializationException;
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Psalm\Config;
 use Psalm\Internal\Cache;
@@ -23,6 +24,7 @@ use function basename;
 use function count;
 use function file_get_contents;
 use function file_put_contents;
+use function flock;
 use function glob;
 use function hash;
 use function hash_final;
@@ -48,6 +50,7 @@ use function unpack;
 
 use const DIRECTORY_SEPARATOR;
 use const GLOB_ONLYDIR;
+use const LOCK_UN;
 
 final class CacheConsolidationTest extends TestCase
 {
@@ -502,6 +505,135 @@ final class CacheConsolidationTest extends TestCase
         }
 
         $this->assertSame([], $errors);
+    }
+
+    public function testDamagedConsolidatedRecordIsWrittenAgain(): void
+    {
+        $cache = $this->newCache();
+        $cache->saveItem('a', ['item a'], 'hash a');
+        $cache->consolidate();
+
+        $path = $this->dataFile();
+        file_put_contents($path, substr((string) file_get_contents($path), 0, -1));
+
+        $writer = $this->newCache();
+        $this->assertNull($writer->getItem('a', 'hash a'));
+        $this->assertTrue($writer->hasItem('a'), 'its contents are stored, even if they are unusable');
+        $writer->saveItem('a', ['item a'], 'hash a');
+
+        $this->assertSame(['item a'], $this->newCache()->getItem('a', 'hash a'));
+    }
+
+    /** @return iterable<string, array{'zstd'|'lz4'|'deflate'|'off', string}> */
+    public static function provideDamagedIndexes(): iterable
+    {
+        foreach (['deflate', 'off'] as $compressor) {
+            yield "$compressor, empty" => [$compressor, ''];
+            yield "$compressor, not an index" => [$compressor, "\xFF\xFF\xFF"];
+        }
+        yield 'off, not an array' => ['off', 'b:0;'];
+    }
+
+    /** @param 'zstd'|'lz4'|'deflate'|'off' $compressor */
+    #[DataProvider('provideDamagedIndexes')]
+    public function testCacheWithADamagedIndexStartsAgain(string $compressor, string $contents): void
+    {
+        $cache = $this->newCache(true, $compressor);
+        $cache->saveItem('a', ['item a'], 'hash a');
+        $cache->consolidate();
+        // consolidate() waits until no other instance has the cache open
+        unset($cache);
+        file_put_contents($this->directory() . 'consolidated', $contents);
+
+        $writer = $this->newCache(true, $compressor);
+        $this->assertNull($writer->getItem('a', 'hash a'));
+        $writer->saveItem('a', ['new item a'], 'hash a');
+        $writer->consolidate();
+
+        $this->assertCount(3, $this->fileNames(), 'the data file of the damaged index is removed');
+        $this->assertSame(['new item a'], $this->newCache(true, $compressor)->getItem('a', 'hash a'));
+    }
+
+    /** Both processes open the cache, then the second one waits for the first one to consolidate it */
+    public function testConsolidatingACacheAnotherProcessJustConsolidatedKeepsItsEntries(): void
+    {
+        $this->newCache()->saveItem('a', ['item a'], 'hash a');
+
+        $first = $this->newCache();
+        $second = $this->newCache();
+        $this->consolidateWhileOpen($first, $second);
+        $second->consolidate();
+
+        $this->assertSame(['item a'], $second->getItem('a', 'hash a'));
+        unset($first, $second);
+        $this->assertSame(['item a'], $this->newCache()->getItem('a', 'hash a'));
+
+        // the second one now opened a data file, which the first one replaces
+        $first = $this->newCache();
+        $second = $this->newCache();
+        $first->saveItem('b', ['item b'], 'hash b');
+        $this->consolidateWhileOpen($first, $second);
+        $second->consolidate();
+
+        unset($first, $second);
+        $reader = $this->newCache();
+        $this->assertSame(['item a'], $reader->getItem('a', 'hash a'));
+        $this->assertSame(['item b'], $reader->getItem('b', 'hash b'));
+        $this->assertCount(3, $this->fileNames());
+    }
+
+    /** $other releases its lock, as it does while it waits for the exclusive one */
+    private function consolidateWhileOpen(Cache $cache, Cache $other): void
+    {
+        $lock = (new ReflectionProperty(Cache::class, 'lock'))->getValue($other);
+        $this->assertIsResource($lock);
+        flock($lock, LOCK_UN);
+        $cache->consolidate();
+        // the shared lock $cache holds after that, until its process ends
+        $lock = (new ReflectionProperty(Cache::class, 'lock'))->getValue($cache);
+        $this->assertIsResource($lock);
+        flock($lock, LOCK_UN);
+    }
+
+    /** @return iterable<string, array{?int, list<string>}> the last record is the one of 'a' */
+    public static function provideDamagedDataFileLengths(): iterable
+    {
+        yield 'gone' => [null, ['c']];
+        yield 'cut short in its last record' => [-1, ['b', 'c']];
+    }
+
+    /** @param list<string> $kept */
+    #[DataProvider('provideDamagedDataFileLengths')]
+    public function testConsolidatingWithADamagedDataFileDropsWhatItLost(?int $length, array $kept): void
+    {
+        $cache = $this->newCache(true, 'deflate');
+        $cache->saveItem('a', ['item a'], 'hash a');
+        $cache->consolidate();
+        $cache->saveItem('b', ['item b'], 'hash b');
+        $cache->consolidate();
+
+        $path = $this->dataFile();
+        $data = (string) file_get_contents($path);
+        unlink($path);
+        if ($length !== null) {
+            file_put_contents($path, substr($data, 0, $length));
+        }
+
+        unset($cache);
+        $cache = $this->newCache(true, 'deflate');
+        $cache->saveItem('c', ['item c'], 'hash c');
+        $cache->consolidate();
+        unset($cache);
+
+        $reader = $this->newCache(true, 'deflate');
+        $found = [];
+        foreach (['a', 'b', 'c'] as $key) {
+            if ($reader->getItem($key, "hash $key") === ["item $key"]) {
+                $found[] = $key;
+            }
+        }
+        $this->assertSame($kept, $found);
+        $this->assertCount(3, $this->fileNames());
     }
 
     /** The index says which hash the record has, but the record is what counts */

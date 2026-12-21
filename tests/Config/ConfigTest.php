@@ -52,6 +52,7 @@ use Psalm\Tests\Config\Plugin\TestPluginIssue;
 use Psalm\Tests\Config\Plugin\TestPluginIssueDefaultLevel;
 use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
+use Psalm\Tests\TemporaryDirectory;
 use Psalm\Tests\TestConfig;
 use RuntimeException;
 use Throwable;
@@ -4471,6 +4472,49 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             $expected_plugin_classes,
             array_map(static fn(array $plugin): string => $plugin['class'], $config->getPluginClasses()),
         );
+    }
+
+    /** Composer reads COMPOSER_VENDOR_DIR before the vendor-dir of composer.json */
+    public function testEnablesThePluginsOfLibrariesInstalledInComposerVendorDir(): void
+    {
+        $work_dir = TemporaryDirectory::create('PsalmVendorDirPlugins_');
+        mkdir($work_dir . '/deps/composer', 0777, true);
+        mkdir($work_dir . '/proj');
+        file_put_contents(
+            $work_dir . '/deps/composer/installed.json',
+            self::providerLibraryPlugins()['installedPackageDeclaringAPlugin'][0]['vendor/composer/installed.json'],
+        );
+        file_put_contents($work_dir . '/proj/composer.json', '{"config": {"vendor-dir": "lib"}}');
+        $saved = getenv('COMPOSER_VENDOR_DIR');
+
+        try {
+            $plugins = [];
+            foreach ([$work_dir . '/deps', '../deps'] as $vendor_dir) {
+                putenv('COMPOSER_VENDOR_DIR=' . $vendor_dir);
+                $config = Config::loadFromXML($work_dir . '/proj', '<?xml version="1.0"?><psalm></psalm>');
+                $plugins[] = array_map(
+                    static fn(array $plugin): string => $plugin['class'],
+                    $config->getPluginClasses(),
+                );
+            }
+        } finally {
+            putenv($saved === false ? 'COMPOSER_VENDOR_DIR' : 'COMPOSER_VENDOR_DIR=' . $saved);
+            Config::removeCacheDirectory($work_dir);
+        }
+
+        $this->assertSame([['Webmozart\Assert\PsalmPlugin'], ['Webmozart\Assert\PsalmPlugin']], $plugins);
+    }
+
+    /** On Windows, an absolute path starts with a drive */
+    public function testAutoloaderCanBeAnAbsolutePath(): void
+    {
+        $autoloader = realpath(dirname(__DIR__) . '/fixtures/stubs/custom_functions.phpstub');
+        $this->assertNotFalse($autoloader);
+
+        foreach ([$autoloader, str_replace('\\', '/', $autoloader)] as $path) {
+            $config = Config::loadFromXML(__DIR__, '<?xml version="1.0"?><psalm autoloader="' . $path . '"></psalm>');
+            $this->assertSame($autoloader, $config->autoloader);
+        }
     }
 
     /**

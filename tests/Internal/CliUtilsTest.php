@@ -23,6 +23,7 @@ use function getenv;
 use function putenv;
 use function realpath;
 use function rmdir;
+use function str_replace;
 use function stream_isatty;
 use function unlink;
 
@@ -517,6 +518,48 @@ final class CliUtilsTest extends TestCase
         if (DIRECTORY_SEPARATOR === '\\') {
             yield 'a backslash path from the root of the drive' => ['\does-not-exist', '\does-not-exist'];
         }
+    }
+
+    #[DataProvider('provideVendorDirs')]
+    public function testVendorDir(?string $composer_json, string|false $variable, string $expected): void
+    {
+        $project = TemporaryDirectory::create('PsalmVendorDir_');
+        $saved = getenv('COMPOSER_VENDOR_DIR');
+        putenv($variable === false ? 'COMPOSER_VENDOR_DIR' : "COMPOSER_VENDOR_DIR=$variable");
+
+        try {
+            if ($composer_json !== null) {
+                file_put_contents($project . '/composer.json', $composer_json);
+            }
+
+            self::assertSame(
+                str_replace('%project%', $project . DIRECTORY_SEPARATOR, $expected),
+                CliUtils::makeAbsolute(CliUtils::getVendorDir($project), $project),
+            );
+        } finally {
+            putenv($saved === false ? 'COMPOSER_VENDOR_DIR' : "COMPOSER_VENDOR_DIR=$saved");
+            @unlink($project . '/composer.json');
+            rmdir($project);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{?string, string|false, string}>
+     * @psalm-pure
+     */
+    public static function provideVendorDirs(): iterable
+    {
+        $config = static fn(string $vendor_dir): string => '{"config": {"vendor-dir": "' . $vendor_dir . '"}}';
+
+        yield 'default' => ['{}', false, '%project%vendor'];
+        yield 'no composer.json' => [null, false, '%project%vendor'];
+        yield 'relative vendor-dir' => [$config('lib'), false, '%project%lib'];
+        yield 'absolute vendor-dir' => [$config('/deps/vendor'), false, '/deps/vendor'];
+        yield 'vendor-dir on a drive' => [$config('C:/deps/vendor'), false, 'C:/deps/vendor'];
+        yield 'relative variable' => [$config('lib'), 'deps', '%project%deps'];
+        yield 'absolute variable' => ['{}', '/deps/vendor', '/deps/vendor'];
+        yield 'absolute variable without composer.json' => [null, '/deps/vendor', '/deps/vendor'];
+        yield 'empty variable' => [$config('lib'), '', '%project%lib'];
     }
 
     /**
