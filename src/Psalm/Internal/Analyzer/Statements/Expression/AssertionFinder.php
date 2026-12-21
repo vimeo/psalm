@@ -2191,6 +2191,8 @@ final class AssertionFinder
                     }
                 }
 
+                $if_types = array_filter($if_types, static fn(array $alternatives): bool => $alternatives !== []);
+
                 if ($if_types) {
                     $anded_types[] = $if_types;
                 }
@@ -6447,17 +6449,25 @@ final class AssertionFinder
     }
 
     /**
-     * The negation of getAlternatives(): the variable satisfies none of the rules
+     * The negation of getAlternatives(): the variable satisfies none of the rules, of those that have a negation
      *
      * @param list<Assertion> $rules
-     * @return non-empty-list<non-empty-list<Assertion>>
+     * @return list<non-empty-list<Assertion>>
      * @psalm-pure
      */
     private static function getNegatedAlternatives(array $rules): array
     {
-        assert($rules !== []);
+        $negated_alternatives = [];
 
-        return array_map(static fn(Assertion $rule): array => [$rule->getNegation()], $rules);
+        foreach ($rules as $rule) {
+            $negation = $rule->getNegation();
+
+            if (!$negation instanceof Any) {
+                $negated_alternatives[] = [$negation];
+            }
+        }
+
+        return $negated_alternatives;
     }
 
     /**
