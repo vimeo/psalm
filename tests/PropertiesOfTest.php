@@ -284,8 +284,28 @@ final class PropertiesOfTest extends TestCase
             ],
             'propertiesOfAFinalClassWithAMissingParentIsUnsealed' => [
                 'code' => '<?php
-                    /** @psalm-suppress UndefinedClass */
                     final class B extends Missing {
+                        public int $bar = 0;
+                    }
+
+                    /**
+                     * @psalm-suppress InvalidReturnType
+                     * @return properties-of<B>
+                     */
+                    function b() {}
+
+                    $b = b();',
+                'assertions' => [
+                    '$b===' => 'array{bar: int, ...<string, mixed>}',
+                ],
+                'ignored_issues' => ['UndefinedClass', 'UnanalyzedCode'],
+            ],
+            'propertiesOfAFinalClassWithAMissingTraitIsUnsealed' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedTrait */
+                    final class B {
+                        use MissingTrait;
+
                         public int $bar = 0;
                     }
 
