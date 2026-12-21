@@ -4863,6 +4863,129 @@ final class TypeAlgebraTest extends TestCase
                         return "";
                     }',
             ],
+            'coalesceOfTwoObjectsOfWhichOneIsTruthyIsNotNull' => [
+                'code' => '<?php
+                    final class Address {
+                        public string $city = "";
+                    }
+
+                    function city(?Address $billing, ?Address $delivery): string {
+                        if ($billing || $delivery) {
+                            return ($delivery ?? $billing)->city;
+                        }
+
+                        return "unknown";
+                    }',
+            ],
+            'coalesceOfThreeObjectsAfterAnEarlyReturnWhereAllAreFalsyIsNotNull' => [
+                'code' => '<?php
+                    final class Address {
+                        public string $city = "";
+                    }
+
+                    function city(?Address $a, ?Address $b, ?Address $c): string {
+                        if (!$a && !$b && !$c) {
+                            return "unknown";
+                        }
+
+                        return ($a ?? $b ?? $c)->city;
+                    }',
+            ],
+            'coalesceOfTwoPropertiesOfWhichOneIsTruthyIsNotNull' => [
+                'code' => '<?php
+                    final class Order {
+                        public ?self $billing = null;
+                        public ?self $delivery = null;
+                        public string $city = "";
+
+                        public function city(): string {
+                            if ($this->billing || $this->delivery) {
+                                return ($this->delivery ?? $this->billing)->city;
+                            }
+
+                            return "unknown";
+                        }
+                    }',
+            ],
+            'coalesceOfTwoVariablesOfWhichOneIsOfATypeIsNotNull' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b): string {
+                        if (is_string($a) || is_string($b)) {
+                            return $b ?? $a;
+                        }
+
+                        return "";
+                    }',
+            ],
+            'coalesceOfTwoItemsOfWhichOneIsTruthyIsNotNull' => [
+                'code' => '<?php
+                    /** @param array{billing: ?DateTime, delivery: ?DateTime} $dates */
+                    function f(array $dates): DateTime {
+                        if ($dates["billing"] || $dates["delivery"]) {
+                            return $dates["delivery"] ?? $dates["billing"];
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'coalesceOfTwoItemsOfWhichOneIsNotNullIsNotNull' => [
+                'code' => '<?php
+                    /** @param array{billing: ?DateTime, delivery: ?DateTime} $dates */
+                    function f(array $dates): DateTime {
+                        if ($dates["billing"] !== null || $dates["delivery"] !== null) {
+                            return $dates["delivery"] ?? $dates["billing"];
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'coalesceOfTwoOptionalItemsOfWhichOneIsNotEmptyIsSet' => [
+                'code' => '<?php
+                    /** @param array{billing?: DateTime, delivery?: DateTime} $dates */
+                    function f(array $dates): DateTime {
+                        if (!empty($dates["billing"]) || !empty($dates["delivery"])) {
+                            return $dates["delivery"] ?? $dates["billing"];
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'truthyCheckOfAnotherVariableKeptWhereTheFirstIsNull' => [
+                'code' => '<?php
+                    function f(?DateTime $a, ?DateTime $b): DateTime {
+                        if ($a || $b) {
+                            if ($a === null) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'literalCheckOrCheckOfAnotherVariableKeptWhereTheFirstIsNull' => [
+                'code' => '<?php
+                    function f(?string $a, ?DateTime $b): DateTime {
+                        if ($a === "x" || $b) {
+                            if ($a === null) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'nullOrCheckOfAnotherVariableKeptWhereTheFirstIsTruthy' => [
+                'code' => '<?php
+                    function f(?DateTime $a, ?DateTime $b): DateTime {
+                        if ($a === null || $b) {
+                            if ($a) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
             'differentValueChecks' => [
                 'code' => '<?php
                     function foo(string $a): void {
@@ -8450,6 +8573,88 @@ final class TypeAlgebraTest extends TestCase
                         return "";
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'aFalsyStringMayNotBeTheNullOneOfTwo' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b): string {
+                        if ($a !== null || $b !== null) {
+                            if (!$a) {
+                                return $b;
+                            }
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anOffsetOfAnArrayAccessThatIsSetMayBeNull' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, ?DateTime> */
+                    final class Dates implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): ?DateTime {
+                            return null;
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function f(Dates $dates, ?DateTime $b): DateTime {
+                        if (isset($dates["k"]) || $b) {
+                            if ($dates["k"] === null) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'aVariableThatIsNotOfAnUnknownTypeMayBeNull' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Guard {
+                        /**
+                         * @psalm-mutation-free
+                         * @psalm-assert-if-true !T $v
+                         */
+                        abstract public function isNot(mixed $v): bool;
+                    }
+
+                    /** @param Guard<covariant null> $g */
+                    function f(Guard $g, ?DateTime $a, ?DateTime $b): DateTime {
+                        if ($a === null || $b) {
+                            if ($g->isNot($a)) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'coalesceOfTwoObjectsOfWhichOneWasTruthyBeforeItsReassignmentMayBeNull' => [
+                'code' => '<?php
+                    function f(?DateTime $a, ?DateTime $b, ?DateTime $c): DateTime {
+                        if ($a || $b) {
+                            $b = $c;
+
+                            return $b ?? $a;
+                        }
+
+                        return new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
             ],
             'nullCheckStoredInVariableIsForgottenWhenABranchMayAssignNull' => [
                 'code' => '<?php
