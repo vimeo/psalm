@@ -2945,46 +2945,93 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props
+     * @return array<string, DataFlowNode> the node of the parameter, by its id
      */
-    private function addSignatureTypeReference(Codebase $codebase, Union $type, CodeLocation $location): void
-    {
-        if ($type->isNullable()) {
-            $type = $type->getBuilder();
-            $type->removeType('null');
-            $type = $type->freeze();
+    private function addParamToDataFlow(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeStorage $storage,
+        FunctionLikeParameter $function_param,
+        ?string $cased_method_id,
+        int $offset,
+    ): array {
+        if ($statements_analyzer->data_flow_graph === null || $function_param->location === null) {
+            return [];
         }
 
-        [$start, $end] = $location->getSelectionBounds();
-        $codebase->analyzer->addOffsetReference($this->getFilePath(), $start, $end, $type->getId(false));
-    }
+        $param_assignment = DataFlowNode::getForAssignment(
+            '$' . $function_param->name,
+            $function_param->location,
+        );
 
-    /**
-     * Checks the classes of the native type of a parameter with another type, which replaces the rest of it
-     *
-     * @param array<string> $suppressed_issues
-     * @psalm-capabilities read-props
-     */
-    private function checkSignatureClasses(FunctionLikeParameter $param, array $suppressed_issues): bool
-    {
-        if ($param->signature_type === null || $param->signature_type_location === null) {
-            return true;
+        $statements_analyzer->data_flow_graph->addNode($param_assignment);
+
+        if (!$function_param->is_variadic && ArgumentAnalyzer::mayTakeObjectsAndOthers($function_param)) {
+            $statements_analyzer->taint_flow_graph?->addObjectParameter($param_assignment);
         }
 
-        $codebase = $this->codebase;
-        $signature_classes = array_filter(
-            $param->signature_type->getAtomicTypes(),
-            static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject
-                && !ClassLikeAnalyzer::isReservedClassName($atomic->value, $codebase),
-        );
+        // the arguments a closure is called with through a variable flow into its parameters, see
+        // FunctionCallReturnTypeFetcher::taintCallableReturnType()
+        $param_method_id = $cased_method_id
+            ?? ($this instanceof ClosureAnalyzer ? $this->getClosureId() : null);
 
-        return !$signature_classes || (new Union($signature_classes))->check(
-            $this->source,
-            $param->signature_type_location,
-            $this->suppressed_issues + $suppressed_issues,
-            [],
-            false,
-        );
+        if ($param_method_id !== null) {
+            $type_source = DataFlowNode::getForMethodArgument(
+                $param_method_id,
+                $offset,
+                $storage,
+                null,
+            );
+
+            $removed_taints = $function_param->signature_type?->getTaintsToRemove($this->codebase->getInputTaints())
+                ?? 0;
+
+            $statements_analyzer->data_flow_graph->addPath(
+                $type_source,
+                $param_assignment,
+                'param',
+                0,
+                $removed_taints,
+            );
+
+            $arguments = [$type_source];
+
+            // the arguments after the first, see ArgumentAnalyzer::addVariadicArgumentPath()
+            if ($function_param->is_variadic) {
+                $variadic_source = DataFlowNode::getForVariadicArguments($type_source);
+                $arguments[] = $variadic_source;
+
+                $statements_analyzer->data_flow_graph->addPath(
+                    $variadic_source,
+                    $param_assignment,
+                    'param',
+                    0,
+                    $removed_taints,
+                );
+            }
+
+            self::addStackTraceSink(
+                $statements_analyzer,
+                $function_param,
+                $param_method_id,
+                $offset,
+                $arguments,
+            );
+
+            // what the body gets in a parameter with `@psalm-taint-source` is a source, not the arguments of
+            // the calls; without a body, nothing gets it
+            $source_taints = $function_param->taint_source_types & ~$removed_taints;
+            if ($source_taints !== 0 && $this->function->getStmts() !== null) {
+                $statements_analyzer->getTaintFlowGraphWithSuppressed()?->addSource(
+                    $param_assignment->setTaints($source_taints),
+                );
+            }
+        }
+
+        if ($storage->variadic) {
+            $this->param_nodes += [$param_assignment->id => $param_assignment];
+        }
+
+        return [$param_assignment->id => $param_assignment];
     }
 
     /**
@@ -3033,7 +3080,19 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && $signature_type_location
                 && $signature_type->hasObjectType()
             ) {
-                $this->addSignatureTypeReference($codebase, $signature_type, $signature_type_location);
+                $referenced_type = $signature_type;
+                if ($referenced_type->isNullable()) {
+                    $referenced_type = $referenced_type->getBuilder();
+                    $referenced_type->removeType('null');
+                    $referenced_type = $referenced_type->freeze();
+                }
+                [$start, $end] = $signature_type_location->getSelectionBounds();
+                $codebase->analyzer->addOffsetReference(
+                    $this->getFilePath(),
+                    $start,
+                    $end,
+                    $referenced_type->getId(false),
+                );
             }
 
             if ($signature_type) {
@@ -3046,86 +3105,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 );
             }
 
-
-            $parent_nodes = [];
-            if ($statements_analyzer->data_flow_graph
-                && $function_param->location
-            ) {
-                $param_assignment = DataFlowNode::getForAssignment(
-                    $function_param_id,
-                    $function_param->location,
-                );
-
-                $statements_analyzer->data_flow_graph->addNode($param_assignment);
-
-                if (!$function_param->is_variadic && ArgumentAnalyzer::mayTakeObjectsAndOthers($function_param)) {
-                    $statements_analyzer->taint_flow_graph?->addObjectParameter($param_assignment);
-                }
-
-                // the arguments a closure is called with through a variable flow into its parameters, see
-                // FunctionCallReturnTypeFetcher::taintCallableReturnType()
-                $param_method_id = $cased_method_id
-                    ?? ($this instanceof ClosureAnalyzer ? $this->getClosureId() : null);
-
-                if ($param_method_id !== null) {
-                    $type_source = DataFlowNode::getForMethodArgument(
-                        $param_method_id,
-                        $offset,
-                        $storage,
-                        null,
-                    );
-
-                    $removed_taints = $function_param->signature_type?->getTaintsToRemove($codebase->getInputTaints())
-                        ?? 0;
-
-                    $statements_analyzer->data_flow_graph->addPath(
-                        $type_source,
-                        $param_assignment,
-                        'param',
-                        0,
-                        $removed_taints,
-                    );
-
-                    $arguments = [$type_source];
-
-                    // the arguments after the first, see ArgumentAnalyzer::addVariadicArgumentPath()
-                    if ($function_param->is_variadic) {
-                        $variadic_source = DataFlowNode::getForVariadicArguments($type_source);
-                        $arguments[] = $variadic_source;
-
-                        $statements_analyzer->data_flow_graph->addPath(
-                            $variadic_source,
-                            $param_assignment,
-                            'param',
-                            0,
-                            $removed_taints,
-                        );
-                    }
-
-                    self::addStackTraceSink(
-                        $statements_analyzer,
-                        $function_param,
-                        $param_method_id,
-                        $offset,
-                        $arguments,
-                    );
-
-                    // what the body gets in a parameter with `@psalm-taint-source` is a source, not the arguments of
-                    // the calls; without a body, nothing gets it
-                    $source_taints = $function_param->taint_source_types & ~$removed_taints;
-                    if ($source_taints !== 0 && $this->function->getStmts() !== null) {
-                        $statements_analyzer->getTaintFlowGraphWithSuppressed()?->addSource(
-                            $param_assignment->setTaints($source_taints),
-                        );
-                    }
-                }
-
-                if ($storage->variadic) {
-                    $this->param_nodes += [$param_assignment->id => $param_assignment];
-                }
-
-                $parent_nodes = [$param_assignment->id => $param_assignment];
-            }
+            $parent_nodes = $this->addParamToDataFlow(
+                $statements_analyzer,
+                $storage,
+                $function_param,
+                $cased_method_id,
+                $offset,
+            );
 
             if ($function_param->type) {
                 $param_type = $function_param->type;
@@ -3364,9 +3350,25 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     || $inherits_docblock_type
                     || ($function_param->type_location !== $function_param->signature_type_location
                         && $function_param->type?->getId() !== $function_param->signature_type?->getId()))
-                && !$this->checkSignatureClasses($function_param, $type_suppressed_issues)
+                && $function_param->signature_type_location
+                && $function_param->signature_type
             ) {
-                $check_stmts = false;
+                // only the classes: the docblock type replaces the native one everywhere else
+                $signature_classes = array_filter(
+                    $function_param->signature_type->getAtomicTypes(),
+                    static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject
+                        && !ClassLikeAnalyzer::isReservedClassName($atomic->value, $codebase),
+                );
+
+                if ($signature_classes && (new Union($signature_classes))->check(
+                    $this->source,
+                    $function_param->signature_type_location,
+                    $this->suppressed_issues + $type_suppressed_issues,
+                    [],
+                    false,
+                ) === false) {
+                    $check_stmts = false;
+                }
             }
 
             if ($function_param->by_ref) {
