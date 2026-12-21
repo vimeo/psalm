@@ -14233,6 +14233,25 @@ final class TaintTest extends TestCase
                     (new A())->run();
                     (new B())->go();',
             ],
+            'dontTaintAMethodNamedAsATraitMethodMadePrivateInItsParent' => [
+                'code' => '<?php
+                    trait T {
+                        public function m(string $x): void { strlen($x); }
+                    }
+
+                    class A {
+                        use T { m as private; }
+
+                        public function run(): void { $this->m((string) $_GET["a"]); }
+                    }
+
+                    class B extends A {
+                        public function m(string $x): void { echo $x; }
+                    }
+
+                    (new A())->run();
+                    (new B())->m("safe");',
+            ],
             'dontTaintAnInheritedMethodThroughAnInterfaceTheSubclassOverridingItImplements' => [
                 'code' => '<?php // --taint-analysis
                     interface Shower {

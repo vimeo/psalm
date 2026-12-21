@@ -7438,6 +7438,19 @@ final class CallableTest extends TestCase
                         }
                     }',
             ],
+            'nonStaticCallbackNamedByAParentClassInAClosureIsCalledOnThis' => [
+                'code' => '<?php
+                    class Base {
+                        public function inst(int $i): int { return $i; }
+                    }
+
+                    final class Child extends Base {
+                        /** @return Closure(): list<int> */
+                        public function run(): Closure {
+                            return fn(): array => array_map([Base::class, "inst"], [1]);
+                        }
+                    }',
+            ],
             'callableClassConstantArrayMethodClassContextStaticNonPublic' => [
                 'code' => '<?php
                 class Foo {
@@ -10907,6 +10920,31 @@ final class CallableTest extends TestCase
                     final class Child extends Base {
                         public function run(): void {
                             set_error_handler([Base::class, "handle"]);
+                        }
+                    }',
+                'error_message' => 'expects a public static callable, but a non-static callable provided',
+            ],
+            'nonStaticSessionHandlerNamedByAParentClass' => [
+                'code' => '<?php
+                    class Base {
+                        public function open(string $path, string $name): bool { return $path !== $name; }
+                        public static function close(): bool { return true; }
+                        public static function read(string $id): string { return $id; }
+                        public static function write(string $id, string $data): bool { return $id !== $data; }
+                        public static function destroy(string $id): bool { return $id !== ""; }
+                        public static function gc(string $lifetime): bool { return $lifetime !== ""; }
+                    }
+
+                    final class Child extends Base {
+                        public function run(): void {
+                            session_set_save_handler(
+                                [Base::class, "open"],
+                                [Base::class, "close"],
+                                [Base::class, "read"],
+                                [Base::class, "write"],
+                                [Base::class, "destroy"],
+                                [Base::class, "gc"],
+                            );
                         }
                     }',
                 'error_message' => 'expects a public static callable, but a non-static callable provided',
