@@ -95,7 +95,9 @@ use function count;
 use function explode;
 use function implode;
 use function str_ends_with;
+use function strpos;
 use function strtolower;
+use function substr;
 
 /**
  * @internal
@@ -1203,13 +1205,13 @@ final class InstancePropertyAssignmentAnalyzer
      */
     public static function getInheritedStaticPropertyNode(Codebase $codebase, string $property_id): ?DataFlowNode
     {
-        [$fq_class_name, $prop_name] = explode('::$', $property_id, 2);
-
+        $separator = (int) strpos($property_id, '::$');
+        $fq_class_name = substr($property_id, 0, $separator);
         $appearing_class = $codebase->properties->getAppearingClassForProperty($property_id);
 
         return $appearing_class === null || strtolower($appearing_class) === strtolower($fq_class_name)
             ? null
-            : DataFlowNode::getForPropertyFetch($appearing_class . '::$' . $prop_name);
+            : DataFlowNode::getForPropertyFetch($appearing_class . substr($property_id, $separator));
     }
 
     /**

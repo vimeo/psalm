@@ -22,12 +22,14 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function array_keys;
 use function dirname;
-use function explode;
 use function in_array;
+use function strstr;
 use function strtolower;
+use function substr;
 
 /**
  * The builtin objects keep data given to their methods, and give it back through their methods: what flows into and
@@ -248,7 +250,7 @@ final class NativeClassTaintAnalyzer
             self::$object_flow_methods = [];
 
             foreach (self::getObjectFlowMap() as $method_id => $_) {
-                self::$object_flow_methods[explode('::', $method_id)[1]] = true;
+                self::$object_flow_methods[substr((string) strstr($method_id, '::'), 2)] = true;
             }
         }
 
@@ -300,15 +302,54 @@ final class NativeClassTaintAnalyzer
         return null;
     }
 
+    /**
+     * Whether the method is an override whose body, which is analyzed, never uses what the builtin class it extends
+     * keeps: of the object, it only uses properties without hooks that user classes declare
+     *
+     * @psalm-capabilities read-props
+     */
     private static function ignoresBuiltinParent(Codebase $codebase, MethodIdentifier $method_id): bool
     {
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
-        return $declaring_method_id !== null
-            && $codebase->methods->hasStorage($declaring_method_id)
-            && $codebase->methods->getStorage($declaring_method_id)->ignores_builtin_parent
-            // the properties of these give what the object keeps too
-            && !self::hasProperties($codebase->classlike_storage_provider->get($method_id->fq_class_name));
+        if ($declaring_method_id === null || !$codebase->methods->hasStorage($declaring_method_id)) {
+            return false;
+        }
+
+        $method_storage = $codebase->methods->getStorage($declaring_method_id);
+
+        // the object may be one of a subclass whose override uses it
+        if ($method_storage->only_this_properties_used === null
+            || $method_storage->overridden_downstream
+            || $method_storage->location === null
+            || !$codebase->config->isInProjectDirs($method_storage->location->file_path)
+        ) {
+            return false;
+        }
+
+        // the class whose private properties the body uses
+        $body_class = ($codebase->methods->getAppearingMethodId($method_id) ?? $declaring_method_id)->fq_class_name;
+        $class_storage = $codebase->classlike_storage_provider->get($body_class);
+
+        return array_all(
+            $method_storage->only_this_properties_used,
+            static function (string $property_name) use ($codebase, $class_storage): bool {
+                $declaring_class = $class_storage->declaring_property_ids[$property_name] ?? null;
+
+                if ($declaring_class === null) {
+                    return false;
+                }
+
+                $declaring_storage = $codebase->classlike_storage_provider->get($declaring_class);
+                $property_storage = $declaring_storage->properties[$property_name] ?? null;
+
+                return $declaring_storage->user_defined
+                    && !$declaring_storage->stubbed
+                    && $property_storage !== null
+                    && $property_storage->hook_get === null
+                    && $property_storage->hook_set === null;
+            },
+        );
     }
 
     /**
