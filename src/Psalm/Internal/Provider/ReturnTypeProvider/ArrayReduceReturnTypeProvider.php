@@ -11,6 +11,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\InvalidArgument;
@@ -19,8 +20,6 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
-use Psalm\Type\Atomic\TArray;
-use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
@@ -73,22 +72,9 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
             return Type::getMixed();
         }
 
-        $array_arg_types = $array_arg_type->getAtomicTypes();
-
-        $array_arg_atomic_type = null;
-
-        if (isset($array_arg_types['array'])
-            && ($array_arg_types['array'] instanceof TArray
-                || $array_arg_types['array'] instanceof TKeyedArray)
-        ) {
-            $array_arg_atomic_type = $array_arg_types['array'];
-
-
-
-            if ($array_arg_atomic_type instanceof TKeyedArray) {
-                $array_arg_atomic_type = $array_arg_atomic_type->getGenericArrayType();
-            }
-        }
+        $array_value_type = $array_arg_type->hasArray()
+            ? ArrayType::infer($array_arg_type->getArray())?->value
+            : null;
 
         if (!isset($call_args[2])) {
             $reduce_return_type = new Union([new TNull()], [
@@ -186,17 +172,17 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
 
                 if ($item_param
                     && $item_param->type
-                    && $array_arg_atomic_type
-                    && !$array_arg_atomic_type->type_params[1]->hasMixed()
+                    && $array_value_type
+                    && !$array_value_type->hasMixed()
                     && !UnionTypeComparator::isContainedBy(
                         $codebase,
-                        $array_arg_atomic_type->type_params[1],
+                        $array_value_type,
                         $item_param->type,
                     )
                 ) {
                     if (UnionTypeComparator::canBeContainedBy(
                         $codebase,
-                        $array_arg_atomic_type->type_params[1],
+                        $array_value_type,
                         $item_param->type,
                         true,
                         true,
@@ -208,7 +194,7 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
                     IssueBuffer::maybeAdd(
                         new InvalidArgument(
                             'The second param of the closure passed to array_reduce must take '
-                                . $array_arg_atomic_type->type_params[1] . ' but only accepts ' . $item_param->type,
+                                . $array_value_type . ' but only accepts ' . $item_param->type,
                             $item_param->type_location
                                 ?: new CodeLocation($statements_source, $function_call_arg),
                         ),

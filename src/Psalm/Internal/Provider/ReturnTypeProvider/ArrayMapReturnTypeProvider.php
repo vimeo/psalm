@@ -465,9 +465,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                     }
 
                     $value_type = Type::combineUnionTypes($array->value, $value_type, $codebase);
-                    $array_non_empty = $array_non_empty
-                        && ($part instanceof TNonEmptyArray
-                            || ($part instanceof TKeyedArray && $part->isNonEmpty()));
+                    $array_non_empty = $array_non_empty && ArrayType::isNonEmpty($part);
                 }
             }
 
