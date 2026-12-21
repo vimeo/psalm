@@ -170,4 +170,33 @@ final class PluginListTest extends TestCase
 
         $plugin_list->disable('a\b\c');
     }
+
+    #[Test]
+    public function disableTellsWhetherThePluginIsStillEnabled(): void
+    {
+        $listed = ['class' => 'a\b\c', 'config' => null];
+        $enabled_by_library = ['class' => 'c\d\e', 'config' => null];
+        $this->config->shouldReceive('getPluginClasses')->withNoArgs()->andReturns(
+            [$listed, $enabled_by_library],
+            [$enabled_by_library],
+        );
+        $this->config_file->shouldReceive('removePlugin');
+
+        $plugin_list = new PluginList($this->config_file, $this->composer_lock);
+
+        $this->assertTrue($plugin_list->isEnabled('a\b\c'));
+        $this->assertFalse($plugin_list->disable('a\b\c'));
+        $this->assertTrue($plugin_list->disable('c\d\e'));
+    }
+
+    #[Test]
+    public function readsAConfigWithoutPluginsOnce(): void
+    {
+        $this->config_file->shouldReceive('getConfig')->once()->withNoArgs()->andReturns($this->config);
+
+        $plugin_list = new PluginList($this->config_file, $this->composer_lock);
+
+        $this->assertSame([], $plugin_list->getEnabled());
+        $this->assertSame([], $plugin_list->getAvailable());
+    }
 }
