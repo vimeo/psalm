@@ -130,8 +130,20 @@ final class ArgumentAnalyzer
     ];
 
     /**
-     * Set on the arguments of a call naming the class of its method (parent::, self::, A::), which runs that method
-     * and no override of it: their taints don't go to the overrides
+     * The functions that look the callback up when they call it, out of the scope of the code giving it
+     */
+    private const DEFERRED_CALLBACK_FUNCTIONS = [
+        'header_register_callback',
+        'ob_start',
+        'set_error_handler',
+        'set_exception_handler',
+    ];
+
+    /**
+     * Set to true on the arguments of a call naming the class of its method (parent::, self::, A::), which runs that
+     * method and no override of it: their taints don't go to the overrides. Set to false on those of a call of
+     * static:: or of the class of a value, which runs the method of that class even if the method is private in the
+     * class of the code.
      */
     public const NON_VIRTUAL_CALL_ATTRIBUTE = 'nonVirtualCallArgument';
 
@@ -853,7 +865,7 @@ final class ArgumentAnalyzer
     /**
      * Whether the values of an iterator are of a type to check: not of any type, and there may be some
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function hasKnownValues(Union $value_type): bool
     {
@@ -1207,6 +1219,10 @@ final class ArgumentAnalyzer
                 // PHP throws for a positional argument after a named one
                 return $array;
             }
+        }
+
+        if ($properties === []) {
+            return $array;
         }
 
         $required_count = 0;
@@ -1924,8 +1940,8 @@ final class ArgumentAnalyzer
     /**
      * Whether the callable is valid where the function calling it checks it: a `callable` parameter in the function
      * it is declared by, a native function in the code calling it. A protected method is accessible from that scope
-     * when its class and the scope's class are in one hierarchy, and a non-static one named by its class
-     * (`[A::class, 'm']`) is called on `$this`, if it is an object of that class.
+     * when its class and the scope's class are in one hierarchy. A native function calls a non-static one named by its
+     * class (`[A::class, 'm']`) on `$this`, if it is an object of that class.
      */
     private static function verifyCallableInContext(
         MethodIdentifier $potential_method_id,
@@ -1963,15 +1979,10 @@ final class ArgumentAnalyzer
                 return true;
             }
 
-            if (self::isCalledByNativeCode($codebase, $cased_method_id, $method_id)) {
-                $scope_class = $context->self;
-                $scope_has_this = isset($context->vars_in_scope['$this'])
-                    && !self::isInStaticScope($statements_analyzer);
-            } else {
-                $callee_id = $method_id ? $codebase->methods->getDeclaringMethodId($method_id) : null;
-                $scope_class = $callee_id?->fq_class_name;
-                $scope_has_this = $callee_id && !$codebase->methods->getStorage($callee_id)->is_static;
-            }
+            $is_native_call = self::isCalledByNativeCode($codebase, $cased_method_id, $method_id);
+            $scope_class = $is_native_call
+                ? $context->self
+                : ($method_id ? $codebase->methods->getDeclaringMethodId($method_id)?->fq_class_name : null);
 
             $declaring_class = $codebase->methods->getDeclaringMethodId($potential_method_id)?->fq_class_name;
 
@@ -1990,7 +2001,10 @@ final class ArgumentAnalyzer
                         || self::isSameOrExtends($codebase, $scope_class, $declaring_class)));
 
             $is_callable = !$names_class
-                || ($scope_has_this
+                || ($is_native_call
+                    && !in_array(strtolower($cased_method_id ?? ''), self::DEFERRED_CALLBACK_FUNCTIONS, true)
+                    && !$statements_analyzer->isStatic()
+                    && isset($context->vars_in_scope['$this'])
                     && $scope_class !== null
                     && !$method_storage->abstract
                     && self::isSameOrExtends($codebase, $scope_class, $potential_method_id->fq_class_name));
@@ -2030,7 +2044,7 @@ final class ArgumentAnalyzer
     }
 
     /**
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function isSameOrExtends(Codebase $codebase, string $class, string $parent_class): bool
     {
@@ -2763,6 +2777,30 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * Whether the method is private in the class it appears in, where a `use` may adapt the visibility a trait gives it
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isPrivateMethod(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        ?FunctionLikeStorage $method_storage,
+    ): bool {
+        if (!$method_storage instanceof MethodStorage
+            || $method_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+        ) {
+            return false;
+        }
+
+        $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
+
+        return $appearing_method_id === null
+            || ($codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name)
+                ->trait_visibility_map[$appearing_method_id->method_name] ?? ClassLikeAnalyzer::VISIBILITY_PRIVATE)
+                === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
+    }
+
+    /**
      * The method a call of parent::/self:: goes into the body of, analyzed for the class of `$this`, and the suffix of
      * the nodes of that body, null if there is no such body
      *
@@ -2948,11 +2986,11 @@ final class ArgumentAnalyzer
         $dispatch_routes = $taint_flow_graph
             && $method_id
             && $method_id->method_name !== '__construct'
-            // a private method is not overridden
-            && !($function_storage instanceof MethodStorage
-                && $function_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE)
             // a call naming its class (parent::, self::, A::) runs that method only (see StaticCallAnalyzer)
             && $expr->getAttribute(self::NON_VIRTUAL_CALL_ATTRIBUTE) !== true
+            // so does a call of a private method on an object
+            && ($expr->getAttribute(self::NON_VIRTUAL_CALL_ATTRIBUTE) === false
+                || !self::isPrivateMethod($codebase, $method_id, $function_storage))
                 ? self::getDispatchRoutes(
                     $statements_analyzer,
                     $taint_flow_graph,
