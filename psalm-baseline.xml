@@ -497,12 +497,10 @@
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/AssignmentAnalyzer.php">
     <ImplicitToStringCast>
-      <code><![CDATA[$comment_type]]></code>
       <code><![CDATA[$var_comment_type]]></code>
     </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$var_comment->var_id]]></code>
-      <code><![CDATA[!strpos($root_var_id ?? '', '->')]]></code>
       <code><![CDATA[!strpos($var_id, '->')]]></code>
       <code><![CDATA[!strpos($var_id, '::')]]></code>
       <code><![CDATA[$context->calling_method_id]]></code>
@@ -511,7 +509,6 @@
       <code><![CDATA[$extended_var_id]]></code>
       <code><![CDATA[$extended_var_id]]></code>
       <code><![CDATA[$extended_var_id]]></code>
-      <code><![CDATA[$list_var_id]]></code>
       <code><![CDATA[$prop_name]]></code>
       <code><![CDATA[$root_var_id]]></code>
       <code><![CDATA[$var_comment->line_number]]></code>
