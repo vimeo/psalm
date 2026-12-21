@@ -11,10 +11,12 @@ use PhpParser\Node\Attribute;
 use PhpParser\Node\AttributeGroup;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\New_;
+use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name\FullyQualified;
 use PhpParser\Node\Stmt\Expression;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalysisResult;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
@@ -414,13 +416,10 @@ final class AttributesAnalyzer
             return;
         }
 
-        $existent_method_ids = $result->existent_method_ids;
-        $args = $stmt->getArgs();
-
         $codebase = $statements_analyzer->getCodebase();
         $target = 0;
 
-        foreach ($existent_method_ids as $existent_method_id => $_) {
+        foreach ($result->existent_method_ids as $existent_method_id => $_) {
             $method_id = MethodIdentifier::wrap($existent_method_id);
 
             // the other methods get no attribute name
@@ -428,21 +427,7 @@ final class AttributesAnalyzer
                 continue;
             }
 
-            $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
-            $method_target = self::getTargetOfGetAttributes((string) $declaring_method_id);
-
-            // ReflectionFunction and ReflectionMethod inherit the method from ReflectionFunctionAbstract
-            if ($method_target === null && $declaring_method_id->fq_class_name === 'ReflectionFunctionAbstract') {
-                foreach (['ReflectionFunction', 'ReflectionMethod'] as $reflector) {
-                    if ($method_id->fq_class_name === $reflector
-                        || $codebase->classExtends($method_id->fq_class_name, $reflector)
-                    ) {
-                        $method_target = self::getTargetOfGetAttributes($reflector . '::getattributes');
-
-                        break;
-                    }
-                }
-            }
+            $method_target = self::getTargetOfGetAttributesMethod($codebase, $method_id);
 
             if ($method_target === null) {
                 return;
@@ -452,8 +437,51 @@ final class AttributesAnalyzer
         }
 
         if ($target !== 0) {
-            self::analyzeGetAttributes($statements_analyzer, $target, $args);
+            self::analyzeGetAttributes($statements_analyzer, $target, $stmt->getArgs());
         }
+    }
+
+    /**
+     * Analyzes a `getAttributes()` call made statically, such as `parent::getAttributes()` in a reflector's subclass
+     */
+    public static function analyzeStaticGetAttributesCall(
+        StatementsAnalyzer $statements_analyzer,
+        MethodIdentifier $method_id,
+        StaticCall $stmt,
+    ): void {
+        if ($method_id->method_name !== 'getattributes' || $stmt->isPartialFunctionApplication()) {
+            return;
+        }
+
+        $target = self::getTargetOfGetAttributesMethod($statements_analyzer->getCodebase(), $method_id);
+
+        if ($target !== null) {
+            self::analyzeGetAttributes($statements_analyzer, $target, $stmt->getArgs());
+        }
+    }
+
+    /**
+     * The targets of the attributes `getAttributes()` of $method_id returns, null if it is not a known reflector's
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getTargetOfGetAttributesMethod(Codebase $codebase, MethodIdentifier $method_id): ?int
+    {
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
+        $method_target = self::getTargetOfGetAttributes((string) $declaring_method_id);
+
+        // ReflectionFunction and ReflectionMethod inherit the method from ReflectionFunctionAbstract
+        if ($method_target === null && $declaring_method_id->fq_class_name === 'ReflectionFunctionAbstract') {
+            foreach (['ReflectionFunction', 'ReflectionMethod'] as $reflector) {
+                if ($method_id->fq_class_name === $reflector
+                    || $codebase->classExtends($method_id->fq_class_name, $reflector)
+                ) {
+                    return self::getTargetOfGetAttributes($reflector . '::getattributes');
+                }
+            }
+        }
+
+        return $method_target;
     }
 
     /**
@@ -510,7 +538,7 @@ final class AttributesAnalyzer
             $descriptions = [];
 
             foreach (self::TARGET_DESCRIPTIONS as $bit => $description) {
-                if (($target & $bit) === $bit && $bit !== 40) {
+                if (($target & $bit) === $bit && ($bit & ($bit - 1)) === 0) {
                     $descriptions[] = $description;
                 }
             }
