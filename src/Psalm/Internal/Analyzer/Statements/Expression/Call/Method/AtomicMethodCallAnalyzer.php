@@ -56,7 +56,6 @@ use function array_merge;
 use function array_shift;
 use function array_values;
 use function count;
-use function reset;
 use function strtolower;
 
 /**
@@ -413,8 +412,6 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         $is_mock = ExpressionAnalyzer::isMock($fq_class_name);
 
-        $result->has_mock = $result->has_mock || $is_mock;
-
         if ($fq_class_name === 'static') {
             $fq_class_name = (string) $context->self;
         }
@@ -445,6 +442,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         if (!$does_class_exist) {
+            $result->has_missing_class = $result->has_missing_class || $does_class_exist === false;
+
             return;
         }
 
@@ -653,12 +652,13 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         $all_intersection_return_type = null;
         $all_intersection_existent_method_ids = [];
+        $intersects_with_missing_class = false;
 
         // intersection types are also fun, they also complicate matters
         if ($intersection_types) {
             $members_vars = CallTargetsVars::startCall($context, count($intersection_types) + 1, true);
 
-            [$all_intersection_return_type, $all_intersection_existent_method_ids]
+            [$all_intersection_return_type, $all_intersection_existent_method_ids, $intersects_with_missing_class]
                 = self::getIntersectionReturnType(
                     $statements_analyzer,
                     $stmt,
@@ -721,6 +721,13 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $context->insideUse(),
                 )
             ) {
+                // the call goes through __call(), which returns a reference only if it is declared to
+                if ($codebase->methods->getMethodReturnsByRef(new MethodIdentifier($fq_class_name, '__call'))) {
+                    $result->returns_by_ref = true;
+                } else {
+                    $result->returns_by_value = true;
+                }
+
                 $new_call_context = MissingMethodCallHandler::handleMagicMethod(
                     $statements_analyzer,
                     $codebase,
@@ -786,6 +793,13 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             || ($codebase->config->use_phpdoc_method_without_magic_or_parent
                 && isset($class_storage->pseudo_methods[$method_name_lc]))
         ) {
+            // the missing class may have the method
+            if ($intersects_with_missing_class && !$all_intersection_existent_method_ids) {
+                $result->has_missing_class = true;
+
+                return;
+            }
+
             $intersection_method_id = $intersection_types
                 ? '(' . $lhs_type_part->getId() . ')'  . '::' . $stmt->name->name
                 : null;
@@ -876,7 +890,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
      * @param  TNamedObject|TTemplateParam $receiver_type_part
      * @param   array<string, Atomic> $intersection_types
      * @param   list<Atomic> $intersection_siblings
-     * @return  array{?Union, array<string, bool>}
+     * @return  array{?Union, array<string, bool>, bool} the last one is whether the class of a member is missing
      */
     private static function getIntersectionReturnType(
         StatementsAnalyzer $statements_analyzer,
@@ -894,6 +908,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
     ): array {
         $all_intersection_return_type = null;
         $all_intersection_existent_method_ids = [];
+        $intersects_with_missing_class = false;
 
         foreach ($intersection_types as $key => $intersection_type) {
             $siblings = $intersection_types;
@@ -906,6 +921,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             /** @var ?Union $intersection_result->return_type */
             $intersection_result->return_type = null;
             $intersection_result->existent_method_ids = [];
+            $intersection_result->has_missing_class = false;
 
             self::analyze(
                 $statements_analyzer,
@@ -929,13 +945,15 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $members_vars?->endTarget($context);
 
             $result->returns_by_ref = $intersection_result->returns_by_ref;
-            $result->has_mock = $intersection_result->has_mock;
+            $result->returns_by_value = $intersection_result->returns_by_value;
             $result->has_valid_method_call_type = $intersection_result->has_valid_method_call_type;
             $result->has_mixed_method_call = $intersection_result->has_mixed_method_call;
             $result->invalid_method_call_types = $intersection_result->invalid_method_call_types;
             $result->check_visibility = $intersection_result->check_visibility;
             $result->too_many_arguments = $intersection_result->too_many_arguments;
             $result->magic_call_classes += $intersection_result->magic_call_classes;
+            $intersects_with_missing_class = $intersects_with_missing_class
+                || $intersection_result->has_missing_class;
 
             $all_intersection_existent_method_ids = array_merge(
                 $all_intersection_existent_method_ids,
@@ -955,7 +973,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             }
         }
 
-        return [$all_intersection_return_type, $all_intersection_existent_method_ids];
+        return [$all_intersection_return_type, $all_intersection_existent_method_ids, $intersects_with_missing_class];
     }
 
     /**
@@ -991,6 +1009,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         MethodIdentifier $method_id,
         array $intersection_siblings,
     ): array {
+        if ($intersection_siblings === []) {
+            return [];
+        }
+
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
 
         $method_ids = [];
@@ -1116,30 +1138,16 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                             }
                         }
 
-                        $origin_locations = [];
-
-                        if ($statements_analyzer->variable_use_graph) {
-                            foreach ($lhs_type->parent_nodes as $parent_node) {
-                                $origin_locations = [
-                                    ...$origin_locations,
-                                    ...$statements_analyzer->variable_use_graph->getOriginLocations($parent_node),
-                                ];
-                            }
-                        }
-
-                        $origin_location = count($origin_locations) === 1 ? reset($origin_locations) : null;
-
                         $name_code_location = new CodeLocation($statements_analyzer, $stmt->name);
-
-                        if ($origin_location && $origin_location->getHash() === $name_code_location->getHash()) {
-                            $origin_location = null;
-                        }
 
                         IssueBuffer::maybeAdd(
                             new MixedMethodCall(
                                 $message,
                                 $name_code_location,
-                                $origin_location,
+                                $statements_analyzer->variable_use_graph?->getOriginLocation(
+                                    $lhs_type,
+                                    $name_code_location,
+                                ),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
@@ -1218,7 +1226,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             new MethodIdentifier($mixin_storage->name, $method_name_lc),
             $context->calling_method_id,
             $codebase->collect_locations
-                ? new CodeLocation($statements_analyzer->getSource(), $stmt->name)
+                ? new CodeLocation($statements_analyzer, $stmt->name)
                 : null,
             !$context->collect_initializations
                 ? $statements_analyzer
@@ -1297,14 +1305,16 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             );
             $template_result = $inferred_template_result ?? new TemplateResult([], []);
 
-            ArgumentsAnalyzer::analyze(
+            if (ArgumentsAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt->getArgs(),
                 $lhs_type_part_callable->params,
                 $method_id,
                 $context,
                 $template_result,
-            );
+            ) === false) {
+                return;
+            }
 
             if ($lhs_type_part_callable->params !== null) {
                 ArgumentsAnalyzer::checkArgumentsMatch(
@@ -1316,7 +1326,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     null,
                     $template_result,
                     // `$c()` is a virtual call of __invoke(): only its name has a location
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                    new CodeLocation($statements_analyzer, $stmt->name),
                     $context,
                 );
             }
@@ -1370,7 +1380,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         FunctionCallAnalyzer::forgetWhatCallablesMayWrite(
             $context,
-            $statements_analyzer->getCodebase()->config,
+            $statements_analyzer->codebase->config,
             MethodCallPurityAnalyzer::getCapabilitiesForReceiver($capabilities, false, false),
             [],
         );

@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\NoDiscardAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
@@ -170,7 +171,7 @@ final class MethodCallPurityAnalyzer
         TNamedObject $type,
         PhpParser\Node $location,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$codebase->classlike_storage_provider->has($type->value)) {
             return;
@@ -181,7 +182,7 @@ final class MethodCallPurityAnalyzer
         if (!$codebase->methodExists(
             $method_id,
             $context->calling_method_id,
-            $codebase->collect_locations ? new CodeLocation($statements_analyzer->getSource(), $location) : null,
+            $codebase->collect_locations ? new CodeLocation($statements_analyzer, $location) : null,
             !$context->collect_initializations ? $statements_analyzer : null,
             $statements_analyzer->getFilePath(),
         )) {
@@ -397,7 +398,7 @@ final class MethodCallPurityAnalyzer
             return Capabilities::ALL;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $capabilities = $class_storage->capabilities;
 
         foreach ($intersection_types as $intersection_type) {
@@ -1005,9 +1006,9 @@ final class MethodCallPurityAnalyzer
             self::RETURNS_THIS,
             $stmt->getAttribute(self::RETURNS_THIS, true) === true
                 && !$stmt->isFirstClassCallable()
-                && (((ReturnAnalyzer::mustReturnThis($statements_analyzer->getCodebase(), $method_storage, $method_id)
+                && (((ReturnAnalyzer::mustReturnThis($statements_analyzer->codebase, $method_storage, $method_id)
                             || self::selectsThisBranch(
-                                $statements_analyzer->getCodebase(),
+                                $statements_analyzer->codebase,
                                 $method_storage,
                                 $method_id,
                                 $template_result,
@@ -1016,7 +1017,7 @@ final class MethodCallPurityAnalyzer
                         && $stmt->class instanceof PhpParser\Node\Name
                         && strtolower($stmt->class->toString()) === 'parent')
                     || self::returnsThisArgument(
-                        $statements_analyzer->getCodebase(),
+                        $statements_analyzer->codebase,
                         $method_storage,
                         $stmt->getArgs(),
                         $template_result,
@@ -1029,7 +1030,7 @@ final class MethodCallPurityAnalyzer
                 && $stmt->class instanceof PhpParser\Node\Name
                 && strtolower($stmt->class->toString()) === 'parent'
                 && ReturnAnalyzer::findThisMemberStorage(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                     $method_storage,
                     $method_id,
                 ) !== null,
@@ -1040,6 +1041,7 @@ final class MethodCallPurityAnalyzer
      * @param array<string, array<string, Union>> $class_template_params
      * @param bool $runs_on_mixin the method of a mixin runs on the object as the mixin, not through the __call() of
      *     the class using it (an interface has none): what it writes is forgotten, not typed as the mixin declares it
+     * @param ?TGenericObject $receiver_type the receiver, whose template arguments the properties it writes take
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -1056,8 +1058,13 @@ final class MethodCallPurityAnalyzer
         ?TemplateResult $template_result = null,
         array $class_template_params = [],
         bool $runs_on_mixin = false,
+        ?TGenericObject $receiver_type = null,
     ): void {
-        $result->analysed_receiver_classes[] = [$class_storage, $class_template_params];
+        if ($receiver_type !== null && strtolower($receiver_type->value) !== strtolower($class_storage->name)) {
+            $receiver_type = null;
+        }
+
+        $result->analysed_receiver_classes[] = [$class_storage, $class_template_params, $receiver_type];
 
         [$callee_capabilities, $call_capabilities, $method_capabilities] = self::chargeCall(
             $statements_analyzer,
@@ -1079,9 +1086,9 @@ final class MethodCallPurityAnalyzer
             self::RETURNS_THIS,
             $stmt->getAttribute(self::RETURNS_THIS, true) === true
                 && !$stmt->isFirstClassCallable()
-                && (((ReturnAnalyzer::mustReturnThis($codebase, $method_storage, $method_id)
-                            || self::selectsThisBranch($codebase, $method_storage, $method_id, $template_result))
-                        && self::isReceiverThis($stmt->var))
+                && ((self::isReceiverThis($stmt->var)
+                        && (ReturnAnalyzer::mustReturnThis($codebase, $method_storage, $method_id)
+                            || self::selectsThisBranch($codebase, $method_storage, $method_id, $template_result)))
                     || self::returnsThisArgument($codebase, $method_storage, $stmt->getArgs(), $template_result)),
         );
 
@@ -1228,6 +1235,7 @@ final class MethodCallPurityAnalyzer
                     ),
                     $class_storage,
                     $class_template_params,
+                    $receiver_type,
                     $runs_on_mixin,
                 );
             }
@@ -1344,6 +1352,7 @@ final class MethodCallPurityAnalyzer
             ParamPropertyMutationResolver::getThisPropertyMutationsOfCalls($statements_analyzer, $method_storage),
             $class_storage,
             [],
+            null,
             false,
         );
     }
@@ -1649,6 +1658,7 @@ final class MethodCallPurityAnalyzer
         array $mutations_of_calls,
         ClassLikeStorage $class_storage,
         array $class_template_params,
+        ?TGenericObject $receiver_type,
         bool $runs_on_mixin,
     ): void {
         $item_mutations_of_calls = [];
@@ -1695,6 +1705,7 @@ final class MethodCallPurityAnalyzer
                     $class_storage,
                     $name,
                     $class_template_params,
+                    $receiver_type,
                 );
 
                 foreach ($item_mutations as $sub_path => $writes_last) {
@@ -1731,8 +1742,13 @@ final class MethodCallPurityAnalyzer
                 // writing items or properties of an object leaves the property holding the same object
                 self::setPropertyTypeAfterCall($context, $result, $mutation_var_id, $existing_type);
             } else {
-                $new_type = self::getDeclaredPropertyType($codebase, $class_storage, $name, $class_template_params)
-                    ?? Type::getMixed();
+                $new_type = self::getDeclaredPropertyType(
+                    $codebase,
+                    $class_storage,
+                    $name,
+                    $class_template_params,
+                    $receiver_type,
+                ) ?? Type::getMixed();
 
                 if (!$writes_property && $existing_type !== null) {
                     $new_type = self::getTypeAfterItemWrites($codebase, $existing_type, $new_type);
@@ -1791,8 +1807,14 @@ final class MethodCallPurityAnalyzer
             // what it held is what any of the receiver types declares it to hold
             $name = substr($property_id, (int) strrpos($property_id, '->') + 2);
 
-            foreach ($result->analysed_receiver_classes as [$class_storage, $template_params]) {
-                $declared_type = self::getDeclaredPropertyType($codebase, $class_storage, $name, $template_params);
+            foreach ($result->analysed_receiver_classes as [$class_storage, $template_params, $receiver_type]) {
+                $declared_type = self::getDeclaredPropertyType(
+                    $codebase,
+                    $class_storage,
+                    $name,
+                    $template_params,
+                    $receiver_type,
+                );
 
                 if ($declared_type === null) {
                     unset($context->vars_in_scope[$property_id]);
@@ -1818,7 +1840,40 @@ final class MethodCallPurityAnalyzer
         ClassLikeStorage $class_storage,
         string $name,
         array $class_template_params,
+        ?TGenericObject $receiver_type,
     ): ?Union {
+        if ($receiver_type !== null) {
+            $declaring_class = $codebase->properties->getDeclaringClassForProperty(
+                $class_storage->name . '::$' . $name,
+                true,
+            );
+            $declaring_class_storage = $declaring_class !== null
+                ? $codebase->classlike_storage_provider->get($declaring_class)
+                : null;
+            $property_type = $declaring_class_storage->properties[$name]->type ?? null;
+
+            // as a read of the property gives it, with the template arguments of the receiver
+            if ($declaring_class_storage !== null && $property_type !== null) {
+                return AtomicPropertyFetchAnalyzer::localizePropertyType(
+                    $codebase,
+                    TypeExpander::expandUnion(
+                        $codebase,
+                        $property_type,
+                        $declaring_class_storage->name,
+                        $receiver_type,
+                        $declaring_class_storage->parent_class,
+                        true,
+                        false,
+                        $class_storage->final,
+                    ),
+                    $receiver_type,
+                    $class_storage,
+                    $declaring_class_storage,
+                    false,
+                );
+            }
+        }
+
         $declared_type = AssignmentAnalyzer::getExpandedPropertyType(
             $codebase,
             $class_storage->name,
@@ -2306,6 +2361,10 @@ final class MethodCallPurityAnalyzer
         array $class_template_params,
         int $template_capabilities,
     ): int {
+        if ($method_storage->purity_from_templates === []) {
+            return $template_capabilities;
+        }
+
         $marked_class_template_params = PurityWildcardInference::markReceiverTemplates(
             $statements_analyzer,
             $codebase,

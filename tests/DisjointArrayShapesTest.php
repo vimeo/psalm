@@ -1162,6 +1162,58 @@ final class DisjointArrayShapesTest extends TestCase
                         return "";
                     }',
             ],
+            'listWithThatManyItemsIsExcludedByAnotherCount' => [
+                'code' => '<?php
+                    /** @param list{"a", int}|list{"c", string, bool} $row */
+                    function f(array $row): int {
+                        if (count($row) === 3) {
+                            return 0;
+                        }
+
+                        return $row[1];
+                    }',
+            ],
+            'shapeWithThatManyKeysIsExcludedByAnotherCount' => [
+                'code' => '<?php
+                    /** @param array{a: int}|array{b: int, c: int} $x */
+                    function f(array $x): int {
+                        if (count($x) === 2) {
+                            return 0;
+                        }
+
+                        return $x["a"];
+                    }',
+            ],
+            'listWithThatManyItemsIsExcludedBesideTheEmptyArray' => [
+                'code' => '<?php
+                    /** @return array{}|list{"a", int}|list{"c", string, bool} */
+                    function f(): array {
+                        return [];
+                    }
+
+                    $x = f();
+                    if (count($x) === 3) {
+                        exit;
+                    }',
+                'assertions' => [
+                    '$x===' => 'array<never, never>|list{\'a\', int}',
+                ],
+            ],
+            'shapesThatAllHaveThatManyKeysAreKeptByAnotherCount' => [
+                'code' => '<?php
+                    /** @return array{a: int}|array{b: int} */
+                    function f(): array {
+                        return ["a" => 1];
+                    }
+
+                    $x = f();
+                    if (count($x) !== 1) {
+                        echo "never";
+                    }',
+                'assertions' => [
+                    '$x===' => 'array{a: int}|array{b: int}',
+                ],
+            ],
             'countedShapeWithOnlyOptionalKeysHasOneOfThem' => [
                 'code' => '<?php
                     /** @return array{a?: int, b?: string} */

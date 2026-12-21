@@ -24,7 +24,7 @@ jobs:
         run: echo 'connect-timeout = 10' | sudo tee /root/.curlrc
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.2'
           tools: composer:v2
@@ -93,7 +93,7 @@ jobs:
         run: echo 'connect-timeout = 10' | sudo tee /root/.curlrc
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.2'
           tools: composer:v2
@@ -126,7 +126,7 @@ jobs:
         run: bin/ci/test-phar.sh build/psalm.phar
 
       - name: Set up PHP 8.6
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.6'
           tools: composer:v2
@@ -147,7 +147,7 @@ jobs:
         run: echo 'connect-timeout = 10' | sudo tee /root/.curlrc
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.6'
           tools: composer:v2
@@ -224,7 +224,7 @@ jobs:
         run: echo 'connect-timeout = 10' | sudo tee /root/.curlrc
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: "${{ matrix.php-version }}"
           ini-values: zend.assertions=1, assert.exception=1
@@ -295,7 +295,7 @@ jobs:
         run: echo 'connect-timeout = 10' | sudo tee /root/.curlrc
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.6'
           tools: composer:v2

@@ -273,6 +273,34 @@ final class IssueBuffer
     }
 
     /**
+     * Tracks the `@psalm-suppress` tags of one docblock, by offset, until an issue uses them. A docblock that also
+     * suppresses UnusedPsalmSuppress is left out, unless that is all it suppresses.
+     *
+     * @internal
+     * @param array<int, string> $suppressed_issues
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function addUnusedDocblockSuppressions(
+        Codebase $codebase,
+        string $file_path,
+        array $suppressed_issues,
+    ): void {
+        if (!$codebase->track_unused_suppressions
+            || $suppressed_issues === []
+            || (count($suppressed_issues) > 1
+                && $codebase->config->suppressesIssueType($suppressed_issues, 'UnusedPsalmSuppress'))
+        ) {
+            return;
+        }
+
+        $taint_analysis = $codebase->taint_flow_graph !== null;
+
+        foreach ($suppressed_issues as $offset => $issue_type) {
+            self::addUnusedSuppression($file_path, $offset, $issue_type, $taint_analysis);
+        }
+    }
+
+    /**
      * This is part of the findUnusedPsalmSuppress feature
      *
      * @psalm-external-mutation-free
@@ -672,7 +700,7 @@ final class IssueBuffer
             }
         }
 
-        if (empty($filtered_issues)) {
+        if ($filtered_issues === []) {
             unset(self::$issues_data[$file_path]);
         } else {
             self::$issues_data[$file_path] = $filtered_issues;
@@ -1889,14 +1917,5 @@ final class IssueBuffer
     final public static function captureServer(array $server): void
     {
         self::$server = $server;
-    }
-    /**
-     * @internal
-     * @return array<array-key,mixed>
-     * @psalm-external-mutation-free
-     */
-    final public static function getServer(): array
-    {
-        return self::$server;
     }
 }

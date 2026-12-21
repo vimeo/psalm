@@ -6,6 +6,8 @@ namespace Psalm\Tests;
 
 use Override;
 use PhpParser\Node\Expr\BinaryOp;
+use PhpParser\Node\Expr\BooleanNot;
+use PhpParser\Node\Expr\Variable;
 use PhpParser\PrettyPrinter\Standard;
 use Psalm\Config;
 use Psalm\Context;
@@ -868,6 +870,42 @@ final class BinaryOperationTest extends TestCase
             ['$a == $b', '$s == $t', '($a == $b) == ($s == $t)', '$a + 1', '($a + 1) * $b', '$s . $t', '$s . $t . $s'],
             $hook::$after,
         );
+    }
+
+    public function testPluginsSeeANegationAfterItsAnalysis(): void
+    {
+        $hook = new class implements AfterExpressionAnalysisInterface {
+            /** @var list<string> */
+            public static array $after = [];
+
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+
+                if ($expr instanceof BooleanNot || $expr instanceof Variable && $expr->name === 'a') {
+                    self::$after[] = (new Standard())->prettyPrintExpr($expr);
+                }
+
+                return null;
+            }
+        };
+
+        $hook::$after = [];
+        $this->testConfig->eventDispatcher->after_expression_checks[] = $hook::class;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(bool $a): void {
+                    $x = !$a;
+                    $y = !!$a;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame(['$a', '!$a', '$a', '!$a', '!!$a'], $hook::$after);
     }
 
     public function testArithmeticOnLargeUnionsOfLiteralsCombinesTheResultsOnce(): void
@@ -2444,6 +2482,62 @@ final class BinaryOperationTest extends TestCase
                     '$prefixed_int===' => 'lowercase-string&non-falsy-string',
                     '$prefixed_lowercase_numeric===' => 'lowercase-string&non-falsy-string',
                 ],
+            ],
+            'concatenationOfAUnionKeepsWhatAllItsTypesHave' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|int $lower
+                     * @param "A"|int $upper
+                     * @param numeric-string|int $numeric
+                     * @param "5 "|int $spaced
+                     * @param "a"|false $falsy
+                     * @param lowercase-string $suffix
+                     * @param int<0, max> $digits
+                     */
+                    function f(
+                        int|string $lower,
+                        int|string $upper,
+                        int|string $numeric,
+                        int|string $spaced,
+                        false|string $falsy,
+                        string $suffix,
+                        int $digits,
+                    ): void {
+                        $lower_concatenated = $lower . $suffix;
+                        /** @psalm-check-type-exact $lower_concatenated = non-empty-lowercase-string */
+                        $upper_concatenated = $upper . $suffix;
+                        /** @psalm-check-type-exact $upper_concatenated = non-empty-string */
+                        $numeric_concatenated = $numeric . $digits;
+                        /** @psalm-check-type-exact $numeric_concatenated = non-falsy-string&numeric-string */
+                        $spaced_concatenated = $spaced . $digits;
+                        /** @psalm-check-type-exact $spaced_concatenated = lowercase-string&non-falsy-string */
+                        $falsy_concatenated = $falsy . $suffix;
+                        /** @psalm-check-type-exact $falsy_concatenated = string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyFalseOperand'],
+                'php_version' => '8.0',
+            ],
+            'concatenationWithAVariableATryMayLeaveUndefinedIsNotNonFalsy' => [
+                'code' => '<?php
+                    function mayThrow(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(string $suffix): void {
+                        try {
+                            mayThrow();
+                            $prefix = "a";
+                        } catch (Exception $_) {
+                        }
+
+                        $concatenated = $prefix . $suffix;
+                        /** @psalm-check-type-exact $concatenated = non-empty-string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable'],
             ],
             'interpolationAndConcatenationGiveTheSameType' => [
                 'code' => '<?php

@@ -1128,6 +1128,126 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'intsInAListAreOutsideAnArrayOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int|float>
+                     * @param T $a
+                     * @return (T is array<float> ? float : int)
+                     */
+                    function total(array $a): int|float {
+                        return (int) array_sum($a);
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    $total = total($ints);',
+                'assertions' => [
+                    '$total===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intsInAShapeAreOutsideAShapeOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a: int|float}
+                     * @param T $a
+                     * @return (T is array{a: float} ? float : int)
+                     */
+                    function shaped(array $a): int|float {
+                        return 1;
+                    }
+
+                    /** @var array{a: int} $shape */
+                    $shape = ["a" => 1];
+                    $total = shaped($shape);',
+                'assertions' => [
+                    '$total===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intsInAMapAreOutsideAShapeOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<"a", int|float>
+                     * @param T $a
+                     * @return (T is array{a?: float} ? float : int)
+                     */
+                    function fromMap(array $a): int|float {
+                        return 1;
+                    }
+
+                    /** @var array<"a", int> $map */
+                    $map = [];
+                    $total = fromMap($map);',
+                'assertions' => [
+                    '$total===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intsAnUnsealedShapeMayHoldAreOutsideAnUnsealedShapeOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int|float|string>
+                     * @param T $a
+                     * @return (T is array{a?: float, ...<string, mixed>} ? float : int)
+                     */
+                    function fromMap(array $a): int|float {
+                        return 1;
+                    }
+
+                    /** @var array{b: string, ...<string, int>} $map */
+                    $map = ["b" => "x"];
+                    $total = fromMap($map);',
+                'assertions' => [
+                    '$total===' => 'float|int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'floatsInAListAreInsideAnArrayOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int|float>
+                     * @param T $a
+                     * @return (T is array<float> ? float : int)
+                     */
+                    function total(array $a): int|float {
+                        return (int) array_sum($a);
+                    }
+
+                    /** @var list<float> $floats */
+                    $floats = [];
+                    $total = total($floats);',
+                'assertions' => [
+                    '$total===' => 'float',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intsOrFloatsInAListAreOutsideAnArrayOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int|float>
+                     * @param T $a
+                     * @return (T is array<float> ? float : int)
+                     */
+                    function total(array $a): int|float {
+                        return (int) array_sum($a);
+                    }
+
+                    /** @var list<int|float> $mixed */
+                    $mixed = [];
+                    $total = total($mixed);',
+                'assertions' => [
+                    '$total===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'intIsOutsideAFloatConditionInTheElseBranchOfTheSplit' => [
                 'code' => '<?php
                     /** @template TKey of int */
@@ -2943,6 +3063,488 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$tapped===' => 'Items',
                 ],
             ],
+            'closureParamOfAConditionalOnAClassTemplateIsTheBranchOfTheReturnType' => [
+                'code' => '<?php
+                    class Model {}
+                    final class Pivot {}
+
+                    /** @template TAccessor of string */
+                    final class Relation {
+                        /** @return (TAccessor is "pivot" ? Model&object{pivot: Pivot} : Model&object{pivot: null}) */
+                        public function first(): object {
+                            throw new RuntimeException();
+                        }
+
+                        /**
+                         * @param callable((TAccessor is "pivot" ? Model&object{pivot: Pivot} : Model&object{pivot: null})): void $callback
+                         */
+                        public function each(callable $callback): void {}
+                    }
+
+                    function takesPivot(Pivot $_p): void {}
+
+                    function takesModel(Model $_m): void {}
+
+                    /** @param Relation<"pivot"> $r */
+                    function run(Relation $r): void {
+                        takesPivot($r->first()->pivot);
+
+                        $r->each(function (object $m): void {
+                            takesModel($m);
+                            takesPivot($m->pivot);
+                        });
+                        $r->each(function ($m): void {
+                            takesModel($m);
+                            takesPivot($m->pivot);
+                        });
+                    }',
+            ],
+            'closureParamOfAConditionalOnAClassTemplateTakesTheBranchOfTheReceiver' => [
+                'code' => '<?php
+                    final class Model {}
+                    final class Pivot {}
+
+                    /** @template TAccessor of string */
+                    final class Relation {
+                        /** @param callable((TAccessor is "pivot" ? Pivot : Model)): void $callback */
+                        public function each(callable $callback): void {}
+                    }
+
+                    function takesPivot(Pivot $_p): void {}
+
+                    /**
+                     * @param Relation<"pivot"> $pivots
+                     * @param Relation<"membership"> $members
+                     */
+                    function run(Relation $pivots, Relation $members): void {
+                        $pivots->each(function ($p): void {
+                            /** @psalm-check-type-exact $p = Pivot */
+                        });
+                        $pivots->each(fn(object $p) => takesPivot($p));
+                        $pivots->each(function (Pivot $_p): void {});
+                        $pivots->each(takesPivot(...));
+                        $members->each(function ($m): void {
+                            /** @psalm-check-type-exact $m = Model */
+                        });
+                        $members->each(function (Model $_m): void {});
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureParamHoldingAConditionalOnAClassTemplateTakesTheBranchOfTheReceiver' => [
+                'code' => '<?php
+                    class Model {}
+                    final class Pivot {
+                        public function save(): void {}
+                    }
+
+                    /** @template-covariant T */
+                    final class Coll {
+                        /** @return T */
+                        public function first(): object {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @template TAccessor of string */
+                    final class Relation {
+                        /**
+                         * @param callable(Coll<(TAccessor is "pivot" ? Model&object{pivot: Pivot} : Model&object{pivot: null})>): void $callback
+                         */
+                        public function chunk(callable $callback): void {}
+
+                        /** @param callable(list<(TAccessor is "pivot" ? Pivot : null)>): void $callback */
+                        public function inList(callable $callback): void {}
+
+                        /** @param callable(callable((TAccessor is "pivot" ? Pivot : null)): void): void $callback */
+                        public function nested(callable $callback): void {}
+                    }
+
+                    /**
+                     * @param Relation<"pivot"> $pivots
+                     * @param Relation<"membership"> $members
+                     * @param Relation<string> $any
+                     */
+                    function run(Relation $pivots, Relation $members, Relation $any): void {
+                        $pivots->chunk(function (Coll $c): void {
+                            $p = $c->first()->pivot;
+                            /** @psalm-check-type-exact $p = Pivot */
+                        });
+                        $pivots->inList(function (array $l): void {
+                            /** @psalm-check-type-exact $l = list<Pivot> */
+                        });
+                        $pivots->nested(function (callable $f): void {
+                            $f(new Pivot());
+                        });
+                        $members->chunk(function (Coll $c): void {
+                            $m = $c->first()->pivot;
+                            /** @psalm-check-type-exact $m = null */
+                        });
+                        $any->chunk(function (Coll $c): void {
+                            $a = $c->first()->pivot;
+                            /** @psalm-check-type-exact $a = Pivot|null */
+                        });
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureParamOfAConditionalInAnInheritedDocblockTakesTheBranchOfTheReceiver' => [
+                'code' => '<?php
+                    final class Model {}
+                    final class Pivot {}
+
+                    /** @template TAccessor of string */
+                    class Relation {
+                        /** @param callable((TAccessor is "pivot" ? Pivot : Model)): void $callback */
+                        public function each(callable $callback): void {}
+                    }
+
+                    /** @extends Relation<"pivot"> */
+                    final class PivotRelation extends Relation {
+                        #[Override]
+                        public function each(callable $callback): void {}
+                    }
+
+                    function run(PivotRelation $r): void {
+                        $r->each(function ($p): void {
+                            /** @psalm-check-type-exact $p = Pivot */
+                        });
+                        $r->each(function (Pivot $_p): void {});
+                    }',
+            ],
+            'closureParamOfAConditionalOnATemplateAnEarlierArgumentBindsTakesItsBranch' => [
+                'code' => '<?php
+                    final class Model {}
+                    final class Pivot {}
+
+                    final class Relation {
+                        /**
+                         * @template T of string
+                         * @param T $t
+                         * @param callable((T is "pivot" ? Pivot : Model)): void $callback
+                         */
+                        public function each(string $t, callable $callback): void {}
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param T $t
+                     * @param callable((T is "pivot" ? Pivot : Model)): void $callback
+                     */
+                    function eachOf(string $t, callable $callback): void {}
+
+                    function run(Relation $r): void {
+                        $r->each("pivot", function ($p): void {
+                            /** @psalm-check-type-exact $p = Pivot */
+                        });
+                        $r->each("membership", function (Model $_m): void {});
+                        eachOf("pivot", function ($p): void {
+                            /** @psalm-check-type-exact $p = Pivot */
+                        });
+                        eachOf("pivot", function (Pivot $_p): void {});
+                    }',
+            ],
+            'closureParamOfAConditionalWithStaticOrOnATemplateBoundedByAClassTemplateTakesItsBranch' => [
+                'code' => '<?php
+                    final class Model {}
+                    final class Pivot {}
+
+                    /** @template TAccessor of string */
+                    class Relation {
+                        /** @param callable((TAccessor is "pivot" ? static : Model)): void $callback */
+                        public function eachStatic(callable $callback): void {}
+
+                        /**
+                         * @template T of TAccessor
+                         * @param T $t
+                         * @param callable((T is "pivot" ? Pivot : Model)): void $callback
+                         */
+                        public function eachBounded(string $t, callable $callback): void {}
+                    }
+
+                    final class TaggedRelation {
+                        const TAG = "pivot";
+
+                        /**
+                         * @template T of string
+                         * @param T $t
+                         * @param callable((T is static::TAG ? Pivot : Model)): void $callback
+                         */
+                        public function eachTagged(string $t, callable $callback): void {}
+                    }
+
+                    /** @param Relation<"pivot"> $r */
+                    function run(Relation $r, TaggedRelation $tagged): void {
+                        $tagged->eachTagged("pivot", function ($t): void {
+                            /** @psalm-check-type-exact $t = Pivot */
+                        });
+                        $r->eachStatic(function (Relation $_r): void {});
+                        $r->eachBounded("pivot", function ($p): void {
+                            /** @psalm-check-type-exact $p = Pivot */
+                        });
+                        $r->eachBounded("pivot", function (Pivot $_p): void {});
+                    }',
+            ],
+            'closureParamOfAConditionalTakesTheBranchWithItsTemplatesReplacedOnce' => [
+                'code' => '<?php
+                    final class Model {}
+
+                    /**
+                     * @template TAccessor of string
+                     * @template TOther
+                     */
+                    final class Relation {
+                        /** @param callable((TAccessor is "pivot" ? list<TOther> : Model)): void $callback */
+                        public function each(callable $callback): void {}
+                    }
+
+                    /**
+                     * @template T of string
+                     * @template TOther
+                     * @param T $t
+                     * @param callable((T is "pivot" ? list<TOther> : Model)): void $callback
+                     * @param TOther $other
+                     */
+                    function eachWith(string $t, callable $callback, $other): void {}
+
+                    /** @template T */
+                    final class Coll {
+                        /** @param callable((T is null ? Model : T)): void $callback */
+                        public function each(callable $callback): void {}
+
+                        /** @param Coll<list<T>> $nested */
+                        public function nested(Coll $nested): void {
+                            $nested->each(function ($l): void {
+                                /** @psalm-check-type-exact $l = list<T> */
+                            });
+                        }
+                    }
+
+                    /**
+                     * @param Relation<"pivot", int> $r
+                     * @param Coll<int|null> $c
+                     */
+                    function run(Relation $r, Coll $c): void {
+                        $r->each(function ($l): void {
+                            /** @psalm-check-type-exact $l = list<int> */
+                        });
+                        $c->each(function ($i): void {
+                            /** @psalm-check-type-exact $i = Model|int */
+                        });
+                        eachWith("pivot", function ($o): void {
+                            /** @psalm-check-type-exact $o = list<5> */
+                        }, 5);
+                    }',
+            ],
+            'closureParamOfAConditionalOnATemplateNotBoundForGoodKeepsBothBranches' => [
+                'code' => '<?php
+                    final class Model {}
+                    final class Pivot {}
+
+                    /** @template TAccessor of string */
+                    final class Relation {
+                        /** @param callable((TAccessor is "pivot" ? Pivot : Model)): void $callback */
+                        public function each(callable $callback): void {}
+
+                        /**
+                         * @template T of string
+                         * @param T $t
+                         * @param callable((T is "pivot" ? Pivot : Model)): void $callback
+                         * @param T $t2
+                         */
+                        public function both(string $t, callable $callback, string $t2): void {}
+
+                        public function inside(): void {
+                            $this->each(function ($x): void {
+                                /** @psalm-check-type-exact $x = Model|Pivot */
+                            });
+                        }
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        /** @param callable((T is int ? Pivot : Model)): void $callback */
+                        public function each(callable $callback): void {}
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param T $t
+                     * @param callable((T is "pivot" ? Pivot : Model)): void $callback
+                     */
+                    function recursive(string $t, callable $callback): void {
+                        recursive($t, function ($r): void {
+                            /** @psalm-check-type-exact $r = Model|Pivot */
+                        });
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param callable((T is "pivot" ? Pivot : Model)): void $callback
+                     * @param T $t
+                     */
+                    function closureFirst(callable $callback, string $t): void {}
+
+                    /**
+                     * @template T of string
+                     * @param T $t
+                     * @param callable((T is "pivot" ? Pivot : Model)): T $callback
+                     */
+                    function returnBinds(string $t, callable $callback): void {}
+
+                    /**
+                     * @param Relation<string> $any
+                     * @param Relation<*> $star
+                     * @param Relation<covariant "pivot"> $co
+                     * @param Relation<contravariant "pivot"> $contra
+                     */
+                    function run(Relation $any, Relation $star, Relation $co, Relation $contra, Relation $r): void {
+                        $any->each(function ($a): void {
+                            /** @psalm-check-type-exact $a = Model|Pivot */
+                        });
+                        $star->each(function ($s): void {
+                            /** @psalm-check-type-exact $s = Model|Pivot */
+                        });
+                        $co->each(function ($co): void {
+                            /** @psalm-check-type-exact $co = Model|Pivot */
+                        });
+                        $contra->each(function ($contra): void {
+                            /** @psalm-check-type-exact $contra = Model|Pivot */
+                        });
+                        $r->both("pivot", function ($b): void {
+                            /** @psalm-check-type-exact $b = Model|Pivot */
+                        }, "other");
+                        closureFirst(function ($c): void {
+                            /** @psalm-check-type-exact $c = Model|Pivot */
+                        }, "pivot");
+                        returnBinds("pivot", function ($d): string {
+                            /** @psalm-check-type-exact $d = Model|Pivot */
+                            return "other";
+                        });
+                        $box = new Box();
+                        $box->each(function ($e): void {
+                            /** @psalm-check-type-exact $e = Model|Pivot */
+                        });
+                    }',
+            ],
+            'closureParamOfAConditionalOnATemplateADefaultOrAnotherArgumentMayBindKeepsBothBranches' => [
+                'code' => '<?php
+                    final class Model {}
+                    final class Pivot {}
+
+                    /**
+                     * @template T of string
+                     * @param T $t
+                     * @param callable((T is "pivot" ? Pivot : Model)): void $callback
+                     * @param T $other
+                     */
+                    function defaulted(string $t, callable $callback, string $other = "pivot"): void {}
+
+                    /**
+                     * @template T of string
+                     * @param T $t
+                     * @param callable((T is "pivot" ? Pivot : Model)): void $callback
+                     * @param T $last
+                     */
+                    function unpacked(string $t, callable $callback, int $n, string $last): void {}
+
+                    /**
+                     * @template T of "pivot"
+                     * @param callable((T is "pivot" ? Pivot : Model)): void $callback
+                     */
+                    function uninferred(callable $callback): void {}
+
+                    /**
+                     * @template T of string
+                     * @template U
+                     * @template V
+                     * @param T $t
+                     * @param callable(U): T $make
+                     * @param callable(V, (T is "pivot" ? Pivot : Model)): void $callback
+                     * @param V $v
+                     * @param U $u
+                     */
+                    function reordered(string $t, callable $make, callable $callback, $v, $u): void {}
+
+                    /** @template T of string */
+                    class Relation {
+                        const TAG = "pivot";
+
+                        /**
+                         * @param T $t
+                         * @param callable((T is "pivot" ? Pivot : Model)): void $callback
+                         * @param T $other
+                         */
+                        public function __construct(string $t, callable $callback, string $other = "pivot") {}
+
+                        /**
+                         * @param callable((T is "pivot" ? Pivot : Model)): void $callback
+                         * @param T|null $t
+                         */
+                        public function each(callable $callback, ?string $t = null): void {}
+
+                        /**
+                         * @template U of string
+                         * @param U $u
+                         * @param callable((U is static::TAG ? Pivot : Model)): void $callback
+                         */
+                        public function eachTagged(string $u, callable $callback): void {}
+                    }
+
+                    /** @extends Relation<"pivot"> */
+                    final class PivotRelation extends Relation {}
+
+                    /** @param Relation<"pivot"> $r */
+                    function run(Relation $r, PivotRelation $p): void {
+                        defaulted("other", function ($a): void {
+                            /** @psalm-check-type-exact $a = Model|Pivot */
+                        });
+                        new Relation("other", function ($b): void {
+                            /** @psalm-check-type-exact $b = Model|Pivot */
+                        });
+                        $r->each(function ($c): void {
+                            /** @psalm-check-type-exact $c = Model|Pivot */
+                        }, "pivot");
+                        $p->each(function ($d): void {
+                            /** @psalm-check-type-exact $d = Model|Pivot */
+                        }, "pivot");
+                        unpacked("pivot", function ($e): void {
+                            /** @psalm-check-type-exact $e = Model|Pivot */
+                        }, ...[0, "other"]);
+                        $r->eachTagged("pivot", function ($f): void {
+                            /** @psalm-check-type-exact $f = Model|Pivot */
+                        });
+                        uninferred(function ($g): void {
+                            /** @psalm-check-type-exact $g = Model|Pivot */
+                        });
+                        reordered("pivot", fn($_u) => "other", function ($_v, $h): void {
+                            /** @psalm-check-type-exact $h = Model|Pivot */
+                        }, 1, 2);
+                    }',
+            ],
+            'returnTypeOfATemplateOnlyTheBranchAConditionalDropsNamesIsItsConstraint' => [
+                'code' => '<?php
+                    final class Model {}
+
+                    /**
+                     * @template T of string
+                     * @template TOther
+                     * @param T $t
+                     * @param callable((T is "pivot" ? TOther : Model)): void $callback
+                     * @return TOther
+                     */
+                    function eachOther(string $t, callable $callback) {
+                        throw new RuntimeException();
+                    }
+
+                    $other = eachOther("other", function ($m): void {});',
+                'assertions' => [
+                    '$other===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'typedClosureParamOfCallableOfListOfStaticIsTheCalledClass' => [
                 'code' => '<?php
                     class Source {
@@ -3401,6 +4003,34 @@ final class ConditionalReturnTypeTest extends TestCase
                 ],
                 'ignored_issues' => ['InvalidArgument'],
                 'php_version' => '8.0',
+            ],
+            'paramConditionalOnClosureWrittenInATraitIsDecided' => [
+                'code' => '<?php
+                    final class Proxy {}
+
+                    trait Tappable {
+                        /**
+                         * @param (callable(static): mixed)|null $callback
+                         * @return ($callback is null ? Proxy : static)
+                         */
+                        public function tap($callback = null) {
+                            return $callback === null ? new Proxy() : $this;
+                        }
+
+                        public function run(): void {
+                            $inline = $this->tap(function (self $_x): void {});
+                            /** @psalm-check-type-exact $inline = Json */;
+                            $f = function (self $_x): void {};
+                            $variable = $this->tap($f);
+                            /** @psalm-check-type-exact $variable = Json */;
+                            $proxy = $this->tap();
+                            /** @psalm-check-type-exact $proxy = Proxy */;
+                        }
+                    }
+
+                    final class Json {
+                        use Tappable;
+                    }',
             ],
             'paramConditionalOnClosureOfSupertypeParamInLoopKeepsMastersResult' => [
                 'code' => '<?php
@@ -4567,6 +5197,297 @@ final class ConditionalReturnTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'callableTakingTheOtherBranchOfAConditionalOnAClassTemplateIsInvalid' => [
+                'code' => '<?php
+                    final class Model {}
+                    final class Pivot {}
+
+                    /** @template TAccessor of string */
+                    final class Relation {
+                        /** @param callable((TAccessor is "pivot" ? Pivot : Model)): void $callback */
+                        public function each(callable $callback): void {}
+                    }
+
+                    function takesPivot(Pivot $_p): void {}
+
+                    /** @param Relation<"membership"> $r */
+                    function run(Relation $r): void {
+                        $r->each(takesPivot(...));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'closureTakingOneBranchOfAConditionalOnAContravariantReceiverTemplateIsInvalid' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @template T of string */
+                    final class C {
+                        /**
+                         * @param T $next
+                         * @param callable((T is "x" ? A : B)): void $f
+                         */
+                        public function each(string $next, callable $f): void {}
+                    }
+
+                    /** @param C<contravariant "x"> $c */
+                    function run(C $c): void {
+                        $c->each("x", function (A $_a): void {});
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'closureTakingOneBranchOfAConditionalOnAReceiverTemplateAnArgumentBindsDeeperIsInvalid' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @template V */
+                    class Box {}
+
+                    /** @extends Box<"x"> */
+                    final class XBox extends Box {}
+
+                    /** @template T of string */
+                    final class C {
+                        /**
+                         * @param Box<T> $x
+                         * @param callable((T is "x" ? A : B)): void $f
+                         */
+                        public function each(Box $x, callable $f): void {}
+                    }
+
+                    /** @param C<string> $c */
+                    function run(C $c): void {
+                        $c->each(new XBox(), function (A $_a): void {});
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'callableTakingOneBranchOfAConditionalOnATemplateALaterArgumentWidensIsInvalid' => [
+                'code' => '<?php
+                    final class Model {}
+                    final class Pivot {}
+
+                    /**
+                     * @template T of string
+                     * @param T $t
+                     * @param callable((T is "pivot" ? Pivot : Model)): void $callback
+                     * @param T $t2
+                     */
+                    function both(string $t, callable $callback, string $t2): void {}
+
+                    function takesPivot(Pivot $_p): void {}
+
+                    both("pivot", takesPivot(...), "other");',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'closureTakingOneBranchOfAConditionalOnATemplateTheBranchOfAnotherBindsIsInvalid' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template T of string
+                     * @template U of bool
+                     * @param T $x
+                     * @param U $yes
+                     * @param callable((T is "x" ? A : B)): void $f
+                     * @param callable((U is true ? (callable(T): void) : int)): void $g
+                     */
+                    function apply(string $x, bool $yes, callable $f, callable $g): void {}
+
+                    /** @param callable("y"): void $_h */
+                    function consume(callable $_h): void {}
+
+                    apply("x", true, function (A $_a): void {}, consume(...));',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'closureTakingATypeOtherThanTheTemplateOfTheBranchAConditionalTakesIsInvalid' => [
+                'code' => '<?php
+                    final class Model {}
+
+                    /**
+                     * @template T of string
+                     * @template TOther
+                     * @param T $t
+                     * @param TOther $other
+                     * @param callable((T is "pivot" ? TOther : Model)): void $callback
+                     */
+                    function eachOther(string $t, $other, callable $callback): void {}
+
+                    eachOther("pivot", "str", function (int $_i): void {});',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'closureTakingOneBranchOfAConditionalWhoseConditionNamesATemplateIsInvalid' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+                    final class X {}
+                    final class Y {}
+
+                    /**
+                     * @template T of class-string
+                     * @template U of object
+                     * @param T $x
+                     * @param U $y
+                     * @param callable((T is class-string<U> ? A : B)): void $cb
+                     */
+                    function test(string $x, object $y, callable $cb): void {}
+
+                    test(X::class, new Y(), function (A $_a): void {});',
+                'error_message' => 'InvalidArgument',
+            ],
+            'namedClosureForAVariadicTakingATypeOtherThanTheTemplateOfTheBranchAConditionalTakesIsInvalid' => [
+                'code' => '<?php
+                    final class Model {}
+
+                    /**
+                     * @template T of string
+                     * @template TOther
+                     * @param T $t
+                     * @param TOther $other
+                     * @param callable((T is "pivot" ? TOther : Model)): void ...$callbacks
+                     */
+                    function eachOther(string $t, $other, callable ...$callbacks): void {}
+
+                    eachOther("pivot", "str", named: function (int $_i): void {});',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureNarrowerThanAMixedBranchOfAConditionalIsCoercedFromIt' => [
+                'code' => '<?php
+                    final class Pivot {}
+
+                    /**
+                     * @template T of string
+                     * @param T $t
+                     * @param callable((T is "pivot" ? Pivot : mixed)): void $callback
+                     */
+                    function eachMixed(string $t, callable $callback): void {}
+
+                    eachMixed("other", function (Pivot $_p): void {});',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'closureTakingOneBranchOfAConditionalOnATemplateADefaultWidensIsInvalid' => [
+                'code' => '<?php
+                    final class Model {}
+                    final class Pivot {}
+
+                    final class Relation {
+                        /**
+                         * @template T of string
+                         * @param T $t
+                         * @param callable((T is "pivot" ? Pivot : Model)): void $callback
+                         * @param T $other
+                         */
+                        public function each(string $t, callable $callback, string $other = "pivot"): void {}
+                    }
+
+                    function run(Relation $r): void {
+                        $r->each("other", function (Model $_m): void {});
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'callableTakingOneBranchOfAConditionalOnATemplateAnUnpackedArgumentWidensIsInvalid' => [
+                'code' => '<?php
+                    final class Model {}
+                    final class Pivot {}
+
+                    /**
+                     * @template T of string
+                     * @param T $t
+                     * @param callable((T is "pivot" ? Pivot : Model)): void $callback
+                     * @param T $last
+                     */
+                    function unpacked(string $t, callable $callback, int $n, string $last): void {}
+
+                    function takesPivot(Pivot $_p): void {}
+
+                    unpacked("pivot", takesPivot(...), ...[0, "other"]);',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callableForAConditionalOnATemplateNoArgumentBindsIsCheckedAgainstBothBranches' => [
+                'code' => '<?php
+                    final class Model {}
+                    final class Pivot {}
+
+                    /** @template T of "pivot" */
+                    final class Uninferred {
+                        /**
+                         * @param callable((T is "pivot" ? Pivot : Model)): void $first
+                         * @param callable((T is "pivot" ? Pivot : Model)): void $second
+                         */
+                        public function __construct(callable $first, callable $second) {}
+                    }
+
+                    function takesPivot(Pivot $_p): void {}
+
+                    new Uninferred(function ($_a): void {}, takesPivot(...));',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'closureParamHoldingAConditionalOnAClassTemplateTakesOnlyTheBranchOfTheReceiver' => [
+                'code' => '<?php
+                    class Model {}
+                    final class Pivot {
+                        public function save(): void {}
+                    }
+
+                    /** @template-covariant T */
+                    final class Coll {
+                        /** @return T */
+                        public function first(): object {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @template TAccessor of string */
+                    final class Relation {
+                        /**
+                         * @param callable(Coll<(TAccessor is "pivot" ? Model&object{pivot: Pivot} : Model&object{pivot: null})>): void $callback
+                         */
+                        public function chunk(callable $callback): void {}
+                    }
+
+                    /** @param Relation<"membership"> $members */
+                    function run(Relation $members): void {
+                        $members->chunk(function (Coll $c): void {
+                            $c->first()->pivot->save();
+                        });
+                    }',
+                'error_message' => 'NullReference - src',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'closureTakingOneBranchOfAConditionalOnATemplateAnInheritedConstructorFixesIsInvalid' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @template T of string */
+                    abstract class C {
+                        /**
+                         * @param T $x
+                         * @param callable((T is "x" ? A : B)): void $f
+                         */
+                        public function __construct(string $x, callable $f) {}
+                    }
+
+                    /** @extends C<string> */
+                    final class D extends C {}
+
+                    new D("x", function (A $_a): void {});',
+                'error_message' => 'InvalidArgument',
             ],
             'typedClosureParamOfCallableOfListOfStaticKeepsTheStaticOfTheClosure' => [
                 'code' => '<?php

@@ -7,6 +7,20 @@ interface Node {
      * @return list<Comment>
      */
     public function getComments(): array;
+
+    /**
+     * @template TKey as string
+     * @template TDefault
+     * @param TKey $key
+     * @param TDefault $default
+     * @return (TKey is 'startLine'|'startFilePos'|'endFilePos' ? int|TDefault : (TKey is 'comments' ? list<Comment>|TDefault : (TKey is 'resolvedName' ? string|TDefault : (TKey is 'namespacedName' ? string|Node\Name|TDefault : mixed))))
+     */
+    public function getAttribute(string $key, $default = null);
+
+    /**
+     * @return array{startLine?: int, startFilePos?: int, endFilePos?: int, comments?: list<Comment>, resolvedName?: string, namespacedName?: string|Node\Name, ...<string, mixed>}
+     */
+    public function getAttributes(): array;
 }
 
 abstract class NodeAbstract implements Node, \JsonSerializable {
@@ -14,6 +28,20 @@ abstract class NodeAbstract implements Node, \JsonSerializable {
      * @return list<Comment>
      */
     public function getComments(): array {}
+
+    /**
+     * @template TKey as string
+     * @template TDefault
+     * @param TKey $key
+     * @param TDefault $default
+     * @return (TKey is 'startLine'|'startFilePos'|'endFilePos' ? int|TDefault : (TKey is 'comments' ? list<Comment>|TDefault : (TKey is 'resolvedName' ? string|TDefault : (TKey is 'namespacedName' ? string|Node\Name|TDefault : mixed))))
+     */
+    public function getAttribute(string $key, $default = null) {}
+
+    /**
+     * @return array{startLine?: int, startFilePos?: int, endFilePos?: int, comments?: list<Comment>, resolvedName?: string, namespacedName?: string|Node\Name, ...<string, mixed>}
+     */
+    public function getAttributes(): array {}
 }
 
 interface Parser {
@@ -131,9 +159,23 @@ class Name extends NodeAbstract {
     public function __construct($name, array $attributes = []) {}
 
     /**
+     * @param string|string[]|self|null $name1
+     * @param string|string[]|self|null $name2
+     * @param array<string, mixed>      $attributes
+     * @return ($name1 is null ? ($name2 is null ? null : static) : static)
+     */
+    public static function concat($name1, $name2, array $attributes = []) {}
+
+    /**
      * @return non-empty-string
      */
     public function toString(): string {}
+
+    /**
+     * @psalm-mutation-free
+     * @return non-empty-lowercase-string
+     */
+    public function toLowerString(): string {}
 }
 
 class AttributeGroup extends NodeAbstract {
@@ -156,6 +198,11 @@ interface FunctionLike extends Node {
      * @return list<AttributeGroup>
      */
     public function getAttrGroups(): array;
+
+    /**
+     * @return Identifier|Name|NullableType|UnionType|IntersectionType|null
+     */
+    public function getReturnType();
 }
 
 class IntersectionType extends ComplexType {
@@ -164,6 +211,9 @@ class IntersectionType extends ComplexType {
 }
 
 class Param extends NodeAbstract {
+    /** @var Identifier|Name|NullableType|UnionType|IntersectionType|null */
+    public ?Node $type;
+
     /** @var list<AttributeGroup> */
     public array $attrGroups;
 
@@ -229,6 +279,9 @@ class Catch_ extends Node\Stmt {
 }
 
 class ClassConst extends Node\Stmt {
+    /** @var Node\Identifier|Node\Name|Node\NullableType|Node\UnionType|Node\IntersectionType|null */
+    public ?Node $type;
+
     /** @var list<Node\Const_> */
     public array $consts;
 
@@ -375,6 +428,9 @@ class Namespace_ extends Node\Stmt {
 }
 
 class Property extends Node\Stmt {
+    /** @var Node\Identifier|Node\Name|Node\NullableType|Node\UnionType|Node\IntersectionType|null */
+    public ?Node $type;
+
     /** @var non-empty-list<PropertyItem> */
     public array $props;
 
