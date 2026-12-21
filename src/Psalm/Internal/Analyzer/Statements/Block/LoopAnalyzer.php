@@ -4131,7 +4131,12 @@ final class LoopAnalyzer
         foreach ($written_var_ids as $var_id => $_) {
             if (isset($context->vars_in_scope[$var_id])) {
                 $context->removeDescendents($var_id, $context->vars_in_scope[$var_id]);
-                $context->vars_in_scope[$var_id] = Type::getMixed();
+
+                // $this can't be reassigned: what is written is what it holds (`$this[$k] = $v`,
+                // `foreach ($this as &$v)`)
+                if ($var_id !== '$this') {
+                    $context->vars_in_scope[$var_id] = Type::getMixed();
+                }
             } elseif ($var_id !== '$this' && self::isLoopVar($var_id)) {
                 $context->vars_in_scope[$var_id] = Type::getMixed()->setPossiblyUndefined(true);
                 $context->vars_possibly_in_scope[$var_id] = true;

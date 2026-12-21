@@ -394,6 +394,36 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 16', 'UnanalyzedCode 17'],
             ],
+            'propertyWrittenThroughThisAfterAStopInALoop' => [
+                '<?php
+                    /** @implements ArrayAccess<string, int> */
+                    final class A implements ArrayAccess {
+                        public ?int $p = null;
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(mixed $offset): int { return 1; }
+                        public function offsetSet(mixed $offset, mixed $value): void { $this->p = 1; }
+                        public function offsetUnset(mixed $offset): void {}
+                        /** @param list<int> $l */
+                        public function f(array $l): void {
+                            $this->p = null;
+                            foreach ($l as $_) {
+                                if ($this->p !== null) { echo 1; }
+                                echo Missing::$s;
+                                $this[""] = 1;
+                            }
+                        }
+                        /** @param list<int> $l */
+                        public function g(array $l): void {
+                            $this->p = null;
+                            foreach ($l as $_) {
+                                if ($this->p !== null) { echo 1; }
+                                echo Missing::$s;
+                                foreach ($this as &$v) { $v = 1; }
+                            }
+                        }
+                    }',
+                ['UndefinedClass 14', 'UnanalyzedCode 15', 'UndefinedClass 23', 'UnanalyzedCode 24'],
+            ],
             'variableFirstAssignedAfterAStopInALoop' => [
                 '<?php
                     /** @param list<int> $l */
