@@ -129,7 +129,8 @@ final class TryAnalyzer
             return false;
         }
 
-        $try_end_context = $context->arrays_before_item_writes ? clone $context : null;
+        // a catch may write items too, whose records the end of the body takes part in merging
+        $try_end_context = $context->arrays_before_item_writes || $stmt->catches ? clone $context : null;
 
         $context->finally_scope = $outer_finally_scope;
         $context->inside_try = $was_inside_try;
