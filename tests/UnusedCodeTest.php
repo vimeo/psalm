@@ -3284,6 +3284,22 @@ final class UnusedCodeTest extends TestCase
                         return $f;
                     }',
             ],
+            'unusedNamedByReferenceVariadicFunctionCall' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function bar(string &...$strings): int
+                    {
+                        return count($strings);
+                    }
+
+                    function baz(): string
+                    {
+                        $f = "foo";
+                        bar(str: $f);
+
+                        return $f;
+                    }',
+            ],
             'functionCallUsedInThrow' => [
                 'code' => '<?php
                     /**

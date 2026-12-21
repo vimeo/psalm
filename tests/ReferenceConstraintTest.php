@@ -916,6 +916,24 @@ final class ReferenceConstraintTest extends TestCase
                     setAll($a);',
                 'assertions' => ['$a' => 'int'],
             ],
+            'paramOutOnVariadicParamTakingNamedArguments' => [
+                'code' => '<?php
+                    /**
+                     * @param-out int ...$refs
+                     */
+                    function setAll(string &...$refs): void {
+                        foreach ($refs as &$ref) {
+                            $ref = 1;
+                        }
+                    }
+
+                    $a = "x";
+                    $b = "x";
+                    setAll($a, b: $b);',
+                'assertions' => ['$a' => 'int', '$b' => 'int'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'paramOutRefineType' => [
                 'code' => '<?php
                     /**
