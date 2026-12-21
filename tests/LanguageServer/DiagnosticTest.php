@@ -776,6 +776,27 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertSame(['UndefinedClass'], $issue_types['b.php'] ?? null);
     }
 
+    public function testAnOpenFileCreatedAgainReanalyzesTheOpenFiles(): void
+    {
+        $user = "\nclass B { public function f(): void { new A(); } }";
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, "\nclass A {}"), $this->didOpen('b.php', 1, $user)],
+            6,
+            null,
+            $times,
+            issue_types: $issue_types,
+            disk: ['a.php' => "\nclass A {}", 'b.php' => $user],
+            after_published: [$this->didChangeWatchedFile('a.php', FileChangeType::DELETED)],
+            published_before: 2,
+            disk_deletes: ['a.php'],
+            disk_creates: ['a.php' => "<?php\necho 0;\nclass A {}"],
+            created_before: 4,
+        );
+
+        $this->assertSame(['a.php', 'b.php', 'a.php', 'b.php', 'a.php', 'b.php'], array_column($published, 0));
+        $this->assertSame([], $issue_types['b.php'] ?? null);
+    }
+
     /**
      * @return iterable<string, array{FileChangeType::*, list<string>, list<string>}>
      * @psalm-pure

@@ -18,6 +18,7 @@ use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
 
+use function array_column;
 use function array_keys;
 use function count;
 use function getcwd;
@@ -212,6 +213,106 @@ final class ErrorFixTest extends TestCase
         $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
 
         $this->assertSame([], IssueBuffer::clear());
+    }
+
+    /**
+     * @return iterable<string, array{?string, string, list<string>, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerChangesOfTheParentOfAClassOfAFileThatIsNotAnalyzed(): iterable
+    {
+        yield 'changed header' => [
+            '/** @template T */ class P { /** @return T */ public function get() { throw new Exception(); } }'
+                . ' /** @extends P<int> */ class A extends P {}',
+            '/** @template T */ class P { /** @return T */ public function get() { throw new Exception(); } }'
+                . ' /** @extends P<string> */ class A extends P {}',
+            [],
+            ['InvalidReturnStatement', 'InvalidReturnType'],
+        ];
+        yield 'new parent' => [
+            null,
+            'class A { public function get(): int { return 1; } }',
+            ['MissingDependency', 'UnanalyzedCode'],
+            [],
+        ];
+    }
+
+    /**
+     * @param list<string> $issues_before
+     * @param list<string> $issues_after
+     */
+    #[DataProvider('providerChangesOfTheParentOfAClassOfAFileThatIsNotAnalyzed')]
+    public function testChangeTheParentOfAClassOfAFileThatIsNotAnalyzed(
+        ?string $parent,
+        string $changed_parent,
+        array $issues_before,
+        array $issues_after,
+    ): void {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $files = [$src . 'Child.php' => $src . 'Child.php'];
+        if ($parent !== null) {
+            $this->file_provider->registerFile($src . 'A.php', '<?php ' . $parent);
+            $files[$src . 'A.php'] = $src . 'A.php';
+        }
+        $this->file_provider->registerFile($src . 'Child.php', '<?php class Child extends A {}');
+        $this->file_provider->registerFile(
+            $src . 'B.php',
+            '<?php class B { public function bar(Child $child): int { return $child->get(); } }',
+        );
+
+        $codebase->scanner->addFilesToDeepScan($files);
+        $codebase->addFilesToAnalyze([$src . 'B.php' => $src . 'B.php']);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $issues = IssueBuffer::clear();
+        $this->assertSame($issues_before, array_column($issues[$src . 'B.php'] ?? [], 'type'));
+
+        $this->file_provider->registerFile($src . 'A.php', '<?php ' . $changed_parent);
+        $codebase->reloadFiles($this->project_analyzer, [$src . 'A.php', $src . 'B.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $issues = IssueBuffer::clear();
+        $this->assertSame($issues_after, array_column($issues[$src . 'B.php'] ?? [], 'type'));
+    }
+
+    public function testAMethodOfAFileCreatedAgainKeepsItsReferences(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $user = '<?php class B { public function bar(): void { (new A())->foo(); } }';
+        $this->file_provider->registerFile($src . 'A.php', '<?php class A { public function foo(): void {} }');
+        $this->file_provider->registerFile($src . 'B.php', $user);
+
+        $codebase->addFilesToAnalyze([$src . 'A.php' => $src . 'A.php', $src . 'B.php' => $src . 'B.php']);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->file_provider->deleteFile($src . 'B.php');
+        $codebase->invalidateInformationForFile($src . 'B.php');
+        $codebase->reloadFiles($this->project_analyzer, [$src . 'A.php'], true);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->file_provider->registerFile($src . 'B.php', $user);
+        // the second analysis skips the method
+        for ($i = 0; $i < 2; ++$i) {
+            $codebase->reloadFiles($this->project_analyzer, [$src . 'A.php', $src . 'B.php']);
+            $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        }
+
+        $this->assertSame([], IssueBuffer::clear());
+
+        $this->file_provider->registerFile($src . 'A.php', '<?php class A { public function baz(): void {} }');
+        $codebase->reloadFiles($this->project_analyzer, [$src . 'A.php', $src . 'B.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $issues = IssueBuffer::clear();
+        $this->assertSame(['UndefinedMethod'], array_column($issues[$src . 'B.php'] ?? [], 'type'));
     }
 
     /**
@@ -749,6 +850,757 @@ final class ErrorFixTest extends TestCase
                     ],
                 ],
                 'error_counts' => [1, 0],
+            ],
+            'makeClassWithoutMembersAbstract' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            class E {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    new E();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            abstract class E {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    new E();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            class E {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    new E();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 1, 0],
+            ],
+            'changeTemplateArgumentOfTheParentOfAClass' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'P.php' => '<?php
+                            /** @template T */
+                            class P {
+                                /** @var T */
+                                public $value;
+
+                                /** @param T $value */
+                                public function __construct($value) {
+                                    $this->value = $value;
+                                }
+
+                                /** @return T */
+                                public function get() {
+                                    return $this->value;
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            /** @extends P<int> */
+                            class E extends P {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(E $e): int {
+                                    return $e->get();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            /** @extends P<string> */
+                            class E extends P {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(E $e): int {
+                                    return $e->get();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            /** @extends P<int> */
+                            class E extends P {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(E $e): int {
+                                    return $e->get();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 2, 0],
+            ],
+            'changeTemplateArgumentOfAnAncestorOfAClass' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'P.php' => '<?php
+                            /** @template T */
+                            class P {
+                                /** @var T */
+                                public $value;
+
+                                /** @param T $value */
+                                public function __construct($value) {
+                                    $this->value = $value;
+                                }
+
+                                /** @return T */
+                                public function get() {
+                                    return $this->value;
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            /** @extends P<int> */
+                            class E extends P {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'F.php' => '<?php
+                            class F extends E {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(F $e): int {
+                                    return $e->get();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            /** @extends P<string> */
+                            class E extends P {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(F $e): int {
+                                    return $e->get();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            /** @extends P<int> */
+                            class E extends P {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(F $e): int {
+                                    return $e->get();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 2, 0],
+            ],
+            'changeInterfaceOfEnum' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'I.php' => '<?php
+                            interface I {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            enum E implements I {
+                                case A;
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(E $e): I {
+                                    return $e;
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            enum E {
+                                case A;
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(E $e): I {
+                                    return $e;
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 2],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'removeClassWithoutMembers' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            class E {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    new E();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    new E();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            class E {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    new E();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 1, 0],
+            ],
+            'declareMissingClassInANewFile' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    new E();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            class E {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    new E();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [1, 0],
+            ],
+            'declareMissingParentInANewFile' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'F.php' => '<?php
+                            class F extends E {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(F $f): void {
+                                    $f->a();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            class E {
+                                public function a(): void {}
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'F.php' => '<?php
+                            class F extends E {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(F $f): void {
+                                    $f->a();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [3, 0],
+            ],
+            'changeImportOfAReturnType' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'X.php' => '<?php
+                            namespace X;
+
+                            class Foo {
+                                public function a(): void {}
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Y.php' => '<?php
+                            namespace Y;
+
+                            class Foo {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use X\Foo;
+
+                            class E {
+                                public function get(): Foo {
+                                    return new Foo();
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    (new E())->get()->a();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use Y\Foo;
+
+                            class E {
+                                public function get(): Foo {
+                                    return new Foo();
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    (new E())->get()->a();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use X\Foo;
+
+                            class E {
+                                public function get(): Foo {
+                                    return new Foo();
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    (new E())->get()->a();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 1, 0],
+            ],
+            'changeImportOfADocblockReturnType' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'X.php' => '<?php
+                            namespace X;
+
+                            class Foo {
+                                public function a(): void {}
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Y.php' => '<?php
+                            namespace Y;
+
+                            class Foo {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use X\Foo;
+
+                            class E {
+                                /** @return list<Foo> */
+                                public function get(): array {
+                                    return [new Foo()];
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    foreach ((new E())->get() as $foo) { $foo->a(); }
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use Y\Foo;
+
+                            class E {
+                                /** @return list<Foo> */
+                                public function get(): array {
+                                    return [new Foo()];
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    foreach ((new E())->get() as $foo) { $foo->a(); }
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use X\Foo;
+
+                            class E {
+                                /** @return list<Foo> */
+                                public function get(): array {
+                                    return [new Foo()];
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    foreach ((new E())->get() as $foo) { $foo->a(); }
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 1, 0],
+            ],
+            'changeImportOfAPropertyType' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'X.php' => '<?php
+                            namespace X;
+
+                            class Foo {
+                                public function a(): void {}
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Y.php' => '<?php
+                            namespace Y;
+
+                            class Foo {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use X\Foo;
+
+                            class E {
+                                /** @var list<Foo> */
+                                public array $foos = [];
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    foreach ((new E())->foos as $foo) { $foo->a(); }
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use Y\Foo;
+
+                            class E {
+                                /** @var list<Foo> */
+                                public array $foos = [];
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    foreach ((new E())->foos as $foo) { $foo->a(); }
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use X\Foo;
+
+                            class E {
+                                /** @var list<Foo> */
+                                public array $foos = [];
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    foreach ((new E())->foos as $foo) { $foo->a(); }
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 1, 0],
+            ],
+            'changeImportOfAConstantValue' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'X.php' => '<?php
+                            namespace X;
+
+                            class Foo {
+                                public function a(): void {}
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Y.php' => '<?php
+                            namespace Y;
+
+                            class Foo {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use X\Foo;
+
+                            class E {
+                                public const FOO = Foo::class;
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    (new (E::FOO)())->a();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use Y\Foo;
+
+                            class E {
+                                public const FOO = Foo::class;
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    (new (E::FOO)())->a();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use X\Foo;
+
+                            class E {
+                                public const FOO = Foo::class;
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    (new (E::FOO)())->a();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 1, 0],
+            ],
+            'changeImportOfAFunctionReturnType' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'X.php' => '<?php
+                            namespace X;
+
+                            class Foo {
+                                public function a(): void {}
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Y.php' => '<?php
+                            namespace Y;
+
+                            class Foo {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use X\Foo;
+
+                            function get(): Foo {
+                                return new Foo();
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            require_once __DIR__ . "/E.php";
+
+                            class B {
+                                public function bar(): void {
+                                    get()->a();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use Y\Foo;
+
+                            function get(): Foo {
+                                return new Foo();
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            require_once __DIR__ . "/E.php";
+
+                            class B {
+                                public function bar(): void {
+                                    get()->a();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use X\Foo;
+
+                            function get(): Foo {
+                                return new Foo();
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            require_once __DIR__ . "/E.php";
+
+                            class B {
+                                public function bar(): void {
+                                    get()->a();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 1, 0],
+            ],
+            'changeImportOfAParent' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'X.php' => '<?php
+                            namespace X;
+
+                            class Foo {
+                                public function a(): void {}
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Y.php' => '<?php
+                            namespace Y;
+
+                            class Foo {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use X\Foo;
+
+                            class E extends Foo {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    (new E())->a();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use Y\Foo;
+
+                            class E extends Foo {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    (new E())->a();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use X\Foo;
+
+                            class E extends Foo {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    (new E())->a();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 1, 0],
+            ],
+            'changeImportOfAUsedTrait' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'X.php' => '<?php
+                            namespace X;
+
+                            trait Foo {
+                                public function a(): void {}
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Y.php' => '<?php
+                            namespace Y;
+
+                            trait Foo {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use X\Foo;
+
+                            class E {
+                                use Foo;
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    (new E())->a();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use Y\Foo;
+
+                            class E {
+                                use Foo;
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    (new E())->a();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use X\Foo;
+
+                            class E {
+                                use Foo;
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    (new E())->a();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 1, 0],
+            ],
+            'changeImportOfATypeAlias' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'X.php' => '<?php
+                            namespace X;
+
+                            class Foo {
+                                public function a(): void {}
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Y.php' => '<?php
+                            namespace Y;
+
+                            class Foo {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use X\Foo;
+
+                            /** @psalm-type F = Foo */
+                            class E {
+                                /** @return F */
+                                public function get(): object {
+                                    return new Foo();
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    (new E())->get()->a();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use Y\Foo;
+
+                            /** @psalm-type F = Foo */
+                            class E {
+                                /** @return F */
+                                public function get(): object {
+                                    return new Foo();
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    (new E())->get()->a();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            use X\Foo;
+
+                            /** @psalm-type F = Foo */
+                            class E {
+                                /** @return F */
+                                public function get(): object {
+                                    return new Foo();
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): void {
+                                    (new E())->get()->a();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 1, 0],
             ],
             'fixNamespacedClassDocblockTemplate' => [
                 'files' => [
