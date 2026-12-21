@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Type;
 
-use InvalidArgumentException;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
+use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -71,10 +71,12 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Atomic\TTrue;
+use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_any;
 use function array_filter;
 use function array_intersect_assoc;
@@ -92,6 +94,7 @@ use function count;
 use function is_int;
 use function is_numeric;
 use function min;
+use function strcasecmp;
 use function strcspn;
 use function strlen;
 use function strtolower;
@@ -105,6 +108,48 @@ use const ARRAY_FILTER_USE_BOTH;
  */
 final class TypeCombiner
 {
+    /**
+     * The union of two types when one is inside a recursive alias, null otherwise: it is combined when it is unfolded,
+     * as combining the types below it could never end
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function combineRecursive(Union $type_1, Union $type_2, ?Codebase $codebase): ?Union
+    {
+        $parts_1 = $type_1->getRecursiveParts();
+        $parts_2 = $type_2->getRecursiveParts();
+
+        if (($parts_1 === null && $parts_2 === null)
+            || $type_1->isMixed()
+            || $type_2->isMixed()
+        ) {
+            return null;
+        }
+
+        $aliases = [];
+        $others = [];
+
+        foreach ([
+            ...($parts_1 ?? array_values($type_1->getAtomicTypes())),
+            ...($parts_2 ?? array_values($type_2->getAtomicTypes())),
+        ] as $part) {
+            if ($part instanceof TTypeAlias) {
+                $aliases[] = $part;
+            } else {
+                $others[] = $part;
+            }
+        }
+
+        if ($others !== []) {
+            $others = array_values(self::combine($others, $codebase)->getAtomicTypes());
+        }
+
+        $parts = [...$aliases, ...$others];
+        assert($parts !== []);
+
+        return Union::makeRecursive($parts);
+    }
+
     /**
      * Any greater number of int ranges and literals with gaps between them is merged across the smallest gaps
      */
@@ -676,7 +721,8 @@ final class TypeCombiner
             }
 
             if (($gathering
-                    || (count($entry->getAtomicTypes()) >= self::GATHERED_ENTRY_MIN_LITERALS
+                    || ($entry->getRecursiveParts() === null
+                        && count($entry->getAtomicTypes()) >= self::GATHERED_ENTRY_MIN_LITERALS
                         && self::gatherLiterals($literals, $entry)))
                 && self::gatherLiterals($literals, $type)
             ) {
@@ -733,7 +779,7 @@ final class TypeCombiner
      */
     private static function gatherLiterals(array &$literals, Union $type): bool
     {
-        if ($type->int_mask_bits !== null || $type->failed_reconciliation) {
+        if ($type->int_mask_bits !== null || $type->failed_reconciliation || $type->getRecursiveParts() !== null) {
             return false;
         }
 
@@ -1383,6 +1429,10 @@ final class TypeCombiner
                 );
             }
 
+            if ($codebase && self::hasTheWidestPurityArguments($type, $codebase)) {
+                self::absorbNamedObjectsOf($combination, $type->value, $codebase);
+            }
+
             return null;
         }
 
@@ -1742,6 +1792,12 @@ final class TypeCombiner
                 }
             }
 
+            foreach ($combination->widest_generic_objects as $generic_class => $_) {
+                if (self::isSubtypeOf($type_key, $generic_class, $codebase)) {
+                    return null;
+                }
+            }
+
             $combination->named_object_types[$type_key] = $type;
 
             return null;
@@ -1822,7 +1878,7 @@ final class TypeCombiner
         if ($type instanceof TCallable && $type_key === 'callable[impure]') {
             if (($combination->value_types['string'] ?? null) instanceof TCallableString) {
                 unset($combination->value_types['string']);
-            } elseif (!empty($combination->objectlike_entries) && $combination->all_arrays_callable) {
+            } elseif ($combination->objectlike_entries !== [] && $combination->all_arrays_callable) {
                 $combination->objectlike_entries = [];
                 $combination->objectlike_entry_literals = [];
                 $combination->objectlike_unsettled_keys = [];
@@ -1858,6 +1914,77 @@ final class TypeCombiner
         }
 
         return $non_falsy ? new TNonFalsyString() : new TNonEmptyString();
+    }
+
+    /**
+     * `Stringable[impure]` is every `Stringable`: a class or interface that extends it adds nothing to a union that
+     * has it. Other generic objects keep their subtypes apart.
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function absorbNamedObjectsOf(
+        TypeCombination $combination,
+        string $generic_class,
+        Codebase $codebase,
+    ): void {
+        $combination->widest_generic_objects[$generic_class] = true;
+
+        foreach ($combination->named_object_types ?? [] as $key => $_) {
+            if (self::isSubtypeOf($key, $generic_class, $codebase)) {
+                unset($combination->named_object_types[$key]);
+            }
+        }
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function isSubtypeOf(string $class, string $parent, Codebase $codebase): bool
+    {
+        if (strcasecmp($class, $parent) === 0) {
+            return false;
+        }
+
+        return $codebase->classExists($class)
+            ? $codebase->classExtendsOrImplements($class, $parent)
+            : $codebase->interfaceExtends($class, $parent);
+    }
+
+    /**
+     * Whether each type argument is a purity argument that is the bound of its template, and no intersected type
+     * narrows the object either
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function hasTheWidestPurityArguments(TGenericObject $atomic, Codebase $codebase): bool
+    {
+        if ($atomic->extra_types !== []) {
+            return false;
+        }
+
+        foreach ($atomic->type_params as $type_param) {
+            if (!Capabilities::isPurityArgument($type_param)) {
+                return false;
+            }
+        }
+
+        if (!$codebase->classlike_storage_provider->has($atomic->value)) {
+            return false;
+        }
+
+        $templates = array_values($codebase->classlike_storage_provider->get($atomic->value)->template_types ?? []);
+
+        if (count($templates) !== count($atomic->type_params)) {
+            return false;
+        }
+
+        foreach ($atomic->type_params as $i => $type_param) {
+            if ($type_param->getId() !== array_values($templates[$i])[0]->getId()) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -2115,8 +2242,6 @@ final class TypeCombiner
                     self::scrapeStringProperties($literal_key, $literal, $combination, $codebase, $literal_limit);
                 }
             } else {
-                $shared_classlikes = $codebase ? self::getSharedTypes($combination, $codebase) : [];
-
                 $literals = $combination->strings ?? [];
                 $had_literals = $combination->strings !== null;
 
@@ -2167,7 +2292,12 @@ final class TypeCombiner
                         ? self::getClassLikes($codebase, $type->value)
                         : [];
 
-                    $mutual = array_intersect_key($type_classlikes, $shared_classlikes);
+                    $mutual = $codebase && $type_classlikes
+                        ? array_intersect_key(
+                            $type_classlikes,
+                            self::getSharedTypes($literals, $combination->class_string_types ?? [], $codebase),
+                        )
+                        : [];
 
                     if ($mutual) {
                         $first_class = array_keys($mutual)[0];
@@ -2870,16 +3000,18 @@ final class TypeCombiner
     }
 
     /**
+     * @param array<string, TLiteralString> $strings
+     * @param array<string, TNamedObject|TObject> $class_string_types
      * @return array<string, bool>
      * @psalm-mutation-free
      */
-    private static function getSharedTypes(TypeCombination $combination, Codebase $codebase): array
+    private static function getSharedTypes(array $strings, array $class_string_types, Codebase $codebase): array
     {
         /** @var array<string, bool>|null */
         $shared_classlikes = null;
 
-        if ($combination->strings) {
-            foreach ($combination->strings as $string_type) {
+        if ($strings) {
+            foreach ($strings as $string_type) {
                 $classlikes = self::getClassLikes($codebase, $string_type->value);
 
                 if ($shared_classlikes === null) {
@@ -2890,8 +3022,8 @@ final class TypeCombiner
             }
         }
 
-        if ($combination->class_string_types) {
-            foreach ($combination->class_string_types as $value_type) {
+        if ($class_string_types) {
+            foreach ($class_string_types as $value_type) {
                 if ($value_type instanceof TNamedObject) {
                     $classlikes = self::getClassLikes($codebase, $value_type->value);
 
@@ -2913,11 +3045,11 @@ final class TypeCombiner
      */
     private static function getClassLikes(Codebase $codebase, string $fq_classlike_name): array
     {
-        try {
-            $class_storage = $codebase->classlike_storage_provider->get($fq_classlike_name);
-        } catch (InvalidArgumentException) {
+        if (!$codebase->classlike_storage_provider->has($fq_classlike_name)) {
             return [];
         }
+
+        $class_storage = $codebase->classlike_storage_provider->get($fq_classlike_name);
 
         $classlikes = [];
 
@@ -3065,6 +3197,10 @@ final class TypeCombiner
      */
     private static function propertyHasTypesOfProperty(Union $container, Union $input): bool
     {
+        if ($container->getRecursiveParts() !== null || $input->getRecursiveParts() !== null) {
+            return $container->getId() === $input->getId();
+        }
+
         $container_types = $container->getAtomicTypes();
 
         foreach ($input->getAtomicTypes() as $key => $input_type) {
@@ -3106,6 +3242,17 @@ final class TypeCombiner
      */
     private static function propertyHoldsProperty(Union $container, Union $input, Codebase $codebase): bool
     {
+        // comparing would read the types inside a recursive alias, which are not known yet
+        if (TypeExpander::isUnfoldingAny()) {
+            return array_all(
+                $input->getRecursiveParts() ?? $input->getAtomicTypes(),
+                static fn(Atomic $part): bool => array_any(
+                    $container->getRecursiveParts() ?? $container->getAtomicTypes(),
+                    static fn(Atomic $held): bool => $held->getId() === $part->getId(),
+                ),
+            );
+        }
+
         return UnionTypeComparator::isContainedBy(
             $codebase,
             $input,
@@ -3120,6 +3267,8 @@ final class TypeCombiner
 
     /**
      * Two sealed shapes that differ in one key hold together what one shape with both types under that key does.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function mergeShapesDifferingInOneKey(
         TKeyedArray $a,
@@ -3409,17 +3558,21 @@ final class TypeCombiner
 
             $objectlike_keys = [];
             $class_string_keys = array_filter($combination->objectlike_class_string_keys);
+            // the values of the entries are lost in a mixed value type
+            $value_is_mixed = $generic_type_params[1]->isMixed();
 
             foreach ($combination->objectlike_entries as $property_name => $property_type) {
-                $objectlike_generic_type = Type::combineUnionTypes(
-                    $property_type,
-                    $objectlike_generic_type,
-                    $codebase,
-                    $overwrite_values,
-                    true,
-                    self::LITERAL_LIMIT,
-                    false,
-                );
+                if (!$value_is_mixed) {
+                    $objectlike_generic_type = Type::combineUnionTypes(
+                        $property_type,
+                        $objectlike_generic_type,
+                        $codebase,
+                        $overwrite_values,
+                        true,
+                        self::LITERAL_LIMIT,
+                        false,
+                    );
+                }
 
                 if (is_int($property_name)) {
                     $objectlike_keys[$property_name] = new TLiteralInt($property_name, $from_docblock);
@@ -3430,7 +3583,7 @@ final class TypeCombiner
                 }
             }
 
-            if ($combination->objectlike_value_type) {
+            if ($combination->objectlike_value_type && !$value_is_mixed) {
                 $objectlike_generic_type = Type::combineUnionTypes(
                     $combination->objectlike_value_type,
                     $objectlike_generic_type,
@@ -3459,7 +3612,7 @@ final class TypeCombiner
                 $allow_mixed_union,
             );
 
-            if (!$generic_type_params[1]->isMixed()) {
+            if (!$value_is_mixed) {
                 $generic_type_params[1] = Type::combineUnionTypes(
                     $generic_type_params[1],
                     $objectlike_generic_type,

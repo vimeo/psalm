@@ -92,6 +92,170 @@ final class AttributeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'getAttributesOfAReflectionFunctionOfAMethodReadsTheAttributesOfTheMethod' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class Command
+                    {
+                        public function __construct(public string $name) {}
+                    }
+
+                    final class Jobs
+                    {
+                        #[Command("purge")]
+                        public function purge(): void {}
+                    }
+
+                    function commandName(callable $code): string
+                    {
+                        $reflection = new ReflectionFunction($code(...));
+
+                        return $reflection->getAttributes(Command::class)[0]->newInstance()->name;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesAsAFirstClassCallableIsAClosure' => [
+                'code' => '<?php
+                    final class Jobs
+                    {
+                        public function getAttributes(string $name): array
+                        {
+                            return [$name];
+                        }
+                    }
+
+                    /** @param ReflectionClass<object> $reflection */
+                    function readers(ReflectionClass $reflection, Jobs $jobs): array
+                    {
+                        $of_reflection = $reflection->getAttributes(...);
+                        $of_jobs = $jobs->getAttributes(...);
+
+                        return [$of_reflection, $of_jobs];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesAppliedPartiallyIsAClosure' => [
+                'code' => '<?php
+                    /** @param ReflectionClass<object> $reflection */
+                    function reader(ReflectionClass $reflection): Closure
+                    {
+                        return $reflection->getAttributes(?);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
+            ],
+            'getAttributesCalledStaticallyChecksOnlyTheReflectorsMethod' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS)]
+                    final class OnClass {}
+
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    final class Registry
+                    {
+                        public static function getAttributes(string $name): int
+                        {
+                            return strlen($name);
+                        }
+                    }
+
+                    /** @extends ReflectionClass<object> */
+                    final class MyReflClass extends ReflectionClass
+                    {
+                        public function viaParent(): int
+                        {
+                            return count(parent::getAttributes(OnClass::class)) + Registry::getAttributes(OnMethod::class);
+                        }
+
+                        public function reader(): Closure
+                        {
+                            return parent::getAttributes(?);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
+            ],
+            'getAttributesOfAUnionOfReflectorsOnlyNeedsOneMemberToAcceptTheAttribute' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
+                    final class Command {}
+
+                    /** @param ReflectionClass<object>|ReflectionProperty $reflection */
+                    function hasCommand(ReflectionClass|ReflectionProperty $reflection): bool
+                    {
+                        return $reflection->getAttributes(Command::class) !== [];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesOfAUnionWithAnotherClassOrMixedMayAcceptTheAttribute' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    final class Bag
+                    {
+                        /** @return list<string> */
+                        public function getAttributes(string $name): array
+                        {
+                            return [$name];
+                        }
+                    }
+
+                    /** @param ReflectionClass<object>|Bag $reflection */
+                    function viaBag(ReflectionClass|Bag $reflection): void
+                    {
+                        $reflection->getAttributes(OnMethod::class);
+                    }
+
+                    /** @param ReflectionClass<object> $reflection */
+                    function viaMixed(ReflectionClass $reflection, mixed $other): void
+                    {
+                        $reflector = rand(0, 1) ? $reflection : $other;
+                        $reflector->getAttributes(OnMethod::class);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedMethodCall'],
+                'php_version' => '8.1',
+            ],
+            'getAttributesOfAReceiverWhoseUnionIsHiddenInATemplateOrAConditionalType' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
+                    final class Command {}
+
+                    /**
+                     * @template T of ReflectionClass|ReflectionProperty
+                     * @param T $reflection
+                     */
+                    function ofATemplate(ReflectionClass|ReflectionProperty $reflection): int
+                    {
+                        return count($reflection->getAttributes(Command::class));
+                    }
+
+                    /**
+                     * @return ($isClass is true ? ReflectionClass<object> : ReflectionProperty)
+                     */
+                    function reflector(bool $isClass): ReflectionClass|ReflectionProperty
+                    {
+                        return $isClass ? new ReflectionClass(Command::class) : new ReflectionProperty(Command::class, "x");
+                    }
+
+                    function ofAConditional(bool $isClass): int
+                    {
+                        return count(reflector($isClass)->getAttributes(Command::class));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'getAttributesOfAUnionOfAttributeClasses' => [
                 'code' => '<?php
                     #[Attribute(Attribute::TARGET_METHOD)]
@@ -109,6 +273,33 @@ final class AttributeTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getAttributesWithNamedArguments' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS)]
+                    class Attr {}
+
+                    class Foo {}
+
+                    $r = new ReflectionClass(Foo::class);
+                    $r->getAttributes(name: Attr::class);
+                    $r->getAttributes(flags: ReflectionAttribute::IS_INSTANCEOF);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getAttributesWithAClassNameAsNamedFlags' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_PROPERTY)]
+                    class Attr {}
+
+                    class Foo {}
+
+                    $r = new ReflectionClass(Foo::class);
+                    $r->getAttributes(flags: Attr::class);',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScalarArgument'],
                 'php_version' => '8.0',
             ],
             'attributeOfTheClassConstantTargetOnClassConstants' => [
@@ -854,6 +1045,25 @@ final class AttributeTest extends TestCase
                     function foo(#[Pure] string $str) : void {}',
                 'error_message' => 'UndefinedAttributeClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36',
             ],
+            'missingAttributeOnUntypedParam' => [
+                'code' => '<?php
+                    use Foo\Bar\Pure;
+
+                    /** @psalm-suppress MissingParamType */
+                    function foo(#[Pure] $str) : void {}',
+                'error_message' => 'UndefinedAttributeClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
+            ],
+            'missingAttributeOnParamWithMismatchingDocblockType' => [
+                'code' => '<?php
+                    use Foo\Bar\Pure;
+
+                    /**
+                     * @param int $str
+                     * @psalm-suppress MismatchingDocblockParamType
+                     */
+                    function foo(#[Pure] string $str) : void {}',
+                'error_message' => 'UndefinedAttributeClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36',
+            ],
             'tooFewArgumentsToAttributeConstructor' => [
                 'code' => '<?php
                     namespace Foo;
@@ -1048,6 +1258,20 @@ final class AttributeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'getAttributesWithNamedNameOnClassWithNonClassAttribute' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_PROPERTY)]
+                    class Attr {}
+
+                    class Foo {}
+
+                    $r = new ReflectionClass(Foo::class);
+                    $r->getAttributes(name: Attr::class);
+                ',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:39 - Attribute Attr cannot be used on a class',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'getAttributesOnFunctionWithNonFunctionAttribute' => [
                 'code' => '<?php
                     #[Attribute(Attribute::TARGET_PROPERTY)]
@@ -1059,9 +1283,130 @@ final class AttributeTest extends TestCase
                     $r = new ReflectionFunction("foo");
                     $r->getAttributes(Attr::class);
                 ',
-                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:39 - Attribute Attr cannot be used on a function',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:39 - Attribute Attr cannot be used on a function or method',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'getAttributesOfAUnionOfReflectorsThatNoneAcceptsIsStillReported' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS)]
+                    final class OnClass {}
+
+                    function f(ReflectionProperty|ReflectionParameter $reflection): void
+                    {
+                        $reflection->getAttributes(OnClass::class);
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:52 - Attribute OnClass cannot be used on a property or function/method parameter',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesOfAUnionWithFalseIsStillReported' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    function f(ReflectionClass $reflection): void
+                    {
+                        $reflection->getParentClass()->getAttributes(OnMethod::class);
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:70 - Attribute OnMethod cannot be used on a class',
+                'error_levels' => ['PossiblyFalseReference'],
+                'php_version' => '8.1',
+            ],
+            'getAttributesOfAUnionWithAReflectorThatInheritsTheMethodIsStillReported' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    function f(ReflectionObject|ReflectionProperty $reflection): void
+                    {
+                        $reflection->getAttributes(OnMethod::class);
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:52 - Attribute OnMethod cannot be used on a class or property',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesCalledThroughALiteralMethodNameIsReported' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    function f(ReflectionClass $reflection): void
+                    {
+                        $m = "getAttributes";
+                        $reflection->$m(OnMethod::class);
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - Attribute OnMethod cannot be used on a class',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesAmongSeveralLiteralMethodNamesIsReported' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    function f(ReflectionClass $reflection): void
+                    {
+                        $m = rand(0, 1) ? "getAttributes" : "getMethod";
+                        $reflection->$m(OnMethod::class);
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - Attribute OnMethod cannot be used on a class',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesCalledOnTheParentReflectorIsReported' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    /** @extends ReflectionClass<object> */
+                    final class MyReflClass extends ReflectionClass
+                    {
+                        public function viaParent(): int
+                        {
+                            return count(parent::getAttributes(OnMethod::class));
+                        }
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:64 - Attribute OnMethod cannot be used on a class',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesInATraitIsCheckedForEachClassUsingIt' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS)]
+                    final class OnClass {}
+
+                    trait Reads
+                    {
+                        public function go(): void
+                        {
+                            $this->reflector()->getAttributes(OnClass::class);
+                        }
+                    }
+
+                    final class A
+                    {
+                        use Reads;
+
+                        /** @return ReflectionClass<object>|ReflectionProperty */
+                        public function reflector(): ReflectionClass|ReflectionProperty
+                        {
+                            return new ReflectionClass($this);
+                        }
+                    }
+
+                    final class B
+                    {
+                        use Reads;
+
+                        public function reflector(): ReflectionProperty
+                        {
+                            return new ReflectionProperty($this, "x");
+                        }
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:63 - Attribute OnClass cannot be used on a property',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'getAttributesOnMethodWithNonMethodAttribute' => [
                 'code' => '<?php

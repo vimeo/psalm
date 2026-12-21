@@ -19,6 +19,7 @@ use Psalm\Internal\Clause;
 use Psalm\Node\Stmt\VirtualExpression;
 use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Storage\Assertion;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -27,6 +28,7 @@ use function array_diff_assoc;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
+use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
@@ -240,9 +242,9 @@ final class AndAnalyzer
         // result GuardedClasses doesn't follow (`(bool) class_exists(A::class)`), which every check adds
         $right_context->phantom_classes = [
             ...$context->phantom_classes,
-            ...array_diff_key(
+            ...GuardedClasses::notCheckedIn(
                 array_diff_key($right_context->phantom_classes, $context->phantom_classes),
-                GuardedClasses::checkedIn($stmt->left),
+                $stmt->left,
             ),
             ...GuardedClasses::unknownWhenResult($stmt->left, true, $codebase),
         ];
@@ -334,38 +336,17 @@ final class AndAnalyzer
                     ...array_diff_assoc($right_context->parent_remove_vars, $pre_right_remove_vars),
                 ],
             );
-            $if_body_context->vars_in_scope = [
-                ...$if_body_context->vars_in_scope,
-                ...$context->vars_in_scope,
-            ];
-
-            // the body runs where both sides ran
-            $if_body_context->null_array_offsets_read = $right_context->null_array_offsets_read;
-            $if_body_context->released_references = $right_context->released_references;
-
-            $if_body_context->cond_referenced_var_ids = [
-                ...$if_body_context->cond_referenced_var_ids,
-                ...$context->cond_referenced_var_ids,
-            ];
-
-            $if_body_context->assigned_var_ids = [
-                ...$if_body_context->assigned_var_ids,
-                ...$context->assigned_var_ids,
-            ];
-
             // clauses simplification derived from the reconciled ones (a nullsafe call's receiver) are applied too
-            $reconciled_hashes = array_map(
-                /** @return string|int */
-                static fn(Clause $c) => $c->hash,
-                [
-                    ...$partitioned_clauses[1],
-                    ...AlgebraAnalyzer::removeReconciledClauses(
-                        $simplified_clauses,
-                        $changed_var_ids,
-                        $right_context->vars_in_scope,
-                        $statements_analyzer,
-                    )[1],
-                ],
+            $reconciled_hashes = self::mergeIfBodyContextAndGetReconciledHashes(
+                $if_body_context,
+                $context,
+                $right_context,
+                $changed_var_ids,
+                $left_assigned_var_ids,
+                $right_assigned_var_ids,
+                $partitioned_clauses[1],
+                $simplified_clauses,
+                $statements_analyzer,
             );
 
             if ($right_assigned_var_ids) {
@@ -624,5 +605,130 @@ final class AndAnalyzer
         sort($ids);
 
         return implode('|', $ids);
+    }
+
+    /**
+     * @param array<string, bool> $changed_var_ids
+     * @param array<string, int> $left_assigned_var_ids
+     * @param array<string, int> $right_assigned_var_ids
+     * @param list<Clause> $reconciled_left_clauses
+     * @param list<Clause> $simplified_clauses
+     * @return list<string|int>
+     */
+    private static function mergeIfBodyContextAndGetReconciledHashes(
+        Context $if_body_context,
+        Context $context,
+        Context $right_context,
+        array $changed_var_ids,
+        array $left_assigned_var_ids,
+        array $right_assigned_var_ids,
+        array $reconciled_left_clauses,
+        array $simplified_clauses,
+        StatementsAnalyzer $statements_analyzer,
+    ): array {
+        $deferred_placeholder_vars = self::getDeferredLoopPlaceholderVars(
+            $context->inside_loop,
+            $context->loop_scope->written_root_var_ids ?? [],
+            $changed_var_ids,
+            $if_body_context->vars_in_scope,
+            $left_assigned_var_ids,
+            $right_assigned_var_ids,
+            $right_context->vars_in_scope,
+        );
+
+        $if_body_context->vars_in_scope = [
+            ...$if_body_context->vars_in_scope,
+            ...array_diff_key($context->vars_in_scope, $deferred_placeholder_vars),
+        ];
+
+        // the body runs where both sides ran
+        $if_body_context->null_array_offsets_read = $right_context->null_array_offsets_read;
+        $if_body_context->released_references = $right_context->released_references;
+
+        $if_body_context->cond_referenced_var_ids = [
+            ...$if_body_context->cond_referenced_var_ids,
+            ...$context->cond_referenced_var_ids,
+        ];
+
+        $if_body_context->assigned_var_ids = [
+            ...$if_body_context->assigned_var_ids,
+            ...$context->assigned_var_ids,
+        ];
+
+        $clauses = [
+            ...$reconciled_left_clauses,
+            ...AlgebraAnalyzer::removeReconciledClauses(
+                $simplified_clauses,
+                $changed_var_ids,
+                $right_context->vars_in_scope,
+                $statements_analyzer,
+            )[1],
+        ];
+
+        if ($deferred_placeholder_vars) {
+            $clauses = array_values(array_filter(
+                $clauses,
+                static fn(Clause $c): bool => !array_intersect_key($c->possibilities, $deferred_placeholder_vars),
+            ));
+        }
+
+        return array_map(
+            /** @return string|int */
+            static fn(Clause $c) => $c->hash,
+            $clauses,
+        );
+    }
+
+    /**
+     * @param array<string, true> $loop_written_root_var_ids
+     * @param array<string, bool> $changed_var_ids
+     * @param array<string, Union> $if_body_vars_in_scope
+     * @param array<string, int> $left_assigned_var_ids
+     * @param array<string, int> $right_assigned_var_ids
+     * @param array<string, Union> $right_vars_in_scope
+     * @return array<string, true>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getDeferredLoopPlaceholderVars(
+        bool $inside_loop,
+        array $loop_written_root_var_ids,
+        array $changed_var_ids,
+        array $if_body_vars_in_scope,
+        array $left_assigned_var_ids,
+        array $right_assigned_var_ids,
+        array $right_vars_in_scope,
+    ): array {
+        if (!$inside_loop || !$loop_written_root_var_ids) {
+            return [];
+        }
+
+        $deferred = [];
+        foreach (array_keys($changed_var_ids) as $var_id) {
+            if (isset($if_body_vars_in_scope[$var_id])
+                || isset($left_assigned_var_ids[$var_id])
+                || isset($right_assigned_var_ids[$var_id])
+                || !str_starts_with($var_id, '$')
+            ) {
+                continue;
+            }
+
+            $parts = Reconciler::breakUpPathIntoParts($var_id);
+            if (!isset($loop_written_root_var_ids[$parts[0]])
+                || array_intersect($parts, ['->', '::$'])
+            ) {
+                continue;
+            }
+
+            $right_type = $right_vars_in_scope[$var_id] ?? null;
+            if ($right_type !== null
+                && $right_type->isSingleAtomic()
+                && ($single = $right_type->getSingleAtomic()) instanceof TMixed
+                && $single->from_loop_isset
+            ) {
+                $deferred[$var_id] = true;
+            }
+        }
+
+        return $deferred;
     }
 }

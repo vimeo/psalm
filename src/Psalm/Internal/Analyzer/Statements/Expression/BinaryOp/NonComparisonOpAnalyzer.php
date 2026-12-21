@@ -51,10 +51,7 @@ final class NonComparisonOpAnalyzer
             return;
         }
 
-        if (($stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
-            )
+        if (ArithmeticOpAnalyzer::isBitwiseOperator($stmt)
             && $stmt_left_type->isString(true)
             && $stmt_right_type->isString(true)
         ) {
@@ -72,17 +69,7 @@ final class NonComparisonOpAnalyzer
             return;
         }
 
-        if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Plus
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Minus
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Mod
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Mul
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Pow
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftLeft
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftRight
-        ) {
+        if (BinaryOpAnalyzer::isArithmetic($stmt) && !$stmt instanceof PhpParser\Node\Expr\BinaryOp\Div) {
             if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Pow) {
                 ArithmeticOpAnalyzer::checkZeroToNegativePower(
                     $statements_analyzer,
@@ -119,21 +106,17 @@ final class NonComparisonOpAnalyzer
             if (!$result_type) {
                 // a bitwise, shift or modulo operation gives an int (a string for a bitwise one of two strings)
                 // whatever the operands are
-                $result_type = $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
-                    || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
-                    || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
-                        ? new Union(
-                            $stmt_left_type->hasString() && $stmt_right_type->hasString()
-                                ? [new TInt(), new TString()]
-                                : [new TInt()],
-                        )
-                        : (
-                            $stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftLeft
-                            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftRight
-                            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Mod
-                                ? new Union([new TInt()])
-                                : new Union([new TInt(), new TFloat()])
-                        );
+                if (ArithmeticOpAnalyzer::isBitwiseOperator($stmt)) {
+                    $result_type = new Union(
+                        $stmt_left_type->hasString() && $stmt_right_type->hasString()
+                            ? [new TInt(), new TString()]
+                            : [new TInt()],
+                    );
+                } elseif (ArithmeticOpAnalyzer::isIntegerOperator($stmt)) {
+                    $result_type = new Union([new TInt()]);
+                } else {
+                    $result_type = new Union([new TInt(), new TFloat()]);
+                }
             }
 
             // such as an array added to another one
@@ -188,7 +171,8 @@ final class NonComparisonOpAnalyzer
     }
 
     /**
-     * `count($list) - 1` is a key of the list when the list has that many items: writing under it keeps it a list
+     * `count($list) - 1` is a key of the list when it is not negative: writing under it keeps it a list, also after a
+     * check that it is not negative (`$last >= 0`)
      */
     private static function bindToCountedList(
         StatementsAnalyzer $statements_analyzer,
@@ -199,7 +183,6 @@ final class NonComparisonOpAnalyzer
         $key = $result_type->isSingleAtomic() ? $result_type->getSingleAtomic() : null;
 
         if (!$key instanceof TIntRange
-            || !$key->isPositiveOrZero()
             || !$stmt->right instanceof PhpParser\Node\Scalar\Int_
             || $stmt->right->value < 1
         ) {

@@ -106,6 +106,21 @@ final class TypeVariableResolver extends MutableTypeVisitor
     }
 
     /**
+     * The type an assertion compares a value with: a variable stands for the values given to it so far. It is null if
+     * nothing is known of them, where the assertion says nothing.
+     *
+     * @psalm-external-mutation-free
+     */
+    public static function resolveAsserted(Union $type, ?Codebase $codebase): ?Union
+    {
+        $resolved_type = self::resolveTopLevel($type, $codebase);
+
+        return $resolved_type !== $type && ($resolved_type->hasMixed() || $resolved_type->isNever())
+            ? null
+            : $resolved_type;
+    }
+
+    /**
      * Replaces the variables the arrays of a type hold with the values they stand for so far, leaving those of
      * objects live. The variables are resolved where this is called, not where the array was read: what is added to
      * the collection it was read from before then counts too.
@@ -223,11 +238,13 @@ final class TypeVariableResolver extends MutableTypeVisitor
         $keyed_types = [];
 
         foreach ($atomic_types as $atomic_type) {
-            if (isset($keyed_types[$atomic_type->getKey()])) {
+            $key = $atomic_type->getKey();
+
+            if (isset($keyed_types[$key])) {
                 return TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes();
             }
 
-            $keyed_types[$atomic_type->getKey()] = $atomic_type;
+            $keyed_types[$key] = $atomic_type;
         }
 
         return $keyed_types;

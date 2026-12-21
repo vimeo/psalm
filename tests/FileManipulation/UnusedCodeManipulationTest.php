@@ -691,6 +691,27 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedProperty'],
                 'safe_types' => true,
             ],
+            'dontRemovePrivatePropertyReadByVariableName' => [
+                'input' => '<?php
+                    final class A {
+                        private int $foo = 1;
+
+                        public function get(string $name): int { return $this->$name; }
+                    }
+
+                    echo (new A)->get("foo");',
+                'output' => '<?php
+                    final class A {
+                        private int $foo = 1;
+
+                        public function get(string $name): int { return $this->$name; }
+                    }
+
+                    echo (new A)->get("foo");',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedProperty'],
+                'safe_types' => true,
+            ],
             'dontRemovePossiblyUnusedPropertyOfAMultiPropertyDeclaration' => [
                 'input' => '<?php
                     class A {

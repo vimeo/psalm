@@ -355,7 +355,38 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
-     * The paths of the analysis of a trait for a class still replace each other, as those of what a call escapes.
+     * The code of a trait has the types of the class it is analyzed for, not those of the last class analyzed.
+     */
+    public function testSourcesOfTraitsDoNotDependOnTheOrderOfTheClasses(): void
+    {
+        $files = [
+            'Reads.php' => '<?php
+                trait Reads {
+                    public function show(): void { echo (string) filter_input(INPUT_GET, "id", $this->filter); }
+                }',
+            'Number.php' => '<?php
+                final class Number {
+                    use Reads;
+                    /** @var 519 */
+                    private int $filter = FILTER_SANITIZE_NUMBER_INT;
+                }',
+            'Text.php' => '<?php
+                final class Text {
+                    use Reads;
+                    /** @var 516 */
+                    private int $filter = FILTER_UNSAFE_RAW;
+                }',
+        ];
+
+        $this->assertSameIssuesInAnyWorkers(
+            $files,
+            [['Reads.php', 'Number.php', 'Text.php'], ['Reads.php', 'Text.php', 'Number.php']],
+            'TaintedHtml src' . DIRECTORY_SEPARATOR . 'Reads.php:3',
+        );
+    }
+
+    /**
+     * The paths of the analysis of a trait for a class replace each other, as those of what a call escapes.
      */
     public function testTraitsKeepWhatACallEscapes(): void
     {
@@ -1153,6 +1184,23 @@ final class TaintFlowGraphTest extends TestCase
 
         // ~1336 bytes a location with a property table, 0 without
         $this->assertLessThan(100, $bytes_per_location);
+    }
+
+    /**
+     * PHP allocates 384 bytes for an object of up to 21 properties, 448 from the 22nd.
+     */
+    public function testLocationFitsIn384Bytes(): void
+    {
+        $before = memory_get_usage();
+        $locations = [];
+        foreach (range(1, 10_000) as $_) {
+            $locations[] = CodeLocation::fromCompactState('/a/b.php', 'b.php', 10, 100, 120, []);
+        }
+        $bytes_per_location = (memory_get_usage() - $before) / 10_000;
+
+        $this->assertCount(10_000, $locations);
+        // with the array holding them: ~429, ~493 with one more property
+        $this->assertLessThan(460, $bytes_per_location);
     }
 
     public function testCompactStateReturnsTheStateItWasMadeFrom(): void

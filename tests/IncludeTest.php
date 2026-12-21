@@ -2057,13 +2057,17 @@ final class IncludeTest extends TestCase
     }
 
     /**
-     * A method whose signature type names an unknown class is not analyzed, and it must not be the first analysis
-     * of it only: a class analyzed again (when another file includes it) has to be skipped the same way, or the
-     * issues depend on which files a process analyzed before.
+     * A method with a parameter whose type names an unknown class is not analyzed, and it must not be the first
+     * analysis of it only: a class analyzed again (when another file includes it) has to be skipped the same way, or
+     * the issues depend on which files a process analyzed before. An unknown class in the return type skips nothing,
+     * in both analyses too.
      */
     #[DataProvider('providerMethodWithUnknownClassInType')]
-    public function testMethodWithUnknownClassInTypeIsSkippedWhenAnalyzedAgain(string $method_header, string $return): void
-    {
+    public function testMethodWithUnknownClassInTypeIsAnalyzedTheSameWayAgain(
+        string $method_header,
+        string $return,
+        string $body_issue,
+    ): void {
         $class_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php';
         $includer_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php';
 
@@ -2080,20 +2084,28 @@ final class IncludeTest extends TestCase
         ');
 
         $this->assertSame(
-            ['file1.php: UndefinedDocblockClass@3'],
+            ['file1.php: UndefinedDocblockClass@3', $body_issue],
             $this->analyzeFilesInOrder(['file1.php', 'file2.php']),
         );
     }
 
     /**
-     * @return array<string, array{string, string}>
+     * @return array<string, array{string, string, string}>
      * @psalm-pure
      */
     public static function providerMethodWithUnknownClassInType(): array
     {
         return [
-            'paramType' => ['/** @param Unknown $a */ public function bar($a): void', ''],
-            'returnType' => ['/** @return list<Unknown> */ public function bar(): array', 'return [];'],
+            'paramType' => [
+                '/** @param Unknown $a */ public function bar($a): void',
+                '',
+                'file1.php: UnanalyzedCode@4',
+            ],
+            'returnType' => [
+                '/** @return list<Unknown> */ public function bar(): array',
+                'return [];',
+                'file1.php: UndefinedFunction@4',
+            ],
         ];
     }
 

@@ -18,11 +18,9 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
-use Psalm\Issue\ImpureVariable;
 use Psalm\Issue\InvalidArrayAssignment;
 use Psalm\Issue\PossiblyInvalidArrayAssignment;
 use Psalm\IssueBuffer;
-use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -34,15 +32,17 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyMixed;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_key_first;
 use function array_shift;
 use function array_unshift;
 use function count;
 use function is_int;
+use function is_string;
 use function max;
-use function strtok;
 use function strtolower;
 
 /**
@@ -123,7 +123,7 @@ final class UnsetAnalyzer
 
                 if ($container_type !== null && $container_type->hasString()) {
                     // PHP throws an Error for a string, whatever the offset is
-                    $issue_location = new CodeLocation($statements_analyzer->getSource(), $var);
+                    $issue_location = new CodeLocation($statements_analyzer, $var);
                     IssueBuffer::maybeAdd(
                         $container_type->isString()
                             ? new InvalidArrayAssignment(
@@ -139,6 +139,8 @@ final class UnsetAnalyzer
                 }
             }
 
+            self::chargeWrite($statements_analyzer, $var, $context);
+
             $var_id = ExpressionIdentifier::getExtendedVarId(
                 $var,
                 $statements_analyzer->getFQCLN(),
@@ -146,22 +148,6 @@ final class UnsetAnalyzer
             );
 
             if ($var_id) {
-                if ($context->isMutationFree()
-                    && (VariableFetchAnalyzer::isSuperGlobal((string) strtok($var_id, '['))
-                        || isset($context->references_to_external_scope[$var_id])
-                        || isset($context->referenced_globals[$var_id])
-                    )
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new ImpureVariable(
-                            'Cannot modify global ' . $var_id . ' in a '
-                                . Capabilities::toString($context->capabilities) . ' context',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
-
                 $unset_type = $var instanceof PhpParser\Node\Expr\Variable
                     ? $context->vars_in_scope[$var_id] ?? null
                     : $statements_analyzer->node_data->getType($var);
@@ -177,7 +163,7 @@ final class UnsetAnalyzer
                     );
                 }
 
-                FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->getCodebase(), $context, $var_id);
+                FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->codebase, $context, $var_id);
 
                 $context->forgetMethodResultsDependingOn($var_id);
                 $context->remove($var_id);
@@ -216,7 +202,7 @@ final class UnsetAnalyzer
                         $root_var_id,
                         $old_type,
                         new Union(self::removeOffset(
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                             $old_type,
                             $key_type,
                         )),
@@ -258,6 +244,42 @@ final class UnsetAnalyzer
     }
 
     /**
+     * Unsetting an element writes the variable holding the array, while unsetting a variable only drops the binding of
+     * the local scope, unless it is a superglobal
+     */
+    private static function chargeWrite(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $var,
+        Context $context,
+    ): void {
+        $root = $var;
+
+        while ($root instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $root = $root->var;
+
+            $container_type = $statements_analyzer->node_data->getType($root);
+
+            // its offsetUnset() or offsetGet() is charged instead: what holds the object is not written. Nothing is
+            // removed from null
+            if ($container_type !== null
+                && array_all(
+                    $container_type->getAtomicTypes(),
+                    static fn(Atomic $type): bool => $type instanceof TNull || $type->isObjectType(),
+                )
+            ) {
+                return;
+            }
+        }
+
+        if ($root instanceof PhpParser\Node\Expr\Variable
+            && is_string($root->name)
+            && ($root !== $var || VariableFetchAnalyzer::isSuperGlobal('$' . $root->name))
+        ) {
+            AssignmentAnalyzer::chargeRootWrite($statements_analyzer, $context, $root, $root->name, $root !== $var);
+        }
+    }
+
+    /**
      * Removing the element $key of the array $array_var_id, of type $old_type, that a property holds may leave it
      * with a value the type of the property does not allow. The method may still give it an allowed one, so this is
      * checked where the method returns
@@ -289,7 +311,7 @@ final class UnsetAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!UnionTypeComparator::isContainedBy($codebase, $old_type, $declared_type, true, true)) {
             return;
@@ -473,7 +495,7 @@ final class UnsetAnalyzer
         Union $child_type,
         array $path,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         while ($child_expr instanceof PhpParser\Node\Expr\ArrayDimFetch && $child_expr->dim) {
             $parent_var_id = ExpressionIdentifier::getExtendedVarId(
@@ -683,7 +705,7 @@ final class UnsetAnalyzer
 
         $node = DataFlowNode::getForAssignment(
             $root_var_id,
-            new CodeLocation($statements_analyzer->getSource(), $var->var),
+            new CodeLocation($statements_analyzer, $var->var),
         );
 
         $graph->addNode($node);
