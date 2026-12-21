@@ -12,6 +12,7 @@ use function assert;
 use function count;
 use function is_bool;
 use function is_int;
+use function ord;
 use function pack;
 use function strlen;
 use function strpos;
@@ -141,7 +142,7 @@ final class NodeTable
      */
     public function encode(DataFlowNode $node): string|DataFlowNode
     {
-        if ($node->taintSource !== null || $node->path_types !== [] || $node->context !== null) {
+        if ($node->taintSource !== null || $node->path_types !== []) {
             return $node;
         }
 
@@ -238,10 +239,7 @@ final class NodeTable
      */
     private static function flags(string $row): int
     {
-        $values = unpack('C', $row);
-        assert($values !== false);
-
-        return $values[1];
+        return ord($row[0]);
     }
 
     /**
@@ -469,7 +467,7 @@ final class NodeTable
     public function withoutSpecialization(string $id, string|DataFlowNode $row): string|DataFlowNode
     {
         if ($row instanceof DataFlowNode) {
-            return $row->withSpecialization($id, null, null, null);
+            return $row->withSpecialization($id, null, null);
         }
 
         $flags = self::flags($row);
