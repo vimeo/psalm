@@ -128,6 +128,20 @@ final class SuperGlobalsTest extends TestCase
             ],
         ];
 
+        yield 'nestedRequestArrayMayBeEmpty' => [
+            'code' => '<?php
+                // ?a[__Host-b]=c gives ["a" => []]
+                $value = $_GET["a"] ?? "";
+                echo is_array($value) && $value === [] ? 1 : 0;
+
+                $nested = $_POST["a"]["b"] ?? "";
+                echo is_array($nested) && $nested === [] ? 1 : 0;
+
+                $size = $_FILES["a"]["size"] ?? 0;
+                echo is_array($size) && $size === [] ? 1 : 0;
+            ',
+        ];
+
         yield 'requestValuesAreTypedAtAnyDepth' => [
             'code' => '<?php
                 $deep = $_GET["a"]["b"]["c"]["d"] ?? null;
@@ -152,9 +166,9 @@ final class SuperGlobalsTest extends TestCase
                 }
             ',
             'assertions' => [
-                '$deep===' => 'non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
-                '$post===' => 'non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
-                '$request===' => 'non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                '$deep===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                '$post===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                '$request===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
                 '$value===' => 'false|string',
             ],
         ];
@@ -165,7 +179,13 @@ final class SuperGlobalsTest extends TestCase
                 final class Input {
                     /** @param RequestInput $value */
                     public static function first(array|string $value): string {
-                        return is_string($value) ? $value : self::first(reset($value));
+                        if (is_string($value)) {
+                            return $value;
+                        }
+
+                        $first = reset($value);
+
+                        return $first === false ? "" : self::first($first);
                     }
                 }
 
@@ -198,8 +218,8 @@ final class SuperGlobalsTest extends TestCase
                 $error = $_FILES["many"]["error"]["a"]["b"] ?? null;
             ',
             'assertions' => [
-                '$size===' => 'int<0, max>|non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::UploadedSizes>|null',
-                '$error===' => 'int<0, 8>|non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::UploadedErrors>|null',
+                '$size===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::UploadedSizes>|int<0, max>|null',
+                '$error===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::UploadedErrors>|int<0, 8>|null',
             ],
         ];
 
@@ -208,7 +228,7 @@ final class SuperGlobalsTest extends TestCase
                 $path = $_FILES["many"]["full_path"][0] ?? null;
             ',
             'assertions' => [
-                '$path===' => 'non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                '$path===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
             ],
             'ignored_issues' => [],
             'php_version' => '8.1',
@@ -221,7 +241,7 @@ final class SuperGlobalsTest extends TestCase
             ',
             'assertions' => [
                 '$post===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>',
-                '$name===' => 'non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                '$name===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
             ],
             'ignored_issues' => [],
             'php_version' => '8.4',
@@ -565,7 +585,7 @@ final class SuperGlobalsTest extends TestCase
             'code' => '<?php
                 echo trim($_GET["a"]["b"]["c"] ?? "");
             ',
-            'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:27 - Argument 1 of trim expects string, but possibly different type non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string provided',
+            'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:27 - Argument 1 of trim expects string, but possibly different type array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string provided',
         ];
 
         yield 'requestValueTypeIsNotFromADocblock' => [
@@ -621,18 +641,22 @@ final class SuperGlobalsTest extends TestCase
             'error_message' => 'UndefinedInterface',
         ];
 
-        yield 'uploadedFileGivenAsOneFileWithAnOptionalFullPath' => [
+        yield 'importedRequestInputIsFromADocblockAtAnyDepth' => [
             'code' => '<?php
-                /** @param array{name: string, full_path?: string, type: string, tmp_name: string, error: int, size: int} $file */
-                function save(array $file): void {
-                    echo $file["name"];
+                /** @psalm-import-type RequestInput from Psalm\RecursiveTypes */
+                final class Input {
+                    /** @param array{a: RequestInput} $values */
+                    public static function show(array $values): void {
+                        $value = $values["a"]["b"]["c"] ?? "";
+                        if (is_int($value)) {
+                            echo $value;
+                        }
+                    }
                 }
 
-                save($_FILES["f"]);
+                echo is_string($_GET["a"]["b"]["c"] ?? "") ? 1 : 0;
             ',
-            'error_message' => 'ArgumentTypeCoercion',
-            'error_levels' => [],
-            'php_version' => '8.1',
+            'error_message' => 'DocblockTypeContradiction',
         ];
 
         yield 'requestInputHoldsNoInt' => [
@@ -647,7 +671,7 @@ final class SuperGlobalsTest extends TestCase
 
                 Input::show(["a" => ["b" => ["c" => 1]]]);
             ',
-            'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:29 - Argument 1 of Input::show expects non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string, but array{a: array{b: array{c: 1}}} provided',
+            'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:29 - Argument 1 of Input::show expects array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string, but array{a: array{b: array{c: 1}}} provided',
             'error_levels' => ['ForbiddenCode'],
             'php_version' => '8.0',
         ];
