@@ -129,9 +129,6 @@ final class ClassTest extends TestCase
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props
-     */
-    /**
      * @param list<string> $expected_issues line and type of each issue
      */
     #[DataProvider('providerClassLikesThatExtendEachOther')]
@@ -269,6 +266,9 @@ final class ClassTest extends TestCase
         ];
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props
+     */
     public function testExtendsMysqli(): void
     {
         $this->addFile(

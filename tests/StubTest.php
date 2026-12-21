@@ -14,6 +14,7 @@ use Psalm\Exception\CodeException;
 use Psalm\Exception\ConfigException;
 use Psalm\Exception\InvalidClasslikeOverrideException;
 use Psalm\Exception\InvalidMethodOverrideException;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\IncludeCollector;
@@ -29,6 +30,7 @@ use Psalm\Type;
 use Psalm\Type\Union;
 
 use function array_column;
+use function array_map;
 use function array_values;
 use function assert;
 use function dirname;
@@ -2929,6 +2931,70 @@ final class StubTest extends DeferredAnalyzerTestCase
                 . ' in the constructor'],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
         );
+    }
+
+    /**
+     * @param list<string> $expected_issues line and type of each issue
+     */
+    #[DataProvider('providerClassLikesThatExtendEachOtherAndAStub')]
+    public function testClassLikesThatExtendEachOtherAndAStub(string $code, array $expected_issues): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/class_and_interface_without_members.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame($expected_issues, array_map(
+            static fn(IssueData $issue): string => $issue->line_from . ' ' . $issue->type,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{code: string, expected_issues: list<string>}>
+     * @psalm-pure
+     */
+    public static function providerClassLikesThatExtendEachOtherAndAStub(): iterable
+    {
+        return [
+            'classesAndAnInterfaceOfAStub' => [
+                'code' => '<?php
+                    class A extends B {}
+                    class B extends A implements \Vendor\StubbedInterface {}',
+                'expected_issues' => ['2 CircularReference', '3 CircularReference'],
+            ],
+            'interfacesAndAnInterfaceOfAStub' => [
+                'code' => '<?php
+                    interface A extends B {}
+                    interface B extends A, \Vendor\StubbedInterface {}',
+                'expected_issues' => ['2 CircularReference', '3 CircularReference'],
+            ],
+            'classThatImplementsItselfAndExtendsAClassOfAStub' => [
+                'code' => '<?php
+                    class A extends \Vendor\StubbedClass implements A {}',
+                'expected_issues' => ['2 CircularReference', '2 UndefinedInterface'],
+            ],
+        ];
     }
 
     public function testStubWithConstructorReportsPropertyNotSetInConstructor(): void

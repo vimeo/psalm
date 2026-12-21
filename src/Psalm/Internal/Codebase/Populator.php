@@ -1228,11 +1228,13 @@ final class Populator
             foreach ($this->invalid_class_storages[$fq_classlike_name_lc] as $dependency) {
                 // Dependencies may not be fully set yet, so we have to loop through dependencies of dependencies
                 $dependencies = [strtolower($dependency->name) => true];
+                $seen_dependencies = [];
                 do {
                     $current_dependency_name = key(array_splice($dependencies, 0, 1)); // Key shift
                     assert($current_dependency_name !== null);
                     $current_dependency = $storage_provider->get($current_dependency_name);
-                    $dependencies += $current_dependency->dependent_classlikes;
+                    $seen_dependencies[$current_dependency_name] = true;
+                    $dependencies += array_diff_key($current_dependency->dependent_classlikes, $seen_dependencies);
 
                     if (isset($current_dependency->dependent_classlikes[$fq_classlike_name_lc])) {
                         if ($dependency->location) {
@@ -1345,9 +1347,13 @@ final class Populator
 
                 unset($this->stale_class_storages[$dependency]);
 
+                // all of them first: those that extend each other would give the dependency back to one another
                 foreach ($storages as $storage) {
                     unset($storage->invalid_dependencies[$dependency]);
                     $storage->populated = false;
+                }
+
+                foreach ($storages as $storage) {
                     $this->populateClassLikeStorage($storage);
                     $repopulated = true;
                 }
