@@ -4568,6 +4568,218 @@ final class ConditionalReturnTypeTest extends TestCase
                     }
                     PHP,
             ],
+            'paramConditionExcludesFalseFromTheTemplateOfTheParam' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return ($value is false ? never : T)
+                     */
+                    function orFail(mixed $value): mixed
+                    {
+                        if ($value === false) {
+                            throw new RuntimeException('Failed');
+                        }
+
+                        return $value;
+                    }
+
+                    function firstLine(string $path): string
+                    {
+                        $file = orFail(fopen($path, 'r'));
+
+                        return (string) fgets($file);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'paramConditionNarrowsTheTemplateOfTheParamInBothBranches' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return ($value is null ? never : T)
+                     */
+                    function notNull(mixed $value): mixed { throw new Exception(); }
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return ($value is not null ? list<T> : null)
+                     */
+                    function wrap(mixed $value): ?array { throw new Exception(); }
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return ($value is string ? array{T} : T)
+                     */
+                    function wrapString(mixed $value): mixed { throw new Exception(); }
+                    /** @return int|string|false|null */
+                    function source(): mixed { return 1; }
+
+                    $not_null = notNull(source());
+                    $wrap = wrap(source());
+                    $wrap_string = wrapString(source());
+                    PHP,
+                'assertions' => [
+                    '$not_null===' => 'false|int|string',
+                    '$wrap===' => 'list<false|int|string>|null',
+                    '$wrap_string===' => 'false|int|list{string}|null',
+                ],
+                'ignored_issues' => ['LessSpecificReturnType'],
+                'php_version' => '8.0',
+            ],
+            'paramConditionNarrowsAnArgumentWithTypeVariables' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return ($value is null ? never : T)
+                     */
+                    function notNull(mixed $value): mixed { throw new Exception(); }
+
+                    /** @param list<ArrayObject<int, int>> $list */
+                    function takesInts(array $list): void { echo count($list); }
+                    takesInts(notNull(rand(0, 1) ? [new ArrayObject()] : null));
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nestedParamConditionsNarrowTheTemplateOfTheParam' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return ($value is null ? 1.5 : ($value is false ? never : T))
+                     */
+                    function f(mixed $value): mixed { throw new Exception(); }
+                    /** @return int|string|false|null */
+                    function source(): mixed { return 1; }
+
+                    $result = f(source());
+                    PHP,
+                'assertions' => [
+                    '$result===' => 'float(1.5)|int|string',
+                ],
+                'ignored_issues' => ['LessSpecificReturnType'],
+                'php_version' => '8.0',
+            ],
+            'paramConditionOnMethodNarrowsTheMethodTemplateOnly' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template TClass */
+                    final class Box
+                    {
+                        /** @param TClass $held */
+                        public function __construct(public mixed $held) {}
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return ($value is null ? never : T)
+                         */
+                        public function notNull(mixed $value): mixed { throw new Exception(); }
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return ($value is null ? never : T)
+                         */
+                        public static function staticNotNull(mixed $value): mixed { throw new Exception(); }
+
+                        /**
+                         * @param TClass $value
+                         * @return ($value is null ? never : TClass)
+                         */
+                        public function held(mixed $value): mixed { throw new Exception(); }
+                    }
+                    /** @return int|string|false|null */
+                    function source(): mixed { return 1; }
+
+                    /** @var Box<int|string|false|null> $box */
+                    $box = new Box(null);
+                    $method = $box->notNull(source());
+                    $static = Box::staticNotNull(source());
+                    $held = $box->held(source());
+                    PHP,
+                'assertions' => [
+                    '$method===' => 'false|int|string',
+                    '$static===' => 'false|int|string',
+                    '$held===' => 'false|int|null|string',
+                ],
+                'ignored_issues' => ['LessSpecificReturnType'],
+                'php_version' => '8.0',
+            ],
+            'paramConditionKeepsTheTemplateAnotherArgumentBinds' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param T $other
+                     * @return ($value is null ? never : T)
+                     */
+                    function other(mixed $value, mixed $other): mixed { return $other; }
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param T $value
+                     * @param U $other
+                     * @return ($value is null ? never : T)
+                     */
+                    function bounded(mixed $value, mixed $other): mixed { return $other; }
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param array<T> $others
+                     * @return ($value is null ? never : T)
+                     */
+                    function inArray(mixed $value, array $others = []): mixed { return $others[0] ?? $value; }
+                    /** @return int|string|false|null */
+                    function source(): mixed { return 1; }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param ArrayObject<int, T> $others
+                     * @return ($value is null ? never : T)
+                     */
+                    function inObject(mixed $value, ArrayObject $others): mixed { return $others[0] ?? $value; }
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param callable(): T $other
+                     * @return ($value is null ? never : T)
+                     */
+                    function byCallable(mixed $value, callable $other): mixed { return $other(); }
+                    $same = other(source(), source());
+                    $null = other(source(), null);
+                    $bounded = bounded(source(), null);
+                    $in_array = inArray(source(), [source()]);
+                    $no_others = inArray(source());
+                    /** @var ArrayObject<int, int|string|false|null> $object */
+                    $object = new ArrayObject();
+                    $in_object = inObject(source(), $object);
+                    $by_callable = byCallable(source(), static fn(): ?int => null);
+                    PHP,
+                'assertions' => [
+                    '$same===' => 'false|int|null|string',
+                    '$null===' => 'false|int|null|string',
+                    '$bounded===' => 'false|int|null|string',
+                    '$in_array===' => 'false|int|null|string',
+                    '$no_others===' => 'false|int|string',
+                    '$in_object===' => 'false|int|null|string',
+                    '$by_callable===' => 'false|int|null|string',
+                ],
+                'ignored_issues' => ['LessSpecificReturnType'],
+                'php_version' => '8.0',
+            ],
             'unknownTraversableConditionalKeepsBothBranches' => [
                 'code' => <<<'PHP'
                     <?php

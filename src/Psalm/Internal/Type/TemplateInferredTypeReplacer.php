@@ -1734,12 +1734,54 @@ final class TemplateInferredTypeReplacer
             $refined_template_result->lower_bounds[$conditional->param_name][$conditional->defining_class] = [
                 new TemplateBound($candidate_type),
             ];
+
+            $param_template = self::getTemplateOfConditionalParam($conditional, $template_result);
+
+            if ($param_template) {
+                $refined_template_result->lower_bounds
+                    [$param_template->param_name]
+                    [$param_template->defining_class] = [new TemplateBound($candidate_type)];
+            }
         } else {
             (new ConditionalSubjectReplacer($conditional->subject_type, $candidate_type, $codebase))
                 ->traverse($branch_type);
         }
 
         return self::replace($branch_type, $refined_template_result, $codebase);
+    }
+
+    /**
+     * The template `T` of a `@param T $value` a conditional is on, as in `($value is false ? never : T)`, when the
+     * argument for `$value` alone binds it: a branch then narrows both. Another argument for `T` may hold any type of
+     * it in each branch.
+     *
+     * @psalm-mutation-free
+     */
+    private static function getTemplateOfConditionalParam(
+        TConditional $conditional,
+        TemplateResult $template_result,
+    ): ?TTemplateParam {
+        if (!$conditional->as_type->isSingleAtomic()) {
+            return null;
+        }
+
+        $template = $conditional->as_type->getSingleAtomic();
+
+        // a template of the class is also the type of what the object holds
+        if (!$template instanceof TTemplateParam
+            || $template->defining_class !== $conditional->defining_class
+        ) {
+            return null;
+        }
+
+        $bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [];
+        $param_bounds = $template_result->lower_bounds[$conditional->param_name][$conditional->defining_class] ?? [];
+
+        return count($bounds) === 1
+            && count($param_bounds) === 1
+            && $bounds[0]->type->getId() === $param_bounds[0]->type->getId()
+                ? $template
+                : null;
     }
 
     /**
