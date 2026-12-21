@@ -113,22 +113,11 @@ class Union implements TypeNode
     }
 
     /**
-     * The types and aliases of a recursive union, null for another one
-     *
      * @internal
-     * @return non-empty-list<Atomic>|null
-     * @psalm-mutation-free
-     */
-    public function getRecursiveParts(): ?array
-    {
-        return null;
-    }
-
-    /**
      * @param non-empty-list<Atomic> $parts
      * @psalm-mutation-free
      */
-    protected function setRecursiveParts(array $parts): self
+    public function setRecursiveParts(array $parts): self
     {
         return self::makeRecursive($parts, $this->getNonDefaultProperties());
     }
@@ -136,7 +125,7 @@ class Union implements TypeNode
     /**
      * A property RecursiveUnion can't read, as it is private
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     protected static function readProperty(self $union, string $name): mixed
     {
@@ -508,6 +497,7 @@ class Union implements TypeNode
     }
 
     /**
+     * @param-out self $node
      * @phpcsSuppress SlevomatCodingStandard.TypeHints.ParameterTypeHint.MissingAnyTypeHint
      */
     #[Override]

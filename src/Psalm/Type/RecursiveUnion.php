@@ -9,11 +9,9 @@ use Override;
 use Psalm\Internal\SerializedProperties;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\RecursiveUnionCollector;
-use Psalm\Type\Atomic\TTypeAlias;
 
 use function array_all;
 use function array_keys;
-use function array_values;
 
 /**
  * The types of a union inside a recursive type alias, where the aliases are not unfolded. Reading the atomic types
@@ -68,6 +66,7 @@ final class RecursiveUnion extends Union
     /**
      * Gives the properties that depend on the atomic types, which makeRecursive() leaves unset
      *
+     * @psalm-api PHP calls it when Union reads one of them
      * @psalm-mutation-free
      */
     public function __get(string $name): mixed
@@ -81,7 +80,7 @@ final class RecursiveUnion extends Union
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public function __isset(string $name): bool
     {
@@ -102,7 +101,7 @@ final class RecursiveUnion extends Union
 
     /**
      * @param  array<lowercase-string, string> $aliased_classes
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     #[Override]
     public function toNamespacedString(
@@ -116,7 +115,7 @@ final class RecursiveUnion extends Union
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     #[Override]
     public function isMixed(bool $check_templates = false): bool
@@ -125,7 +124,7 @@ final class RecursiveUnion extends Union
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     #[Override]
     public function isVanillaMixed(): bool
@@ -134,7 +133,7 @@ final class RecursiveUnion extends Union
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     #[Override]
     public function isNever(): bool
@@ -189,36 +188,5 @@ final class RecursiveUnion extends Union
     private function getTaintsToRemoveOfUnfolded(int $input_taints): int
     {
         return parent::getTaintsToRemoveOfLayer($input_taints, true);
-    }
-
-    /**
-     * @phpcsSuppress SlevomatCodingStandard.TypeHints.ParameterTypeHint.MissingAnyTypeHint
-     */
-    #[Override]
-    public static function visitMutable(MutableTypeVisitor $visitor, &$node, bool $cloned): bool
-    {
-        $result = true;
-        $changed = false;
-        $parts = $node->getRecursiveParts() ?? array_values($node->getAtomicTypes());
-        foreach ($parts as &$part) {
-            // an alias can't hold a template, or anything else to replace: only the types next to it can
-            if ($part instanceof TTypeAlias) {
-                continue;
-            }
-
-            $part_orig = $part;
-            $result = $visitor->traverse($part);
-            $changed = $changed || $part_orig !== $part;
-            if (!$result) {
-                break;
-            }
-        }
-        unset($part);
-
-        if ($changed) {
-            $node = $node->setRecursiveParts($parts);
-        }
-
-        return $result;
     }
 }
