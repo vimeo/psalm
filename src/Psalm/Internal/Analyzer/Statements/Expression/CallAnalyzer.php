@@ -2687,8 +2687,7 @@ abstract class CallAnalyzer
                                         $atomic_type,
                                         AssertionFinder::getComparand(
                                             $atomic_type,
-                                            '*' . (int) $expr->getAttribute('startFilePos')
-                                                . ':' . (int) $expr->getAttribute('endFilePos')
+                                            ExpressionIdentifier::getPositionId($expr)
                                                 . ':' . $assertion_type_atomic->param_name,
                                         ),
                                     );

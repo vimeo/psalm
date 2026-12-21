@@ -531,6 +531,16 @@ final class ExpressionIdentifier
     }
 
     /**
+     * What stands for the value of an expression without an id: a key starting with `*` is no variable
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getPositionId(PhpParser\Node\Expr $expr): string
+    {
+        return '*' . (int) $expr->getAttribute('startFilePos') . ':' . (int) $expr->getAttribute('endFilePos');
+    }
+
+    /**
      * Whether $key names $var_id in an offset, a property name or the arguments of a remembered call (`$a[$v]`,
      * `$o->{$v}`, `f($v)`), or is an item or property of it (`$v[0]`, `$v->p`): what is known about $key is stale
      * once $var_id is assigned

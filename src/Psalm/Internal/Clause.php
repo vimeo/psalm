@@ -436,6 +436,22 @@ final class Clause implements Stringable
         );
     }
 
+    /**
+     * The clause as one that isn't redundant with what is already known
+     */
+    public function asGenerated(): self
+    {
+        return new self(
+            $this->possibilities,
+            $this->creating_conditional_id,
+            $this->creating_object_id,
+            $this->wedge,
+            $this->reconcilable,
+            true,
+            $this->redefined_vars,
+        );
+    }
+
     public function removePossibilities(string $var_id): ?self
     {
         $possibilities = $this->possibilities;
