@@ -851,7 +851,13 @@ final class FunctionCallReturnTypeFetcher
         );
         $graph->addNode($return_node);
 
-        self::taintUsingStorage($storage, $graph, $return_node, $statements_analyzer->codebase->getInputTaints());
+        self::taintUsingCallableStorage(
+            $statements_analyzer->codebase,
+            $callable_id,
+            $storage,
+            $graph,
+            $return_node,
+        );
 
         // @psalm-flow: connect the actual argument nodes directly to the return. The
         // per-function argument nodes taintUsingFlows() relies on are not created for a
@@ -1277,11 +1283,12 @@ final class FunctionCallReturnTypeFetcher
                 $callable_specialization_location,
             );
             $graph->addNode($callable_return_node);
-            self::taintUsingStorage(
+            self::taintUsingCallableStorage(
+                $statements_analyzer->codebase,
+                $callable_id,
                 $callable_storage,
                 $graph,
                 $callable_return_node,
-                $statements_analyzer->codebase->getInputTaints(),
             );
             $graph->addPath($callable_return_node, $return_node, 'callable-return');
         } else {
@@ -2045,6 +2052,29 @@ final class FunctionCallReturnTypeFetcher
         }
 
         return $nodes;
+    }
+
+    /**
+     * Adds the sources a call of the function-like $callable_id names returns into $return_node
+     */
+    private static function taintUsingCallableStorage(
+        Codebase $codebase,
+        string $callable_id,
+        FunctionLikeStorage $storage,
+        TaintFlowGraph $graph,
+        DataFlowNode $return_node,
+    ): void {
+        if ($storage instanceof MethodStorage) {
+            MethodCallReturnTypeFetcher::taintUsingStorage(
+                $codebase,
+                MethodIdentifier::wrap($callable_id),
+                $storage,
+                $graph,
+                $return_node,
+            );
+        } else {
+            self::taintUsingStorage($storage, $graph, $return_node, $codebase->getInputTaints());
+        }
     }
 
     /**
