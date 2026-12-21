@@ -6287,6 +6287,26 @@ final class TaintTest extends TestCase
                 function sign(DateTimeInterface $date, string $data): string {
                     return hash_hmac("sha256", $data, $date->format((string) getenv("FORMAT")));
                 }',
+            // what an inherited method leaves in a reference is what the same call gave it
+            'referenceWrittenByAnInheritedMethod' => '
+                class Keys {
+                    public int $reads = 0;
+                    public function read(string $default, string &$key): void {
+                        $this->reads++;
+                        $key = $default;
+                    }
+                }
+                final class SubKeys extends Keys {}
+                function sign(string $data): string {
+                    $key = "";
+                    (new SubKeys())->read("0123456789abcdef", $key);
+                    return hash_hmac("sha256", $data, $key); // TaintedHardcodedSecret
+                }
+                function signWithEnv(string $data): string {
+                    $key = "";
+                    (new SubKeys())->read((string) getenv("KEY"), $key);
+                    return hash_hmac("sha256", $data, $key);
+                }',
             'constants' => '
                 const GLOBAL_KEY = "0123456789abcdef";
                 final class SecurityHelper {
@@ -12969,6 +12989,22 @@ final class TaintTest extends TestCase
                     new Comments(["comment" => (string) $_GET["comment"]]);
                     (new Activity([]))->printIds();',
             ],
+            'dontTaintTheVariableAnInheritedMethodWritesByReferenceWithWhatAnotherSubclassGivesIt' => [
+                'code' => '<?php // --taint-analysis
+                    class A {
+                        public function load(string $in, string &$out): void {
+                            $out = $in;
+                        }
+                    }
+                    final class B extends A {}
+                    final class C extends A {}
+
+                    $o = "";
+                    (new B())->load((string) $_GET["x"], $o);
+                    $p = "";
+                    (new C())->load("safe", $p);
+                    echo $p;',
+            ],
             'dontPassWhatAnInheritedBodyGivesSelfCallsToTheOverridesOfSubclasses' => [
                 'code' => '<?php // --taint-analysis
                     class Base {
@@ -18613,6 +18649,27 @@ final class TaintTest extends TestCase
                     /** @psalm-taint-specialize */
                     function f(string $s): string {
                         $b = new Box();
+                        $b->set($s);
+                        return $b->v;
+                    }
+
+                    f((string) $_GET["x"]);
+                    echo f("safe");',
+            ],
+            'specializedCallsStayApartThroughTheInheritedSetterOfAnObjectTheyMake' => [
+                'code' => '<?php // --taint-analysis
+                    class Box {
+                        public string $v = "";
+
+                        final public function set(string $s): void {
+                            $this->v = $s;
+                        }
+                    }
+                    final class SmallBox extends Box {}
+
+                    /** @psalm-taint-specialize */
+                    function f(string $s): string {
+                        $b = new SmallBox();
                         $b->set($s);
                         return $b->v;
                     }
@@ -44882,6 +44939,51 @@ final class TaintTest extends TestCase
                     echo $m->swap("safe");',
                 'error_message' => 'TaintedHtml',
             ],
+            'aDespecializedVariadicMethodCalledInASpecializedCallReturnsToALaterCallWhatItKeptInAProperty' => [
+                'code' => '<?php // --taint-analysis
+                    final class Memo {
+                        private string $v = "";
+
+                        public function swap(string ...$s): string {
+                            $old = $this->v;
+                            $this->v = implode("", $s);
+                            return $old;
+                        }
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function first(Memo $m, string $s): void {
+                        $m->swap("a", $s);
+                    }
+
+                    $m = new Memo();
+                    first($m, (string) $_GET["x"]);
+                    echo $m->swap("safe");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'aDespecializedInheritedMethodCalledInASpecializedCallReturnsToALaterCallWhatItKeptInAProperty' => [
+                'code' => '<?php // --taint-analysis
+                    class Memo {
+                        private string $v = "";
+
+                        final public function swap(string $s): string {
+                            $old = $this->v;
+                            $this->v = $s;
+                            return $old;
+                        }
+                    }
+                    final class Sub extends Memo {}
+
+                    /** @psalm-taint-specialize */
+                    function first(Sub $m, string $s): void {
+                        $m->swap($s);
+                    }
+
+                    $m = new Sub();
+                    first($m, (string) $_GET["x"]);
+                    echo $m->swap("safe");',
+                'error_message' => 'TaintedHtml',
+            ],
             'aPropertySetByADespecializedMethodInASpecializedCallReachesAGetterCalledElsewhere' => [
                 'code' => '<?php // --taint-analysis
                     final class Cache {
@@ -45217,6 +45319,91 @@ final class TaintTest extends TestCase
                     final class B extends A {}
 
                     echo B::get((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheVariableAnInheritedMethodWritesByReference' => [
+                'code' => '<?php // --taint-analysis
+                    class A {
+                        public function load(string $in, string &$out): void {
+                            $out = $in;
+                        }
+                    }
+                    final class B extends A {}
+
+                    $o = "";
+                    (new B())->load((string) $_GET["x"], $o);
+                    echo $o;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheVariableAParentMethodWritesByReference' => [
+                'code' => '<?php // --taint-analysis
+                    class A {
+                        public function load(string $in, string &$out): void {
+                            $out = $in;
+                        }
+                    }
+                    final class B extends A {
+                        public function get(string $in): string {
+                            $o = "";
+                            parent::load($in, $o);
+                            return $o;
+                        }
+                    }
+
+                    echo (new B())->get((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheVariableAnInheritedConstructorWritesByReference' => [
+                'code' => '<?php // --taint-analysis
+                    class A {
+                        public function __construct(string $in, string &$out) {
+                            $out = $in;
+                        }
+                    }
+                    final class B extends A {}
+
+                    $o = "";
+                    new B((string) $_GET["x"], $o);
+                    echo $o;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheVariableAnInheritedMethodWritesByReferenceInAVariadic' => [
+                'code' => '<?php // --taint-analysis
+                    class A {
+                        public function load(string $in, string &...$out): void {
+                            foreach ($out as &$o) {
+                                $o = $in;
+                            }
+                        }
+                    }
+                    final class B extends A {}
+
+                    $o = "";
+                    $p = "";
+                    (new B())->load((string) $_GET["x"], $o, $p);
+                    echo $o;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheVariableAnOverrideOfAnInheritedMethodWritesByReference' => [
+                'code' => '<?php // --taint-analysis
+                    class A {
+                        public function load(string &$out): void {
+                            $out = "a";
+                        }
+                    }
+                    class B extends A {}
+                    final class C extends B {
+                        public function load(string &$out): void {
+                            $out = (string) $_GET["x"];
+                        }
+                    }
+
+                    function f(B $b): void {
+                        $o = "";
+                        $b->load($o);
+                        echo $o;
+                    }
+                    f(new C());',
                 'error_message' => 'TaintedHtml',
             ],
             'staticCallThroughSubclassOfTraitMethod' => [
