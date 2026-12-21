@@ -1781,6 +1781,62 @@ final class TryCatchTest extends TestCase
                         }
                     }',
             ],
+            'finallySeesAVariableOnlyTheLoopDefinesWhenTheCodeAfterTheLoopThrows' => [
+                'code' => '<?php
+                    function mayThrow(): void {}
+
+                    function leftByABreak(): void {
+                        try {
+                            foreach ([1, 2] as $_) {
+                                if (rand(0, 1)) {
+                                    $x = "a";
+                                    break;
+                                }
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } finally {
+                            if (isset($x) && is_string($x)) {
+                                echo $x;
+                            }
+                        }
+                    }
+
+                    function continued(): void {
+                        try {
+                            foreach ([1, 2] as $_) {
+                                if (rand(0, 1)) {
+                                    $x = "a";
+                                    continue;
+                                }
+                                $x = "b";
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } finally {
+                            if (isset($x) && is_string($x)) {
+                                echo $x;
+                            }
+                        }
+                    }
+
+                    function openedThenReleased(): void {
+                        try {
+                            foreach (["a", "b"] as $path) {
+                                if (is_file($path)) {
+                                    $handle = fopen($path, "r");
+                                    break;
+                                }
+                            }
+                            mayThrow();
+                            $handle = null;
+                        } finally {
+                            if (isset($handle) && is_resource($handle)) {
+                                fclose($handle);
+                            }
+                        }
+                    }',
+            ],
             'finallySeesWhatABreakTwoOutOfTheTryLeaves' => [
                 'code' => '<?php
                     function f(bool $c): void {

@@ -2195,6 +2195,7 @@ final class LoopAnalyzer
             if ($types) {
                 $context->vars_in_scope[$var_id] = Type::combineUnionTypeArray($types, null)
                     ->setPossiblyUndefined(true);
+                $context->possibly_assigned_var_ids[$var_id] = true;
             }
         }
     }
@@ -2268,7 +2269,8 @@ final class LoopAnalyzer
             return;
         }
 
-        $has_break = in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true);
+        // the code after this loop is not reached from a `break 2` that passes through it
+        $has_break = $loop_scope->vars_at_breaks !== null;
         $has_continue = in_array(ScopeAnalyzer::ACTION_CONTINUE, $loop_scope->final_actions, true);
 
         foreach ($inner_context->vars_in_scope as $var_id => $type) {

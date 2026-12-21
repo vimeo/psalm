@@ -40,6 +40,12 @@ final class BreakAnalyzer
                 : ScopeAnalyzer::ACTION_BREAK;
         }
 
+        // `break 2` or more also leaves the loops around the innermost one, up to the one it targets
+        for ($i = 0, $passed_scope = $loop_scope; $i < $loops_between && $passed_scope; $i++) {
+            $passed_scope->addPassingBreak($context);
+            $passed_scope = $passed_scope->loop_parent_context->loop_scope;
+        }
+
         if ($targets_switch) {
             // the case of the switch the break leaves, which a `break 2` or more reaches past the inner switches
             $case_scope = $context->case_scope;
@@ -59,7 +65,6 @@ final class BreakAnalyzer
             $target_scope ??= $loop_scope;
 
             if ($target_scope) {
-                // `break 2` or more also leaves the loops around the innermost one, up to the one it targets
                 if ($target_scope !== $loop_scope) {
                     $target_scope->final_actions[] = ScopeAnalyzer::ACTION_BREAK;
                 }

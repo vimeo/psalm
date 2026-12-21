@@ -156,6 +156,14 @@ final class LoopScope
     public ?array $vars_at_breaks = null;
 
     /**
+     * What the variables hold where a `break 2` or more passes through the loop to leave one around it. It says
+     * nothing of the code after this loop, but a foreach by reference has written it to the item
+     *
+     * @var array<string, Union>|null
+     */
+    public ?array $vars_at_passing_breaks = null;
+
+    /**
      * The properties and offsets known before the loop that a break out of it no longer knows (their object or array
      * was assigned): they aren't known after the loop either
      *
@@ -301,6 +309,14 @@ final class LoopScope
             $this->addVarsDefinedAtBreak($context);
             ++$this->break_count;
         }
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function addPassingBreak(Context $context): void
+    {
+        $this->vars_at_passing_breaks = self::addVarsAtJump($this->vars_at_passing_breaks, $context->vars_in_scope);
     }
 
     /**
