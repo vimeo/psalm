@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal;
 
+use Amp\Serialization\SerializationException;
 use Amp\Serialization\Serializer;
 use DirectoryIterator;
 use Generator;
@@ -43,6 +44,7 @@ use function hash_init;
 use function hash_update;
 use function ini_get;
 use function intdiv;
+use function is_array;
 use function is_dir;
 use function is_file;
 use function iterator_to_array;
@@ -54,6 +56,7 @@ use function rename;
 use function restore_error_handler;
 use function set_error_handler;
 use function str_ends_with;
+use function str_starts_with;
 use function stream_copy_to_stream;
 use function stream_get_contents;
 use function strlen;
@@ -205,28 +208,51 @@ final class Cache
             $this->lock = $lock;
         }
 
+        $this->readConsolidatedIndex();
+    }
+
+    /**
+     * Without an index that can be read, the consolidated entries are absent until consolidate() replaces it
+     */
+    private function readConsolidatedIndex(): void
+    {
+        $this->consolidated = [];
+        $this->consolidated_path = null;
+        $this->consolidated_serializer = $this->serializer;
+        $this->dictionary = null;
+
         $index = file_exists($this->dir . self::CONSOLIDATED_INDEX)
             ? @file_get_contents($this->dir . self::CONSOLIDATED_INDEX)
             : false;
-        if ($index !== false) {
+        if ($index === false) {
+            return;
+        }
+
+        try {
             /**
              * @var array{
              *     string,
              *     array<array-key, array{string, int, int}>,
              *     array{string, string, int}|null,
-             * } $index
+             * }|scalar|null $index igbinary returns null or false for what it can't read
              */
-            $index = $this->serializer->unserialize($index);
-            [$data_file, $entries, $dictionary] = $index;
-            $this->consolidated_path = $this->dir . $data_file;
-            // Records compressed with a dictionary that is not the one they were made with are not readable:
-            // they are absent, until consolidate() replaces the data file
-            if ($dictionary === null || hash('xxh128', $dictionary[0]) === $dictionary[1]) {
-                $this->consolidated = $entries;
-                $this->dictionary = $dictionary;
-                if ($dictionary !== null && $this->serializer instanceof ZstdSerializer) {
-                    $this->consolidated_serializer = $this->serializer->withDictionary($dictionary[0]);
-                }
+            $index = self::quietly(fn(): mixed => $this->serializer->unserialize($index));
+        } catch (SerializationException) {
+            return;
+        }
+        if (!is_array($index)) {
+            return;
+        }
+
+        [$data_file, $entries, $dictionary] = $index;
+        $this->consolidated_path = $this->dir . $data_file;
+        // Records compressed with a dictionary that is not the one they were made with are not readable:
+        // they are absent, until consolidate() replaces the data file
+        if ($dictionary === null || hash('xxh128', $dictionary[0]) === $dictionary[1]) {
+            $this->consolidated = $entries;
+            $this->dictionary = $dictionary;
+            if ($dictionary !== null && $this->serializer instanceof ZstdSerializer) {
+                $this->consolidated_serializer = $this->serializer->withDictionary($dictionary[0]);
             }
         }
     }
@@ -263,6 +289,8 @@ final class Cache
 
         flock($this->lock, LOCK_UN);
         flock($this->lock, LOCK_EX);
+        // another process may have consolidated the cache since this one opened it
+        $this->readConsolidatedIndex();
 
         $data_file = 'consolidated-' . bin2hex(random_bytes(8)) . '.data';
         $out = fopen($this->dir . $data_file, 'wb');
@@ -323,6 +351,7 @@ final class Cache
 
         // Entries of the previous data file that no newer record replaced, in file order
         $previous = null;
+        $previous_size = 0;
         foreach ($this->consolidated as $key => [$hash, $previous_offset, $length]) {
             $key = (string) $key;
             if (isset($entries[$key])) {
@@ -340,8 +369,17 @@ final class Cache
 
             if ($previous === null) {
                 assert($this->consolidated_path !== null);
-                $previous = fopen($this->consolidated_path, 'rb');
-                Assert::notFalse($previous);
+                $previous_path = $this->consolidated_path;
+                $previous = self::quietly(static fn(): mixed => fopen($previous_path, 'rb'));
+                if ($previous === false) {
+                    $previous = null;
+                    break;
+                }
+                $previous_size = fstat($previous)['size'] ?? 0;
+            }
+            // the data file was cut short: the entry is dropped
+            if ($previous_offset + $length > $previous_size) {
+                continue;
             }
             Assert::eq(stream_copy_to_stream($previous, $out, $length, $previous_offset), $length);
             $add($key, $hash, $length);
@@ -358,8 +396,15 @@ final class Cache
         ));
         Assert::true(rename($index_path . '.new', $index_path));
 
-        if ($this->consolidated_path !== null) {
-            unlink($this->consolidated_path);
+        // the previous data file, and those an index that can't be read left
+        foreach (new DirectoryIterator($this->dir) as $f) {
+            $name = $f->getFilename();
+            if ($name !== $data_file
+                && str_starts_with($name, 'consolidated-')
+                && str_ends_with($name, '.data')
+            ) {
+                unlink($f->getPathname());
+            }
         }
         $this->consolidated = $entries;
         $this->dictionary = $dictionary;
@@ -580,6 +625,10 @@ final class Cache
         ) {
             $entry = $this->readConsolidated($key, $hash);
             $from_consolidated = $entry !== null;
+            if ($entry === null) {
+                // the record is damaged: no hash is its hash anymore, so that saveItem() writes the item again
+                $this->consolidated[$key][0] = '';
+            }
         }
         if ($entry === null) {
             $entry = self::readRecord($this->dir . hash('xxh128', $key), 0, null, $key, $hash);
