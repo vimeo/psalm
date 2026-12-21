@@ -17147,6 +17147,23 @@ final class TaintTest extends TestCase
                         echo $b;
                     }',
             ],
+            'dontTaintAVariableWithWhatAnotherCallableOfTheCallLeavesInAReference' => [
+                'code' => '<?php
+                    final class Ops {
+                        public static function load(string &$a, string &$b): void { $a = (string) $_GET["a"]; }
+
+                        public static function copy(string &$a, string &$b): void { $b = $a; }
+                    }
+
+                    function show(bool $first): void {
+                        $a = "";
+                        $b = "";
+                        $same = &$a;
+                        call_user_func_array($first ? "Ops::load" : "Ops::copy", [&$a, &$b]);
+                        echo $b;
+                        echo strlen($same);
+                    }',
+            ],
             'dontTaintAStaticPropertyWithWhatAnotherOfTheSameNameHolds' => [
                 'code' => '<?php
                     class Page {
@@ -21088,6 +21105,24 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintAReferenceOneOfTheMethodsOfCallUserFuncArrayLeavesAsItWas' => [
+                'code' => '<?php
+                    final class Ops {
+                        public static function reset(string &$a, string &$b): void { $a = "safe"; }
+
+                        public static function copy(string &$a, string &$b): void { $b = $a; }
+                    }
+
+                    function show(bool $first): void {
+                        $a = (string) $_GET["a"];
+                        $b = "";
+                        $same = &$a;
+                        call_user_func_array($first ? "Ops::reset" : "Ops::copy", [&$a, &$b]);
+                        echo $a;
+                        echo strlen($same);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintAContainerWhoseOverrideCallsItsBuiltinParent' => [
                 'code' => '<?php
                     /**
@@ -21211,7 +21246,29 @@ final class TaintTest extends TestCase
                     echo (string) $bag->offsetGet("a");',
                 'error_message' => 'TaintedHtml',
             ],
-            'taintWhatAnOverrideReadsThroughACallableArrayInAVariableReturns' => [
+            'taintWhatAnOverrideReadsThroughAnImportedFunctionReturns' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use ArrayObject;
+                    use function call_user_func as call;
+
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class Bag extends ArrayObject {
+                        public function offsetGet(mixed $key): mixed {
+                            return (string) call([ArrayObject::class, "offsetGet"], $key);
+                        }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnOverrideReadsThroughAFunctionOfADynamicNameReturns' => [
                 'code' => '<?php
                     /**
                      * @extends ArrayObject<string, string>
@@ -21219,9 +21276,9 @@ final class TaintTest extends TestCase
                      */
                     final class Bag extends ArrayObject {
                         public function offsetGet(mixed $key): mixed {
-                            $get = [parent::class, "offsetGet"];
+                            $call = "call_user_func";
 
-                            return (string) $get($key);
+                            return (string) $call([parent::class, "offsetGet"], $key);
                         }
                     }
 

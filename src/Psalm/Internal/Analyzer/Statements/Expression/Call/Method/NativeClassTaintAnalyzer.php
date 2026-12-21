@@ -327,10 +327,6 @@ final class NativeClassTaintAnalyzer
             return false;
         }
 
-        // the class whose private properties the body uses
-        $body_class = ($codebase->methods->getAppearingMethodId($method_id) ?? $declaring_method_id)->fq_class_name;
-        $class_storage = $codebase->classlike_storage_provider->get($body_class);
-
         // a SimpleXMLElement reads its XML under the names of declared properties too
         if ($method_storage->only_this_properties_used !== []
             && isset($codebase->classlike_storage_provider->get($method_id->fq_class_name)
@@ -338,6 +334,10 @@ final class NativeClassTaintAnalyzer
         ) {
             return false;
         }
+
+        // the class whose private properties the body uses
+        $body_class = ($codebase->methods->getAppearingMethodId($method_id) ?? $declaring_method_id)->fq_class_name;
+        $class_storage = $codebase->classlike_storage_provider->get($body_class);
 
         return array_all(
             $method_storage->only_this_properties_used,
