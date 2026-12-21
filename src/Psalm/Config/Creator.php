@@ -79,7 +79,12 @@ final class Creator
             self::TEMPLATE,
         );
 
-        if (is_dir($current_dir . DIRECTORY_SEPARATOR . $vendor_dir)) {
+        if (Path::isAbsolute($vendor_dir) && Path::isBasePath($current_dir, $vendor_dir)) {
+            $vendor_dir = Path::makeRelative($vendor_dir, $current_dir);
+        }
+
+        // an absolute path left is outside the project, so none of its files is analysed
+        if (!Path::isAbsolute($vendor_dir) && is_dir($current_dir . DIRECTORY_SEPARATOR . $vendor_dir)) {
             $template = str_replace(
                 '<directory name="vendor" />',
                 '<directory name="' . $vendor_dir . '" />',
