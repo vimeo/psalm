@@ -281,9 +281,7 @@ final class FunctionDocblockComment
 
     public bool $stub_override = false;
 
-    public int $since_php_major_version = 0;
-
-    public int $since_php_minor_version = 0;
+    public ?int $since_php_version_id = null;
 
     public ?string $description = null;
 

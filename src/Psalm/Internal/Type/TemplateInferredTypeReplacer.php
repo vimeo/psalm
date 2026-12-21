@@ -11,7 +11,9 @@ use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ConditionalSubjectReplacer;
+use Psalm\Internal\TypeVisitor\ContainsConditionalVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
+use Psalm\Internal\TypeVisitor\DecidedConditionalReplacer;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Type;
@@ -209,10 +211,12 @@ final class TemplateInferredTypeReplacer
             }
 
             foreach ($atomic_type->params as $param) {
-                foreach ($param->type?->getAtomicTypes() ?? [] as $param_part) {
-                    if ($param_part instanceof TConditional) {
-                        return true;
-                    }
+                if (!$param->type) {
+                    continue;
+                }
+
+                if ((new ContainsConditionalVisitor())->isIn($param->type)) {
+                    return true;
                 }
             }
         }
@@ -245,32 +249,18 @@ final class TemplateInferredTypeReplacer
             }
 
             $params = $atomic_type->params;
+            $decider = new DecidedConditionalReplacer($template_result, $codebase, $with_mixed);
 
             foreach ($params as $offset => $param) {
                 if (!$param->type) {
                     continue;
                 }
 
-                $param_parts = [];
-                $decided = false;
+                $param_type = $param->type;
+                $decider->traverse($param_type);
 
-                foreach ($param->type->getAtomicTypes() as $param_part) {
-                    $branches = $param_part instanceof TConditional
-                        ? self::getDecidedBranches($param_part, $template_result, $codebase)
-                        : null;
-
-                    if ($branches === null || (!$with_mixed && $branches->hasMixed())) {
-                        $param_parts[] = $param_part;
-                    } else {
-                        $param_parts = [...$param_parts, ...array_values($branches->getAtomicTypes())];
-                        $decided = true;
-                    }
-                }
-
-                if ($decided) {
-                    $params[$offset] = $param->setType($param->type->getBuilder()->setTypes(
-                        TypeCombiner::combine($param_parts, $codebase)->getAtomicTypes(),
-                    )->freeze());
+                if ($param_type !== $param->type) {
+                    $params[$offset] = $param->setType($param_type);
                 }
             }
 
@@ -287,7 +277,7 @@ final class TemplateInferredTypeReplacer
      * The branches of $conditional that the bound of its template takes, as declared, or null when the bound does not
      * decide it
      */
-    private static function getDecidedBranches(
+    public static function getDecidedBranches(
         TConditional $conditional,
         TemplateResult $template_result,
         Codebase $codebase,
@@ -299,10 +289,7 @@ final class TemplateInferredTypeReplacer
         $conditional = self::expandStaticOfCall($codebase, $conditional, $template_result);
 
         // a `static` left in the condition may be a class that changes it
-        $static_visitor = new ContainsStaticVisitor(false, true);
-        $static_visitor->traverse($conditional->conditional_type);
-
-        if ($static_visitor->matches()) {
+        if ((new ContainsStaticVisitor(false, true))->isIn($conditional->conditional_type)) {
             return null;
         }
 
@@ -347,12 +334,9 @@ final class TemplateInferredTypeReplacer
      */
     private static function refineBranch(TConditional $conditional, Union $branch_type, Union $candidate_type): Union
     {
-        $static_visitor = new ContainsStaticVisitor();
-        $static_visitor->traverse($candidate_type);
-
         if ($conditional->subject_type !== null
             || $candidate_type->getTemplateTypes() !== []
-            || $static_visitor->matches()
+            || (new ContainsStaticVisitor())->isIn($candidate_type)
         ) {
             return $branch_type;
         }
@@ -1719,7 +1703,7 @@ final class TemplateInferredTypeReplacer
         TConditional $conditional,
         TemplateResult $template_result,
     ): TConditional {
-        $static_class_type = $template_result->static_class_type;
+        $static_class_type = $template_result->static_class_type ?? $template_result->trait_user_static_type;
         $bounds = $template_result->lower_bounds[$conditional->param_name][$conditional->defining_class] ?? [];
 
         if ($static_class_type === null || $conditional->subject_type !== null || !$bounds) {
@@ -1727,10 +1711,7 @@ final class TemplateInferredTypeReplacer
         }
 
         foreach ($bounds as $bound) {
-            $static_visitor = new ContainsStaticVisitor(true);
-            $static_visitor->traverse($bound->type);
-
-            if ($bound->arg_offset === null || $static_visitor->matches()) {
+            if ($bound->arg_offset === null || (new ContainsStaticVisitor(true))->isIn($bound->type)) {
                 return $conditional;
             }
         }

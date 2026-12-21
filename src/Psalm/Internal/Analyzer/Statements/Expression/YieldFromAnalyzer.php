@@ -59,7 +59,7 @@ final class YieldFromAnalyzer
                 $statements_analyzer,
                 $stmt->expr,
                 $stmt_expr_type,
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
                 $context,
                 $key_type,
                 $value_type,
@@ -79,7 +79,7 @@ final class YieldFromAnalyzer
                 $context,
                 $stmt->expr,
                 $key_type !== null && $value_type !== null
-                    ? Type::combineUnionTypes($key_type, $value_type, $statements_analyzer->getCodebase())
+                    ? Type::combineUnionTypes($key_type, $value_type, $statements_analyzer->codebase)
                     : null,
             );
 
@@ -166,7 +166,7 @@ final class YieldFromAnalyzer
             $outer_send_type = Type::getNull();
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($delegated_type->getAtomicTypes() as $delegated_atomic_type) {
             if (!$delegated_atomic_type instanceof TGenericObject
@@ -190,7 +190,7 @@ final class YieldFromAnalyzer
                 new InvalidIterator(
                     'yield from forwards send() values of type ' . $outer_send_type->getId() . ' to '
                         . $delegated_atomic_type->getId(),
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->expr),
+                    new CodeLocation($statements_analyzer, $stmt->expr),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );

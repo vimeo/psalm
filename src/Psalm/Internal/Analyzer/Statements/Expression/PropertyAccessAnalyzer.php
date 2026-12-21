@@ -63,7 +63,7 @@ final class PropertyAccessAnalyzer
                 $property_id,
                 $context,
                 $statements_analyzer,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer->getSuppressedIssues(),
                 false,
                 $is_write,
@@ -82,7 +82,7 @@ final class PropertyAccessAnalyzer
         string $prop_name,
         bool $is_write,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         return $context->self !== null
             && $fq_class_name !== $context->self
@@ -93,7 +93,7 @@ final class PropertyAccessAnalyzer
                 $statements_analyzer,
                 $context,
                 !$is_write && $codebase->collect_locations
-                    ? new CodeLocation($statements_analyzer->getSource(), $stmt)
+                    ? new CodeLocation($statements_analyzer, $stmt)
                     : null,
             );
     }
@@ -107,13 +107,13 @@ final class PropertyAccessAnalyzer
         Context $context,
         MethodIdentifier $magic_method_id,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         return $codebase->methodExists(
             $magic_method_id,
             $context->calling_method_id,
             $codebase->collect_locations
-                ? new CodeLocation($statements_analyzer->getSource(), $stmt)
+                ? new CodeLocation($statements_analyzer, $stmt)
                 : null,
             !$context->collect_initializations
                 ? $statements_analyzer
@@ -131,7 +131,7 @@ final class PropertyAccessAnalyzer
         string $declaring_property_class,
         string $prop_name,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$codebase->properties_to_rename) {
             return;
@@ -168,7 +168,7 @@ final class PropertyAccessAnalyzer
         ClassLikeStorage $declaring_class_storage,
         bool $is_write,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $property_storage = $declaring_class_storage->properties[$prop_name] ?? null;
 
@@ -190,7 +190,7 @@ final class PropertyAccessAnalyzer
             && !$codebase->isClassLikePolyfilled($declaring_class_storage->name)
         ) {
             $message = $reported_property_id . ' ' . $codebase->getUnavailableSymbolMessageSuffix($property_since_id);
-            $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+            $code_location = new CodeLocation($statements_analyzer, $stmt);
 
             IssueBuffer::maybeAdd(
                 $is_write
@@ -211,7 +211,7 @@ final class PropertyAccessAnalyzer
                     $reported_property_id
                         . ' is internal to ' . InternalClass::listToPhrase($property_storage->internal)
                         . ' but called from ' . ($caller_identifier ?: 'root namespace'),
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                     $reported_property_id,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -247,7 +247,7 @@ final class PropertyAccessAnalyzer
             IssueBuffer::maybeAdd(
                 new DeprecatedProperty(
                     $message,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                     $declaring_property_id,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -271,10 +271,10 @@ final class PropertyAccessAnalyzer
         $message = $kind . ' property ' . $property_id . ' is not defined';
 
         if (!$is_static_property && !$through_magic_method) {
-            $message .= self::getPseudoPropertyHint($statements_analyzer->getCodebase(), $property_id, $is_write);
+            $message .= self::getPseudoPropertyHint($statements_analyzer->codebase, $property_id, $is_write);
         }
 
-        $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $code_location = new CodeLocation($statements_analyzer, $stmt);
 
         if ($on_this) {
             $issue = $is_write
@@ -326,12 +326,12 @@ final class PropertyAccessAnalyzer
         PropertyFetch $stmt,
         TNamedObject $lhs_type_part,
         bool $is_write,
-    ): void {
+    ): bool {
         $message = 'Cannot ' . ($is_write ? 'set' : 'get') . ' properties of undefined '
             . ($lhs_type_part->from_docblock ? 'docblock ' : '') . 'class ' . $lhs_type_part->value;
-        $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $code_location = new CodeLocation($statements_analyzer, $stmt);
 
-        IssueBuffer::maybeAdd(
+        return IssueBuffer::acceptsOrRecords(
             $lhs_type_part->from_docblock
                 ? new UndefinedDocblockClass($message, $code_location, $lhs_type_part->value)
                 : new UndefinedClass($message, $code_location, $lhs_type_part->value),

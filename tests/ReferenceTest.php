@@ -29,6 +29,182 @@ final class ReferenceTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'referenceToAPossiblyMissingOffsetCreatesItInTheShape' => [
+                'code' => '<?php
+                    /** @return array{x?: int} */
+                    function getArr(): array {
+                        return [];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["x"];',
+                'assertions' => [
+                    '$arr===' => 'array{x: int|null}',
+                ],
+            ],
+            'referenceToAPossiblyMissingIntOffsetCreatesItInTheShape' => [
+                'code' => '<?php
+                    /** @return array{0?: int} */
+                    function getArr(): array {
+                        return [];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr[0];',
+                'assertions' => [
+                    '$arr===' => 'array{0: int|null}',
+                ],
+            ],
+            'referenceToAnOffsetOfAnEmptyArrayCreatesItInTheShape' => [
+                'code' => '<?php
+                    $arr = [];
+                    $b = &$arr["x"];',
+                'assertions' => [
+                    '$arr===' => 'array{x: null}',
+                ],
+            ],
+            'referenceToAnOffsetOfANullableArrayCreatesItInTheShape' => [
+                'code' => '<?php
+                    /** @return array{x?: int}|null */
+                    function getArr(): ?array {
+                        return null;
+                    }
+
+                    /** @return list{int}|null */
+                    function getList(): ?array {
+                        return null;
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["x"];
+
+                    $list = getList();
+                    $c = &$list[0];',
+                'assertions' => [
+                    '$arr===' => 'array{x: int|null}',
+                    '$list===' => 'list{int|null}',
+                ],
+            ],
+            'referenceToAnOffsetMissingInOneShapeOfAUnionCreatesItInTheShape' => [
+                'code' => '<?php
+                    /** @return array{x?: int}|array{y: string} */
+                    function getArr(): array {
+                        return [];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["x"];',
+                'assertions' => [
+                    '$arr===' => 'array{x: int|null, y?: string}',
+                ],
+            ],
+            'referenceToAnOffsetAnUnsealedShapeDoesNotNameKeepsTheShape' => [
+                'code' => '<?php
+                    /** @return array{x: int, ...<string, int>} */
+                    function getArr(): array {
+                        return ["x" => 1];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["y"];',
+                'assertions' => [
+                    '$arr===' => 'array{x: int, ...<string, int>}',
+                ],
+            ],
+            'referenceToAnOptionalKeyAnUnsealedShapeNamesCreatesItInTheShape' => [
+                'code' => '<?php
+                    /** @return array{x?: int, ...<string, int>} */
+                    function getArr(): array {
+                        return [];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["x"];',
+                'assertions' => [
+                    '$arr===' => 'array{x: int|null, ...<string, int>}',
+                ],
+            ],
+            'referenceToAnOptionalIntKeyOfAnUnsealedShapeCreatesItInTheShape' => [
+                'code' => '<?php
+                    /** @return array{0?: int, ...<int, int>} */
+                    function getArr(): array {
+                        return [];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr[0];',
+                'assertions' => [
+                    '$arr===' => 'array{0: int|null, ...<int, int>}',
+                ],
+            ],
+            'referenceToTheFirstItemOfAListKeepsItsType' => [
+                'code' => '<?php
+                    /** @return list{0?: int, ...<int>} */
+                    function getList(): array {
+                        return [];
+                    }
+
+                    $arr = getList();
+                    $b = &$arr[0];',
+                'assertions' => [
+                    '$arr===' => 'list<int>',
+                ],
+            ],
+            'referenceToAnOffsetWithASideEffectEvaluatesItOnce' => [
+                'code' => '<?php
+                    $i = 0;
+                    $arr = ["a" => 1];
+                    $r = &$arr[$i++];',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$arr===' => 'array{a: 1}',
+                ],
+            ],
+            'referenceToANestedOffsetWithASideEffectEvaluatesItOnce' => [
+                'code' => '<?php
+                    $i = 0;
+                    $arr = ["a" => ["b" => 1]];
+                    $r = &$arr["a"][$i++];',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$arr===' => 'array{a: array{b: 1}}',
+                ],
+            ],
+            'referenceToAMissingOffsetNamedByAVariableCreatesItInTheShape' => [
+                'code' => '<?php
+                    $key = "x";
+                    $arr = ["a" => 1];
+                    $r = &$arr[$key];',
+                'assertions' => [
+                    '$arr===' => 'array{a: 1, x: null}',
+                ],
+            ],
+            'referenceToADefinedOffsetKeepsTheShape' => [
+                'code' => '<?php
+                    /** @return array{x: int} */
+                    function getArr(): array {
+                        return ["x" => 1];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["x"];',
+                'assertions' => [
+                    '$arr===' => 'array{x: int}',
+                ],
+            ],
+            'referenceToAnOffsetOfAGenericArrayKeepsItsType' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function getArr(): array {
+                        return [];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["x"];',
+                'assertions' => [
+                    '$arr===' => 'array<string, int>',
+                ],
+            ],
             'arrayCreatedByAnItemPassedByReferenceInAnIfIsReadInACoalesce' => [
                 'code' => '<?php
                     function f(string $s): string {
@@ -2114,6 +2290,27 @@ final class ReferenceTest extends TestCase
                     echo $b;',
                 'assertions' => ['$a===' => "'x'|int<0, 1>"],
             ],
+            'referenceBoundBackInTheFinallyOfATryThatIsTheWholeCaseWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = "a";
+                    $b = "b";
+                    $r = &$a;
+                    switch (rand(0, 1)) {
+                        default:
+                            try {
+                                $r = &$b;
+                                if (rand(0, 1)) {
+                                    break;
+                                }
+                            } finally {
+                                $r = &$a;
+                            }
+                            exit;
+                    }
+                    $r = 5;
+                    echo $b;',
+                'assertions' => ['$a===' => "'a'|5"],
+            ],
             'referenceSwappedTwiceInALoopWritesToTheVariableItWasBoundTo' => [
                 'code' => '<?php
                     $a = 1;
@@ -2893,7 +3090,7 @@ final class ReferenceTest extends TestCase
                     $a = null;
                     $r = &$a["k"];',
                 'assertions' => [
-                    '$a===' => 'non-empty-array<array-key, mixed>',
+                    '$a===' => 'array{k: null, ...<array-key, mixed>}',
                 ],
             ],
             'referenceToOffsetOfPossiblyNullArrayWrittenThrough' => [

@@ -1155,6 +1155,23 @@ final class TaintFlowGraphTest extends TestCase
         $this->assertLessThan(100, $bytes_per_location);
     }
 
+    /**
+     * PHP allocates 384 bytes for an object of up to 21 properties, 448 from the 22nd.
+     */
+    public function testLocationFitsIn384Bytes(): void
+    {
+        $before = memory_get_usage();
+        $locations = [];
+        foreach (range(1, 10_000) as $_) {
+            $locations[] = CodeLocation::fromCompactState('/a/b.php', 'b.php', 10, 100, 120, []);
+        }
+        $bytes_per_location = (memory_get_usage() - $before) / 10_000;
+
+        $this->assertCount(10_000, $locations);
+        // with the array holding them: ~429, ~493 with one more property
+        $this->assertLessThan(460, $bytes_per_location);
+    }
+
     public function testCompactStateReturnsTheStateItWasMadeFrom(): void
     {
         // Private, protected and public properties: their keys in (array) $this differ

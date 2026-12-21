@@ -57,7 +57,7 @@ final class InternalTaintSourceMap
         Context $context,
         Union $type,
     ): Union {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
 
         $taints |= $codebase->config->eventDispatcher->dispatchAddTaints($event);
@@ -69,7 +69,7 @@ final class InternalTaintSourceMap
 
         $source = DataFlowNode::getForTaint(
             strtolower($source_id),
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            new CodeLocation($statements_analyzer, $stmt),
             $taints,
         );
 
