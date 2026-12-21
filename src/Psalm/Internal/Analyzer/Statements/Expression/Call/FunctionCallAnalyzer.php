@@ -813,7 +813,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         if ($function_call_info->callable_ids === []) {
-            FunctionCallReturnTypeFetcher::taintCallableParamCall($statements_analyzer, $stmt, $real_stmt, $context);
+            $param_nodes = FunctionCallReturnTypeFetcher::taintCallableParamCall(
+                $statements_analyzer,
+                $stmt,
+                $real_stmt,
+                $context,
+            );
+            FunctionCallReturnTypeFetcher::taintUnknownClosureParams($statements_analyzer, $stmt, $param_nodes);
             self::taintCallOfUnknownCallable($statements_analyzer, $stmt, $real_stmt);
         }
 
@@ -1115,7 +1121,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             return;
         }
 
-        $result_node = DataFlowNode::getForAssignment('closure result', new CodeLocation($statements_analyzer, $stmt));
+        $result_node = DataFlowNode::getForAssignment(
+            DataFlowNode::CLOSURE_RESULT,
+            new CodeLocation($statements_analyzer, $stmt),
+        );
         $graph->addNode($result_node);
         // the call already uses the variable the closure is in
         $statements_analyzer->variable_use_graph?->addTaintOnlySource($result_node);

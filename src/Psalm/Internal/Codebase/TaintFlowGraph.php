@@ -77,6 +77,7 @@ use function gc_mem_caches;
 use function get_object_vars;
 use function implode;
 use function in_array;
+use function is_int;
 use function is_string;
 use function ksort;
 use function min;
@@ -310,6 +311,22 @@ final class TaintFlowGraph extends DataFlowGraph
      * @var array<string, list<string>>
      */
     private array $closures = [];
+
+    /**
+     * The ids of the nodes of the closures the code creates => their parameters: the ids of their nodes, their names
+     * and whether they are variadic (see linkClosureCalls())
+     *
+     * @var array<string, non-empty-array<int, array{string, string, bool}>>
+     */
+    private array $closure_params = [];
+
+    /**
+     * The ids of the nodes called without knowing which closure they hold => the ids of the nodes of the arguments,
+     * with the offsets or names of the parameters they are for: null for all of them (see linkClosureCalls())
+     *
+     * @var array<string, array<string, int|string|null>>
+     */
+    private array $closure_calls = [];
 
     /**
      * The ids of the nodes of variables assigned a string the analysis knows the start of => that start, for the names
@@ -1661,6 +1678,85 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Records the parameters of the closure of $node: the ids of their nodes, their names and whether they are variadic
+     *
+     * @param non-empty-array<int, array{string, string, bool}> $params
+     * @psalm-external-mutation-free
+     */
+    public function addClosureParams(DataFlowNode $node, array $params): void
+    {
+        $this->closure_params[$node->id] = $params;
+    }
+
+    /**
+     * Records that what flows into $argument_node is given to the parameter $param, an offset or a name, of the
+     * closures $callee_nodes may hold, to each of them if it is null
+     *
+     * @param array<string, DataFlowNode> $callee_nodes
+     * @psalm-external-mutation-free
+     */
+    public function addClosureCallArgument(
+        DataFlowNode $argument_node,
+        int|string|null $param,
+        array $callee_nodes,
+    ): void {
+        foreach ($callee_nodes as $callee_node) {
+            $this->closure_calls[$callee_node->id][$argument_node->id] = $param;
+        }
+    }
+
+    /**
+     * Links the arguments of the calls that don't know which closure they call to the parameters of the closures they
+     * may call: which closures reach a call is only known once the whole graph is built (see ClosureCallSearch)
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function linkClosureCalls(): void
+    {
+        if ($this->closure_calls === [] || $this->closure_params === []) {
+            return;
+        }
+
+        // the graphs of the forked workers are merged in any order: keep the edges added the same
+        ksort($this->closure_params);
+
+        $search = new ClosureCallSearch(
+            $this->forward_edges,
+            $this->specializations,
+            $this->despecialized_calls,
+            $this->closure_calls,
+            array_keys($this->closure_params),
+        );
+
+        foreach ($this->closure_params as $closure_id => $params) {
+            foreach ($search->find($closure_id) as $callee_id) {
+                $arguments = $this->closure_calls[$callee_id];
+                ksort($arguments);
+
+                foreach ($arguments as $argument_id => $argument_param) {
+                    foreach ($params as $offset => [$param_id, $name, $is_variadic]) {
+                        if ($argument_param !== null
+                            && $argument_param !== $offset
+                            && $argument_param !== $name
+                            && !($is_variadic && is_int($argument_param) && $argument_param > $offset)
+                        ) {
+                            continue;
+                        }
+
+                        if (isset($this->nodes[$argument_id], $this->nodes[$param_id])) {
+                            $this->addPath(
+                                $this->table->decode($argument_id, $this->nodes[$argument_id]),
+                                $this->table->decode($param_id, $this->nodes[$param_id]),
+                                'arg',
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function isSharedState(DataFlowNode $node): bool
@@ -2436,6 +2532,11 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->generator_sent_nodes += $other->generator_sent_nodes;
         $this->shared_state += $other->shared_state;
         $this->closures += $other->closures;
+        $this->closure_params += $other->closure_params;
+
+        foreach ($other->closure_calls as $callee_id => $arguments) {
+            $this->closure_calls[$callee_id] = ($this->closure_calls[$callee_id] ?? []) + $arguments;
+        }
 
         foreach ($other->cli_output_sinks as $sink_id => $method_ids) {
             $this->cli_output_sinks[$sink_id] = ($this->cli_output_sinks[$sink_id] ?? []) + $method_ids;
@@ -2629,6 +2730,9 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->linkGeneratorSends($reverse);
             unset($reverse);
         }
+
+        Perf\Collector::step('taint.prepare.closure_calls');
+        $this->linkClosureCalls();
 
         // the sinks of keys are taken out of the graph, which has no source for them (see HardcodedSecretSearch)
         $this->connectTimingComparisons($codebase, $this->takeKeySinks());

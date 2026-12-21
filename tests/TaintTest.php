@@ -19344,6 +19344,109 @@ final class TaintTest extends TestCase
                         echo $inner();
                     }',
             ],
+            'dontTaintTheClosureKeptUnderAnotherKeyThanTheOneCalled' => [
+                'code' => '<?php
+                    final class Commands {
+                        /** @var array<string, Closure(string): void> */
+                        private array $commands = [];
+
+                        public function register(): void {
+                            $this->commands["run"] = function (string $data): void {
+                                exec($data);
+                            };
+                            $this->commands["skip"] = function (string $_data): void {};
+                        }
+
+                        public function skip(string $data): void {
+                            ($this->commands["skip"])($data);
+                        }
+                    }
+
+                    (new Commands())->skip((string) $_GET["x"]);',
+            ],
+            'dontTaintTheOtherParametersOfAClosureKeptInAProperty' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @param Closure(string $command, string $_data): void $run */
+                        public function __construct(private Closure $run) {}
+
+                        public function run(string $data): void {
+                            ($this->run)("ls", $data);
+                            ($this->run)(_data: $data, command: "ls");
+                        }
+                    }
+
+                    (new Runner(function (string $command, string $_data): void {
+                        exec($command);
+                    }))->run((string) $_GET["x"]);',
+            ],
+            'dontTaintAClosureKeptInAnotherProperty' => [
+                'code' => '<?php
+                    final class Runner {
+                        /**
+                         * @param Closure(string): void $run
+                         * @param Closure(string): void $skip
+                         */
+                        public function __construct(private Closure $run, private Closure $skip) {}
+
+                        public function run(string $data): void {
+                            ($this->run)("ls");
+                            ($this->skip)($data);
+                        }
+                    }
+
+                    (new Runner(function (string $data): void {
+                        exec($data);
+                    }, function (string $_data): void {}))->run((string) $_GET["x"]);',
+            ],
+            'dontTaintAClosureAFunctionReturnsToAnotherCall' => [
+                'code' => '<?php
+                    /**
+                     * @param Closure(string): void $run
+                     * @return Closure(string): void
+                     */
+                    function same(Closure $run): Closure {
+                        return $run;
+                    }
+
+                    same(function (string $data): void {
+                        exec($data);
+                    })("ls");
+                    same(function (string $_data): void {})((string) $_GET["x"]);',
+            ],
+            'dontTaintTheClosureOfAnotherTaintSpecializedObject' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class Runner {
+                        /** @param Closure(string): void $run */
+                        public function __construct(public Closure $run) {}
+                    }
+
+                    $exec = new Runner(function (string $data): void {
+                        exec($data);
+                    });
+                    $skip = new Runner(function (string $_data): void {});
+                    ($exec->run)("ls");
+                    ($skip->run)((string) $_GET["x"]);',
+            ],
+            'dontTaintTheClosureAClosureCalledReturns' => [
+                'code' => '<?php
+                    final class Factory {
+                        /** @param Closure(string): Closure(string): void $make */
+                        public function __construct(private Closure $make) {}
+
+                        public function make(string $name): void {
+                            ($this->make)($name)("ls");
+                        }
+                    }
+
+                    (new Factory(
+                        /** @return Closure(string): void */
+                        fn(string $_name): Closure => function (string $data): void {
+                            exec($data);
+                        },
+                    ))->make((string) $_GET["x"]);',
+            ],
             'closureCreatedInAClosureBoundToAnotherClass' => [
                 'code' => '<?php
                     final class Builder {
@@ -45803,6 +45906,251 @@ final class TaintTest extends TestCase
                         echo $s;
                     }, (string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToAClosureKeptInAProperty' => [
+                'code' => '<?php
+                    final class HandlerPool {
+                        /** @var list<Closure> */
+                        private array $handlers = [];
+
+                        public function addHandler(Closure $handler): void {
+                            $this->handlers[] = $handler;
+                        }
+
+                        public function handle(string $data): void {
+                            foreach ($this->handlers as $handler) {
+                                $handler($data);
+                            }
+                        }
+                    }
+
+                    $pool = new HandlerPool();
+                    $pool->addHandler(function (string $data): void {
+                        exec($data);
+                    });
+                    $pool->handle((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintPassedToAClosureAConstructorKeeps' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @param Closure(string): void $run */
+                        public function __construct(private Closure $run) {}
+
+                        public function run(string $data): void {
+                            ($this->run)($data);
+                        }
+                    }
+
+                    (new Runner(function (string $data): void {
+                        exec($data);
+                    }))->run((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintPassedToAClosureKeptInAStaticProperty' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var Closure(string): void|null */
+                        public static ?Closure $run = null;
+                    }
+
+                    function register(): void {
+                        Registry::$run = fn(string $data): string => (string) exec($data);
+                    }
+
+                    function run(string $data): void {
+                        if (Registry::$run !== null) {
+                            (Registry::$run)($data);
+                        }
+                    }
+
+                    run((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintPassedToTheClosureKeptUnderTheKeyCalled' => [
+                'code' => '<?php
+                    final class Commands {
+                        /** @var array<string, Closure(string): void> */
+                        private array $commands = [];
+
+                        public function register(): void {
+                            $this->commands["run"] = function (string $data): void {
+                                exec($data);
+                            };
+                        }
+
+                        public function run(string $data): void {
+                            ($this->commands["run"])($data);
+                        }
+                    }
+
+                    (new Commands())->run((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintPassedByNameToAClosureKeptInAProperty' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @param Closure(string $name, string $command): void $run */
+                        public function __construct(private Closure $run) {}
+
+                        public function run(string $data): void {
+                            ($this->run)(command: $data, name: "a");
+                        }
+                    }
+
+                    (new Runner(function (string $name, string $command): void {
+                        exec($command);
+                    }))->run((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintPassedToTheVariadicParameterOfAClosureKeptInAProperty' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @param Closure(string...): void $run */
+                        public function __construct(private Closure $run) {}
+
+                        public function run(string $data): void {
+                            ($this->run)("a", $data);
+                        }
+                    }
+
+                    (new Runner(function (string ...$parts): void {
+                        exec(implode(" ", $parts));
+                    }))->run((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintUnpackedIntoAClosureKeptInAProperty' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @param Closure(string): void $run */
+                        public function __construct(private Closure $run) {}
+
+                        /** @param list{string} $data */
+                        public function run(array $data): void {
+                            ($this->run)(...$data);
+                        }
+                    }
+
+                    (new Runner(function (string $data): void {
+                        exec($data);
+                    }))->run([(string) $_GET["x"]]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintPassedToAClosureKeptInAPropertyByTheFunctionItIsGiven' => [
+                'code' => '<?php
+                    /** @param Closure(string): void $run */
+                    function apply(Closure $run, string $data): void {
+                        $run($data);
+                    }
+
+                    final class Runner {
+                        /** @param Closure(string): void $run */
+                        public function __construct(private Closure $run) {}
+
+                        public function run(string $data): void {
+                            apply($this->run, $data);
+                        }
+                    }
+
+                    (new Runner(function (string $data): void {
+                        exec($data);
+                    }))->run((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintPassedToAClosureKeptInAPropertyByArrayMap' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @param Closure(string): string $run */
+                        public function __construct(private Closure $run) {}
+
+                        public function run(string $data): void {
+                            array_map($this->run, [$data]);
+                        }
+                    }
+
+                    (new Runner(function (string $data): string {
+                        return (string) exec($data);
+                    }))->run((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintPassedToAClosureAMethodReturns' => [
+                'code' => '<?php
+                    final class Handlers {
+                        /** @return Closure(string): void */
+                        public function get(): Closure {
+                            return function (string $data): void {
+                                exec($data);
+                            };
+                        }
+                    }
+
+                    (new Handlers())->get()((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintPassedToAClosureAFunctionReturnsToTheSameCall' => [
+                'code' => '<?php
+                    /**
+                     * @param Closure(string): void $run
+                     * @return Closure(string): void
+                     */
+                    function same(Closure $run): Closure {
+                        return $run;
+                    }
+
+                    same(function (string $data): void {
+                        exec($data);
+                    })((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintPassedToTheClosureOfATaintSpecializedObject' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class Runner {
+                        /** @param Closure(string): void $run */
+                        public function __construct(public Closure $run) {}
+                    }
+
+                    $exec = new Runner(function (string $data): void {
+                        exec($data);
+                    });
+                    ($exec->run)((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintPassedToTheSinkOfAClosureKeptInAProperty' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @param Closure(string): void $run */
+                        public function __construct(private Closure $run) {}
+
+                        public function run(string $data): void {
+                            ($this->run)($data);
+                        }
+                    }
+
+                    (new Runner(
+                        /** @psalm-taint-sink shell $data */
+                        function (string $data): void {},
+                    ))->run((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintPassedToTheClosureAClosureKeptInAPropertyReturns' => [
+                'code' => '<?php
+                    final class Factory {
+                        /** @param Closure(string): Closure(string): void $make */
+                        public function __construct(private Closure $make) {}
+
+                        public function make(string $data): void {
+                            ($this->make)("a")($data);
+                        }
+                    }
+
+                    (new Factory(
+                        /** @return Closure(string): void */
+                        fn(string $_name): Closure => function (string $data): void {
+                            exec($data);
+                        },
+                    ))->make((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
             ],
             'taintedReturnOfClosureWithDocblockReturnTypeCalledThroughVariable' => [
                 'code' => '<?php
