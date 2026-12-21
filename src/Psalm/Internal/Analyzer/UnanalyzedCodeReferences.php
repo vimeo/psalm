@@ -15,7 +15,6 @@ use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
 use Psalm\Storage\ClassLikeStorage;
 
 use function array_intersect_key;
-use function array_pop;
 use function count;
 use function explode;
 use function in_array;
@@ -35,19 +34,6 @@ final class UnanalyzedCodeReferences
 {
     /** Can't start a name, so that this is no name of a member used on a mixed value */
     private const PREFIX = '?';
-
-    /**
-     * @param array<PhpParser\Node> $nodes the code of the function
-     */
-    public static function getReadVariables(array $nodes): ReadVariablesVisitor
-    {
-        $visitor = new ReadVariablesVisitor(self::getWrittenNodes($nodes));
-        $traverser = new PhpParser\NodeTraverser();
-        $traverser->addVisitor($visitor);
-        $traverser->traverse($nodes);
-
-        return $visitor;
-    }
 
     /**
      * The values that the variables have where the analysis stops are used if the function reads these variables: the
@@ -76,47 +62,6 @@ final class UnanalyzedCodeReferences
     }
 
     /**
-     * The variables and properties that the code writes, and doesn't read, by object id
-     *
-     * @param array<PhpParser\Node> $nodes
-     * @return array<int, true>
-     */
-    private static function getWrittenNodes(array $nodes): array
-    {
-        $node_finder = new PhpParser\NodeFinder();
-        $targets = [];
-
-        foreach ($node_finder->findInstanceOf($nodes, Expr\Assign::class) as $assignment) {
-            $targets[] = $assignment->var;
-        }
-
-        foreach ($node_finder->findInstanceOf($nodes, PhpParser\Node\Stmt\Foreach_::class) as $foreach) {
-            $targets[] = $foreach->keyVar;
-            $targets[] = $foreach->valueVar;
-        }
-
-        foreach ($node_finder->findInstanceOf($nodes, PhpParser\Node\Stmt\Catch_::class) as $catch) {
-            $targets[] = $catch->var;
-        }
-
-        $written_nodes = [];
-
-        while ($targets) {
-            $target = array_pop($targets);
-
-            if ($target instanceof Expr\List_ || $target instanceof Expr\Array_) {
-                foreach ($target->items as $item) {
-                    $targets[] = $item?->value;
-                }
-            } elseif ($target !== null) {
-                $written_nodes[spl_object_id($target)] = true;
-            }
-        }
-
-        return $written_nodes;
-    }
-
-    /**
      * @param array<PhpParser\Node> $nodes the code of a scope that isn't analysed
      */
     public static function add(StatementsAnalyzer $statements_analyzer, array $nodes, Context $context): void
@@ -126,7 +71,7 @@ final class UnanalyzedCodeReferences
         $caller = $context->calling_method_id
             ?? ($context->self !== null ? $context->self . '::' : $statements_analyzer->getFileName());
 
-        $written_nodes = self::getWrittenNodes($nodes);
+        $written_nodes = ReadVariablesVisitor::getWrittenNodes($nodes);
 
         foreach ((new PhpParser\NodeFinder())->find($nodes, self::isReference(...)) as $node) {
             $member = null;

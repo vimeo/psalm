@@ -45,7 +45,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
-use Psalm\Internal\PhpVisitor\SharedVariableVisitor;
+use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Scope\PendingReturn;
@@ -1395,7 +1395,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     && $closure_atomic->return_type
                     && $new_closure_return_type !== $closure_atomic->return_type
                     && $this->function instanceof PhpParser\Node\Expr\Closure
-                    && SharedVariableVisitor::readsAny($this->function, $byref_vars)
+                    && ReadVariablesVisitor::collect($this->function->stmts)->mayReadAny($byref_vars)
                 ) {
                     $body_return_type = $new_closure_return_type;
                     $new_closure_return_type = CallableTemplates::atOwnBounds(

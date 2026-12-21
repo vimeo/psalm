@@ -89,6 +89,7 @@ use UnexpectedValueException;
 use function array_change_key_case;
 use function array_column;
 use function array_combine;
+use function array_intersect_key;
 use function array_map;
 use function array_replace;
 use function array_slice;
@@ -363,14 +364,20 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     /**
      * Code reading every variable of the scope (an include Psalm doesn't analyze, `get_defined_vars()`) uses them all
+     *
+     * @param array<string, true>|null $var_ids the only variables it may read, null for any
      */
-    public function markVariablesInScopeUsed(Context $context): void
+    public function markVariablesInScopeUsed(Context $context, ?array $var_ids = null): void
     {
         if ($this->data_flow_graph === null) {
             return;
         }
 
-        foreach ($context->vars_in_scope as $type) {
+        $types = $var_ids !== null
+            ? array_intersect_key($context->vars_in_scope, $var_ids)
+            : $context->vars_in_scope;
+
+        foreach ($types as $type) {
             foreach ($type->parent_nodes as $parent_node) {
                 $this->data_flow_graph->addPath(
                     $parent_node,
@@ -598,7 +605,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         if ($this->variable_use_graph !== null) {
-            $this->read_variables ??= UnanalyzedCodeReferences::getReadVariables($this->outermost_statements);
+            $this->read_variables ??= ReadVariablesVisitor::collect($this->outermost_statements);
             UnanalyzedCodeReferences::addVariables($this->variable_use_graph, $this->read_variables, $context);
         }
     }
