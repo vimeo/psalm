@@ -12,7 +12,6 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Perf;
-use Psalm\IssueBuffer;
 
 /**
  * @internal
@@ -37,10 +36,9 @@ final class InitAnalyzerTask implements Task
             $codebase->taint_flow_graph = new TaintFlowGraph();
         }
 
-        // workers only report what they found themselves
-        IssueBuffer::clear();
-        $codebase->config->clearIssueHandlerSuppressions();
         $codebase->analyzer->rememberInheritedData();
+
+        // workers only report the references they found themselves
         $codebase->code_use_graph->clear();
         $codebase->use_referencing_locations = [];
 

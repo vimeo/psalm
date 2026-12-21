@@ -577,6 +577,7 @@ final class Analyzer
                     $this->progress->setServer(null);
                 }
 
+                IssueBuffer::clear();
                 InitAnalyzerTask::reset($codebase);
 
                 foreach ($files as $file_path => $_) {
