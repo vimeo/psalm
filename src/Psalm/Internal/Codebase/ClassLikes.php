@@ -3476,11 +3476,13 @@ final class ClassLikes
     /**
      * The class or interface $class_storage has the constant from: the classes inheriting a constant share its storage
      *
+     * @param array<string, true> $visited the classes gone through, which may extend each other
      * @psalm-capabilities read-props
      */
     public function getConstantDeclaringStorage(
         ClassLikeStorage $class_storage,
         string $constant_name,
+        array $visited = [],
     ): ClassLikeStorage {
         $constant_storage = $class_storage->constants[$constant_name] ?? null;
 
@@ -3488,6 +3490,7 @@ final class ClassLikes
             return $class_storage;
         }
 
+        $visited[$class_storage->name] = true;
         $ancestors = [
             ...$class_storage->parent_classes,
             ...$class_storage->class_implements,
@@ -3498,9 +3501,10 @@ final class ClassLikes
             $ancestor_storage = $this->getStorageFor($ancestor);
 
             if ($ancestor_storage !== null
+                && !isset($visited[$ancestor_storage->name])
                 && ($ancestor_storage->constants[$constant_name] ?? null) === $constant_storage
             ) {
-                return $this->getConstantDeclaringStorage($ancestor_storage, $constant_name);
+                return $this->getConstantDeclaringStorage($ancestor_storage, $constant_name, $visited);
             }
         }
 

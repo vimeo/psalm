@@ -1303,21 +1303,23 @@ final class InstancePropertyAssignmentAnalyzer
         string $prop_name,
         bool $through_redeclarations = true,
     ): array {
+        if (!$codebase->classlike_storage_provider->has($fq_class_name)) {
+            return [];
+        }
+
         $ancestors = [];
+        $storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
-        while ($codebase->classlike_storage_provider->has($fq_class_name)) {
-            $storage = $codebase->classlike_storage_provider->get($fq_class_name);
-
-            if ($storage->parent_class === null
-                || (!$through_redeclarations
+        foreach ($storage->parent_classes as $parent_class) {
+            if ((!$through_redeclarations
                     && strtolower($storage->declaring_property_ids[$prop_name] ?? '') === strtolower($storage->name))
-                || !$codebase->classlike_storage_provider->has($storage->parent_class)
+                || !$codebase->classlike_storage_provider->has($parent_class)
                 || self::isPrivateProperty($codebase, $storage->declaring_property_ids[$prop_name] ?? null, $prop_name)
             ) {
                 break;
             }
 
-            $parent_storage = $codebase->classlike_storage_provider->get($storage->parent_class);
+            $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
             $parent_declaring_class = $parent_storage->declaring_property_ids[$prop_name] ?? null;
 
             if ($parent_declaring_class === null
@@ -1327,7 +1329,7 @@ final class InstancePropertyAssignmentAnalyzer
             }
 
             $ancestors[] = $parent_storage->name;
-            $fq_class_name = $parent_storage->name;
+            $storage = $parent_storage;
         }
 
         return $ancestors;
