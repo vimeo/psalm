@@ -63,8 +63,9 @@ use function end;
 use function explode;
 use function gettype;
 use function in_array;
-use function preg_replace;
+use function str_starts_with;
 use function strtolower;
+use function substr;
 
 /**
  * @internal
@@ -163,23 +164,11 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             );
         }
 
-        if (!$codebase->track_unused_suppressions || $suppressed_issues === []) {
-            return;
-        }
-
-        // a lone UnusedPsalmSuppress should still be reported as unused
-        if (count($suppressed_issues) > 1
-            && $codebase->config->suppressesIssueType($suppressed_issues, 'UnusedPsalmSuppress')
-        ) {
-            return;
-        }
-
-        $file_path = $storage->location !== null ? $storage->location->file_path : $file_path;
-        $taint_analysis = $codebase->taint_flow_graph !== null;
-
-        foreach ($suppressed_issues as $offset => $issue_type) {
-            IssueBuffer::addUnusedSuppression($file_path, $offset, $issue_type, $taint_analysis);
-        }
+        IssueBuffer::addUnusedDocblockSuppressions(
+            $codebase,
+            $storage->location !== null ? $storage->location->file_path : $file_path,
+            $suppressed_issues,
+        );
     }
 
     /**
@@ -298,7 +287,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $trait_analyzer = new TraitAnalyzer(
                 $trait_node,
                 $trait_file_analyzer,
-                $fq_trait_name,
+                $trait_storage->name,
                 $trait_aliases,
                 $this->parent_fq_class_name,
                 $this->fq_class_name,
@@ -432,22 +421,21 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             );
         }
 
-        $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
-
         // the initializations pass analyzes the code again
-        if ($uses_class
-            && !$context->collect_initializations
-            && !NamespaceAnalyzer::isWithinAny($caller_identifier, $storage->internal)
-        ) {
-            IssueBuffer::maybeAdd(
-                new InternalClass(
-                    $fq_class_name . ' is internal to ' . InternalClass::listToPhrase($storage->internal)
-                        . ' but called from ' . ($caller_identifier ?: 'root namespace'),
-                    $code_location,
-                    $fq_class_name,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
+        if ($uses_class && !$context->collect_initializations && $storage->internal !== []) {
+            $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
+
+            if (!NamespaceAnalyzer::isWithinAny($caller_identifier, $storage->internal)) {
+                IssueBuffer::maybeAdd(
+                    new InternalClass(
+                        $fq_class_name . ' is internal to ' . InternalClass::listToPhrase($storage->internal)
+                            . ' but called from ' . ($caller_identifier ?: 'root namespace'),
+                        $code_location,
+                        $fq_class_name,
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
         }
 
         return $deprecated;
@@ -699,7 +687,9 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             return null;
         }
 
-        $fq_class_name = (string) preg_replace('/^\\\/', '', $fq_class_name, 1);
+        if (str_starts_with($fq_class_name, '\\')) {
+            $fq_class_name = substr($fq_class_name, 1);
+        }
 
         if (in_array($fq_class_name, ['callable', 'iterable', 'self', 'static', 'parent'], true)) {
             return true;
@@ -879,11 +869,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
 
         // a name with the casing of a `use` statement of the file is reported there
-        if (!$options->inferred && !in_array($fq_class_name, $statements_source->getAliases()->uses, true)) {
-            if (($class_exists && !$codebase->classHasCorrectCasing($fq_class_name))
+        if (!$options->inferred
+            && (($class_exists && !$codebase->classHasCorrectCasing($fq_class_name))
                 || ($interface_exists && !$codebase->interfaceHasCorrectCasing($fq_class_name))
-                || ($enum_exists && !$codebase->classlikes->enumHasCorrectCasing($fq_class_name))
-            ) {
+                || ($enum_exists && !$codebase->classlikes->enumHasCorrectCasing($fq_class_name)))
+        ) {
+            if (!in_array($fq_class_name, $statements_source->getAliases()->uses, true)) {
                 IssueBuffer::maybeAdd(
                     new InvalidClass(
                         'Class, interface or enum ' . $fq_class_name . ' has wrong casing',
@@ -944,7 +935,6 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         PhpParser\Node\Name $class_name,
         Aliases $aliases,
     ): string {
-        /** @var string|null */
         $resolved_name = $class_name->getAttribute('resolvedName');
 
         if ($resolved_name) {

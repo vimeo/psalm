@@ -101,6 +101,7 @@ use function str_starts_with;
 use function substr;
 use function symlink;
 use function sys_get_temp_dir;
+use function tempnam;
 use function uniqid;
 use function unlink;
 
@@ -387,6 +388,22 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         ErrorHandler::install();
 
         Config::loadFromXMLFile(__DIR__, __DIR__);
+    }
+
+    public function testLoadFromXMLFileKeepsTheParseError(): void
+    {
+        $file_path = (string) tempnam(sys_get_temp_dir(), 'psalm-config-');
+        file_put_contents($file_path, '<psalm><unknownElement /></psalm>');
+        ErrorHandler::install();
+
+        try {
+            Config::loadFromXMLFile($file_path, __DIR__);
+            $this->fail('Expected a ConfigException');
+        } catch (ConfigException $e) {
+            $this->assertInstanceOf(ConfigException::class, $e->getPrevious());
+        } finally {
+            unlink($file_path);
+        }
     }
 
     public function testIgnoreProjectDirectory(): void

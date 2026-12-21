@@ -116,14 +116,17 @@ final class CastAnalyzer
     ): bool {
         self::checkCastName($statements_analyzer, $stmt);
 
-        if ($stmt instanceof PhpParser\Node\Expr\Cast\Int_) {
+        if ($stmt instanceof PhpParser\Node\Expr\Cast\Int_ || $stmt instanceof PhpParser\Node\Expr\Cast\Double) {
             if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context) === false) {
                 return false;
             }
 
+            $is_int = $stmt instanceof PhpParser\Node\Expr\Cast\Int_;
             $maybe_type = $statements_analyzer->node_data->getType($stmt->expr);
 
-            if ($maybe_type && $maybe_type->isInt() && !$maybe_type->from_calculation) {
+            if ($maybe_type
+                && ($is_int ? $maybe_type->isInt() && !$maybe_type->from_calculation : $maybe_type->isFloat())
+            ) {
                 self::handleRedundantCast($maybe_type, $statements_analyzer, $stmt);
             } else {
                 self::keepCast($statements_analyzer, $stmt);
@@ -134,39 +137,10 @@ final class CastAnalyzer
                     $statements_analyzer,
                     TypeExpander::expandTemplateKeyOfAndValueOf($statements_analyzer->codebase, $maybe_type),
                     $stmt->expr,
-                    'int',
+                    $is_int ? 'int' : 'float',
                 );
             } else {
-                $type = Type::getInt();
-            }
-
-            $statements_analyzer->node_data->setType($stmt, $type);
-
-            return true;
-        }
-
-        if ($stmt instanceof PhpParser\Node\Expr\Cast\Double) {
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context) === false) {
-                return false;
-            }
-
-            $maybe_type = $statements_analyzer->node_data->getType($stmt->expr);
-
-            if ($maybe_type && $maybe_type->isFloat()) {
-                self::handleRedundantCast($maybe_type, $statements_analyzer, $stmt);
-            } else {
-                self::keepCast($statements_analyzer, $stmt);
-            }
-
-            if ($maybe_type) {
-                $type = self::castNumericAttempt(
-                    $statements_analyzer,
-                    TypeExpander::expandTemplateKeyOfAndValueOf($statements_analyzer->codebase, $maybe_type),
-                    $stmt->expr,
-                    'float',
-                );
-            } else {
-                $type = Type::getFloat();
+                $type = $is_int ? Type::getInt() : Type::getFloat();
             }
 
             $statements_analyzer->node_data->setType($stmt, $type);

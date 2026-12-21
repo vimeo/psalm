@@ -41,7 +41,6 @@ final class TraitFinder extends PhpParser\NodeVisitorAbstract
     public function enterNode(PhpParser\Node $node, bool &$traverseChildren = true): ?int
     {
         if ($node instanceof PhpParser\Node\Stmt\Trait_) {
-            /** @var ?string */
             $resolved_name = $node->getAttribute('resolvedName');
 
             if ($resolved_name === null) {

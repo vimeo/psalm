@@ -1021,6 +1021,8 @@ final class Config
         } catch (ConfigException $e) {
             throw new ConfigException(
                 'Problem parsing ' . $file_path . ":\n" . '  ' . $e->getMessage(),
+                0,
+                $e,
             );
         }
 
@@ -2387,7 +2389,6 @@ final class Config
                 && ($is_class || Path::isBasePath($base_dir, $directory))
             ) {
                 $plugin_files = [];
-                /** @var RecursiveDirectoryIterator */
                 $iterator = new RecursiveIteratorIterator(
                     new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS),
                     RecursiveIteratorIterator::LEAVES_ONLY,
@@ -2659,6 +2660,7 @@ final class Config
             }
         }
 
+        // loads the classes: registerHooksFromClass() does not autoload
         new HtmlFunctionTainter();
         new JsonFunctionTainter();
 

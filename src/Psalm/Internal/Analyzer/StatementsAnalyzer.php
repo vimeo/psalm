@@ -58,6 +58,7 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Internal\Type\TypeVariableTracker;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\CheckType;
 use Psalm\Issue\ComplexFunction;
 use Psalm\Issue\ComplexMethod;
@@ -424,6 +425,36 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $event = new AddRemoveTaintsEvent($expr, $context, $this, $this->codebase);
 
         return [$event_dispatcher->dispatchAddTaints($event), $event_dispatcher->dispatchRemoveTaints($event)];
+    }
+
+    /**
+     * Makes $value_type flow into $sink, which is also the source of the taints the handlers add to $expr, unless
+     * TaintedInput is suppressed
+     */
+    public function addValueSink(
+        PhpParser\Node\Expr $expr,
+        Context $context,
+        Union $value_type,
+        DataFlowNode $sink,
+        string $path_type,
+    ): void {
+        $taint_flow_graph = $this->getTaintFlowGraphWithSuppressed();
+        if (!$taint_flow_graph) {
+            return;
+        }
+
+        $taint_flow_graph->addSink($sink);
+
+        [$added_taints, $removed_taints] = $this->getHandlerTaints($expr, $context);
+
+        $taints = $added_taints & ~$removed_taints;
+        if ($taints !== 0) {
+            $taint_flow_graph->addSource($sink->setTaints($taints));
+        }
+
+        foreach ($value_type->parent_nodes as $parent_node) {
+            $taint_flow_graph->addPath($parent_node, $sink, $path_type, $added_taints, $removed_taints);
+        }
     }
 
     /**
@@ -1238,6 +1269,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     try {
                         $checked_type = $context->vars_in_scope[$checked_var_id];
 
+                        // a type variable is contained by any type, which records no bound here: check what it holds
+                        $type_variable_resolver = new TypeVariableResolver($codebase, construction_site_only: false);
+                        $type_variable_resolver->traverse($checked_type);
+
                         $path = $statements_analyzer->getFilePath();
                         $file_storage = $codebase->file_storage_provider->get($path);
 
@@ -1848,8 +1883,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $source = $this->getSource();
         $codebase = $source->getCodebase();
         $function_storage = $source instanceof FunctionLikeAnalyzer ? $source->getFunctionLikeStorage($this) : null;
-        $var_list = array_column($this->unused_var_locations, 0);
-        $loc_list = array_column($this->unused_var_locations, 1);
 
         $project_analyzer = $this->getProjectAnalyzer();
 
@@ -1898,7 +1931,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
             }
 
             if ($function_storage) {
-                $param_index = array_search(substr($var_id, 1), array_keys($function_storage->param_lookup), true);
+                $param_name = substr($var_id, 1);
+                $param_index = isset($function_storage->param_lookup[$param_name])
+                    ? array_search($param_name, array_keys($function_storage->param_lookup), true)
+                    : false;
                 if ($param_index !== false) {
                     $param = $function_storage->params[$param_index];
 
@@ -1958,7 +1994,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     $unused_var_remover->findUnusedAssignment(
                         $this->getCodebase(),
                         $stmts,
-                        array_combine($var_list, $loc_list),
+                        array_combine(
+                            array_column($this->unused_var_locations, 0),
+                            array_column($this->unused_var_locations, 1),
+                        ),
                         $var_id,
                         $original_location,
                         fn(PhpParser\Node\Expr\Variable $var): bool => $this->isUsedWrite($var, $context),

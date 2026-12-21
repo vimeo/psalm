@@ -18,6 +18,7 @@ use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\StaticConstantCollector;
 use Psalm\Internal\TypeVisitor\TemplateBoundNarrower;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Internal\TypeVisitor\TypeAliasCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Capabilities;
@@ -78,6 +79,7 @@ use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_pop;
 use function array_shift;
 use function array_values;
 use function count;
@@ -106,6 +108,13 @@ final class TypeExpander
      * @var array<string, true>
      */
     private static array $expanding_constants = [];
+
+    /**
+     * The type aliases whose types are being expanded around this one
+     *
+     * @var array<string, true>
+     */
+    private static array $expanding_type_aliases = [];
 
     /**
      * @psalm-capabilities write-globals
@@ -348,6 +357,53 @@ final class TypeExpander
         $type_aliases = $codebase->classlikes->getStorageFor($declaring_fq_classlike_name)?->type_aliases;
 
         return $type_aliases[$atomic->alias_name] ?? null;
+    }
+
+    /**
+     * Whether a class type alias contains itself through the aliases its type imports
+     *
+     * @psalm-mutation-free
+     */
+    public static function isCircularTypeAlias(
+        Codebase $codebase,
+        string $fq_classlike_name,
+        string $alias_name,
+    ): bool {
+        $alias_id = strtolower($fq_classlike_name) . '::' . $alias_name;
+        $to_visit = [[$fq_classlike_name, $alias_name]];
+        $visited = [];
+
+        while ($to_visit) {
+            [$declaring_classlike, $name] = array_pop($to_visit);
+
+            $storage = $codebase->classlikes->getStorageFor($declaring_classlike);
+            $replacement_atomic_types = $storage->type_aliases[$name]->replacement_atomic_types ?? [];
+
+            if ($replacement_atomic_types === []) {
+                continue;
+            }
+
+            $collector = new TypeAliasCollector();
+            $collector->traverseArray($replacement_atomic_types);
+
+            foreach ($collector->getTypeAliases() as $imported_alias) {
+                $imported_classlike = $codebase->classlikes->getUnAliasedName(
+                    $imported_alias->declaring_fq_classlike_name,
+                );
+                $imported_id = strtolower($imported_classlike) . '::' . $imported_alias->alias_name;
+
+                if ($imported_id === $alias_id) {
+                    return true;
+                }
+
+                if (!isset($visited[$imported_id])) {
+                    $visited[$imported_id] = true;
+                    $to_visit[] = [$imported_classlike, $imported_alias->alias_name];
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -721,26 +777,41 @@ final class TypeExpander
                 return [$return_type];
             }
 
-            $recursively_fleshed_out_types = [];
-            foreach ($replacement_atomic_types as $replacement_atomic_type) {
-                $more_recursively_fleshed_out_types = self::expandAtomic(
-                    $codebase,
-                    $replacement_atomic_type,
-                    $self_class,
-                    $static_class_type,
-                    $parent_class,
-                    $evaluate_class_constants,
-                    $evaluate_conditional_types,
-                    $final,
-                    $expand_generic,
-                    $expand_templates,
-                    $throw_on_unresolvable_constant,
-                );
+            $type_alias_id = strtolower($declaring_fq_classlike_name) . '::' . $type_alias_name;
 
-                $recursively_fleshed_out_types = [
-                    ...$more_recursively_fleshed_out_types,
-                    ...$recursively_fleshed_out_types,
-                ];
+            // a template default can come back to an alias that is not circular, which ends (see TemplateDefaults)
+            if (isset(self::$expanding_type_aliases[$type_alias_id])
+                && self::isCircularTypeAlias($codebase, $declaring_fq_classlike_name, $type_alias_name)
+            ) {
+                return [new TMixed(false, $return_type->from_docblock)];
+            }
+
+            self::$expanding_type_aliases[$type_alias_id] = true;
+
+            try {
+                $recursively_fleshed_out_types = [];
+                foreach ($replacement_atomic_types as $replacement_atomic_type) {
+                    $more_recursively_fleshed_out_types = self::expandAtomic(
+                        $codebase,
+                        $replacement_atomic_type,
+                        $self_class,
+                        $static_class_type,
+                        $parent_class,
+                        $evaluate_class_constants,
+                        $evaluate_conditional_types,
+                        $final,
+                        $expand_generic,
+                        $expand_templates,
+                        $throw_on_unresolvable_constant,
+                    );
+
+                    $recursively_fleshed_out_types = [
+                        ...$more_recursively_fleshed_out_types,
+                        ...$recursively_fleshed_out_types,
+                    ];
+                }
+            } finally {
+                unset(self::$expanding_type_aliases[$type_alias_id]);
             }
 
             return $recursively_fleshed_out_types;
@@ -979,17 +1050,19 @@ final class TypeExpander
 
                 // the variance of the template's declaration written again (`Source<covariant X>` for
                 // `@template-covariant T`) is the same type as without it
-                $return_type = $return_type->setProjections(array_filter(
-                    $return_type->getProjections(),
-                    static fn(TypeArgumentProjection $projection, int $offset): bool => match ($projection) {
-                        TypeArgumentProjection::Covariant
-                            => $class_storage->getTemplateVariance($offset) !== TemplateVariance::Covariant,
-                        TypeArgumentProjection::Contravariant
-                            => $class_storage->getTemplateVariance($offset) !== TemplateVariance::Contravariant,
-                        default => true,
-                    },
-                    ARRAY_FILTER_USE_BOTH,
-                ));
+                if ($return_type->getProjections() !== []) {
+                    $return_type = $return_type->setProjections(array_filter(
+                        $return_type->getProjections(),
+                        static fn(TypeArgumentProjection $projection, int $offset): bool => match ($projection) {
+                            TypeArgumentProjection::Covariant
+                                => $class_storage->getTemplateVariance($offset) !== TemplateVariance::Covariant,
+                            TypeArgumentProjection::Contravariant
+                                => $class_storage->getTemplateVariance($offset) !== TemplateVariance::Contravariant,
+                            default => true,
+                        },
+                        ARRAY_FILTER_USE_BOTH,
+                    ));
+                }
 
                 $type_params = StarProjection::boundStars(
                     $return_type,

@@ -854,7 +854,7 @@ final class BinaryOpAnalyzer
     /**
      * @psalm-pure
      */
-    private static function isArithmetic(PhpParser\Node\Expr\BinaryOp $stmt): bool
+    public static function isArithmetic(PhpParser\Node\Expr\BinaryOp $stmt): bool
     {
         return $stmt instanceof PhpParser\Node\Expr\BinaryOp\Plus
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Minus

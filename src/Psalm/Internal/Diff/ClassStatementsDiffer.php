@@ -137,7 +137,7 @@ final class ClassStatementsDiffer extends AstDiffer
                         if (!$param->flags || !$param->var instanceof PhpParser\Node\Expr\Variable) {
                             continue;
                         }
-                        if ($param->var instanceof PhpParser\Node\Expr\Error || !is_string($param->var->name)) {
+                        if (!is_string($param->var->name)) {
                             throw new UnexpectedValueException('Not expecting param name to be non-string');
                         }
                         $member_ids[] = $name_lc . '::$' . $param->var->name;

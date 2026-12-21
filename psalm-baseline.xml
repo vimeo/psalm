@@ -176,11 +176,6 @@
       <code><![CDATA[$negated_clause_2]]></code>
     </ImplicitToStringCast>
   </file>
-  <file src="src/Psalm/Internal/Analyzer/AttributesAnalyzer.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$arg->name->name ?? null !== "name"]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Analyzer/ClassAnalyzer.php">
     <ImplicitToStringCast>
       <code><![CDATA[$analyzed_method_id]]></code>
@@ -257,8 +252,6 @@
   <file src="src/Psalm/Internal/Analyzer/FunctionLike/ReturnTypeAnalyzer.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$function->getStmts()]]></code>
-      <code><![CDATA[$class_template_params]]></code>
-      <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$fq_class_name]]></code>
       <code><![CDATA[$self_fq_class_name]]></code>
@@ -281,7 +274,6 @@
       <code><![CDATA[!$context->calling_method_id]]></code>
       <code><![CDATA[!$storage->cased_name]]></code>
       <code><![CDATA[!$storage->cased_name]]></code>
-      <code><![CDATA[$appearing_class_storage->template_types]]></code>
       <code><![CDATA[$appearing_class_storage->template_types]]></code>
       <code><![CDATA[$cased_method_id]]></code>
       <code><![CDATA[$cased_method_id]]></code>
@@ -311,17 +303,12 @@
     </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$calling_method_id]]></code>
-      <code><![CDATA[!$context->self]]></code>
-      <code><![CDATA[$appearing_method_class]]></code>
-      <code><![CDATA[$appearing_method_class]]></code>
-      <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$context_self]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/MethodComparator.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$guide_classlike_storage->template_types]]></code>
-      <code><![CDATA[$guide_method_storage->cased_name]]></code>
       <code><![CDATA[$guide_method_storage->cased_name]]></code>
       <code><![CDATA[$guide_method_storage->cased_name]]></code>
       <code><![CDATA[$implementer_called_class_storage->template_extended_params]]></code>
@@ -383,7 +370,6 @@
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Block/IfElse/ElseIfAnalyzer.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$statements_analyzer->getTemplateTypeMap()]]></code>
       <code><![CDATA[$statements_analyzer->getTemplateTypeMap()]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -527,7 +513,6 @@
       <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$context->self]]></code>
-      <code><![CDATA[$declaring_property_class]]></code>
       <code><![CDATA[$property_storage->getter_method]]></code>
       <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
@@ -785,12 +770,6 @@
       <code><![CDATA[!$context->self]]></code>
       <code><![CDATA[!$context->self]]></code>
       <code><![CDATA[$appearing_method_name]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/Method/MissingMethodCallHandler.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$intersection_method_id]]></code>
-      <code><![CDATA[$intersection_method_id]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/MethodCallAnalyzer.php">
@@ -1232,7 +1211,6 @@
   </file>
   <file src="src/Psalm/Internal/Codebase/Properties.php">
     <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$property_name]]></code>
       <code><![CDATA[$property_name]]></code>
       <code><![CDATA[$property_name]]></code>
       <code><![CDATA[$property_name]]></code>
@@ -1879,10 +1857,6 @@
       <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
-      <code><![CDATA[$var_id]]></code>
-      <code><![CDATA[$var_id]]></code>
-      <code><![CDATA[$var_id]]></code>
-      <code><![CDATA[$var_id]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Type/Comparator/AtomicTypeComparator.php">
@@ -1995,13 +1969,11 @@
       <code><![CDATA[$combination->array_min_counts]]></code>
       <code><![CDATA[$combination->array_min_counts]]></code>
       <code><![CDATA[$combination->class_string_types]]></code>
-      <code><![CDATA[$combination->class_string_types]]></code>
       <code><![CDATA[$combination->floats]]></code>
       <code><![CDATA[$combination->ints]]></code>
       <code><![CDATA[$combination->ints]]></code>
       <code><![CDATA[$combination->ints]]></code>
       <code><![CDATA[$combination->named_object_types]]></code>
-      <code><![CDATA[$combination->strings]]></code>
       <code><![CDATA[$combination->strings]]></code>
       <code><![CDATA[$combination->strings]]></code>
       <code><![CDATA[$combination->strings]]></code>
@@ -2496,8 +2468,6 @@
     </ImpureByReferenceAssignment>
     <ImpureMethodCall>
       <code><![CDATA[$codebase->classOrInterfaceExists($this->value)]]></code>
-      <code><![CDATA[$codebase->classOrInterfaceExists($this->value)]]></code>
-      <code><![CDATA[$codebase->classOrInterfaceExists($this->value)]]></code>
       <code><![CDATA[$visitor->traverse($type)]]></code>
       <code><![CDATA[$visitor->traverse($type)]]></code>
       <code><![CDATA[$visitor->traverse($value)]]></code>
@@ -2851,19 +2821,12 @@
       <code><![CDATA[TypeCombiner::combine($key_types)]]></code>
       <code><![CDATA[TypeCombiner::combine($key_types)]]></code>
     </ImpureMethodCall>
-    <ImpurePropertyAssignment>
-      <code><![CDATA[$cloned->properties]]></code>
-    </ImpurePropertyAssignment>
     <InvalidReturnStatement>
-      <code><![CDATA[new TArray([
-                    $never, $never,
-                ], $this->from_docblock)]]></code>
+      <code><![CDATA[$never_array]]></code>
+      <code><![CDATA[$never_array]]></code>
       <code><![CDATA[new TArray([
                     $replaced_list_type, $replaced_list_type,
                 ], $this->from_docblock)]]></code>
-      <code><![CDATA[new TArray([
-                $never, $never,
-            ], $this->from_docblock)]]></code>
     </InvalidReturnStatement>
     <InvalidReturnType>
       <code><![CDATA[self|TArray]]></code>

@@ -118,6 +118,7 @@ use Psalm\Type\Union;
 use ReflectionClass;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_key_first;
@@ -149,8 +150,6 @@ use function strtolower;
 use function substr;
 use function substr_count;
 use function var_export;
-
-use const ARRAY_FILTER_USE_BOTH;
 
 /**
  * @internal
@@ -195,12 +194,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
     public const PROPERTY_HOOK_ATTRIBUTE = 'psalm-property-hook';
 
-    private const UNANALYZED_MEMBERS = 'The code from here to the end of the class is not analyzed, as ';
-
     /**
-     * Whether the analysis leaves out code of a trait that exists if it stops at a missing one
+     * Whether the class uses a trait that can't be loaded, directly or through another trait: it may have any member
      */
-    private bool $skipped_code_of_traits = false;
+    private bool $uses_missing_trait = false;
 
     /**
      * @var array<string, Union>
@@ -467,21 +464,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $class_context,
                 $is_checked_by_code
                     ? null
-                    : self::UNANALYZED_MEMBERS . 'a class or an interface it inherits from does not exist',
+                    : 'The code from here to the end of the class is not analyzed, as a class or an interface it'
+                        . ' inherits from does not exist',
             );
 
             return;
         }
 
-        if (!$this->checkUnimplementedAbstractMethods($class_context)) {
-            $this->skipMembers(
-                $class->stmts,
-                $class_context,
-                self::UNANALYZED_MEMBERS . 'it does not implement an abstract method',
-            );
-
-            return;
-        }
+        $this->checkUnimplementedAbstractMethods($class_context);
 
         AttributesAnalyzer::analyze(
             $this,
@@ -513,7 +503,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         $constructor_analyzer = null;
         $member_stmts = [];
 
-        foreach ($class->stmts as $offset => $stmt) {
+        foreach ($class->stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
                 $method_analyzer = $this->analyzeClassMethod(
                     $stmt,
@@ -534,8 +524,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $class_context,
                     $global_context,
                     &$constructor_analyzer,
-                ): ?bool {
-                    return $this->analyzeTraitUse(
+                ): void {
+                    $this->analyzeTraitUse(
                         $this->source->getAliases(),
                         $stmt,
                         $project_analyzer,
@@ -546,15 +536,21 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     );
                 };
 
-                if (($codebase->taint_flow_graph
-                    ? $codebase->taint_flow_graph->analyzeTraitBody($analyze_trait_use)
-                    : $analyze_trait_use()) === false
-                ) {
-                    $this->skipMembersAfterTrait($class->stmts, $offset, $stmt, $class_context);
-
-                    return;
+                if ($codebase->taint_flow_graph) {
+                    $codebase->taint_flow_graph->analyzeTraitBody($analyze_trait_use);
+                } else {
+                    $analyze_trait_use();
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
+                if (!$storage->is_enum
+                    && array_any(
+                        $stmt->props,
+                        static fn(PhpParser\Node\PropertyItem $prop): bool => $prop->default !== null,
+                    )
+                ) {
+                    $member_stmts[] = $stmt;
+                }
+
                 foreach ($stmt->props as $prop) {
                     if ($storage->is_enum) {
                         IssueBuffer::maybeAdd(new NoEnumProperties(
@@ -563,9 +559,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             $fq_class_name,
                         ));
                         continue;
-                    }
-                    if ($prop->default) {
-                        $member_stmts[] = $stmt;
                     }
 
                     if ($codebase->alter_code) {
@@ -665,7 +658,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         ClassConstAnalyzer::analyze($storage, $this->getCodebase());
 
-        if ($class instanceof PhpParser\Node\Stmt\Class_) {
+        if ($this->uses_missing_trait) {
+            // the missing trait may have the constructor or a method it calls, and assign any property
+            $this->inferred_property_types = [];
+        } elseif ($class instanceof PhpParser\Node\Stmt\Class_) {
             $config = Config::getInstance();
 
             $this->checkPropertyInitialization(
@@ -692,6 +688,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $this->source->getAliases(),
                     );
 
+                    if (!$codebase->classlikes->hasFullyQualifiedTraitName($fq_trait_name)) {
+                        continue;
+                    }
+
                     try {
                         $trait_file_analyzer = $project_analyzer->getFileAnalyzerForClassLike($fq_trait_name);
                     } catch (Exception) {
@@ -709,7 +709,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $trait_analyzer = new TraitAnalyzer(
                         $trait_node,
                         $trait_file_analyzer,
-                        $fq_trait_name,
+                        $trait_storage->name,
                         $trait_aliases,
                         $this->parent_fq_class_name,
                         $this->fq_class_name,
@@ -1106,6 +1106,143 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     /**
+     * @param bool $redeclared whether the class or a trait it uses declares the property
+     */
+    private static function checkImplementedInterfaceProperties(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        ClassLikeStorage $property_class_storage,
+        PropertyStorage $property_storage,
+        string $property_name,
+        bool $redeclared,
+    ): void {
+        $parent_storage = $storage->parent_class !== null
+            ? $codebase->classlikes->getStorageFor($storage->parent_class)
+            : null;
+
+        foreach ($storage->class_implements as $interface_lc => $interface) {
+            // a property the class only inherits was checked in the parent class implementing the interface
+            if (!$redeclared && isset($parent_storage->class_implements[$interface_lc])) {
+                continue;
+            }
+
+            $interface_storage = $codebase->classlikes->getStorageFor($interface);
+
+            if (isset($interface_storage->properties[$property_name])
+                && self::checkImplementedProperty(
+                    $codebase,
+                    $storage,
+                    $property_class_storage,
+                    $property_storage,
+                    $interface_storage,
+                    $property_name,
+                    $redeclared ? $property_storage->location : $storage->location,
+                )
+            ) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * Checks a property against the abstract property of a parent class or of an interface it implements, which only
+     * restricts the write access when it has a set hook
+     *
+     * @return bool whether the property breaks the contract
+     */
+    private static function checkImplementedProperty(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        ClassLikeStorage $property_class_storage,
+        PropertyStorage $property_storage,
+        ClassLikeStorage $guide_class_storage,
+        string $property_name,
+        ?CodeLocation $location,
+    ): bool {
+        if ($location === null) {
+            return false;
+        }
+
+        $guide_property_storage = $guide_class_storage->properties[$property_name];
+        $property_id = $storage->name . '::$' . $property_name;
+        $guide_property_id = $guide_class_storage->name . '::$' . $property_name;
+        $needs_set = $guide_property_storage->hook_set !== null;
+
+        if ($property_storage->visibility > $guide_property_storage->visibility) {
+            $message = 'Property ' . $property_id . ' has different access level than ' . $guide_property_id;
+        } elseif ($needs_set && $property_storage->set_visibility > $guide_property_storage->set_visibility) {
+            $message = 'Property ' . $property_id . ' has a more restrictive set visibility ('
+                . PropertyStorage::getVisibilityText($property_storage->set_visibility) . '(set)) than '
+                . $guide_property_id . ' ('
+                . PropertyStorage::getVisibilityText($guide_property_storage->set_visibility) . '(set))';
+        } elseif ($needs_set
+            && $property_storage->native_readonly
+            && !$property_storage->readonly_public_set
+            // where Populator cleared it, the property may still be public(set)
+            && !$property_class_storage->isMutationFree()
+            && !$property_class_storage->taint_specialize
+            && $guide_property_storage->set_visibility === self::VISIBILITY_PUBLIC
+        ) {
+            $message = 'Property ' . $property_id . ' is readonly, so implicitly protected(set), a more restrictive'
+                . ' set visibility than ' . $guide_property_id . ' (public(set))';
+        } elseif ($storage->abstract) {
+            return false;
+        } elseif ($needs_set && !self::implementsPropertyHook($codebase, $storage, $property_name, false)) {
+            $message = 'Property ' . $property_id . ' does not implement the set hook of ' . $guide_property_id;
+        } elseif ($guide_property_storage->hook_get !== null
+            && !self::implementsPropertyHook($codebase, $storage, $property_name, true)
+        ) {
+            $message = 'Property ' . $property_id . ' does not implement the get hook of ' . $guide_property_id;
+        } else {
+            return false;
+        }
+
+        IssueBuffer::maybeAdd(
+            new OverriddenPropertyAccess($message, $location),
+            $property_storage->suppressed_issues + $storage->suppressed_issues,
+        );
+
+        return true;
+    }
+
+    /**
+     * Whether the property can be read or written, through a hook or the value it stores, in the class or in a parent
+     * class, whose hooks and value it inherits
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function implementsPropertyHook(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        string $property_name,
+        bool $is_get,
+    ): bool {
+        foreach ([$storage->name, ...$storage->parent_classes] as $class_name) {
+            $declaring_class = $codebase->classlikes->getStorageFor($class_name)
+                ->declaring_property_ids[$property_name] ?? null;
+            $property_storage = $declaring_class !== null
+                ? $codebase->classlikes->getStorageFor($declaring_class)->properties[$property_name] ?? null
+                : null;
+
+            if ($property_storage === null) {
+                continue;
+            }
+
+            $hook = $is_get ? $property_storage->hook_get : $property_storage->hook_set;
+
+            $is_implemented = $hook !== null
+                ? !$hook->is_abstract
+                : !$property_storage->is_virtual && ($is_get || !$property_storage->native_readonly);
+
+            if ($is_implemented) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param bool $check_declarations whether to report the issues of the declarations of the properties too: the
      *                                 analysis of the class does it once, a closure in it only takes their types
      * @param bool $with_instance_properties false for a static closure, which has no `$this`
@@ -1202,15 +1339,30 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     }
                 }
 
+                $access_issue_found = false;
+
                 if (isset($storage->overridden_property_ids[$property_name])) {
                     foreach ($storage->overridden_property_ids[$property_name] as $overridden_property_id) {
                         [$guide_class_name] = explode('::$', $overridden_property_id);
                         $guide_class_storage = $codebase->classlike_storage_provider->get($guide_class_name);
                         $guide_property_storage = $guide_class_storage->properties[$property_name];
 
-                        if ($property_storage->visibility > $guide_property_storage->visibility
+                        if ($guide_property_storage->is_abstract) {
+                            if (explode('::$', $appearing_property_id)[0] === $fq_class_name) {
+                                $access_issue_found = self::checkImplementedProperty(
+                                    $codebase,
+                                    $storage,
+                                    $property_class_storage,
+                                    $property_storage,
+                                    $guide_class_storage,
+                                    $property_name,
+                                    $property_storage->location,
+                                );
+                            }
+                        } elseif ($property_storage->visibility > $guide_property_storage->visibility
                             && $property_storage->location
                         ) {
+                            $access_issue_found = true;
                             IssueBuffer::maybeAdd(
                                 new OverriddenPropertyAccess(
                                     'Property ' . $fq_class_name . '::$' . $property_name
@@ -1222,6 +1374,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         } elseif ($property_storage->set_visibility > $guide_property_storage->set_visibility
                             && $property_storage->location
                         ) {
+                            $access_issue_found = true;
                             IssueBuffer::maybeAdd(
                                 new OverriddenPropertyAccess(
                                     'Property ' . $fq_class_name . '::$' . $property_name
@@ -1242,6 +1395,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             && !$property_class_storage->taint_specialize
                             && $property_storage->location
                         ) {
+                            $access_issue_found = true;
                             IssueBuffer::maybeAdd(
                                 new OverriddenPropertyAccess(
                                     'Property ' . $fq_class_name . '::$' . $property_name
@@ -1285,6 +1439,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             && $guide_class_storage->user_defined
                             && $property_storage->location
                         ) {
+                            $access_issue_found = true;
                             IssueBuffer::maybeAdd(
                                 new OverriddenPropertyAccess(
                                     'Property ' . $fq_class_name . '::$' . $property_name . ' cannot redeclare the '
@@ -1460,6 +1615,17 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             );
                         }
                     }
+                }
+
+                if (!$access_issue_found) {
+                    self::checkImplementedInterfaceProperties(
+                        $codebase,
+                        $storage,
+                        $property_class_storage,
+                        $property_storage,
+                        $property_name,
+                        explode('::$', $appearing_property_id)[0] === $fq_class_name,
+                    );
                 }
             }
 
@@ -1768,7 +1934,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         // what the methods of the traits do with the property counts too
         while ($trait_name = array_shift($traits_to_read)) {
             // a trait may be used through a class_alias() name
-            $trait_name = strtolower($codebase->classlikes->getUnAliasedName($trait_name));
+            $trait_name = $codebase->classlikes->getUnAliasedNameLc($trait_name);
 
             if (isset($read_traits[$trait_name])) {
                 continue;
@@ -2041,8 +2207,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
                 $fake_constructor_attributes = [
                     'startLine' => $class->extends->getLine(),
-                    'startFilePos' => $class->extends->getAttribute('startFilePos'),
-                    'endFilePos' => $class->extends->getAttribute('endFilePos'),
+                    'startFilePos' => (int) $class->extends->getAttribute('startFilePos'),
+                    'endFilePos' => (int) $class->extends->getAttribute('endFilePos'),
                 ];
 
                 $fake_call_attributes = $fake_constructor_attributes
@@ -2082,7 +2248,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             && !$constructor_analyzer->body_skipped
             && !$has_untyped_property
             && self::constructorInitializesFirst(
-                $constructor_analyzer->getFunctionNode(),
+                $constructor_analyzer->getFunctionLikeNode(),
                 $uninitialized_property_names,
                 $storage,
                 $fq_class_name,
@@ -2109,30 +2275,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             // method pass does (@see FunctionLikeAnalyzer::getFunctionInformation),
             // otherwise a templated class reads its own properties through the
             // templates' bounds instead of the templates themselves
-            if ($storage->template_types !== null && $storage->template_types !== []) {
-                $template_params = [];
-
-                foreach ($storage->template_types as $param_name => $template_map) {
-                    $template_params[] = new Union([
-                        new TTemplateParam(
-                            $param_name,
-                            reset($template_map),
-                            array_keys($template_map)[0],
-                        ),
-                    ]);
-                }
-
-                $this_atomic_object_type = new TGenericObject(
-                    $fq_class_name,
-                    $template_params,
-                    false,
-                    true,
-                );
-            } else {
-                $this_atomic_object_type = new TNamedObject($fq_class_name, true);
-            }
-
-            $method_context->vars_in_scope['$this'] = new Union([$this_atomic_object_type]);
+            $method_context->vars_in_scope['$this'] = new Union([
+                self::getThisObjectType($storage, $fq_class_name, true),
+            ]);
             $method_context->vars_possibly_in_scope['$this'] = true;
             $method_context->calling_method_id = strtolower($fq_class_name) . '::__construct';
 
@@ -2144,7 +2289,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             $constructor_source = $constructor_analyzer->getSource();
             if ($constructor_source instanceof TraitAnalyzer) {
-                $constructor_node = $constructor_analyzer->getFunctionNode();
+                $constructor_node = $constructor_analyzer->getFunctionLikeNode();
                 ClosureAnalyzer::resetInferredParamTypesInRange(
                     $codebase,
                     $constructor_source->getFilePath(),
@@ -2401,9 +2546,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $has_missing_trait = false;
 
             foreach ($trait_names as $trait_name) {
-                $fq_trait_name = strtolower($codebase->classlikes->getUnAliasedName(
+                $fq_trait_name = $codebase->classlikes->getUnAliasedNameLc(
                     self::getFQCLNFromNameObject($trait_name, $aliases),
-                ));
+                );
 
                 if (!$codebase->classlike_storage_provider->has($fq_trait_name)) {
                     $has_missing_trait = true;
@@ -2445,7 +2590,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
     /**
      * @param array<lowercase-string, true> $using_traits the traits whose `use` statements led to this one
-     * @return false|null
      */
     private function analyzeTraitUse(
         Aliases $aliases,
@@ -2457,14 +2601,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ?MethodAnalyzer &$constructor_analyzer = null,
         ?TraitAnalyzer $previous_trait_analyzer = null,
         array $using_traits = [],
-    ): ?bool {
+    ): void {
         $codebase = $this->getCodebase();
 
         $this->checkTraitAdaptations($aliases, $stmt, $storage, $previous_trait_analyzer);
 
         $previous_context_include_location = $class_context->include_location;
 
-        foreach ($stmt->traits as $trait_offset => $trait_name) {
+        foreach ($stmt->traits as $trait_name) {
             $trait_location = new CodeLocation($this, $trait_name, null, true);
             $class_context->include_location = new CodeLocation($this, $trait_name, null, true);
 
@@ -2486,38 +2630,31 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $storage->suppressed_issues + $this->getSuppressedIssues(),
                 );
 
-                $this->skipped_code_of_traits = $this->skipped_code_of_traits
-                    || isset($stmt->traits[$trait_offset + 1]);
+                $this->uses_missing_trait = true;
 
-                return false;
+                continue;
             }
 
             if (!$codebase->traitHasCorrectCasing($fq_trait_name)) {
-                if (IssueBuffer::accepts(
+                IssueBuffer::maybeAdd(
                     new UndefinedTrait(
                         'Trait ' . $fq_trait_name . ' has wrong casing',
                         new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                     ),
                     $storage->suppressed_issues + $this->getSuppressedIssues(),
-                )) {
-                    $this->skipped_code_of_traits = $this->skipped_code_of_traits
-                        || isset($stmt->traits[$trait_offset + 1]);
-
-                    return false;
-                }
-
-                continue;
+                );
             }
 
-            $fq_trait_name_resolved = $codebase->classlikes->getUnAliasedName($fq_trait_name);
+            $trait_storage = $codebase->classlike_storage_provider->get(
+                $codebase->classlikes->getUnAliasedName($fq_trait_name),
+            );
+            $fq_trait_name_resolved = $trait_storage->name;
             $fq_trait_name_lc = strtolower($fq_trait_name_resolved);
 
             // a trait that uses itself, which the Populator reports as a CircularReference
             if (isset($using_traits[$fq_trait_name_lc])) {
                 continue;
             }
-
-            $trait_storage = $codebase->classlike_storage_provider->get($fq_trait_name_resolved);
 
             $trait_storage->trait_used = true;
 
@@ -2616,9 +2753,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $trait_node->getEndFilePos(),
             );
 
-            $this->skipped_code_of_traits = $this->skipped_code_of_traits || self::hasHook($trait_node->stmts);
-
-            foreach ($trait_node->stmts as $trait_stmt_offset => $trait_stmt) {
+            foreach ($trait_node->stmts as $trait_stmt) {
                 if ($trait_stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
                     $trait_method_analyzer = $this->analyzeClassMethod(
                         $trait_stmt,
@@ -2632,7 +2767,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $constructor_analyzer = $trait_method_analyzer;
                     }
                 } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\TraitUse) {
-                    if ($this->analyzeTraitUse(
+                    $this->analyzeTraitUse(
                         $trait_aliases,
                         $trait_stmt,
                         $project_analyzer,
@@ -2642,18 +2777,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $constructor_analyzer,
                         $trait_analyzer,
                         $using_traits + [$fq_trait_name_lc => true],
-                    ) === false) {
-                        $this->skipped_code_of_traits = $this->skipped_code_of_traits
-                            || isset($stmt->traits[$trait_offset + 1])
-                            || array_filter(
-                                array_slice($trait_node->stmts, $trait_stmt_offset + 1),
-                                static fn(PhpParser\Node\Stmt $next_stmt): bool
-                                    => $next_stmt instanceof PhpParser\Node\Stmt\ClassMethod
-                                        || $next_stmt instanceof PhpParser\Node\Stmt\TraitUse,
-                            ) !== [];
-
-                        return false;
-                    }
+                    );
                 }
             }
 
@@ -2661,8 +2785,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         $class_context->include_location = $previous_context_include_location;
-
-        return null;
     }
 
     private function analyzeProperty(
@@ -3054,13 +3176,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $method_context = clone $class_context;
 
+        $method_name_lc = strtolower($stmt->name->name);
+
         // unserialize() creates the object without calling its constructor, and so does the Serializable method
         $starts_uninitialized = in_array(
-            strtolower($stmt->name->name),
+            $method_name_lc,
             ['__construct', '__unserialize', '__wakeup'],
             true,
         ) || (
-            strtolower($stmt->name->name) === 'unserialize'
+            $method_name_lc === 'unserialize'
             && isset($class_storage->class_implements['serializable'])
         );
 
@@ -3148,6 +3272,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     public static function getThisObjectType(
         ClassLikeStorage $class_storage,
         string $original_fq_classlike_name,
+        bool $is_static = false,
     ): TNamedObject {
         if ($class_storage->template_types) {
             $template_params = [];
@@ -3167,10 +3292,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             return new TGenericObject(
                 $original_fq_classlike_name,
                 $template_params,
+                false,
+                $is_static,
             );
         }
 
-        return new TNamedObject($original_fq_classlike_name);
+        return new TNamedObject($original_fq_classlike_name, $is_static);
     }
 
     /**
@@ -3399,62 +3526,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
     }
 
-    /**
-     * @param array<int, PhpParser\Node\Stmt> $stmts the members of the class
-     * @param int $offset that of the `use` of a trait that can't be loaded
-     */
-    private function skipMembersAfterTrait(
-        array $stmts,
-        int $offset,
-        PhpParser\Node\Stmt\TraitUse $trait_use,
-        Context $class_context,
-    ): void {
-        // the values and the hooks are analysed after the methods and the traits
-        $skipped_stmts = array_filter(
-            $stmts,
-            static fn(PhpParser\Node\Stmt $stmt, int $stmt_offset): bool => $stmt_offset > $offset
-                ? !$stmt instanceof PhpParser\Node\Stmt\Nop
-                : $stmt instanceof PhpParser\Node\Stmt\ClassConst
-                    || ($stmt instanceof PhpParser\Node\Stmt\Property
-                        && ($stmt->hooks !== [] || $stmt->props[0]->default !== null)),
-            ARRAY_FILTER_USE_BOTH,
-        );
-
-        if ($skipped_stmts === [] && $this->skipped_code_of_traits) {
-            $skipped_stmts = [$trait_use];
-        }
-
-        $this->skipMembers(
-            $skipped_stmts,
-            $class_context,
-            'The values of the constants and the properties of the class, and what comes after its first trait that'
-                . ' cannot be loaded, are not analyzed',
-        );
-    }
-
-    /**
-     * Hooks are analysed after the methods and the traits
-     *
-     * @param array<PhpParser\Node\Stmt> $stmts
-     * @psalm-capabilities read-props
-     */
-    private static function hasHook(array $stmts): bool
-    {
-        foreach ($stmts as $stmt) {
-            if ($stmt instanceof PhpParser\Node\Stmt\Property && $stmt->hooks !== []) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private function checkUnimplementedAbstractMethods(Context $class_context): bool
+    private function checkUnimplementedAbstractMethods(Context $class_context): void
     {
         $storage = $this->storage;
 
         if ($storage->abstract) {
-            return true;
+            return;
         }
 
         $codebase = $this->getCodebase();
@@ -3484,11 +3561,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $storage->suppressed_issues + $this->getSuppressedIssues(),
                 )
             ) {
-                return false;
+                return;
             }
         }
-
-        return true;
     }
 
     /**

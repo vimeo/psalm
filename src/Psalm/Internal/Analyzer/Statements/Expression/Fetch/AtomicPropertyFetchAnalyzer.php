@@ -43,7 +43,6 @@ use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\PropertyStorage;
@@ -251,7 +250,11 @@ final class AtomicPropertyFetchAnalyzer
 
         $property_id = $fq_class_name . '::$' . $prop_name;
 
-        if ($class_storage->is_enum || in_array('UnitEnum', $codebase->getParentInterfaces($fq_class_name), true)) {
+        // only interfaces have parent interfaces
+        if ($class_storage->is_enum
+            || ($class_storage->is_interface
+                && in_array('UnitEnum', $codebase->getParentInterfaces($fq_class_name), true))
+        ) {
             // only BackedEnum declares value: a pure enum may implement an interface that extends only UnitEnum
             if ($prop_name === 'value'
                 && !$class_storage->is_enum
@@ -545,11 +548,15 @@ final class AtomicPropertyFetchAnalyzer
 
         if ($is_property_of_self_on_child) {
             $property_id = $context->self . '::$' . $prop_name;
+            $declaring_property_class = $codebase->properties->getDeclaringClassForProperty(
+                $property_id,
+                true,
+                $statements_analyzer,
+            );
         } elseif (!$naive_property_exists
             || (!$is_static_access
                 // when property existence is asserted by a plugin it doesn't necessarily has storage
-                && $codebase->properties->hasStorage($property_id)
-                && $codebase->properties->getStorage($property_id)->is_static
+                && $codebase->properties->findStorage($property_id)?->is_static === true
             )
         ) {
             self::handleNonExistentProperty(
@@ -589,9 +596,7 @@ final class AtomicPropertyFetchAnalyzer
             if (UnsetAnalyzer::writesFetchedProperty(
                 $context,
                 $stmt,
-                $codebase->properties->hasStorage($property_id)
-                    ? $codebase->properties->getStorage($property_id)->type
-                    : null,
+                $codebase->properties->findStorage($property_id)?->type,
             )
                 && ClassLikeAnalyzer::checkPropertyVisibility(
                     $property_id,
@@ -606,15 +611,6 @@ final class AtomicPropertyFetchAnalyzer
                 return;
             }
         }
-
-        // FIXME: the following line look superfluous, but removing it makes
-        // Psalm\Tests\PropertyTypeTest::testValidCode with data set "callInParentContext"
-        // fail
-        $declaring_property_class = $codebase->properties->getDeclaringClassForProperty(
-            $property_id,
-            true,
-            $statements_analyzer,
-        );
 
         if ($declaring_property_class === null) {
             return;
@@ -695,11 +691,9 @@ final class AtomicPropertyFetchAnalyzer
             // accumulated bounds (a concrete shape is required here); writes
             // keep the variable so they record bounds instead
             $class_property_type = TypeVariableTracker::resolveTypeVariables($class_property_type, $codebase);
-        }
 
-        // a shape the object also has narrows what the property holds (`V&object{x: string}`), before the flags and
-        // the taints of the fetch are set on it
-        if (!$in_assignment) {
+            // a shape the object also has narrows what the property holds (`V&object{x: string}`), before the flags
+            // and the taints of the fetch are set on it
             foreach ($intersection_types as $intersection_type) {
                 if ($intersection_type instanceof TObjectWithProperties
                     && isset($intersection_type->properties[$prop_name])
@@ -1259,11 +1253,7 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->codebase;
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
 
         if ($added_taints === 0 && $removed_taints === 0) {
             return;
@@ -2322,20 +2312,13 @@ final class AtomicPropertyFetchAnalyzer
                 $class_storage->final,
             );
 
-            if (count($template_types = $declaring_class_storage->getClassTemplateTypes()) !== 0) {
-                if (!$lhs_type_part instanceof TGenericObject) {
-                    $lhs_type_part = new TGenericObject($lhs_type_part->value, $template_types);
-                }
+            if (!$lhs_type_part instanceof TGenericObject
+                && count($template_types = $declaring_class_storage->getClassTemplateTypes()) !== 0
+            ) {
+                $lhs_type_part = new TGenericObject($lhs_type_part->value, $template_types);
+            }
 
-                $class_property_type = self::localizePropertyType(
-                    $codebase,
-                    $class_property_type,
-                    $lhs_type_part,
-                    $class_storage,
-                    $declaring_class_storage,
-                    false,
-                );
-            } elseif ($lhs_type_part instanceof TGenericObject) {
+            if ($lhs_type_part instanceof TGenericObject) {
                 $class_property_type = self::localizePropertyType(
                     $codebase,
                     $class_property_type,
