@@ -606,6 +606,7 @@ final class FilterUtils
     }
 
     /**
+     * The fourth element tells whether there is a range, null when one of its bounds is not known
      * The sixth element tells whether the "default" key may be absent
      * The last element is the "decimal" option: true when it's set to a value that isn't known
      *
@@ -613,7 +614,7 @@ final class FilterUtils
      *     Union|null,
      *     float|int|null,
      *     float|int|null,
-     *     bool,
+     *     bool|null,
      *     non-falsy-string|true|null,
      *     bool,
      *     '.'|','|true|null,
@@ -709,10 +710,9 @@ final class FilterUtils
             if (($filter_int_used === FILTER_VALIDATE_INT || $filter_int_used === FILTER_VALIDATE_FLOAT)
                 && ($option === 'min_range' || $option === 'max_range')
             ) {
-                $has_range = true;
-                $has_unknown_bound = $has_unknown_bound
-                    || $option_possibly_undefined
-                    || !$option_value->isSingleLiteral();
+                // a bound that is not a literal still leaves the other one known
+                $has_range = $has_range === null || !$option_value->isSingleLiteral() ? null : true;
+                $has_unknown_bound = $has_unknown_bound || $option_possibly_undefined;
             }
 
             if ($filter_int_used === FILTER_VALIDATE_FLOAT && $option === 'decimal') {
@@ -743,7 +743,7 @@ final class FilterUtils
         if ($has_unknown_bound) {
             // the bound may be absent, or is not an int's value (what PHP makes of it is undefined),
             // so any value might be out of the range
-            return [$default, null, null, true, $regexp, $default_possibly_undefined, $decimal];
+            return [$default, null, null, null, $regexp, $default_possibly_undefined, $decimal];
         }
 
         return [$default, $min_range, $max_range, $has_range, $regexp, $default_possibly_undefined, $decimal];
@@ -793,20 +793,21 @@ final class FilterUtils
     }
 
     /**
-     * @return bool|null false when the value is out of the range, null when the range is not known
+     * @param bool|null $has_range null when one of the bounds is not known
+     * @return bool|null false when the value is out of the range, null when it may be
      * @psalm-pure
      */
     private static function isInRange(
         float|int $value,
         float|int|null $min_range,
         float|int|null $max_range,
-        bool $has_range,
+        ?bool $has_range,
     ): ?bool {
         if (($min_range !== null && $min_range > $value) || ($max_range !== null && $max_range < $value)) {
             return false;
         }
 
-        return $min_range !== null || $max_range !== null || !$has_range ? true : null;
+        return $has_range === null ? null : true;
     }
 
     /**
@@ -995,6 +996,7 @@ final class FilterUtils
      *
      * @psalm-suppress ComplexMethod
      * @param Union|null $not_set_type null if undefined filtered variable will return $fails_type
+     * @param bool|null $has_range null when one of the bounds is not known
      * @param non-falsy-string|true|null $regexp
      * @param '.'|','|true|null $decimal the "decimal" option, true when it's set to a value that isn't known
      */
@@ -1008,7 +1010,7 @@ final class FilterUtils
         CodeLocation $code_location,
         Codebase $codebase,
         string $function_id,
-        bool $has_range,
+        ?bool $has_range,
         float|int|null $min_range,
         float|int|null $max_range,
         string|bool|null $regexp,
@@ -1390,7 +1392,7 @@ final class FilterUtils
 
                         // we don't know what the min/max of the range are
                         // and it might be out of the range too
-                        $filter_types[] = new TInt();
+                        $filter_types[] = $int_type;
                     } elseif ($atomic_type instanceof TInt) {
                         if ($has_range === false) {
                             $filter_types[] = $atomic_type;

@@ -104,7 +104,7 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
                     foreach ($possibly_unpacked_arg_type->getAtomicTypes() as $atomic_type) {
                         if (!$atomic_type instanceof TInt) {
                             $all_int = false;
-                            break 3;
+                            break 2;
                         }
 
                         $int_range = TIntRange::convertToIntRange($atomic_type);

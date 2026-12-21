@@ -66,7 +66,7 @@ final class ArrayPointerAdjustmentReturnTypeProvider implements FunctionReturnTy
             $first_arg_type,
             true,
             ordered: false,
-            false_when_empty: true,
+            is_pointer_function: true,
         );
 
         if ($value_type === null) {
