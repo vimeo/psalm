@@ -1337,6 +1337,21 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 6', 'UnanalyzedCode 6'],
             ],
+            'variablesThatAReturnOfAMissingClassMayReadByTheirNameAreNotUnused' => [
+                '<?php
+                    /** @return mixed */
+                    function anyName(string $name) {
+                        $a = 2;
+                        return Missing::run(compact($name));
+                    }
+
+                    /** @return mixed */
+                    function partOfTheName(string $end) {
+                        $b1 = 2;
+                        return Missing::run(compact("b" . $end));
+                    }',
+                ['UndefinedClass 5', 'UndefinedClass 11'],
+            ],
             'whatAThrowOfAMissingClassReadsIsNotUnused' => [
                 '<?php
                     function f(int $p): void {
