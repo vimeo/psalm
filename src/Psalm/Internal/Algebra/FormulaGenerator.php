@@ -349,6 +349,16 @@ final class FormulaGenerator
             );
 
             if ($bool_comparison_clauses !== null) {
+                // reports a comparison the return type of the method makes impossible or redundant
+                AssertionFinder::scrapeAssertions(
+                    $conditional,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    $cache,
+                );
+
                 return $bool_comparison_clauses;
             }
 
@@ -2207,7 +2217,9 @@ final class FormulaGenerator
         $asserted_key = (string) $asserted;
 
         // the call may have changed the receiver, so what it was when called says nothing about it afterwards
-        $receiver_may_change = self::argumentsMayReassign($nullsafe_call, $receiver_id, $this_class_name, $source);
+        $receiver_may_change = self::argumentsMayReassign($nullsafe_call, $receiver_id, $this_class_name, $source)
+            || ($nullsafe_call === $conditional->left
+                && self::mayReassign([$conditional->right], $receiver_id, $this_class_name, $source));
 
         if ($negated) {
             if ($receiver_may_change) {
@@ -2293,6 +2305,17 @@ final class FormulaGenerator
                     || str_starts_with($receiver_id, $target_id . '->')
                     || str_starts_with($receiver_id, $target_id . '['))
             ) {
+                return true;
+            }
+        }
+
+        // `$a[$i]` is another item once `$i` is assigned, but not where `$i` is only passed to a call
+        foreach (self::getWrittenExprs($nodes, false, $node_data ?? self::getNodeData($source)) as $target) {
+            $target_id = is_string($target)
+                ? $target
+                : ExpressionIdentifier::getExtendedVarId($target, $this_class_name, $source);
+
+            if ($target_id !== null && ExpressionIdentifier::dependsOnVar($receiver_id, $target_id)) {
                 return true;
             }
         }

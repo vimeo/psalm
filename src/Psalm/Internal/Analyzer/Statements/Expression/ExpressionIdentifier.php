@@ -531,13 +531,14 @@ final class ExpressionIdentifier
     }
 
     /**
-     * What stands for the value of an expression without an id: a key starting with `*` is no variable
+     * What stands for the value of an expression without an id, or for a call known by its name: a key starting with
+     * `*` is no variable
      *
      * @psalm-capabilities read-props
      */
-    public static function getPositionId(PhpParser\Node\Expr $expr): string
+    public static function getPositionId(PhpParser\Node $node): string
     {
-        return '*' . (int) $expr->getAttribute('startFilePos') . ':' . (int) $expr->getAttribute('endFilePos');
+        return '*' . (int) $node->getAttribute('startFilePos') . ':' . (int) $node->getAttribute('endFilePos');
     }
 
     /**
