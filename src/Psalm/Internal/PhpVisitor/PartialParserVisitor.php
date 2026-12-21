@@ -41,7 +41,7 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
     private readonly int $a_file_contents_length;
 
     /**
-     * @param array<int, array{0: int, 1: int, 2: int, 3: int, 4: int, 5: string}> $offset_map
+     * @param list<array{int, int, int, int, int}> $offset_map
      * @psalm-mutation-free
      */
     public function __construct(
@@ -55,8 +55,9 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
         $this->non_method_changes = count($offset_map);
     }
 
+    /** @return int|PhpParser\Node|list<PhpParser\Node>|null */
     #[Override]
-    public function enterNode(PhpParser\Node $node, bool &$traverseChildren = true): int|PhpParser\Node|null
+    public function enterNode(PhpParser\Node $node): int|PhpParser\Node|array|null
     {
         /** @var array{startFilePos: int, endFilePos: int, startLine: int} */
         $attrs = $node->getAttributes();
@@ -282,11 +283,10 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
 
                         $error_handler->clearErrors();
 
-                        $traverseChildren = false;
-
                         assert($replacement_stmts !== []);
 
-                        return reset($replacement_stmts);
+                        // in an array, so that the traverser doesn't enter the new method
+                        return [reset($replacement_stmts)];
                     }
 
                     $this->must_rescan = true;

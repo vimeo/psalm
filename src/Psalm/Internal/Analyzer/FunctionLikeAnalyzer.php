@@ -113,11 +113,9 @@ use UnexpectedValueException;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
-use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_merge;
-use function array_search;
 use function array_slice;
 use function array_values;
 use function count;
@@ -674,7 +672,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         // the context of an arrow function is that of the function-like it is in
         $context->by_ref_param_out_nodes = [];
 
-        // see ArgumentsAnalyzer::getByRefParamOutNode() and FunctionCallReturnTypeFetcher::taintCallableReturnType()
+        // see ArgumentsAnalyzer::getByRefParamOutNodes() and FunctionCallReturnTypeFetcher::taintCallableReturnType()
         $out_method_id = $cased_method_id ?? ($this instanceof ClosureAnalyzer ? $this->getClosureId() : null);
 
         if ($out_method_id !== null && $codebase->taint_flow_graph) {
@@ -2043,7 +2041,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
         // specialized like the by-reference parameter out nodes of its calls (see
-        // ArgumentsAnalyzer::getByRefParamOutNode())
+        // ArgumentsAnalyzer::getByRefParamOutNodes())
         $specialization_location = $storage->specialize_call
             || TaintFlowGraph::getSpeculativelySpecializedCallee($codebase, $storage) !== null
                 ? $storage->location
@@ -4753,18 +4751,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $unused_params = [];
 
         foreach ($statements_analyzer->getUnusedVarLocations() as [$var_name, $original_location]) {
-            if (!array_key_exists(substr($var_name, 1), $storage->param_lookup)) {
+            $position = $storage->getParamOffset(substr($var_name, 1));
+
+            if ($position === null) {
                 continue;
             }
 
             if ($this->isIgnoredForUnusedParam($var_name)) {
                 continue;
-            }
-
-            $position = array_search(substr($var_name, 1), array_keys($storage->param_lookup), true);
-
-            if ($position === false) {
-                throw new UnexpectedValueException('$position should not be false here');
             }
 
             if ($storage->params[$position]->promoted_property) {
