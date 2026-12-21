@@ -40,6 +40,7 @@ use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PurityWildcardPaths;
+use Psalm\Internal\Type\SimpleAssertionReconciler;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
@@ -454,21 +455,8 @@ final class ForeachAnalyzer
 
         self::trackKeyAndValueNodes($stmt, $iterator_type, $foreach_marker, $foreach_context);
 
-        if (($codebase->config->ensure_non_literal_array_string_offsets_exist
-                || $codebase->config->ensure_non_literal_array_int_offsets_exist)
-            && !$stmt->byRef
-            && !$iterates_nothing
-            && $var_id !== null
-            && $iterator_type?->isArray()
-            && $stmt->keyVar instanceof PhpParser\Node\Expr\Variable
-            && is_string($stmt->keyVar->name)
-            && $var_id !== '$' . $stmt->keyVar->name
-            && !isset(AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar)[$var_id])
-        ) {
-            // the array has the key, as after an isset()
-            $item_var_id = $var_id . '[$' . $stmt->keyVar->name . ']';
-            $foreach_context->vars_in_scope[$item_var_id] ??= $value_type->setParentNodes([]);
-            $foreach_context->vars_possibly_in_scope[$item_var_id] = true;
+        if (!$iterates_nothing) {
+            self::addItemAtTheKey($statements_analyzer, $stmt, $iterator_type, $value_type, $foreach_context);
         }
 
         $loop_scope = new LoopScope($foreach_context, $context);
@@ -807,6 +795,73 @@ final class ForeachAnalyzer
                 IssueBuffer::bubbleUp($recorded_issue);
             }
         }
+    }
+
+    /**
+     * With ensureNonLiteralArray*OffsetsExist, the iterated array is known to have the item at the key variable, unless
+     * the loop changes which array is read there or removes items from it
+     */
+    private static function addItemAtTheKey(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+        ?Union $iterator_type,
+        Union $value_type,
+        Context $foreach_context,
+    ): void {
+        $config = $statements_analyzer->codebase->config;
+
+        if ((!$config->ensure_non_literal_array_string_offsets_exist
+                && !$config->ensure_non_literal_array_int_offsets_exist)
+            // the item changes with the value variable
+            || $stmt->byRef
+            || !$stmt->keyVar instanceof PhpParser\Node\Expr\Variable
+            || !is_string($stmt->keyVar->name)
+            || $iterator_type === null
+            || !SimpleAssertionReconciler::withTemplatesAsTheirBounds($iterator_type)->isArray()
+        ) {
+            return;
+        }
+
+        $this_class_name = $statements_analyzer->getFQCLN();
+        $array_id = ExpressionIdentifier::getExtendedVarId($stmt->expr, $this_class_name, $statements_analyzer);
+
+        if ($array_id === null) {
+            return;
+        }
+
+        $key_id = '$' . $stmt->keyVar->name;
+        $written = array_keys(
+            AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar) + [$key_id => true],
+        );
+
+        foreach (FormulaGenerator::getWrittenExprs($stmt->stmts, false, $statements_analyzer->node_data) as $expr) {
+            $written[] = is_string($expr)
+                ? $expr
+                : ExpressionIdentifier::getExtendedVarId($expr, $this_class_name, $statements_analyzer);
+        }
+
+        foreach ($written as $written_id) {
+            if ($written_id !== null && ExpressionIdentifier::dependsOnVar($array_id . '[', $written_id)) {
+                return;
+            }
+        }
+
+        foreach ((new NodeFinder())->findInstanceOf($stmt->stmts, PhpParser\Node\Stmt\Unset_::class) as $unset) {
+            foreach ($unset->vars as $var) {
+                // a later iteration doesn't read the item of this one
+                if ($var instanceof PhpParser\Node\Expr\ArrayDimFetch
+                    && !($var->dim instanceof PhpParser\Node\Expr\Variable && $var->dim->name === $stmt->keyVar->name)
+                    && ExpressionIdentifier::getExtendedVarId($var->var, $this_class_name, $statements_analyzer)
+                        === $array_id
+                ) {
+                    return;
+                }
+            }
+        }
+
+        $item_id = $array_id . '[' . $key_id . ']';
+        $foreach_context->vars_in_scope[$item_id] ??= $value_type->setParentNodes([]);
+        $foreach_context->vars_possibly_in_scope[$item_id] = true;
     }
 
     /**

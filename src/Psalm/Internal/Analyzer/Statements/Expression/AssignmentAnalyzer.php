@@ -3259,6 +3259,57 @@ final class AssignmentAnalyzer
         return $array_access_value_type ?? Type::getMixed();
     }
 
+    /**
+     * Reports an item destructured at a key of no single literal value, as a fetch of the offset is
+     */
+    private static function checkDestructuredNonLiteralOffset(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\ArrayItem $item,
+        Union $array_type,
+        PhpParser\Node\Expr $array,
+        ?string $array_id,
+        Context $context,
+    ): void {
+        $config = $statements_analyzer->codebase->config;
+
+        if (!$item->key
+            || (!$config->ensure_non_literal_array_string_offsets_exist
+                && !$config->ensure_non_literal_array_int_offsets_exist)
+        ) {
+            return;
+        }
+
+        if ($array_id !== null && !self::isChangedByLoop($item->key)) {
+            $item_id = ExpressionIdentifier::getExtendedVarId(
+                new PhpParser\Node\Expr\ArrayDimFetch($array, $item->key),
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($item_id !== null
+                && isset($context->vars_in_scope[$item_id])
+                && !$context->vars_in_scope[$item_id]->possibly_undefined
+            ) {
+                return;
+            }
+        }
+
+        foreach ($array_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TKeyedArray
+                || ($atomic_type instanceof TArray && !$atomic_type->isEmptyArray())
+            ) {
+                ArrayFetchAnalyzer::reportNonLiteralArrayOffset(
+                    self::getDestructuredKeyType($statements_analyzer, $item),
+                    $atomic_type instanceof TKeyedArray ? $atomic_type : null,
+                    $array_id,
+                    'Possibly undefined array key',
+                    new CodeLocation($statements_analyzer, $item->value),
+                    $statements_analyzer,
+                );
+            }
+        }
+    }
+
     private static function getDestructuredKeyType(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\ArrayItem $item,
@@ -3333,17 +3384,6 @@ final class AssignmentAnalyzer
         bool &$can_be_empty,
     ): ?Union {
         $location = new CodeLocation($statements_analyzer, $item->value);
-
-        if ($offset_value === null && !($array instanceof TArray && $array->isEmptyArray())) {
-            ArrayFetchAnalyzer::reportNonLiteralArrayOffset(
-                self::getDestructuredKeyType($statements_analyzer, $item),
-                $array instanceof TKeyedArray ? $array : null,
-                null,
-                'Possibly undefined array key',
-                $location,
-                $statements_analyzer,
-            );
-        }
 
         if ($array instanceof TArray) {
             $can_be_empty = !$array instanceof TNonEmptyArray;
@@ -3953,6 +3993,15 @@ final class AssignmentAnalyzer
 
             if ($offset_value !== null) {
                 self::checkDestructuredOffsetExists($statements_analyzer, $var, $assign_value_type, $offset_value);
+            } elseif (!$assign_var_item->byRef) {
+                self::checkDestructuredNonLiteralOffset(
+                    $statements_analyzer,
+                    $assign_var_item,
+                    $assign_value_type,
+                    $array,
+                    $array_id,
+                    $context,
+                );
             }
 
             $adds_null = $context->error_suppressing

@@ -724,6 +724,7 @@ final class ArrayAccessTest extends TestCase
 
     /**
      * @return iterable<string, array{0: string, 1: list<string>, 2?: bool, 3?: bool, 4?: bool}>
+     * @psalm-pure
      */
     public static function providerNonLiteralOffsets(): iterable
     {
@@ -912,6 +913,71 @@ final class ArrayAccessTest extends TestCase
                 'PossiblyUndefinedStringArrayOffset:17',
             ],
         ];
+        yield 'keyOfAForeachTheArrayMayNotHaveInALaterIteration' => [
+            '<?php
+                /**
+                 * @param array<string, int> $replaced
+                 * @param array<string, int> $reduced
+                 * @param array<string, int> $filtered
+                 */
+                function f(array $replaced, array $reduced, array $filtered, string $other): void {
+                    foreach ($replaced as $name => $_) {
+                        echo $replaced[$name];
+                        $replaced = [$other => 1];
+                    }
+                    foreach ($reduced as $name => $_) {
+                        echo $reduced[$name];
+                        unset($reduced[$other]);
+                    }
+                    foreach ($filtered as $name => $_) {
+                        if ($filtered[$name] > 1) {
+                            unset($filtered[$name]);
+                        }
+                    }
+                }',
+            ['PossiblyUndefinedStringArrayOffset:9', 'PossiblyUndefinedStringArrayOffset:13'],
+        ];
+        yield 'keyOfAForeachThatAssignsTheHolderOfTheArray' => [
+            '<?php
+                final class Leaf {
+                    /** @var array<string, int> */
+                    public array $items = [];
+                }
+                final class Root {
+                    /** @var array<string, Leaf> */
+                    public array $items = [];
+                }
+                function f(Root $node): int {
+                    foreach ($node->items as $name => $node) {
+                        return $node->items[$name];
+                    }
+                    return 0;
+                }',
+            ['PossiblyUndefinedStringArrayOffset:12'],
+        ];
+        yield 'keyOfAForeachOverANestedArrayOrATemplate' => [
+            '<?php
+                /**
+                 * @template T of array<string, int>
+                 * @param array{rows: array<string, int>} $data
+                 * @param array<string, array<string, int>> $groups
+                 * @param T $all
+                 */
+                function f(array $data, array $groups, array $all): void {
+                    foreach ($data["rows"] as $name => $_) {
+                        echo $data["rows"][$name];
+                    }
+                    foreach ($groups as $group => $_) {
+                        foreach ($groups[$group] as $name => $_) {
+                            echo $groups[$group][$name];
+                        }
+                    }
+                    foreach ($all as $name => $_) {
+                        echo $all[$name];
+                    }
+                }',
+            [],
+        ];
         yield 'keyOfAForeachAfterTheLoop' => [
             '<?php
                 /** @param array<string, int> $counts */
@@ -1058,6 +1124,61 @@ final class ArrayAccessTest extends TestCase
                     echo $a, $b, $c;
                 }',
             ['PossiblyUndefinedStringArrayOffset:7', 'PossiblyUndefinedStringArrayOffset:8'],
+        ];
+        yield 'destructuringOfAKnownOffset' => [
+            '<?php
+                /**
+                 * @param array<string, int> $counts
+                 * @param list<int> $list
+                 */
+                function f(array $counts, array $list, string $name, string $other): void {
+                    if (isset($counts[$name])) {
+                        [$name => $a] = $counts;
+                        echo $a;
+                    }
+                    $counts[$other] = 1;
+                    [$other => $b] = $counts;
+                    echo $b;
+                    foreach ($counts as $key => $_) {
+                        [$key => $c] = $counts;
+                        echo $c;
+                    }
+                    foreach ($list as $i => $_) {
+                        [$i => $d] = $list;
+                        echo $d;
+                    }
+                }',
+            [],
+        ];
+        yield 'nestedDestructuring' => [
+            '<?php
+                /** @param array{rows: array<string, int>} $data */
+                function f(array $data, string $name): void {
+                    ["rows" => [$name => $a]] = $data;
+                    echo $a;
+                }',
+            ['PossiblyUndefinedStringArrayOffset:4'],
+        ];
+        yield 'destructuringByReferenceCreatesTheOffset' => [
+            '<?php
+                /** @param array<string, int> $counts */
+                function f(array $counts, string $name): void {
+                    [$name => &$count] = $counts;
+                    $count = 1;
+                }',
+            [],
+        ];
+        yield 'destructuringWithARangeUpToTheLargestInt' => [
+            '<?php
+                /**
+                 * @param array{9223372036854775806: int, 9223372036854775807: int} $shape
+                 * @param int<9223372036854775806, 9223372036854775807> $in
+                 */
+                function f(array $shape, int $in): void {
+                    [$in => $value] = $shape;
+                    echo $value;
+                }',
+            [],
         ];
         yield 'destructuringIsReportedOnceWithTheLiteralOptions' => [
             '<?php

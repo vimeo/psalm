@@ -1844,13 +1844,17 @@ final class ArrayFetchAnalyzer
             return false;
         }
 
-        for ($key = $range->min_bound; $key <= $range->max_bound; $key++) {
-            if (!isset($shape->properties[$key]) || $shape->properties[$key]->possibly_undefined) {
-                return false;
+        $key = $range->min_bound;
+
+        while (isset($shape->properties[$key]) && !$shape->properties[$key]->possibly_undefined) {
+            if ($key === $range->max_bound) {
+                return true;
             }
+
+            $key++;
         }
 
-        return true;
+        return false;
     }
 
     /**

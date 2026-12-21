@@ -477,6 +477,14 @@ function f(array $arr, string $key): void {
     }
 
     echo $arr['foo']; // only reported by ensureArrayStringOffsetsExist
+
+    foreach ($arr as $k => $_) {
+        echo $arr[$k]; // no issue
+    }
+
+    foreach (array_keys($arr) as $k) {
+        echo $arr[$k]; // PossiblyUndefinedStringArrayOffset
+    }
 }
 ```
 
@@ -499,6 +507,18 @@ function f(array $arr, int $key): void {
     }
 
     echo $arr[7]; // only reported by ensureArrayIntOffsetsExist
+
+    foreach ($arr as $k => $_) {
+        echo $arr[$k]; // no issue
+    }
+
+    foreach (array_keys($arr) as $k) {
+        echo $arr[$k]; // PossiblyUndefinedIntArrayOffset
+    }
+
+    for ($i = 0; $i < count($arr); $i++) {
+        echo $arr[$i]; // PossiblyUndefinedIntArrayOffset
+    }
 }
 ```
 
