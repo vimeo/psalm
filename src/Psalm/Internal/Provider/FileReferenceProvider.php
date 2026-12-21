@@ -10,6 +10,8 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
+use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
+use Psalm\Storage\FunctionLikeStorage;
 use UnexpectedValueException;
 
 use function array_diff;
@@ -22,6 +24,7 @@ use function array_merge;
 use function array_unique;
 use function array_values;
 use function explode;
+use function ltrim;
 use function strtolower;
 
 use const ARRAY_FILTER_USE_KEY;
@@ -315,7 +318,156 @@ final class FileReferenceProvider
             }
         }
 
+        if ($done !== []) {
+            $nodes += $this->getNodesReferencingMembersWithClassLikeTypes($codebase, $done);
+        }
+
         return $nodes;
+    }
+
+    /**
+     * The code that references a member (method, property, constant or function) whose declared type mentions one of
+     * the given class-likes.
+     *
+     * @param array<lowercase-string, true> $changed_classlikes
+     * @return array<string, true> node ids of the code use graph
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function getNodesReferencingMembersWithClassLikeTypes(
+        Codebase $codebase,
+        array $changed_classlikes,
+    ): array {
+        $nodes = [];
+        $finder = new ContainsClassLikeVisitor($changed_classlikes);
+
+        foreach ($codebase->classlike_storage_provider::getAll() as $fq_class_name_lc => $storage) {
+            $fq_class_name_lc = strtolower($fq_class_name_lc);
+
+            if ($this->code_use_graph->getNodesReferencingClass($fq_class_name_lc) === []) {
+                continue;
+            }
+
+            foreach ($storage->methods as $method_name_lc => $method_storage) {
+                $method_id = $fq_class_name_lc . '::' . $method_name_lc;
+                $referencing = $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::functionLikeNode($method_id),
+                ) + $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::functionLikeReturnNode($method_id),
+                );
+
+                if ($referencing !== [] && self::functionLikeMentionsClassLike($method_storage, $finder)) {
+                    $nodes += $referencing;
+                }
+            }
+
+            foreach ($storage->pseudo_methods as $method_name_lc => $method_storage) {
+                $method_id = $fq_class_name_lc . '::' . $method_name_lc;
+                $referencing = $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::functionLikeNode($method_id),
+                ) + $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::functionLikeReturnNode($method_id),
+                ) + $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::missingMethodNode($method_id),
+                );
+
+                if ($referencing !== [] && self::functionLikeMentionsClassLike($method_storage, $finder)) {
+                    $nodes += $referencing;
+                }
+            }
+
+            foreach ($storage->properties as $prop_name => $prop_storage) {
+                $referencing = $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::propertyNode($fq_class_name_lc, $prop_name),
+                );
+
+                if ($referencing !== []
+                    && (($prop_storage->type !== null && $finder->isIn($prop_storage->type))
+                        || ($prop_storage->signature_type !== null && $finder->isIn($prop_storage->signature_type)))
+                ) {
+                    $nodes += $referencing;
+                }
+            }
+
+            foreach ([$storage->pseudo_property_get_types, $storage->pseudo_property_set_types] as $pseudo_properties) {
+                foreach ($pseudo_properties as $prop_name => $type) {
+                    $clean_prop_name = ltrim($prop_name, '$');
+                    $referencing = $this->code_use_graph->getReferencingNodes(
+                        CodeUseGraph::propertyNode($fq_class_name_lc, $clean_prop_name),
+                    ) + $this->code_use_graph->getReferencingNodes(
+                        CodeUseGraph::missingPropertyNode($fq_class_name_lc, $clean_prop_name),
+                    );
+
+                    if ($referencing !== [] && $finder->isIn($type)) {
+                        $nodes += $referencing;
+                    }
+                }
+            }
+
+            foreach ($storage->constants as $const_name => $const_storage) {
+                $referencing = $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::classConstantNode($fq_class_name_lc, $const_name),
+                );
+
+                if ($referencing !== []
+                    && (($const_storage->type !== null && $finder->isIn($const_storage->type))
+                        || ($const_storage->signature_type !== null && $finder->isIn($const_storage->signature_type))
+                        || ($const_storage->inferred_type !== null && $finder->isIn($const_storage->inferred_type)))
+                ) {
+                    $nodes += $referencing;
+                }
+            }
+        }
+
+        foreach ($codebase->file_storage_provider::getAll() as $file_storage) {
+            foreach ($file_storage->functions as $function_id => $function_storage) {
+                $function_id_lc = strtolower($function_id);
+                $referencing = $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::functionLikeNode($function_id_lc),
+                ) + $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::functionLikeReturnNode($function_id_lc),
+                );
+
+                if ($referencing !== [] && self::functionLikeMentionsClassLike($function_storage, $finder)) {
+                    $nodes += $referencing;
+                }
+            }
+        }
+
+        return $nodes;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function functionLikeMentionsClassLike(
+        FunctionLikeStorage $storage,
+        ContainsClassLikeVisitor $finder,
+    ): bool {
+        if ($storage->return_type !== null && $finder->isIn($storage->return_type)) {
+            return true;
+        }
+
+        if ($storage->signature_return_type !== null && $finder->isIn($storage->signature_return_type)) {
+            return true;
+        }
+
+        foreach ($storage->params as $param) {
+            if (($param->type !== null && $finder->isIn($param->type))
+                || ($param->signature_type !== null && $finder->isIn($param->signature_type))
+            ) {
+                return true;
+            }
+        }
+
+        foreach ($storage->template_types ?? [] as $template_map) {
+            foreach ($template_map as $template_type) {
+                if ($finder->isIn($template_type)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
