@@ -4643,6 +4643,19 @@ final class ArrayAccessTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'offsetsOfANestedPathOfAMixedItemAfterAnIssetOfItAreNoMixedAccess' => [
+                'code' => '<?php
+                    function f(array $a, string $k): mixed {
+                        if (isset($a["x"]["y"])) {
+                            return isset($a["x"]["y"][$k]["css"]) ? $a["x"]["y"][$k]["css"] : null;
+                        }
+
+                        return null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+                'php_version' => '8.1',
+            ],
             'coalesceOfSeveralLiteralKeysOnAShapeOrAnArrayAccessOfATemplateIsNotPossiblyUndefined' => [
                 'code' => '<?php
                     /**
@@ -7100,6 +7113,42 @@ final class ArrayAccessTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36',
                 'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'offsetOfAnItemOfAMixedValueCheckedWithIssetIsStillAMixedAccess' => [
+                'code' => '<?php
+                    function f(mixed $group): mixed {
+                        if (isset($group["child"]) && isset($group["child"]["ns"]["content"])) {
+                            return $group["child"]["ns"];
+                        }
+
+                        return null;
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36 - Cannot access array value on mixed variable $group',
+                'error_levels' => ['MixedReturnStatement'],
+                'php_version' => '8.1',
+            ],
+            'offsetOfAnArrayAccessWhoseOffsetGetMayReturnNullIsPossiblyNullAfterIsset' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, mixed> */
+                    final class Request implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        /** @return mixed|null */
+                        public function offsetGet(mixed $offset): mixed { return null; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function takesString(string $s): void {}
+
+                    /** @param array{x?: string}|Request $r */
+                    function f(array|Request $r): void {
+                        if (isset($r["x"])) {
+                            takesString($r["x"]);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:41',
+                'error_levels' => ['MixedArgument'],
                 'php_version' => '8.1',
             ],
             'unsetOfAnElementOfAnArrayAccessItemThatIsNotAnArrayIsStillReported' => [
