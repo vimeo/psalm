@@ -1432,11 +1432,6 @@
       <code><![CDATA[$include_path]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/PhpVisitor/Reflector/FunctionLikeDocblockParser.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[empty($since_match[4])]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/PhpVisitor/Reflector/FunctionLikeDocblockScanner.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$aliases->namespace]]></code>
@@ -1505,13 +1500,6 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$path]]></code>
       <code><![CDATA[$explicit_path]]></code>
-      <code><![CDATA[$this->psalm_header]]></code>
-      <code><![CDATA[$this->psalm_tag_end_pos]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/PluginManager/PluginList.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$this->enabled_plugins]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/PreloaderList.php">
@@ -1786,7 +1774,6 @@
   </file>
   <file src="src/Psalm/Internal/Stubs/Generator/StubsGenerator.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$function_storage->cased_name]]></code>
       <code><![CDATA[!$function_storage->cased_name]]></code>
       <code><![CDATA[$function_storage->template_types]]></code>
     </RiskyTruthyFalsyComparison>
@@ -2980,29 +2967,6 @@
     <UnusedMethodCall>
       <code><![CDATA[toArray]]></code>
     </UnusedMethodCall>
-  </file>
-  <file src="tests/Config/PluginListTest.php">
-    <InvalidArgument>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->config_file]]></code>
-      <code><![CDATA[$this->config_file]]></code>
-      <code><![CDATA[$this->config_file]]></code>
-      <code><![CDATA[$this->config_file]]></code>
-      <code><![CDATA[$this->config_file]]></code>
-      <code><![CDATA[$this->config_file]]></code>
-      <code><![CDATA[$this->config_file]]></code>
-      <code><![CDATA[$this->config_file]]></code>
-      <code><![CDATA[$this->config_file]]></code>
-    </InvalidArgument>
   </file>
   <file src="tests/DocumentationTest.php">
     <RiskyTruthyFalsyComparison>

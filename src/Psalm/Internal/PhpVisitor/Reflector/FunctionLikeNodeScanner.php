@@ -9,6 +9,7 @@ use PhpParser;
 use PhpParser\Modifiers;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
+use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\DocComment;
@@ -119,7 +120,6 @@ final class FunctionLikeNodeScanner
             ...($storage->template_types ?? []),
         ];
         $template_map = array_fill_keys(array_keys($template_types), true);
-        $comment_lines = explode("\n", $doc_comment->getText());
 
         foreach ($overloads as ['entry' => $entry, 'offset' => $offset]) {
             try {
@@ -129,7 +129,6 @@ final class FunctionLikeNodeScanner
                     $stmt,
                     $doc_comment,
                     $doc_comment,
-                    $comment_lines,
                     'overload' . $entry,
                     $offset,
                     [],
@@ -418,7 +417,7 @@ final class FunctionLikeNodeScanner
             }
 
             if ($docblock_info) {
-                if ($docblock_info->since_php_major_version && !$this->aliases->namespace) {
+                if ($docblock_info->since_php_version_id !== null && !$this->aliases->namespace) {
                     $previous_function = $stmt instanceof PhpParser\Node\Stmt\Function_ && $function_id !== null
                         ? ($this->file_storage->functions[$function_id] ?? null)
                         : null;
@@ -426,8 +425,7 @@ final class FunctionLikeNodeScanner
                     // Only the first declaration dates the function, even when its signature changes.
                     $storage->since_php_version_id = $previous_function
                         ? $previous_function->since_php_version_id
-                        : $docblock_info->since_php_major_version * 10_000
-                            + $docblock_info->since_php_minor_version * 100;
+                        : $docblock_info->since_php_version_id;
                 }
 
                 FunctionLikeDocblockScanner::addDocblockInfo(
@@ -576,8 +574,20 @@ final class FunctionLikeNodeScanner
                 }
 
                 //no docblock type was provided for param but we have one for property
-                if ($var_comment_type) {
+                if ($var_comment !== null && $var_comment_type) {
                     $param_storage->type = $var_comment_type;
+
+                    if ($var_comment->type_start !== null
+                        && $var_comment->type_end !== null
+                        && $var_comment->line_number !== null
+                    ) {
+                        $param_storage->type_location = new DocblockTypeLocation(
+                            $this->file_scanner,
+                            $var_comment->type_start,
+                            $var_comment->type_end,
+                            $var_comment->line_number,
+                        );
+                    }
                 }
 
                 $property_storage = $classlike_storage->properties[$param_storage->name] = new PropertyStorage();
@@ -1286,10 +1296,10 @@ final class FunctionLikeNodeScanner
             $param_typehint
                 ? new CodeLocation(
                     $this->file_scanner,
-                    $fake_method ? $stmt : $param,
+                    $fake_method ? $stmt : $param_typehint,
                     null,
                     false,
-                    CodeLocation::FUNCTION_PARAM_TYPE,
+                    $fake_method ? CodeLocation::FUNCTION_PHPDOC_METHOD : null,
                 )
                 : null,
             $is_optional,
@@ -1559,20 +1569,11 @@ final class FunctionLikeNodeScanner
                         );
                     } catch (IncorrectDocblockException|DocblockParseException) {
                     }
-                    if ($docblock_info) {
-                        if ($docblock_info->since_php_major_version && !$this->aliases->namespace) {
-                            $analysis_major_php_version = $this->codebase->getMajorAnalysisPhpVersion();
-                            $analysis_minor_php_version = $this->codebase->getMinorAnalysisPhpVersion();
-                            if ($docblock_info->since_php_major_version > $analysis_major_php_version) {
-                                return false;
-                            }
-
-                            if ($docblock_info->since_php_major_version === $analysis_major_php_version
-                                && $docblock_info->since_php_minor_version > $analysis_minor_php_version
-                            ) {
-                                return false;
-                            }
-                        }
+                    if ($docblock_info?->since_php_version_id !== null
+                        && !$this->aliases->namespace
+                        && $docblock_info->since_php_version_id > $this->codebase->analysis_php_version_id
+                    ) {
+                        return false;
                     }
                 }
 
