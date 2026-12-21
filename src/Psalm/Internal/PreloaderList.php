@@ -900,6 +900,7 @@ final class PreloaderList {
         \Psalm\Internal\FileLink::class,
         \Psalm\Internal\FileManipulation\ClassDocblockManipulator::class,
         \Psalm\Internal\FileManipulation\CodeMigration::class,
+        \Psalm\Internal\FileManipulation\DocblockManipulator::class,
         \Psalm\Internal\FileManipulation\FileManipulationBuffer::class,
         \Psalm\Internal\FileManipulation\FunctionDocblockManipulator::class,
         \Psalm\Internal\FileManipulation\LegacySyntaxFixes::class,

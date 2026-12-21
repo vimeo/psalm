@@ -162,6 +162,28 @@ final class ThrowsBlockAdditionTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingThrowsDocblock'],
                 'safe_types' => true,
             ],
+            'addThrowsAnnotationAndReturnTypeToFunction' => [
+                'input' => '<?php
+                    function foo(string $s) {
+                        if("" === $s) {
+                            throw new \InvalidArgumentException();
+                        }
+                        return 5;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @throws InvalidArgumentException
+                     */
+                    function foo(string $s): int {
+                        if("" === $s) {
+                            throw new \InvalidArgumentException();
+                        }
+                        return 5;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingThrowsDocblock', 'MissingReturnType'],
+                'safe_types' => true,
+            ],
             'addMultipleThrowsAnnotationToFunction' => [
                 'input' => '<?php
                     function foo(string $s): string {

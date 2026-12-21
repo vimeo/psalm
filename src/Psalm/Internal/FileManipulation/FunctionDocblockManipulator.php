@@ -19,29 +19,25 @@ use function array_key_exists;
 use function array_reduce;
 use function array_slice;
 use function count;
-use function ctype_space;
 use function explode;
 use function implode;
 use function is_string;
-use function ltrim;
 use function preg_match;
 use function reset;
 use function rtrim;
 use function sort;
 use function str_replace;
-use function str_split;
 use function strlen;
 use function strpos;
 use function strrpos;
 use function strtolower;
-use function substr;
 use function trim;
 
 /**
  * @internal
  * @psalm-import-type CapabilitySet from Capabilities
  */
-final class FunctionDocblockManipulator
+final class FunctionDocblockManipulator extends DocblockManipulator
 {
     /**
      * Manipulators keyed by function-like start offset
@@ -49,10 +45,6 @@ final class FunctionDocblockManipulator
      * @var array<string, array<int, FunctionDocblockManipulator>>
      */
     private static array $manipulators = [];
-
-    private readonly int $docblock_start;
-
-    private readonly int $docblock_end;
 
     private readonly int $return_typehint_area_start;
 
@@ -80,8 +72,6 @@ final class FunctionDocblockManipulator
 
     /** @var array<string, string> */
     private array $new_psalm_param_types = [];
-
-    private string $indentation;
 
     private ?string $return_type_description = null;
 
@@ -130,13 +120,11 @@ final class FunctionDocblockManipulator
         private readonly Closure|Function_|ClassMethod|ArrowFunction $stmt,
         ProjectAnalyzer $project_analyzer,
     ) {
-        $docblock = $stmt->getDocComment();
-        $this->docblock_start = $docblock
-            ? $docblock->getStartFilePos()
-            : (int)$stmt->getAttribute('startFilePos');
-        $this->docblock_end = (int)$stmt->getAttribute('startFilePos');
+        $file_contents = $project_analyzer->getCodebase()->getFileContents($file_path);
+
+        parent::__construct($stmt, $file_contents);
+
         $function_start = (int)$stmt->getAttribute('startFilePos');
-        $function_end = (int)$stmt->getAttribute('endFilePos');
 
         $attributes = $stmt->getAttrGroups();
         foreach ($attributes as $attribute) {
@@ -150,13 +138,20 @@ final class FunctionDocblockManipulator
             if ($param->var instanceof PhpParser\Node\Expr\Variable
                 && is_string($param->var->name)
             ) {
-                $this->param_offsets[$param->var->name] = (int) $param->getAttribute('startFilePos');
+                // the type goes after the attributes and modifiers, before `&` and `...`
+                $param_offset = (int) $param->var->getAttribute('startFilePos');
+
+                if ($param->variadic) {
+                    $param_offset = (int) strrpos($file_contents, '...', $param_offset - strlen($file_contents));
+                }
+
+                if ($param->byRef) {
+                    $param_offset = (int) strrpos($file_contents, '&', $param_offset - strlen($file_contents));
+                }
+
+                $this->param_offsets[$param->var->name] = $param_offset;
             }
         }
-
-        $codebase = $project_analyzer->getCodebase();
-
-        $file_contents = $codebase->getFileContents($file_path);
 
         $last_arg_position = $stmt->params
             ? (int) $stmt->params[count($stmt->params) - 1]->getAttribute('endFilePos') + 1
@@ -170,118 +165,21 @@ final class FunctionDocblockManipulator
 
         $this->return_typehint_area_start = $end_bracket_position + 1;
 
-        $function_code = substr($file_contents, $function_start, $function_end - $function_start);
+        $return_type = $stmt->getReturnType();
 
-        $function_code_after_bracket = substr($function_code, $end_bracket_position + 1 - $function_start);
+        if ($return_type) {
+            $this->return_typehint_start = (int) $return_type->getAttribute('startFilePos');
+            $this->return_typehint_end = (int) $return_type->getAttribute('endFilePos') + 1;
 
-        // do a little parsing here
-        $chars = str_split($function_code_after_bracket);
-
-        $in_single_line_comment = $in_multi_line_comment = false;
-
-        for ($i = 0, $iMax = count($chars); $i < $iMax; ++$i) {
-            $char = $chars[$i];
-
-            switch ($char) {
-                case "\n":
-                    $in_single_line_comment = false;
-                    continue 2;
-
-                case ':':
-                    if ($in_multi_line_comment || $in_single_line_comment) {
-                        continue 2;
-                    }
-
-                    $this->return_typehint_colon_start = $i + $end_bracket_position + 1;
-
-                    continue 2;
-
-                case '/':
-                    if ($in_multi_line_comment || $in_single_line_comment) {
-                        continue 2;
-                    }
-
-                    if ($chars[$i + 1] === '*') {
-                        $in_multi_line_comment = true;
-                        ++$i;
-                    }
-
-                    if ($chars[$i + 1] === '/') {
-                        $in_single_line_comment = true;
-                        ++$i;
-                    }
-
-                    continue 2;
-
-                case '*':
-                    if ($in_single_line_comment) {
-                        continue 2;
-                    }
-
-                    if ($chars[$i + 1] === '/') {
-                        $in_multi_line_comment = false;
-                        ++$i;
-                    }
-
-                    continue 2;
-
-                case '{':
-                    if ($in_multi_line_comment || $in_single_line_comment) {
-                        continue 2;
-                    }
-
-                    break 2;
-
-                case '=':
-                    if ($in_multi_line_comment || $in_single_line_comment) {
-                        continue 2;
-                    }
-                    break 2;
-
-                case '?':
-                    if ($in_multi_line_comment || $in_single_line_comment) {
-                        continue 2;
-                    }
-
-                    $this->return_typehint_start = $i + $end_bracket_position + 1;
-                    break;
-            }
-
-            if ($in_multi_line_comment || $in_single_line_comment) {
-                continue;
-            }
-
-            if ($chars[$i] === '\\' || preg_match('/\w/', $char)) {
-                if ($this->return_typehint_start === null) {
-                    $this->return_typehint_start = $i + $end_bracket_position + 1;
-                }
-
-                if (!isset($chars[$i + 1]) || ($chars[$i + 1] !== '\\' && !preg_match('/[\w]/', $chars[$i + 1]))) {
-                    $this->return_typehint_end = $i + $end_bracket_position + 2;
-
-                    $next = $i + 1;
-                    while (isset($chars[$next]) && ctype_space($chars[$next])) {
-                        ++$next;
-                    }
-
-                    if (!isset($chars[$next]) || ($chars[$next] !== '|' && $chars[$next] !== '&')) {
-                        break;
-                    }
-                }
-            }
+            preg_match(
+                '~\G(?:\s+|/\*.*?\*/|(?://|\#)[^\n]*)*+~s',
+                $file_contents,
+                $matches,
+                0,
+                $this->return_typehint_area_start,
+            );
+            $this->return_typehint_colon_start = $this->return_typehint_area_start + strlen($matches[0] ?? '');
         }
-
-        $preceding_newline_pos = strrpos($file_contents, "\n", $this->docblock_end - strlen($file_contents));
-
-        if ($preceding_newline_pos === false) {
-            $this->indentation = '';
-
-            return;
-        }
-
-        $first_line = substr($file_contents, $preceding_newline_pos + 1, $this->docblock_end - $preceding_newline_pos);
-
-        $this->indentation = str_replace(ltrim($first_line), '', $first_line);
     }
 
     /**
@@ -362,9 +260,9 @@ final class FunctionDocblockManipulator
 
     /**
      * Gets a new docblock given the existing docblock, if one exists, and the updated return types
-     * and/or parameters
+     * and/or parameters, or null if there is nothing to change
      */
-    private function getDocblock(): string
+    private function getDocblock(): ?string
     {
         $docblock = $this->stmt->getDocComment();
         $parsed_docblock = LegacySyntaxFixes::parse($docblock, $this->file_path);
@@ -489,15 +387,7 @@ final class FunctionDocblockManipulator
 
         if ($this->capabilities !== null) {
             $modified_docblock = true;
-            unset($parsed_docblock->tags['psalm-pure']);
-            unset($parsed_docblock->tags['psalm-mutation-free']);
-            unset($parsed_docblock->tags['psalm-external-mutation-free']);
-            unset($parsed_docblock->tags['psalm-impure']);
-            unset($parsed_docblock->tags['psalm-capabilities']);
-            $annotation = Capabilities::toFunctionAnnotation($this->capabilities);
-            $space = strpos($annotation, ' ');
-            $tag = $space === false ? $annotation : substr($annotation, 0, $space);
-            $parsed_docblock->tags[$tag] = [$space === false ? '' : substr($annotation, $space + 1)];
+            self::replacePurityTags($parsed_docblock, Capabilities::toFunctionAnnotation($this->capabilities));
         }
         if (count($this->throwsExceptions) > 0) {
             $modified_docblock = true;
@@ -544,17 +434,19 @@ final class FunctionDocblockManipulator
         if ($this->new_psalm_return_type
             && $this->new_phpdoc_return_type !== $this->new_psalm_return_type
             && $this->new_psalm_return_type !== $old_psalm_return_type
+            // the native type is enough for a function without a docblock
+            && ($docblock || !$this->new_php_return_type || !$this->return_type_is_php_compatible)
         ) {
             $modified_docblock = true;
             $parsed_docblock->tags['psalm-return'] = [$this->new_psalm_return_type];
         }
 
-        if (!$parsed_docblock->tags && !$parsed_docblock->description) {
-            return '';
+        if (!$modified_docblock) {
+            return null;
         }
 
-        if (!$modified_docblock) {
-            return (string)$docblock . "\n" . $this->indentation;
+        if (!$parsed_docblock->tags && !$parsed_docblock->description) {
+            return '';
         }
 
         return $parsed_docblock->render($this->indentation);
@@ -601,16 +493,13 @@ final class FunctionDocblockManipulator
                 );
             }
 
-            if (!$manipulator->new_php_return_type
-                || !$manipulator->return_type_is_php_compatible
-                || $manipulator->docblock_start !== $manipulator->docblock_end
-                || $manipulator->capabilities !== null
-                || $manipulator->purity_wildcards !== []
-            ) {
+            $new_docblock = $manipulator->getDocblock();
+
+            if ($new_docblock !== null) {
                 $file_manipulations[$manipulator->docblock_start] = new FileManipulation(
                     $manipulator->docblock_start,
                     $manipulator->docblock_end,
-                    $manipulator->getDocblock(),
+                    $new_docblock,
                 );
             }
 
